@@ -136,3 +136,29 @@ export const WorkspaceReportSchema = z.strictObject({
 });
 /** The state of a workspace, as its pod reports it. */
 export type WorkspaceReport = z.infer<typeof WorkspaceReportSchema>;
+
+/** The body of `POST /v1/workspaces/:idOrName/messages`. */
+export const CreateWorkspaceMessageRequestSchema = z.strictObject({
+  text: TextSchema.trim().min(1).max(32_768),
+});
+/** The message to send to Pi, in the first tab of a workspace. */
+export type CreateWorkspaceMessageRequest = z.infer<typeof CreateWorkspaceMessageRequestSchema>;
+
+/** The body of a successful `POST /v1/workspaces/:idOrName/messages`. */
+export const WorkspaceMessageSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  text: z.string(),
+  /** The time at which Pi got it, or null while it waits. */
+  deliveredAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+});
+/** A message to Pi, which waits until its workspace runs. */
+export type WorkspaceMessage = z.infer<typeof WorkspaceMessageSchema>;
+
+/** The body of `GET /internal/messages`. */
+export const WorkspaceMessageListResponseSchema = z.object({
+  messages: z.array(WorkspaceMessageSchema),
+});
+/** The messages that wait for a workspace's Pi, oldest first. */
+export type WorkspaceMessageListResponse = z.infer<typeof WorkspaceMessageListResponseSchema>;
