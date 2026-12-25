@@ -4,13 +4,24 @@ import {createServer} from 'node:http';
 import {type AddressInfo, createConnection, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {json} from 'node:stream/consumers';
+import {createInterface} from 'node:readline';
+import {text} from 'node:stream/consumers';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {GitCredentialRequest, GitCredentialResponse, WorkspaceReport} from '@sofa/contract';
+import type {
+  GitCredentialRequest,
+  GitCredentialResponse,
+  WorkspaceMessage,
+  WorkspaceReport,
+} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
-import {Agent, ControlPlaneError, createCredentialGetter, createReporter} from './agent.ts';
+import {
+  Agent,
+  ControlPlaneError,
+  createControlPlaneClient,
+  createCredentialGetter,
+} from './agent.ts';
 import {AgentConnection, requestGitCredential, sendReady} from './agent-connection.ts';
-import type {TabState} from './protocol.ts';
+import {encodeMessage, type TabDirective, type TabState} from './protocol.ts';
 
 const CREDENTIAL: GitCredentialResponse = {
   username: 'x-access-token',
@@ -22,6 +33,12 @@ let directory: string;
 let socketPath: string;
 let reports: WorkspaceReport[];
 let sendReport: (report: WorkspaceReport) => Promise<void>;
+/** The messages that wait, and the IDs of those that were acknowledged. */
+let messages: WorkspaceMessage[];
+let acknowledged: string[];
+let ackMessage: () => Promise<void>;
+/** The time of the last key press, or null if tmux does not answer. */
+let activitySec: number | null;
 let getGitCredential: (request: GitCredentialRequest) => Promise<GitCredentialResponse>;
 let agent: Agent;
 const connections: Array<{close(): void}> = [];
@@ -31,6 +48,10 @@ beforeEach(async () => {
   socketPath = join(directory, 'agent.sock');
   reports = [];
   sendReport = () => Promise.resolve();
+  messages = [];
+  acknowledged = [];
+  ackMessage = () => Promise.resolve();
+  activitySec = null;
   getGitCredential = () => Promise.resolve(CREDENTIAL);
   agent = createAgent();
   await agent.listen();
@@ -44,14 +65,25 @@ afterEach(() => {
   rmSync(directory, {recursive: true});
 });
 
-function createAgent({heartbeatMs = 60_000} = {}): Agent {
+function createAgent({heartbeatMs = 60_000, pollMs = 60_000} = {}): Agent {
   return new Agent({
     socketPath,
-    async sendReport(report) {
-      reports.push(report);
-      await sendReport(report);
+    controlPlane: {
+      async sendReport(report) {
+        reports.push(report);
+        await sendReport(report);
+      },
+      listMessages: () => Promise.resolve([...messages]),
+      async ackMessage(id) {
+        await ackMessage();
+        acknowledged.push(id);
+        messages = messages.filter(message => message.id !== id);
+      },
     },
     getGitCredential: request => getGitCredential(request),
+    readActivitySec: () => activitySec,
+    pollMs,
+    ackTimeoutMs: 100,
     debounceMs: 30,
     retryMs: 50,
     heartbeatMs,
@@ -229,6 +261,226 @@ it('reports regularly when nothing changes', async () => {
   });
 });
 
+/** Replaces the agent with one that looks for key presses and messages all the time. */
+async function restartWithFastPoll(): Promise<void> {
+  agent.close();
+  agent = createAgent({pollMs: 20});
+  await agent.listen();
+}
+
+describe('activity', () => {
+  beforeEach(restartWithFastPoll);
+
+  function reportedActivity() {
+    return reports.map(({activity}) => activity);
+  }
+
+  it('is reported after key presses only', async () => {
+    await sendReady(socketPath);
+    await expect.poll(reportedActivity).toEqual([false]);
+
+    activitySec = 1_000;
+    await expect.poll(reportedActivity).toEqual([false, true]);
+    await sleep(100);
+    expect(reports).toHaveLength(2);
+
+    activitySec = 1_001;
+    await expect.poll(reportedActivity).toEqual([false, true, true]);
+  });
+
+  it('is not new again after tmux did not answer', async () => {
+    activitySec = 1_000;
+    await sendReady(socketPath);
+    await expect.poll(() => reportedActivity().at(-1)).toBe(true);
+    const {length} = reports;
+
+    activitySec = null;
+    await sleep(60);
+    activitySec = 1_000;
+    await sleep(60);
+
+    expect(reports).toHaveLength(length);
+  });
+
+  it('is reported again when a report fails', async () => {
+    await sendReady(socketPath);
+    await expect.poll(reportedActivity).toEqual([false]);
+    let failures = 1;
+    sendReport = async () => {
+      if (failures > 0) {
+        failures--;
+        throw new Error('No answer');
+      }
+    };
+
+    activitySec = 1_000;
+
+    await expect.poll(reportedActivity).toEqual([false, true, true]);
+    await sleep(100);
+    expect(reports).toHaveLength(3);
+  });
+
+  it.each(['working', 'background'] as const)(
+    'continues while a tab is %s, although another one is more urgent',
+    async state => {
+      openTab('done');
+      await sendReady(socketPath);
+      await expect.poll(reportedActivity).toEqual([false]);
+
+      const active = openTab(state);
+      await expect.poll(reportedActivity).toEqual([false, true]);
+      active.send({state: 'idle'});
+      await expect.poll(reportedActivity).toEqual([false, true, false]);
+
+      expect(reportedStates()).toEqual(['done', 'done', 'done']);
+    },
+  );
+});
+
+it('does not report when only the first tab changes', async () => {
+  const first = new AgentConnection(socketPath, {state: 'done', primary: true});
+  connections.push(first);
+  await sendReady(socketPath);
+  await expect.poll(reportedStates).toEqual(['done']);
+
+  openTab('done');
+  // Until it is connected
+  await sleep(50);
+  first.close();
+
+  await sleep(100);
+  expect(reports).toHaveLength(1);
+});
+
+describe('messages', () => {
+  function message(id: string): WorkspaceMessage {
+    const createdAt = '2026-12-25T10:00:00.000Z';
+    return {id, workspaceId: 'taxes', text: `Do ${id}`, deliveredAt: null, createdAt};
+  }
+
+  /** Opens a tab that answers each message with `answer`, or not at all. Returns what it gets. */
+  function openAnsweringTab(
+    answer: (directive: TabDirective) => boolean | null,
+    primary?: boolean,
+  ): TabDirective[] {
+    const received: TabDirective[] = [];
+    const tab = new AgentConnection(socketPath, {state: 'idle', primary}, directive => {
+      received.push(directive);
+      const ok = answer(directive);
+      if (ok !== null) {
+        tab.sendAck({id: directive.id, ok});
+      }
+    });
+    connections.push(tab);
+    return received;
+  }
+
+  function ids(directives: TabDirective[]): string[] {
+    return directives.map(({id}) => id);
+  }
+
+  it('are given to a tab that connects, in order, before the workspace is ready', async () => {
+    messages = [message('a'), message('b')];
+
+    const received = openAnsweringTab(() => true);
+
+    await expect.poll(() => acknowledged).toEqual(['a', 'b']);
+    expect(received).toEqual([
+      {type: 'deliver_message', id: 'a', text: 'Do a'},
+      {type: 'deliver_message', id: 'b', text: 'Do b'},
+    ]);
+    expect(reports).toEqual([]);
+  });
+
+  it('that come later are given to the first tab, or else to the oldest', async () => {
+    await restartWithFastPoll();
+    const oldest = openAnsweringTab(() => true);
+    messages = [message('a')];
+    await expect.poll(() => acknowledged).toEqual(['a']);
+    const other = openAnsweringTab(() => true);
+    const first = openAnsweringTab(() => true, /* primary= */ true);
+    // Until all are connected
+    await sleep(50);
+
+    messages = [message('b')];
+
+    await expect.poll(() => acknowledged).toEqual(['a', 'b']);
+    expect([oldest, other, first].map(tab => ids(tab))).toEqual([['a'], [], ['b']]);
+  });
+
+  it('are given to the first tab as soon as it connects', async () => {
+    openAnsweringTab(() => false);
+    await sleep(50);
+    messages = [message('a')];
+
+    openAnsweringTab(() => true, /* primary= */ true);
+
+    await expect.poll(() => acknowledged).toEqual(['a']);
+  });
+
+  it.each([
+    ['refuses it', false],
+    ['does not answer', null],
+  ])('wait behind one until the tab no longer %s', async (_name, refusal) => {
+    await restartWithFastPoll();
+    messages = [message('a'), message('b')];
+    let isRefusing = true;
+
+    const received = openAnsweringTab(() => (isRefusing ? refusal : true));
+
+    await expect.poll(() => received.length).toBeGreaterThan(1);
+    expect(new Set(ids(received))).toEqual(new Set(['a']));
+    expect(acknowledged).toEqual([]);
+    isRefusing = false;
+    await expect.poll(() => acknowledged).toEqual(['a', 'b']);
+    expect(received.at(-1)?.id).toBe('b');
+  });
+
+  it('wait behind one that could not be acknowledged, which is given again', async () => {
+    await restartWithFastPoll();
+    messages = [message('a'), message('b')];
+    let failures = 1;
+    ackMessage = async () => {
+      if (failures > 0) {
+        failures--;
+        throw new Error('No answer');
+      }
+    };
+
+    const received = openAnsweringTab(() => true);
+
+    await expect.poll(() => acknowledged).toEqual(['a', 'b']);
+    expect(ids(received)).toEqual(['a', 'a', 'b']);
+  });
+
+  it('do not wait for a tab that closes before it answers', async () => {
+    messages = [message('a')];
+    const socket = await connectRaw();
+    socket.write('{"type": "state", "state": "idle"}\n');
+    await once(createInterface({input: socket}), 'line');
+
+    socket.destroy();
+    // Before the time to answer is over
+    await sleep(50);
+    openAnsweringTab(() => true);
+
+    await expect.poll(() => acknowledged, {timeout: 500}).toEqual(['a']);
+  });
+
+  it('are not acknowledged by another tab, or with another ID', async () => {
+    messages = [message('a')];
+    openAnsweringTab(() => null, /* primary= */ true);
+    await sleep(30);
+    const other = await connectRaw();
+
+    other.write(encodeMessage({type: 'message_ack', id: 'a', ok: true}));
+    other.write(encodeMessage({type: 'message_ack', id: 'b', ok: true}));
+
+    await sleep(150);
+    expect(acknowledged).toEqual([]);
+  });
+});
+
 describe('Git credentials', () => {
   async function readLine(socket: Socket): Promise<unknown> {
     const [chunk] = await once(socket, 'data');
@@ -321,6 +573,28 @@ describe('Git credentials', () => {
 });
 
 describe('AgentConnection', () => {
+  it('still has its state after an answer, when it connects again', async () => {
+    const answered = Promise.withResolvers<void>();
+    const tab = new AgentConnection(socketPath, {state: 'working', primary: true}, ({id}) => {
+      tab.sendAck({id, ok: true});
+      answered.resolve();
+    });
+    connections.push(tab);
+    messages = [
+      {id: 'a', workspaceId: '', text: 'Do it', deliveredAt: null, createdAt: '2026-12-25T10:00Z'},
+    ];
+    await restartWithFastPoll();
+    await answered.promise;
+
+    agent.close();
+    reports = [];
+    agent = createAgent();
+    await agent.listen();
+    await sendReady(socketPath);
+
+    await expect.poll(() => lastReport()?.agentState).toBe('working');
+  });
+
   it('connects again, and sends its current state', async () => {
     const tab = openTab('working');
     await sendReady(socketPath);
@@ -344,7 +618,7 @@ async function startControlPlane(
 ): Promise<string> {
   const server = createServer(async (request, response) => {
     const {method, url, headers} = request;
-    requests.push({method, url, token: headers.authorization, body: await json(request)});
+    requests.push({method, url, token: headers.authorization, body: await text(request)});
     const {status, body} = answer();
     response.writeHead(status).end(body);
   });
@@ -374,7 +648,7 @@ describe('createCredentialGetter', () => {
         method: 'POST',
         url: '/internal/git-credential',
         token: 'Bearer secret',
-        body: {host: 'github.com', path: 'a'},
+        body: '{"host":"github.com","path":"a"}',
       },
     ]);
   });
@@ -397,19 +671,52 @@ describe('createCredentialGetter', () => {
   });
 });
 
-describe('createReporter', () => {
-  it('sends the report with the token, and fails when it is refused', async () => {
+describe('createControlPlaneClient', () => {
+  const MESSAGE: WorkspaceMessage = {
+    id: 'a',
+    workspaceId: 'taxes',
+    text: 'Do it',
+    deliveredAt: null,
+    createdAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  it('sends each request with the token', async () => {
     const requests: unknown[] = [];
-    let status = 200;
-    const url = await startControlPlane(requests, () => ({status, body: '{}'}));
-    const send = createReporter(url, 'secret');
-    const report: WorkspaceReport = {ready: true, agentState: 'idle'};
+    const url = await startControlPlane(requests, () => ({
+      status: 200,
+      body: JSON.stringify({ok: true, messages: [{...MESSAGE, addedLater: 1}]}),
+    }));
+    const client = createControlPlaneClient(url, 'secret');
 
-    await send(report);
-    status = 401;
-    await expect(send(report)).rejects.toThrow('HTTP 401');
+    await client.sendReport({ready: true, agentState: 'idle'});
+    expect(await client.listMessages()).toEqual([MESSAGE]);
+    await client.ackMessage('a/b');
 
-    const request = {method: 'POST', url: '/internal/report', token: 'Bearer secret', body: report};
-    expect(requests).toEqual([request, request]);
+    const token = 'Bearer secret';
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        url: '/internal/report',
+        token,
+        body: '{"ready":true,"agentState":"idle"}',
+      },
+      {method: 'GET', url: '/internal/messages', token, body: ''},
+      {method: 'POST', url: '/internal/messages/a%2Fb/ack', token, body: ''},
+    ]);
+  });
+
+  it('fails when a request is refused', async () => {
+    const url = await startControlPlane([], () => ({status: 401, body: '{}'}));
+    const client = createControlPlaneClient(url, 'secret');
+
+    await expect(client.sendReport({agentState: 'idle'})).rejects.toThrow('HTTP 401');
+    await expect(client.listMessages()).rejects.toThrow('HTTP 401');
+    await expect(client.ackMessage('a')).rejects.toThrow('HTTP 401');
+  });
+
+  it.each(['{}', 'Bad gateway'])('fails when the messages are %j', async body => {
+    const url = await startControlPlane([], () => ({status: 200, body}));
+
+    await expect(createControlPlaneClient(url, 'secret').listMessages()).rejects.toThrow();
   });
 });

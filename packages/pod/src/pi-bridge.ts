@@ -1,8 +1,9 @@
 import {readFileSync} from 'node:fs';
-import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
+import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
 import type {AgentState} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
+import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE, type TabDirective} from './protocol.ts';
 
 /** The file with the project's instructions, which only exists when there are some. */
 export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
@@ -16,11 +17,16 @@ interface BridgeOptions {
 }
 
 /**
- * Tells `sofa-agent` what Pi does in this tab, and adds the project's instructions to its prompt. Does
- * nothing in a Pi that is not a tab, such as a subagent.
+ * Tells `sofa-agent` what Pi does in this tab, gives Pi the messages from there, and adds the project's
+ * instructions to its prompt. Does nothing in a Pi that is not a tab, such as a subagent.
  */
 export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
   let connection: AgentConnection | undefined;
+  let isPrimary = false;
+  /** Whether Pi has yet to start the prompt it was opened with. */
+  let hasInitialPrompt = false;
+  /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
+  const deliveredIds = new Set<string>();
   let isIdle = () => true;
   let instructions: string | undefined;
   let isBusy = false;
@@ -32,7 +38,35 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
 
   /** Reports the state, or that Pi waits for the user if it asks something. */
   function report(state: AgentState): void {
-    connection?.send(isPrompting ? {state: 'waiting', waitingFor: question} : {state});
+    connection?.send({
+      ...(isPrompting ? {state: 'waiting', waitingFor: question} : {state}),
+      ...(isPrimary ? {primary: true} : {}),
+    });
+  }
+
+  /** Gives Pi a message, once. Returns whether Pi has it. */
+  function deliver({id, text}: TabDirective, ctx: ExtensionContext): boolean {
+    if (deliveredIds.has(id)) {
+      return true;
+    }
+    try {
+      // Pi would lose its first prompt if another one ran before it. Without a model or while it
+      // compacts, which is when it is neither idle nor in a run, it would lose this message
+      if (hasInitialPrompt || !ctx.model || (!isBusy && !ctx.isIdle())) {
+        return false;
+      }
+      // Always as a follow-up, as a run may start at any moment. By default, Pi does not take a text
+      // that starts with / for a command, which must stay so: others than the user write messages
+      pi.sendUserMessage(text, {deliverAs: 'followUp'});
+    } catch (error) {
+      // Such as when the session has just been replaced
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      return false;
+    }
+    deliveredIds.add(id);
+    return true;
   }
 
   function settledState(): AgentState {
@@ -42,13 +76,22 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     return subagents.size > 0 ? 'background' : 'done';
   }
 
-  pi.on('session_start', (_event, ctx) => {
+  pi.on('session_start', (event, ctx) => {
     // Subagents in this process have another mode. Pi started by one of Pi's tools has the variable
-    const {PI_SESSION_ID} = process.env;
-    if (ctx.mode !== 'tui' || PI_SESSION_ID) {
+    const {env} = process;
+    if (ctx.mode !== 'tui' || env.PI_SESSION_ID) {
       return;
     }
-    connection = new AgentConnection(socketPath, {state: 'idle'});
+    isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
+    hasInitialPrompt = env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup';
+    const tab = new AgentConnection(
+      socketPath,
+      {state: 'idle', ...(isPrimary ? {primary: true} : {})},
+      directive => {
+        tab.sendAck({id: directive.id, ok: deliver(directive, ctx)});
+      },
+    );
+    connection = tab;
     isIdle = () => ctx.isIdle();
     instructions = readOptionalFile(instructionsPath);
 
@@ -89,6 +132,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       return;
     }
     isBusy = true;
+    hasInitialPrompt = false;
     hasFailed = false;
     report('working');
     if (instructions !== undefined) {

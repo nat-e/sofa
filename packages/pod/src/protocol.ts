@@ -3,11 +3,18 @@ import type {AgentState, GitCredentialRequest, GitCredentialResponse} from '@sof
 /** The Unix socket of `sofa-agent`, which the other processes of the pod connect to. */
 export const SOCKET_PATH = '/tmp/sofa-agent.sock';
 
+/** The variable that is `1` in the workspace's first tab. */
+export const PRIMARY_TAB_VARIABLE = 'SOFA_PRIMARY_TAB';
+/** The variable that is `1` in a tab whose Pi was opened with a prompt. */
+export const INITIAL_PROMPT_VARIABLE = 'SOFA_INITIAL_PROMPT';
+
 /** The state of a Pi tab. It lasts until the tab sends another one or disconnects. */
 export interface TabState {
   state: AgentState;
   /** The question a `waiting` Pi asks. */
   waitingFor?: string;
+  /** Whether it is the workspace's first tab, which gets the messages. */
+  primary?: boolean;
 }
 
 /** The end of a workspace's setup. */
@@ -16,12 +23,29 @@ export interface Readiness {
   sshHostPublicKey?: string;
 }
 
+/** A request of `sofa-agent` to a Pi tab, to give Pi a message. A tab answers with a `MessageAck`. */
+export interface TabDirective {
+  type: 'deliver_message';
+  id: string;
+  text: string;
+}
+
+/** The answer of a tab to a `TabDirective`. */
+export interface MessageAck {
+  /** The ID of the message. */
+  id: string;
+  /** Whether Pi has the message. If not, `sofa-agent` tries again later. */
+  ok: boolean;
+}
+
 /**
- * A message to `sofa-agent`: the state of a Pi tab, that the workspace is set up, or a request for a
- * Git credential. Only the last one has an answer, a `GitCredentialReply`.
+ * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, that the workspace
+ * is set up, or a request for a Git credential. Only the last one has an answer, a
+ * `GitCredentialReply`.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
+  | ({type: 'message_ack'} & MessageAck)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest);
 
@@ -36,6 +60,6 @@ export interface AgentError {
 export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} | AgentError;
 
 /** Returns the line that carries a message or its answer. */
-export function encodeMessage(message: AgentMessage | GitCredentialReply): string {
+export function encodeMessage(message: AgentMessage | GitCredentialReply | TabDirective): string {
   return `${JSON.stringify(message)}\n`;
 }

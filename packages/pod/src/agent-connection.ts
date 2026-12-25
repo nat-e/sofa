@@ -1,19 +1,28 @@
 import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
+import {createInterface} from 'node:readline';
 import {addAbortSignal} from 'node:stream';
 import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
-import {encodeMessage, type GitCredentialReply, type Readiness, type TabState} from './protocol.ts';
+import {
+  encodeMessage,
+  type GitCredentialReply,
+  type MessageAck,
+  type Readiness,
+  type TabDirective,
+  type TabState,
+} from './protocol.ts';
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
 const REPLY_TIMEOUT_MS = 15_000;
 
 /**
- * A Pi tab's connection to `sofa-agent`, which carries the tab's state. Connects again by itself, and
- * never keeps Pi from exiting.
+ * A Pi tab's connection to `sofa-agent`, which carries the tab's state, and messages for Pi. Connects
+ * again by itself, and never keeps Pi from exiting.
  */
 export class AgentConnection {
   private readonly socketPath: string;
+  private readonly onDirective: (directive: TabDirective) => void;
   private socket?: Socket;
   private retryTimer?: NodeJS.Timeout;
   private retryMs = MIN_RETRY_MS;
@@ -21,8 +30,13 @@ export class AgentConnection {
   /** The line with the tab's current state. */
   private line: string;
 
-  constructor(socketPath: string, state: TabState) {
+  constructor(
+    socketPath: string,
+    state: TabState,
+    onDirective: (directive: TabDirective) => void = () => undefined,
+  ) {
     this.socketPath = socketPath;
+    this.onDirective = onDirective;
     this.line = encodeMessage({type: 'state', ...state});
     this.connect();
   }
@@ -35,9 +49,12 @@ export class AgentConnection {
     }
     this.line = line;
     // A new connection starts with the current state
-    if (this.socket?.readyState === 'open') {
-      this.socket.write(line);
-    }
+    this.write(line);
+  }
+
+  /** Answers a directive. The answer is lost without a connection: `sofa-agent` then asks again. */
+  sendAck(ack: MessageAck): void {
+    this.write(encodeMessage({type: 'message_ack', ...ack}));
   }
 
   /** Disconnects for good, which makes `sofa-agent` forget the tab. */
@@ -47,12 +64,26 @@ export class AgentConnection {
     this.socket?.destroy();
   }
 
+  private write(line: string): void {
+    if (this.socket?.readyState === 'open') {
+      this.socket.write(line);
+    }
+  }
+
   private connect(): void {
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     socket.unref();
-    // Without reading, the end of the connection would go unnoticed
-    socket.resume();
+    // Without reading, the end of the connection would go unnoticed too
+    const lines = createInterface({input: socket});
+    lines.on('line', line => {
+      const directive = parseJson(line);
+      if (isTabDirective(directive)) {
+        this.onDirective(directive);
+      }
+    });
+    // It repeats the errors of the socket, which would end Pi if nothing handled them
+    lines.on('error', () => undefined);
     socket.on('connect', () => {
       this.retryMs = MIN_RETRY_MS;
       socket.write(this.line);
@@ -123,24 +154,36 @@ export async function requestGitCredential(
 }
 
 function parseReply(line: string): GitCredentialReply {
-  let reply: unknown;
-  try {
-    reply = JSON.parse(line);
-  } catch (error) {
-    // Without the cause, whose message can quote the credential
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
+  const reply = parseJson(line);
   if (!isGitCredentialReply(reply)) {
     throw new Error('sofa-agent sent an invalid reply');
   }
   return reply;
 }
 
+/** Returns the value of a line, or undefined if it is not JSON. */
+function parseJson(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    // Without the error, whose message can quote a credential
+    return undefined;
+  }
+}
+
+// The functions below check values without Zod, which would end up in the Pi extension
+
+function isTabDirective(value: unknown): value is TabDirective {
+  return (
+    isRecord(value) &&
+    value.type === 'deliver_message' &&
+    typeof value.id === 'string' &&
+    typeof value.text === 'string'
+  );
+}
+
 /** Returns whether a value is a reply. */
 function isGitCredentialReply(value: unknown): value is GitCredentialReply {
-  // Checked without Zod, which would end up in the Pi extension
   if (!isRecord(value)) {
     return false;
   }

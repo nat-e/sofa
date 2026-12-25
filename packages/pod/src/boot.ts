@@ -3,6 +3,7 @@ import {existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
+import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE} from './protocol.ts';
 
 const DOTFILES_TIMEOUT_MS = 120_000;
 
@@ -195,6 +196,8 @@ function startTmux(
     ['set-option', '-g', 'remain-on-exit', 'on'],
     [
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', folder],
+      ...['env', `${PRIMARY_TAB_VARIABLE}=1`],
+      ...(promptPath ? [`${INITIAL_PROMPT_VARIABLE}=1`] : []),
       ...['bash', '-lc', PI_SCRIPT, 'pi', promptPath],
     ],
   ];
