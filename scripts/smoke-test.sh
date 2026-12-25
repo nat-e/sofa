@@ -13,16 +13,20 @@ options=(
   --env PGUSER=postgres --env PGPASSWORD=postgres
 )
 export SOFA_API_URL=http://localhost:8081
+XDG_CACHE_HOME=$(mktemp -d)
+export XDG_CACHE_HOME
+trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
 
 docker run --rm "${options[@]}" "$image" prisma db migrate --no-advance-ref
 
 docker run --detach --name "$container" "${options[@]}" "$image" >/dev/null
-trap 'docker logs "$container"; docker rm --force "$container" >/dev/null' EXIT
+trap 'docker logs "$container"; docker rm --force "$container" >/dev/null; rm -rf "$XDG_CACHE_HOME"' EXIT
 curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors "$SOFA_API_URL/readyz"
 echo
 
 "$sofa" status
-"$sofa" status --json | grep --quiet '"database": "ok"'
+"$sofa" status --live --json | grep --quiet '"database": "ok"'
+"$sofa" status | grep "^Cached: "
 
 project="smoke-test-$$"
 yaml="name: $project
@@ -48,6 +52,7 @@ fi
 "$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
 "$sofa" rm "$project-hi"
 [[ -z $("$sofa" ls --tsv) ]]
+[[ -z $("$sofa" ls --tsv --live) ]]
 "$sofa" ls --all | grep --quiet "^$project-hi .* archived "
 
 docker stop "$container" >/dev/null
@@ -55,7 +60,8 @@ if [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") != 0 ]]; the
   echo "The API did not shut down cleanly" >&2
   exit 1
 fi
-if "$sofa" status; then
+if "$sofa" status --live; then
   echo "The CLI must fail when the API is unreachable" >&2
   exit 1
 fi
+"$sofa" status | grep "^Cached: "

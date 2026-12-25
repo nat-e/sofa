@@ -4,7 +4,7 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 
 - `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`
-- `apps/cli`: the `sofa` command, compiled into a binary with Bun
+- `apps/cli`: the `sofa` command, compiled into a binary with Bun. `cache.ts` keeps the API's last answers in `~/.cache/sofa`, which a detached `sofa` refreshes. `vitest.setup.ts` keeps the tests away from both
 - `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener and gets Git credentials from it, `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does, and `sofa-git-credential` and `sofa-gh` ask it for the credentials of `git` and `gh`
 - `images/workspace`: the image of a workspace's pod. Pi is its last layer
 
