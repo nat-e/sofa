@@ -72,6 +72,7 @@ describe('buildPod', () => {
       tolerations: [{key: 'dedicated', operator: 'Equal', value: 'kflix', effect: 'NoSchedule'}],
       priorityClassName: 'sofa-workspace',
       restartPolicy: 'Always',
+      terminationGracePeriodSeconds: 30,
       hostUsers: false,
       shareProcessNamespace: false,
       automountServiceAccountToken: false,
