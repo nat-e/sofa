@@ -1,10 +1,40 @@
 import type {Database} from '../src/database.ts';
-import {PodAlreadyExistsError, type WorkspaceCluster} from '../src/k8s.ts';
+import {
+  type ClusterContainerStatus,
+  type ClusterPod,
+  type ClusterPvc,
+  type DeleteResourceOptions,
+  PodAlreadyExistsError,
+  type WorkspaceCluster,
+} from '../src/k8s.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
-import type {PodManifest, PvcManifest} from '../src/workspace-manifests.ts';
+import {
+  type PodManifest,
+  type PvcManifest,
+  START_VERSION_LABEL,
+  WORKSPACE_ID_LABEL,
+} from '../src/workspace-manifests.ts';
 import {RUNTIME} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
+
+/** Returns the status of a container that runs, except for `changes`. */
+export function containerStatus(
+  name: string,
+  changes: Partial<ClusterContainerStatus> = {},
+): ClusterContainerStatus {
+  return {
+    name,
+    restartCount: 0,
+    waitingReason: null,
+    waitingMessage: null,
+    terminatedReason: null,
+    terminatedExitCode: null,
+    lastTerminatedReason: null,
+    lastTerminatedExitCode: null,
+    ...changes,
+  };
+}
 
 /** A cluster in memory, whose methods can be made to fail or wait. */
 export class FakeCluster implements WorkspaceCluster {
@@ -12,19 +42,74 @@ export class FakeCluster implements WorkspaceCluster {
   readonly pvcs = new Map<string, PvcManifest>();
   /** The calls so far, in order. */
   readonly calls: Method[] = [];
+  /** The deletions asked for so far, in order, with the `uid` they were limited to. */
+  readonly deletions: Array<{method: Method; name: string; uid?: string}> = [];
   /** Runs before a method does its work, and makes it fail by throwing. */
   before: (method: Method) => Promise<void> | void = () => undefined;
+
+  private readonly podStates = new Map<string, ClusterPod>();
+  private readonly pvcStates = new Map<string, ClusterPvc>();
+  private uidCount = 0;
+
+  /** Adds a pod, which runs except for `changes`, whether or not its workspace exists. */
+  addPod(manifest: PodManifest, changes: Partial<ClusterPod> = {}): ClusterPod {
+    const {name, labels} = manifest.metadata;
+    const pod: ClusterPod = {
+      ...this.newResource(name, labels),
+      startVersion: Number(labels[START_VERSION_LABEL]),
+      phase: 'Running',
+      podIp: '10.0.0.1',
+      reason: null,
+      message: null,
+      initContainers: manifest.spec.initContainers.map(container =>
+        containerStatus(container.name, {terminatedReason: 'Completed', terminatedExitCode: 0}),
+      ),
+      containers: manifest.spec.containers.map(container => containerStatus(container.name)),
+      ...changes,
+    };
+    this.pods.set(name, manifest);
+    this.podStates.set(name, pod);
+    return pod;
+  }
+
+  /** Adds a volume claim, whether or not its workspace exists. */
+  addPvc(manifest: PvcManifest, changes: Partial<ClusterPvc> = {}): ClusterPvc {
+    const {name, labels} = manifest.metadata;
+    const pvc: ClusterPvc = {...this.newResource(name, labels), ...changes};
+    this.pvcs.set(name, manifest);
+    this.pvcStates.set(name, pvc);
+    return pvc;
+  }
+
+  /** Changes the state of a pod that exists. */
+  changePod(name: string, changes: Partial<ClusterPod>): void {
+    const pod = this.podStates.get(name);
+    if (!pod) {
+      throw new Error(`Pod ${name} is missing`);
+    }
+    this.podStates.set(name, {...pod, ...changes});
+  }
+
+  /** Makes a pod disappear, as when its server is lost. */
+  losePod(name: string): void {
+    this.pods.delete(name);
+    this.podStates.delete(name);
+  }
 
   async createPvc(manifest: PvcManifest): Promise<void> {
     await this.record('createPvc');
     if (!this.pvcs.has(manifest.metadata.name)) {
-      this.pvcs.set(manifest.metadata.name, manifest);
+      this.addPvc(manifest);
     }
   }
 
-  async deletePvc(name: string): Promise<void> {
+  async deletePvc(name: string, {uid}: DeleteResourceOptions = {}): Promise<void> {
+    this.deletions.push({method: 'deletePvc', name, uid});
     await this.record('deletePvc');
-    this.pvcs.delete(name);
+    if (uid === undefined || uid === this.pvcStates.get(name)?.uid) {
+      this.pvcs.delete(name);
+      this.pvcStates.delete(name);
+    }
   }
 
   async createPod(manifest: PodManifest): Promise<void> {
@@ -33,12 +118,41 @@ export class FakeCluster implements WorkspaceCluster {
     if (this.pods.has(name)) {
       throw new PodAlreadyExistsError(`Pod ${name} already exists`);
     }
-    this.pods.set(name, manifest);
+    this.addPod(manifest);
   }
 
-  async deletePod(name: string): Promise<void> {
+  async deletePod(name: string, {uid}: DeleteResourceOptions = {}): Promise<void> {
+    this.deletions.push({method: 'deletePod', name, uid});
     await this.record('deletePod');
-    this.pods.delete(name);
+    if (uid === undefined || uid === this.podStates.get(name)?.uid) {
+      this.losePod(name);
+    }
+  }
+
+  async getPod(name: string): Promise<ClusterPod | null> {
+    await this.record('getPod');
+    return this.podStates.get(name) ?? null;
+  }
+
+  async listPods(): Promise<ClusterPod[]> {
+    await this.record('listPods');
+    return [...this.podStates.values()];
+  }
+
+  async listPvcs(): Promise<ClusterPvc[]> {
+    await this.record('listPvcs');
+    return [...this.pvcStates.values()];
+  }
+
+  private newResource(name: string, labels: Record<string, string>): ClusterPvc {
+    this.uidCount++;
+    return {
+      uid: `uid-${this.uidCount}`,
+      name,
+      workspaceId: labels[WORKSPACE_ID_LABEL] ?? '',
+      createdAt: new Date(),
+      deletionTimestamp: null,
+    };
   }
 
   private async record(method: Method): Promise<void> {

@@ -424,9 +424,10 @@ describe('starting', () => {
     cluster.before = async method => {
       // The pod exists, but the API does not learn it
       if (method === 'createPod' && staleToken === '') {
-        const [workspace] = (await sql.query('SELECT id FROM "Workspace"')).rows;
+        const [{id}] = (await sql.query('SELECT id FROM "Workspace"')).rows;
         staleToken = 'stale';
-        cluster.pods.set(`ws-${workspace.id}`, buildPod(WORKSPACE, PROJECT, staleToken, RUNTIME));
+        const start = {version: 2, token: staleToken};
+        cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
       }
     };

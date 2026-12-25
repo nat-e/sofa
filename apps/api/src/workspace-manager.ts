@@ -232,7 +232,7 @@ export class WorkspaceManager {
     if (token === null) {
       return;
     }
-    const pod = buildPod(workspace, project, token, this.runtime);
+    const pod = buildPod(workspace, project, {version: version.version, token}, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, this.runtime));
     try {
       await this.cluster.createPod(pod);
