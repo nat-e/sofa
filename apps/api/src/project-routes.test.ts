@@ -39,6 +39,7 @@ const WATCH_CLUB: ProjectConfig = {
       mounts: [
         {path: '/config', folder: 'services/config'},
         {path: '/var/lib/postgresql/18/docker', folder: 'services/db'},
+        {path: '/var/run/postgresql', folder: null},
       ],
     },
     {name: 'radarr', image: 'lscr.io/linuxserver/radarr:6.2.1', variables: {}, mounts: []},
@@ -240,7 +241,39 @@ describe('PUT /v1/projects/:name', () => {
   });
 });
 
-it.each(['GET', 'PUT'])('answers %s of a missing project with 404', async method => {
+describe('DELETE /v1/projects/:name', () => {
+  it('deletes only that project', async () => {
+    await store(WATCH_CLUB);
+    const life = await store(LIFE);
+
+    const response = await request('DELETE', '/v1/projects/watch_club');
+
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe('');
+    expect((await request('GET', '/v1/projects/watch_club')).status).toBe(404);
+    expect(await read('life')).toEqual(life);
+  });
+
+  it.each(['queued', 'archived'])('refuses a project with a workspace that is %s', async state => {
+    const project = await store(WATCH_CLUB);
+    await sql.query(
+      `INSERT INTO "Workspace"
+         (id, "projectId", name, state, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
+       VALUES (gen_random_uuid(), $1, 'fix', $2, 'token', now(), now(), now())`,
+      [project.id, state],
+    );
+
+    const response = await request('DELETE', '/v1/projects/watch_club');
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: {code: 'PROJECT_HAS_WORKSPACES', message: 'Project watch_club has workspaces'},
+    });
+    expect(await read('watch_club')).toEqual(project);
+  });
+});
+
+it.each(['GET', 'PUT', 'DELETE'])('answers %s of a missing project with 404', async method => {
   const body = method === 'PUT' ? LIFE : undefined;
 
   const response = await request(method, '/v1/projects/life', body);
@@ -251,8 +284,12 @@ it.each(['GET', 'PUT'])('answers %s of a missing project with 404', async method
   });
 });
 
-it.each(['foo%00bar', 'Life'])('answers GET of the invalid name %s with 404', async name => {
-  const response = await request('GET', `/v1/projects/${name}`);
+it.each([
+  ['GET', 'foo%00bar'],
+  ['GET', 'Life'],
+  ['DELETE', 'foo%00bar'],
+])('answers %s of the invalid name %s with 404', async (method, name) => {
+  const response = await request(method, `/v1/projects/${name}`);
 
   expect(response.status).toBe(404);
   expect(await response.json()).toMatchObject({error: {code: 'NOT_FOUND'}});

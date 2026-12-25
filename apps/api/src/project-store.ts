@@ -14,9 +14,17 @@ type Transaction = PostgresTransactionContext<Contract>;
 /** The SQLSTATE of a row that repeats another one's unique value. */
 const UNIQUE_VIOLATION = '23505';
 
+/** The SQLSTATE of deleting a row that `ON DELETE RESTRICT` protects, as another one refers to it. */
+const RESTRICT_VIOLATION = '23001';
+
 /** An error thrown when a new project has the name of another one. */
 export class ProjectAlreadyExistsError extends Error {
   override readonly name = 'ProjectAlreadyExistsError';
+}
+
+/** An error thrown when a project cannot be deleted, because it has workspaces. */
+export class ProjectHasWorkspacesError extends Error {
+  override readonly name = 'ProjectHasWorkspacesError';
 }
 
 /**
@@ -124,6 +132,29 @@ export function replaceProject(database: Database, config: ProjectConfig): Promi
       return readProject(tx, config.name);
     }),
   );
+}
+
+/**
+ * Deletes a project with its config. Returns whether there was one with this name.
+ *
+ * @throws {ProjectHasWorkspacesError} If it has workspaces, removed ones included.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function deleteProject(database: Database, name: string): Promise<boolean> {
+  if (!ProjectNameSchema.safeParse(name).success) {
+    return false;
+  }
+  try {
+    const count = await database.run(client =>
+      client.orm.public.Project.where({name}).deleteAndCount(),
+    );
+    return count > 0;
+  } catch (error) {
+    if (SqlQueryError.is(error) && error.sqlState === RESTRICT_VIOLATION) {
+      throw new ProjectHasWorkspacesError(`Project ${name} has workspaces`, {cause: error});
+    }
+    throw error;
+  }
 }
 
 /** Returns the columns of `Project` that the user can edit. */

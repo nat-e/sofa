@@ -31,12 +31,49 @@
     "Settings": {
       "model": "Settings",
       "namespace": "public"
+    },
+    "Workspace": {
+      "model": "Workspace",
+      "namespace": "public"
+    },
+    "WorkspaceBranch": {
+      "model": "WorkspaceBranch",
+      "namespace": "public"
     }
   },
   "domain": {
     "namespaces": {
       "public": {
         "enum": {
+          "AgentState": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "idle",
+                "value": "idle"
+              },
+              {
+                "name": "working",
+                "value": "working"
+              },
+              {
+                "name": "background",
+                "value": "background"
+              },
+              {
+                "name": "waiting",
+                "value": "waiting"
+              },
+              {
+                "name": "done",
+                "value": "done"
+              },
+              {
+                "name": "error",
+                "value": "error"
+              }
+            ]
+          },
           "ProjectSize": {
             "codecId": "pg/text@1",
             "members": [
@@ -64,6 +101,64 @@
               {
                 "name": "direct",
                 "value": "direct"
+              }
+            ]
+          },
+          "WorkspaceKind": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "task",
+                "value": "task"
+              },
+              {
+                "name": "desk",
+                "value": "desk"
+              },
+              {
+                "name": "triage",
+                "value": "triage"
+              },
+              {
+                "name": "job",
+                "value": "job"
+              }
+            ]
+          },
+          "WorkspaceState": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "queued",
+                "value": "queued"
+              },
+              {
+                "name": "proposed",
+                "value": "proposed"
+              },
+              {
+                "name": "starting",
+                "value": "starting"
+              },
+              {
+                "name": "running",
+                "value": "running"
+              },
+              {
+                "name": "sleeping",
+                "value": "sleeping"
+              },
+              {
+                "name": "asleep",
+                "value": "asleep"
+              },
+              {
+                "name": "failed",
+                "value": "failed"
+              },
+              {
+                "name": "archived",
+                "value": "archived"
               }
             ]
           }
@@ -303,6 +398,21 @@
                 },
                 "to": {
                   "model": "Service",
+                  "namespace": "public"
+                }
+              },
+              "workspaces": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "projectId"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
                   "namespace": "public"
                 }
               }
@@ -564,7 +674,7 @@
           "ServiceMount": {
             "fields": {
               "folder": {
-                "nullable": false,
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -749,6 +859,294 @@
               },
               "namespaceId": "public",
               "table": "Settings"
+            }
+          },
+          "Workspace": {
+            "fields": {
+              "agentState": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "AgentState",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "failureReason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "kind": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "WorkspaceKind",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "lastActiveAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "previewToken": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "projectId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "prompt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "state": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "WorkspaceState",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "tokenHash": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "version": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "waitingFor": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "branches": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "workspaceId"
+                  ]
+                },
+                "to": {
+                  "model": "WorkspaceBranch",
+                  "namespace": "public"
+                }
+              },
+              "project": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "projectId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Project",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "agentState": {
+                  "column": "agentState"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "failureReason": {
+                  "column": "failureReason"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "kind": {
+                  "column": "kind"
+                },
+                "lastActiveAt": {
+                  "column": "lastActiveAt"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "previewToken": {
+                  "column": "previewToken"
+                },
+                "projectId": {
+                  "column": "projectId"
+                },
+                "prompt": {
+                  "column": "prompt"
+                },
+                "state": {
+                  "column": "state"
+                },
+                "tokenHash": {
+                  "column": "tokenHash"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "version": {
+                  "column": "version"
+                },
+                "waitingFor": {
+                  "column": "waitingFor"
+                }
+              },
+              "namespaceId": "public",
+              "table": "Workspace"
+            }
+          },
+          "WorkspaceBranch": {
+            "fields": {
+              "branch": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "repo": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "workspaceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "workspace": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "workspaceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "branch": {
+                  "column": "branch"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "repo": {
+                  "column": "repo"
+                },
+                "workspaceId": {
+                  "column": "workspaceId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "WorkspaceBranch"
             }
           }
         }
@@ -1160,7 +1558,7 @@
                 "folder": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
-                  "nullable": false
+                  "nullable": true
                 },
                 "id": {
                   "codecId": "pg/uuid@1",
@@ -1346,9 +1744,296 @@
                 ]
               },
               "uniques": []
+            },
+            "Workspace": {
+              "checks": [
+                {
+                  "expression": "\"agentState\" IN ('idle', 'working', 'background', 'waiting', 'done', 'error')",
+                  "name": "Workspace_agentState_check_bdac5bd0",
+                  "prefix": "Workspace_agentState_check"
+                },
+                {
+                  "expression": "\"kind\" IN ('task', 'desk', 'triage', 'job')",
+                  "name": "Workspace_kind_check_75590232",
+                  "prefix": "Workspace_kind_check"
+                },
+                {
+                  "expression": "\"state\" IN ('queued', 'proposed', 'starting', 'running', 'sleeping', 'asleep', 'failed', 'archived')",
+                  "name": "Workspace_state_check_3fec0763",
+                  "prefix": "Workspace_state_check"
+                },
+                {
+                  "expression": "version >= 1",
+                  "name": "workspace_version_positive_c2490804",
+                  "prefix": "workspace_version_positive"
+                }
+              ],
+              "columns": {
+                "agentState": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "idle"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "AgentState",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "failureReason": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "kind": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "task"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "WorkspaceKind",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "lastActiveAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "previewToken": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "projectId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "prompt": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "state": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "queued"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "WorkspaceState",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "tokenHash": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "version": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 1
+                  },
+                  "nullable": false
+                },
+                "waitingFor": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "Workspace_projectId_idx_a96e4d92"
+                  },
+                  "onDelete": "restrict",
+                  "source": {
+                    "columns": [
+                      "projectId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Project"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "Workspace_projectId_idx_a96e4d92",
+                  "prefix": "Workspace_projectId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "state",
+                    "createdAt"
+                  ],
+                  "name": "Workspace_state_createdAt_idx_f9712fdb",
+                  "prefix": "Workspace_state_createdAt_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "name"
+                  ]
+                },
+                {
+                  "columns": [
+                    "previewToken"
+                  ]
+                },
+                {
+                  "columns": [
+                    "tokenHash"
+                  ]
+                }
+              ]
+            },
+            "WorkspaceBranch": {
+              "columns": {
+                "branch": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "repo": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "workspaceId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "WorkspaceBranch_workspaceId_idx_ba65f874"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "workspaceId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "WorkspaceBranch"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "workspaceId"
+                  ],
+                  "name": "WorkspaceBranch_workspaceId_idx_ba65f874",
+                  "prefix": "WorkspaceBranch_workspaceId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "workspaceId",
+                    "repo"
+                  ]
+                }
+              ]
             }
           },
           "valueSet": {
+            "AgentState": {
+              "kind": "valueSet",
+              "values": [
+                "idle",
+                "working",
+                "background",
+                "waiting",
+                "done",
+                "error"
+              ]
+            },
             "ProjectSize": {
               "kind": "valueSet",
               "values": [
@@ -1363,6 +2048,28 @@
                 "branches",
                 "direct"
               ]
+            },
+            "WorkspaceKind": {
+              "kind": "valueSet",
+              "values": [
+                "task",
+                "desk",
+                "triage",
+                "job"
+              ]
+            },
+            "WorkspaceState": {
+              "kind": "valueSet",
+              "values": [
+                "queued",
+                "proposed",
+                "starting",
+                "running",
+                "sleeping",
+                "asleep",
+                "failed",
+                "archived"
+              ]
             }
           }
         },
@@ -1370,10 +2077,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "499b899beaab627030a323c974143fdf714bc1bd4738aadb44692aa3955b33a0"
+    "storageHash": "2d1c0aff555b3bd68bd817b5e2bebfdadcdf4a4f962dc3eb39656f2c6379ab28"
   },
   "execution": {
-    "executionHash": "66944e4e6b11aaa1477952eafd026c5b168f53b1bb7ea755f10bc5875297fea1",
+    "executionHash": "3e200742630ed3c0f30a4f37ce0e08c4d5b42adb44b7a492887fa961cae8896e",
     "mutations": {
       "defaults": [
         {
@@ -1495,6 +2202,63 @@
           "ref": {
             "entry": "Settings",
             "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Workspace",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "Workspace",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Workspace",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "WorkspaceBranch",
+            "field": "id",
             "namespace": "public"
           }
         }

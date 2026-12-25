@@ -10,13 +10,15 @@ import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {
   createProject,
+  deleteProject,
   findProject,
   listProjects,
   ProjectAlreadyExistsError,
+  ProjectHasWorkspacesError,
   replaceProject,
 } from './project-store.ts';
 
-/** Returns the routes that list, read, create and replace projects. */
+/** Returns the routes that list, read, create, replace and delete projects. */
 export function createProjectRoutes(database: Database): Hono {
   const app = new Hono();
 
@@ -61,6 +63,20 @@ export function createProjectRoutes(database: Database): Hono {
 
     const project = await replaceProject(database, body.config);
     return project ? c.json(project) : projectNotFound(c, name);
+  });
+
+  app.delete('/:name', async c => {
+    const name = c.req.param('name');
+    let isDeleted: boolean;
+    try {
+      isDeleted = await deleteProject(database, name);
+    } catch (error) {
+      if (!(error instanceof ProjectHasWorkspacesError)) {
+        throw error;
+      }
+      return c.json(errorEnvelope('PROJECT_HAS_WORKSPACES', error.message), 409);
+    }
+    return isDeleted ? c.body(null, 204) : projectNotFound(c, name);
   });
 
   return app;

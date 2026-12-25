@@ -51,9 +51,10 @@ model Project {
   createdAt     temporal.CreatedAt
   updatedAt     temporal.UpdatedAt
 
-  repos    Repo[]
-  services Service[]
-  previews Preview[]
+  repos      Repo[]
+  services   Service[]
+  previews   Preview[]
+  workspaces Workspace[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
 }
@@ -102,13 +103,14 @@ model ServiceVariable {
   @@index([serviceId])
 }
 
-/// A folder of the workspace that a service sees at a path.
+/// A folder that a service sees at a path.
 model ServiceMount {
   id        Uuid    @id @onCreate(uuid(7))
   serviceId Uuid
   service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
   path      String
-  folder    String
+  /// In the workspace's volume. When null, an empty folder that lasts as long as the pod.
+  folder    String?
 
   @@unique([serviceId, path])
   @@index([serviceId])
@@ -126,4 +128,79 @@ model Preview {
   @@unique([projectId, port])
   @@index([projectId])
   @@check(expression: sql`port BETWEEN 1 AND 65535`, name: "preview_port_range")
+}
+
+/// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.
+enum WorkspaceKind {
+  @@type("pg/text@1")
+  task
+  desk
+  triage
+  job
+}
+
+/// Where a workspace is in its life. `starting`, `running` and `sleeping` ones take a slot.
+enum WorkspaceState {
+  @@type("pg/text@1")
+  queued
+  proposed
+  starting
+  running
+  sleeping
+  asleep
+  failed
+  archived
+}
+
+/// What Pi is doing in a workspace, in its most urgent tab.
+enum AgentState {
+  @@type("pg/text@1")
+  idle
+  working
+  background
+  waiting
+  done
+  error
+}
+
+/// A remote working environment of a project: a pod with its volume.
+model Workspace {
+  id            Uuid               @id @onCreate(uuid(7))
+  projectId     Uuid
+  project       Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  name          String             @unique
+  kind          WorkspaceKind      @default(task)
+  state         WorkspaceState     @default(queued)
+  agentState    AgentState         @default(idle)
+  /// The title of Pi's question, while it is waiting.
+  waitingFor    String?
+  /// The first message to Pi.
+  prompt        String?
+  /// Goes up with every change of state, so that a change based on an older one fails.
+  version       Int                @default(1)
+  /// The SHA-256 of the token its pod authenticates with. Null when it has no pod.
+  tokenHash     String?            @unique
+  previewToken  String             @unique
+  failureReason String?
+  lastActiveAt  DateTime
+  createdAt     temporal.CreatedAt
+  updatedAt     temporal.UpdatedAt
+
+  branches WorkspaceBranch[]
+
+  @@index([projectId])
+  @@index([state, createdAt])
+  @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
+}
+
+/// The branch a workspace works on in one of its repos.
+model WorkspaceBranch {
+  id          Uuid      @id @onCreate(uuid(7))
+  workspaceId Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  repo        String
+  branch      String
+
+  @@unique([workspaceId, repo])
+  @@index([workspaceId])
 }

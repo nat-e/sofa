@@ -4,6 +4,7 @@ import {databaseUrl} from '../db-url.ts';
 
 const PROJECT_ID = '0197f3a0-0000-7000-8000-000000000001';
 const SERVICE_ID = '0197f3a0-0000-7000-8000-000000000002';
+const WORKSPACE_ID = '0197f3a0-0000-7000-8000-000000000003';
 
 let sql: Client;
 
@@ -25,6 +26,17 @@ const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
 const VARIABLE = {serviceId: SERVICE_ID, name: 'A', value: ''};
 const MOUNT = {serviceId: SERVICE_ID, path: '/data', folder: 'data'};
 const PREVIEW = {projectId: PROJECT_ID, name: 'web', port: 80};
+const WORKSPACE = {
+  projectId: PROJECT_ID,
+  name: 'fix',
+  tokenHash: 'hash',
+  previewToken: 'token',
+  lastActiveAt: NOW,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+const OTHER_WORKSPACE = {...WORKSPACE, name: 'a', tokenHash: null, previewToken: 'a'};
+const BRANCH = {workspaceId: WORKSPACE_ID, repo: 'app', branch: 'sofa/fix'};
 
 beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
@@ -36,6 +48,8 @@ beforeEach(async () => {
   await insert('ServiceVariable', VARIABLE);
   await insert('ServiceMount', MOUNT);
   await insert('Preview', PREVIEW);
+  await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE});
+  await insert('WorkspaceBranch', BRANCH);
 });
 
 afterEach(() => sql.end());
@@ -55,11 +69,41 @@ it.each([
   ['ServiceMount', MOUNT, 'ServiceMount_serviceId_path_key'],
   ['Preview', {...PREVIEW, port: 81}, 'Preview_projectId_name_key'],
   ['Preview', {...PREVIEW, name: 'a'}, 'Preview_projectId_port_key'],
+  ['Workspace', {...OTHER_WORKSPACE, version: 0}, 'workspace_version_positive'],
+  ['Workspace', {...OTHER_WORKSPACE, kind: 'chore'}, 'Workspace_kind_check'],
+  ['Workspace', {...OTHER_WORKSPACE, state: 'stopped'}, 'Workspace_state_check'],
+  ['Workspace', {...OTHER_WORKSPACE, agentState: 'busy'}, 'Workspace_agentState_check'],
+  ['Workspace', {...OTHER_WORKSPACE, name: 'fix'}, 'Workspace_name_key'],
+  ['Workspace', {...OTHER_WORKSPACE, tokenHash: 'hash'}, 'Workspace_tokenHash_key'],
+  ['Workspace', {...OTHER_WORKSPACE, previewToken: 'token'}, 'Workspace_previewToken_key'],
+  ['Workspace', {...OTHER_WORKSPACE, projectId: SERVICE_ID}, 'Workspace_projectId_fkey'],
+  ['WorkspaceBranch', BRANCH, 'WorkspaceBranch_workspaceId_repo_key'],
 ])('refuses the %s %j', async (table, row, constraint) => {
   await expect(insert(table, row)).rejects.toThrow(constraint);
 });
 
-it('deletes everything a project has with it', async () => {
+it('stores a mount without a folder', async () => {
+  await insert('ServiceMount', {...MOUNT, path: '/run', folder: null});
+});
+
+it('creates a workspace that is queued', async () => {
+  const {rows} = await sql.query('SELECT kind, state, "agentState", version FROM "Workspace"');
+
+  expect(rows).toEqual([{kind: 'task', state: 'queued', agentState: 'idle', version: 1}]);
+});
+
+it('keeps a project that has a workspace', async () => {
+  await expect(sql.query('DELETE FROM "Project"')).rejects.toThrow('Workspace_projectId_fkey');
+});
+
+it('deletes the branches of a workspace with it', async () => {
+  await sql.query('DELETE FROM "Workspace"');
+
+  expect((await sql.query('SELECT FROM "WorkspaceBranch"')).rowCount).toBe(0);
+});
+
+it('deletes the config of a project with it', async () => {
+  await sql.query('DELETE FROM "Workspace"');
   await sql.query('DELETE FROM "Project"');
 
   for (const table of ['Repo', 'Service', 'ServiceVariable', 'ServiceMount', 'Preview']) {
