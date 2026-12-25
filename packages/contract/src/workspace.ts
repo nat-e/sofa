@@ -90,9 +90,6 @@ export const WorkspaceListResponseSchema = z.object({workspaces: z.array(Workspa
 /** The workspaces, newest first. */
 export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
 
-/** The port of the SSH server in a workspace's pod. */
-export const WORKSPACE_SSH_PORT = 2222;
-
 /** An Ed25519 public key as OpenSSH writes it, without a comment. */
 export const SshEd25519PublicKeySchema = z
   .string()
@@ -114,6 +111,26 @@ export const WorkspaceConnectResponseSchema = z.object({
 });
 /** The address and host key of a running workspace's SSH server, which only the gateway reaches. */
 export type WorkspaceConnectResponse = z.infer<typeof WorkspaceConnectResponseSchema>;
+
+/** A preview of a workspace, and the address at which any browser opens it. */
+export const PreviewUrlSchema = z.object({
+  name: z.string(),
+  port: z.number().int(),
+  /** A secret, as it has the workspace's preview token. */
+  url: z.string(),
+});
+/** The address of a workspace's preview, which is all a browser needs to open it. */
+export type PreviewUrl = z.infer<typeof PreviewUrlSchema>;
+
+/** The body of `GET /v1/workspaces/:idOrName/urls`. */
+export const WorkspaceUrlsResponseSchema = z.object({
+  workspaceId: z.string(),
+  name: z.string(),
+  state: WorkspaceStateSchema,
+  previews: z.array(PreviewUrlSchema),
+});
+/** The previews of a workspace, ordered by name. They only open while it is `running`. */
+export type WorkspaceUrlsResponse = z.infer<typeof WorkspaceUrlsResponseSchema>;
 
 /** The body of `POST /internal/report`, which a workspace's pod sends. */
 export const WorkspaceReportSchema = z.strictObject({

@@ -15,7 +15,9 @@ export {
   GitCredentialResponseSchema,
 } from './git-credential.ts';
 export {
+  isAllowedPreviewPort,
   type ParseProjectResult,
+  PreviewConfigSchema,
   type Project,
   type ProjectConfig,
   ProjectConfigSchema,
@@ -28,6 +30,7 @@ export {
   parseProjectConfig,
   type RepoAccess,
   RepoAccessSchema,
+  WORKSPACE_SSH_PORT,
 } from './project.ts';
 export {
   formatProjectYaml,
@@ -39,8 +42,9 @@ export {
   AgentStateSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  type PreviewUrl,
+  PreviewUrlSchema,
   SshEd25519PublicKeySchema,
-  WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceBranch,
   WorkspaceBranchSchema,
@@ -58,6 +62,8 @@ export {
   WorkspaceSchema,
   type WorkspaceState,
   WorkspaceStateSchema,
+  type WorkspaceUrlsResponse,
+  WorkspaceUrlsResponseSchema,
 } from './workspace.ts';
 
 /** The request header that carries the CLI's version. */

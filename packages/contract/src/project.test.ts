@@ -1,5 +1,11 @@
 import {describe, expect, it} from 'vitest';
-import {type Project, ProjectConfigSchema, ProjectSchema, parseProjectConfig} from './project.ts';
+import {
+  isAllowedPreviewPort,
+  type Project,
+  ProjectConfigSchema,
+  ProjectSchema,
+  parseProjectConfig,
+} from './project.ts';
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
@@ -94,7 +100,7 @@ describe('project fields', () => {
       servcies: [],
       repos: [repo({branch: 'main'})],
       services: [service({mounts: [{path: '/data', folder: 'data', readOnly: true}]})],
-      previews: [{name: 'web', port: 80, id: 1}],
+      previews: [{name: 'web', port: 5173, id: 1}],
     };
 
     expect(invalidPaths(fields).toSorted()).toEqual([
@@ -336,9 +342,21 @@ describe('services', () => {
   });
 });
 
+describe('isAllowedPreviewPort', () => {
+  it.each([1024, 2221, 2223, 65_535])('accepts %i', port => {
+    expect(isAllowedPreviewPort(port)).toBe(true);
+  });
+
+  it.each([-1, 0, 80, 1023, 2222, 65_536, 5173.5, Number.NaN])('rejects %d', port => {
+    expect(isAllowedPreviewPort(port)).toBe(false);
+  });
+});
+
 describe('previews', () => {
   it.each([
-    {name: 'web', port: 1},
+    {name: 'web', port: 1024},
+    {name: 'web', port: 2221},
+    {name: 'web', port: 2223},
     {name: 'a', port: 65_535},
     {name: `a${'1'.repeat(29)}`, port: 5173},
   ])('accepts %j', preview => {
@@ -347,7 +365,7 @@ describe('previews', () => {
 
   it.each([
     ['name', ['', '1a', 'Web', 'a_b', 'a-', '-a', 'a'.repeat(31)]],
-    ['port', [0, -1, 65_536, 80.5, '80', null]],
+    ['port', [0, -1, 80, 1023, 2222, 65_536, 80.5, '80', null]],
   ])('rejects invalid values of %s', (field, values) => {
     for (const value of values) {
       const preview = {name: 'web', port: 5173, [field]: value};
@@ -364,9 +382,9 @@ it('reports the path of every duplicate', () => {
     repos: [repo(), repo({name: 'other'}), repo()],
     services: [service(), service({mounts: [mount, {...mount, folder: 'other'}]})],
     previews: [
-      {name: 'web', port: 80},
-      {name: 'web', port: 81},
-      {name: 'api', port: 80},
+      {name: 'web', port: 8080},
+      {name: 'web', port: 8081},
+      {name: 'api', port: 8080},
     ],
   };
 
