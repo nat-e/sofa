@@ -1,8 +1,5 @@
 import {type BootConfig, type Project, WORKSPACE_SSH_PORT, type Workspace} from '@sofa/contract';
 
-/** The name of the container of a pod where Pi runs. The others are the project's services. */
-export const WORKSPACE_CONTAINER = 'workspace';
-
 /** The most bytes of a boot config: half of what Linux allows a variable, for the escaping. */
 const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
 
@@ -12,6 +9,18 @@ const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
  */
 const INIT_SCRIPT = `mkdir -p -- "$@"
 find /runtime -mindepth 1 -type d -exec chmod 00755 -- {} +`;
+
+/** The label that marks what Sofa manages. */
+export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by';
+/** The label with the ID of the workspace that a pod or volume claim belongs to. */
+export const WORKSPACE_ID_LABEL = 'sofa.k-labs.io/workspace-id';
+/** The label with the version of the workspace that a pod was created for. */
+export const START_VERSION_LABEL = 'sofa.k-labs.io/start-version';
+
+/** The name of the container that prepares a pod's volumes. */
+export const INIT_CONTAINER_NAME = 'init-workspace';
+/** The name of the container that Pi runs in. */
+export const WORKSPACE_CONTAINER_NAME = 'workspace';
 
 const CONTAINER_SECURITY = {
   allowPrivilegeEscalation: false,
@@ -66,6 +75,14 @@ interface Metadata {
   labels: Record<string, string>;
 }
 
+/** One start of a workspace, which has a pod of its own. */
+interface WorkspaceStart {
+  /** The version of the workspace while it is `starting`. */
+  version: number;
+  /** The token that the pod authenticates with. */
+  token: string;
+}
+
 /** The volume claim of a workspace, as the Kubernetes API takes it. */
 export type PvcManifest = ReturnType<typeof buildPvc>;
 
@@ -99,7 +116,7 @@ export function buildPvc(workspace: Workspace, runtime: WorkspaceRuntime) {
 export function buildPod(
   workspace: Workspace,
   project: Project,
-  token: string,
+  {version, token}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ) {
   const mounts = project.services.flatMap(service =>
@@ -110,13 +127,13 @@ export function buildPod(
   );
 
   const initContainer: Container = {
-    name: 'init-workspace',
+    name: INIT_CONTAINER_NAME,
     image: runtime.image,
     command: [
       '/bin/sh',
       '-ec',
       INIT_SCRIPT,
-      'init-workspace',
+      INIT_CONTAINER_NAME,
       '/workspace/home',
       '/workspace/repos',
       ...folders,
@@ -129,7 +146,7 @@ export function buildPod(
   };
 
   const workspaceContainer: Container = {
-    name: WORKSPACE_CONTAINER,
+    name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
     env: buildEnv({
       HOME: '/workspace/home',
@@ -176,7 +193,7 @@ export function buildPod(
   return {
     apiVersion: 'v1',
     kind: 'Pod',
-    metadata: buildMetadata(workspace),
+    metadata: buildMetadata(workspace, {[START_VERSION_LABEL]: `${version}`}),
     spec: {
       nodeSelector: {nodepool: 'kflix'},
       tolerations: [{key: 'dedicated', operator: 'Equal', value: 'kflix', effect: 'NoSchedule'}],
@@ -211,15 +228,19 @@ export function buildPod(
   };
 }
 
-function buildMetadata({id, name, project, size}: Workspace): Metadata {
+function buildMetadata(
+  {id, name, project, size}: Workspace,
+  labels: Record<string, string> = {},
+): Metadata {
   return {
     name: resourceName(id),
     labels: {
-      'app.kubernetes.io/managed-by': 'sofa',
-      'sofa.k-labs.io/workspace-id': id,
+      [MANAGED_BY_LABEL]: 'sofa',
+      [WORKSPACE_ID_LABEL]: id,
       'sofa.k-labs.io/workspace-name': name,
       'sofa.k-labs.io/project': project,
       'sofa.k-labs.io/size': size,
+      ...labels,
     },
   };
 }

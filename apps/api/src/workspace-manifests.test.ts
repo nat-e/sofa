@@ -4,6 +4,7 @@ import {describe, expect, it} from 'vitest';
 import {PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {BootConfigTooLargeError, buildPod, buildPvc} from './workspace-manifests.ts';
 
+const START = {version: 2, token: 'token'};
 const LABELS = {
   'app.kubernetes.io/managed-by': 'sofa',
   'sofa.k-labs.io/workspace-id': WORKSPACE.id,
@@ -17,7 +18,7 @@ const SECURITY = {allowPrivilegeEscalation: false, capabilities: {drop: ['ALL']}
 const TRICKY = 'a "b" \'c\' `d` $(SOFA_WORKSPACE_TOKEN) $HOME $$ ; rm -rf / $';
 
 function build(project: Partial<Project> = {}, workspace: Partial<Workspace> = {}) {
-  return buildPod({...WORKSPACE, ...workspace}, {...PROJECT, ...project}, 'token', RUNTIME).spec;
+  return buildPod({...WORKSPACE, ...workspace}, {...PROJECT, ...project}, START, RUNTIME).spec;
 }
 
 /** Returns the variables of the workspace's container, as Kubernetes would set them. */
@@ -60,9 +61,12 @@ describe('buildPvc', () => {
 
 describe('buildPod', () => {
   it('isolates the pod', () => {
-    const {metadata, spec} = buildPod(WORKSPACE, PROJECT, 'token', RUNTIME);
+    const {metadata, spec} = buildPod(WORKSPACE, PROJECT, START, RUNTIME);
 
-    expect(metadata).toEqual({name: `ws-${WORKSPACE.id}`, labels: LABELS});
+    expect(metadata).toEqual({
+      name: `ws-${WORKSPACE.id}`,
+      labels: {...LABELS, 'sofa.k-labs.io/start-version': '2'},
+    });
     expect(spec).toMatchObject({
       nodeSelector: {nodepool: 'kflix'},
       tolerations: [{key: 'dedicated', operator: 'Equal', value: 'kflix', effect: 'NoSchedule'}],
@@ -173,14 +177,14 @@ describe('buildPod', () => {
 
   it('passes the dotfiles repo when there is one', () => {
     const runtime = {...RUNTIME, chezmoiRepo: 'https://github.com/nat-e/dotfiles.git'};
-    const {spec} = buildPod(WORKSPACE, PROJECT, 'token', runtime);
+    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
 
     expect(workspaceEnv(spec).SOFA_CHEZMOI_REPO).toBe('https://github.com/nat-e/dotfiles.git');
   });
 
   it('opens the port of SSH, and passes the key of the gateway when there is one', () => {
     const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
-    const {spec} = buildPod(WORKSPACE, PROJECT, 'token', runtime);
+    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
     const [workspace, ...services] = spec.containers;
 
     expect(workspace?.ports).toEqual([{name: 'ssh', containerPort: 2222}]);

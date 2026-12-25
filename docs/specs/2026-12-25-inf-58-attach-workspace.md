@@ -81,7 +81,7 @@ Add one nullable column to `Workspace` in `apps/api/src/prisma/contract.prisma` 
 sshHostPublicKey String?
 ```
 
-- Cleared (`sshHostPublicKey = null`) in every path that clears `tokenHash` or resets a workspace: `DELETE /v1/workspaces/:idOrName`, `workspace.start` retry/failure, `workspace.start-timeout`, INF-63 `markWorkspaceFailed()` & `POST /v1/workspaces/:idOrName/retry`, and Phase 2 sleep.
+- Cleared (`sshHostPublicKey = null`) in every path that clears `tokenHash` or resets a workspace: `DELETE /v1/workspaces/:idOrName`, `workspace.start` retry/failure, INF-63 `markWorkspaceFailed()` & `POST /v1/workspaces/:idOrName/retry`, and Phase 2 sleep.
 - **`packages/contract` (strictly additive — `MIN_CLI_VERSION` stays `"0.2.0"`):**
   - `SshEd25519PublicKeySchema`: `z.string().regex(/^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA[A-Za-z0-9+/]{44}$/)` (exact 68-char OpenSSH Ed25519 wire format, no comments or whitespace).
   - `WorkspaceReportSchema`: add `sshHostPublicKey: SshEd25519PublicKeySchema.optional()`.
@@ -99,7 +99,7 @@ sshHostPublicKey String?
 
 ### 2. Control Plane (`apps/api`)
 
-- **`WorkspaceCluster` (`apps/api/src/k8s.ts`):** add `getPod(name: string): Promise<{ phase: string; podIp: string | null; deletionTimestamp: string | null; workspaceRunning: boolean } | null>` (`404` -> `null`; uses existing `get` RBAC on `pods` in `sofa-workspaces`, aligned with INF-63).
+- **`WorkspaceCluster` (`apps/api/src/k8s.ts`):** use INF-63's `getPod(name)`, with a `timeoutMs` option (`404` -> `null`; uses existing `get` RBAC on `pods` in `sofa-workspaces`). `WorkspaceManager` computes `workspaceRunning` from the pod's `containers`: the `workspace` one neither waits nor has terminated.
 - **`buildWorkspacePod`:** add `SOFA_GATEWAY_SSH_PUBLIC_KEY` env var (from `sofa-api` env, validated with `SshEd25519PublicKeySchema` at API startup when set) and `ports: [{ name: "ssh", containerPort: 2222 }]` on the `workspace` container.
 - **`POST /internal/report` (`:8082`):** persist `report.sshHostPublicKey` onto `Workspace.sshHostPublicKey` whenever present (atomically with `starting -> running`).
 - **`GET /v1/workspaces/:idOrName/connect` (`:8081`, behind CLI version gate):**

@@ -5,9 +5,19 @@ import {request} from 'node:https';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import {z} from 'zod';
-import {type PodManifest, type PvcManifest, WORKSPACE_CONTAINER} from './workspace-manifests.ts';
+import {
+  MANAGED_BY_LABEL,
+  type PodManifest,
+  type PvcManifest,
+  resourceName,
+  START_VERSION_LABEL,
+  WORKSPACE_ID_LABEL,
+} from './workspace-manifests.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+
+/** The most resources Kubernetes returns at once. */
+const LIST_PAGE_SIZE = 500;
 
 /** The folder where Kubernetes puts the credentials of a pod's service account. */
 const SERVICE_ACCOUNT_PATH = '/var/run/secrets/kubernetes.io/serviceaccount';
@@ -26,15 +36,49 @@ interface RequestOptions {
   timeoutMs?: number;
 }
 
-/** The status of a workspace's pod. */
-export interface ClusterPod {
-  /** The phase Kubernetes gives it, such as `Pending` or `Running`. */
-  phase: string;
+/** The options of a deletion. */
+export interface DeleteResourceOptions extends RequestOptions {
+  /** The only resource to delete. One that has replaced it under the same name stays. */
+  uid?: string;
+}
+
+/** A pod or volume claim of a workspace, as it is in the cluster. */
+export interface ClusterResource {
+  /** The ID that Kubernetes gave it, which no other resource ever has. */
+  uid: string;
+  name: string;
+  workspaceId: string;
+  createdAt: Date;
+  /** The time at which Kubernetes was asked to delete it, or null. */
+  deletionTimestamp: Date | null;
+}
+
+/** The volume claim of a workspace, as it is in the cluster. */
+export type ClusterPvc = ClusterResource;
+
+/** The pod of a workspace, as it is in the cluster. */
+export interface ClusterPod extends ClusterResource {
+  /** The version of the workspace it was created for, or null if it does not say. */
+  startVersion: number | null;
+  phase: PodPhase;
   podIp: string | null;
-  /** The time by which Kubernetes deletes it, once it was asked to. */
-  deletionTimestamp: string | null;
-  /** Whether the workspace's own container runs, whatever its services do. */
-  workspaceRunning: boolean;
+  /** Kubernetes's word for the failure of the whole pod, such as `Evicted`. */
+  reason: string | null;
+  message: string | null;
+  initContainers: ClusterContainerStatus[];
+  containers: ClusterContainerStatus[];
+}
+
+/** The state of a container, and how it last stopped if Kubernetes restarted it since. */
+export interface ClusterContainerStatus {
+  name: string;
+  restartCount: number;
+  waitingReason: string | null;
+  waitingMessage: string | null;
+  terminatedReason: string | null;
+  terminatedExitCode: number | null;
+  lastTerminatedReason: string | null;
+  lastTerminatedExitCode: number | null;
 }
 
 /**
@@ -45,16 +89,20 @@ export interface ClusterPod {
 export interface WorkspaceCluster {
   /** @throws {ClusterRefusedError} If the volume is not valid or not allowed. */
   createPvc(manifest: PvcManifest): Promise<void>;
-  deletePvc(name: string, options?: RequestOptions): Promise<void>;
+  deletePvc(name: string, options?: DeleteResourceOptions): Promise<void>;
   /**
    * @throws {ClusterRefusedError} If the pod is not valid or not allowed.
    * @throws {PodAlreadyExistsError}
    */
   createPod(manifest: PodManifest): Promise<void>;
   /** Asks the pod's containers to stop. The pod exists until they have, for up to 30 seconds. */
-  deletePod(name: string, options?: RequestOptions): Promise<void>;
-  /** Returns the status of a pod, or null if there is none with this name. */
+  deletePod(name: string, options?: DeleteResourceOptions): Promise<void>;
+  /** Returns the pod, or null if there is none. */
   getPod(name: string, options?: RequestOptions): Promise<ClusterPod | null>;
+  /** Returns the pods of all workspaces, and nothing else that is in the namespace. */
+  listPods(): Promise<ClusterPod[]>;
+  /** Returns the volume claims of all workspaces, and nothing else that is in the namespace. */
+  listPvcs(): Promise<ClusterPvc[]>;
 }
 
 interface KubernetesOptions {
@@ -66,6 +114,13 @@ interface KubernetesOptions {
   serviceAccountPath?: string;
 }
 
+interface SendOptions extends RequestOptions {
+  /** The value to send as JSON. */
+  body?: unknown;
+  /** The statuses that are not failures, besides the successful ones. */
+  expectedStatuses?: number[];
+}
+
 /** Returns the workspaces' part of the Kubernetes cluster this process runs in. */
 export function createKubernetesCluster({
   namespace,
@@ -75,13 +130,14 @@ export function createKubernetesCluster({
 }: KubernetesOptions): WorkspaceCluster {
   let ca: string | undefined;
 
-  /** Sends a request and returns the answer. Throws unless it succeeds or is `expectedStatus`. */
+  /**
+   * Sends a request, and returns the answer and its status. Throws unless it succeeds or has one of
+   * the `expectedStatuses`.
+   */
   async function send(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
-    body: unknown,
-    expectedStatus: number,
-    timeoutMs = REQUEST_TIMEOUT_MS,
+    {body, expectedStatuses = [], timeoutMs = REQUEST_TIMEOUT_MS}: SendOptions = {},
   ): Promise<{status: number; answer: unknown}> {
     if (!host) {
       throw new Error('Sofa does not run in Kubernetes: KUBERNETES_SERVICE_HOST is missing');
@@ -110,43 +166,86 @@ export function createKubernetesCluster({
     if (!response?.statusCode) {
       throw new Error('Kubernetes answered without a status');
     }
-    const {statusCode} = response;
+    const {statusCode: status} = response;
     const answer: unknown = await json(response).catch(() => undefined);
 
-    if ((statusCode >= 200 && statusCode < 300) || statusCode === expectedStatus) {
-      return {status: statusCode, answer};
+    if ((status >= 200 && status < 300) || expectedStatuses.includes(status)) {
+      return {status, answer};
     }
-    const message = `Kubernetes refused to ${method} ${path}: ${describeFailure(statusCode, answer)}`;
-    throw isPermanent(statusCode) ? new ClusterRefusedError(message) : new Error(message);
+    const message = `Kubernetes refused to ${method} ${path}: ${describeFailure(status, answer)}`;
+    throw isPermanent(status) ? new ClusterRefusedError(message) : new Error(message);
+  }
+
+  /** Deletes a resource, unless it is gone or `uid` is that of an older one. */
+  async function deleteResource(
+    path: string,
+    {timeoutMs, uid}: DeleteResourceOptions = {},
+  ): Promise<void> {
+    await send('DELETE', path, {
+      body: uid === undefined ? {} : {preconditions: {uid}},
+      // Kubernetes answers 409 when the resource has another `uid`
+      expectedStatuses: uid === undefined ? [404] : [404, 409],
+      timeoutMs,
+    });
+  }
+
+  /** Returns all the resources of a collection that belong to workspaces. */
+  async function listResources<Resource extends ClusterResource>(
+    collection: string,
+    itemSchema: z.ZodType<Resource>,
+  ): Promise<Resource[]> {
+    const pageSchema = z.object({
+      metadata: z.object({continue: z.string().optional()}),
+      items: z.array(itemSchema),
+    });
+    const query = new URLSearchParams({
+      labelSelector: `${MANAGED_BY_LABEL}=sofa,${WORKSPACE_ID_LABEL}`,
+      limit: `${LIST_PAGE_SIZE}`,
+    });
+
+    const resources: Resource[] = [];
+    let next: string | undefined;
+    do {
+      const {answer} = await send('GET', `${collection}?${query}`);
+      // Throws on an answer that is cut off: what it lacks would seem to be gone
+      const page = pageSchema.parse(answer);
+      resources.push(...page.items);
+      next = page.metadata.continue;
+      query.set('continue', next ?? '');
+    } while (next);
+    return resources.filter(
+      ({name, workspaceId}) => workspaceId !== '' && name === resourceName(workspaceId),
+    );
   }
 
   return {
     async createPvc(manifest) {
-      await send('POST', 'persistentvolumeclaims', manifest, /* expectedStatus= */ 409);
+      await send('POST', 'persistentvolumeclaims', {body: manifest, expectedStatuses: [409]});
     },
-    async deletePvc(name, {timeoutMs} = {}) {
-      const path = `persistentvolumeclaims/${name}`;
-      await send('DELETE', path, {}, /* expectedStatus= */ 404, timeoutMs);
+    async deletePvc(name, options) {
+      await deleteResource(`persistentvolumeclaims/${name}`, options);
     },
     async createPod(manifest) {
-      const {status} = await send('POST', 'pods', manifest, /* expectedStatus= */ 409);
+      const {status} = await send('POST', 'pods', {body: manifest, expectedStatuses: [409]});
       if (status === 409) {
         throw new PodAlreadyExistsError(`Pod ${manifest.metadata.name} already exists`);
       }
     },
-    async deletePod(name, {timeoutMs} = {}) {
-      await send('DELETE', `pods/${name}`, {}, /* expectedStatus= */ 404, timeoutMs);
+    async deletePod(name, options) {
+      await deleteResource(`pods/${name}`, options);
     },
     async getPod(name, {timeoutMs} = {}) {
-      const path = `pods/${name}`;
-      const {status, answer} = await send(
-        'GET',
-        path,
-        /* body= */ undefined,
-        /* expectedStatus= */ 404,
+      const {status, answer} = await send('GET', `pods/${name}`, {
+        expectedStatuses: [404],
         timeoutMs,
-      );
-      return status === 404 ? null : toClusterPod(PodSchema.parse(answer));
+      });
+      return status === 404 ? null : PodSchema.parse(answer);
+    },
+    listPods() {
+      return listResources('pods', PodSchema);
+    },
+    listPvcs() {
+      return listResources('persistentvolumeclaims', PvcSchema);
     },
   };
 }
@@ -156,28 +255,6 @@ function isPermanent(status: number): boolean {
   return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
 }
 
-/** The fields of a pod that `ClusterPod` needs. Kubernetes leaves out those without a value. */
-const PodSchema = z.object({
-  metadata: z.object({deletionTimestamp: z.string().optional()}),
-  status: z.object({
-    phase: z.string(),
-    podIP: z.string().optional(),
-    containerStatuses: z
-      .array(z.object({name: z.string(), state: z.object({running: z.unknown().optional()})}))
-      .default([]),
-  }),
-});
-
-function toClusterPod({metadata, status}: z.infer<typeof PodSchema>): ClusterPod {
-  const workspace = status.containerStatuses.find(({name}) => name === WORKSPACE_CONTAINER);
-  return {
-    phase: status.phase,
-    podIp: status.podIP ?? null,
-    deletionTimestamp: metadata.deletionTimestamp ?? null,
-    workspaceRunning: workspace?.state.running !== undefined,
-  };
-}
-
 const StatusSchema = z.object({message: z.string()});
 
 function describeFailure(status: number, answer: unknown): string {
@@ -185,3 +262,81 @@ function describeFailure(status: number, answer: unknown): string {
   // A 400 can quote the request, which has the workspace's token
   return data && status !== 400 ? data.message : `HTTP ${status}`;
 }
+
+const TimestampSchema = z.iso.datetime().transform(timestamp => new Date(timestamp));
+
+const MetadataSchema = z.object({
+  uid: z.string(),
+  name: z.string(),
+  labels: z.record(z.string(), z.string()).default({}),
+  creationTimestamp: TimestampSchema,
+  deletionTimestamp: TimestampSchema.optional(),
+});
+
+function toClusterResource(metadata: z.infer<typeof MetadataSchema>): ClusterResource {
+  return {
+    uid: metadata.uid,
+    name: metadata.name,
+    workspaceId: metadata.labels[WORKSPACE_ID_LABEL] ?? '',
+    createdAt: metadata.creationTimestamp,
+    deletionTimestamp: metadata.deletionTimestamp ?? null,
+  };
+}
+
+const PvcSchema = z
+  .object({metadata: MetadataSchema})
+  .transform(({metadata}): ClusterPvc => toClusterResource(metadata));
+
+const ContainerStateSchema = z.object({
+  waiting: z.object({reason: z.string().optional(), message: z.string().optional()}).optional(),
+  terminated: z.object({reason: z.string().optional(), exitCode: z.number()}).optional(),
+});
+
+const ContainerStatusSchema = z
+  .object({
+    name: z.string(),
+    restartCount: z.number(),
+    state: ContainerStateSchema.default({}),
+    lastState: ContainerStateSchema.default({}),
+  })
+  .transform(
+    ({name, restartCount, state, lastState}): ClusterContainerStatus => ({
+      name,
+      restartCount,
+      waitingReason: state.waiting?.reason ?? null,
+      waitingMessage: state.waiting?.message ?? null,
+      terminatedReason: state.terminated?.reason ?? null,
+      terminatedExitCode: state.terminated?.exitCode ?? null,
+      lastTerminatedReason: lastState.terminated?.reason ?? null,
+      lastTerminatedExitCode: lastState.terminated?.exitCode ?? null,
+    }),
+  );
+
+const PodPhaseSchema = z.enum(['Pending', 'Running', 'Succeeded', 'Failed', 'Unknown']);
+type PodPhase = z.infer<typeof PodPhaseSchema>;
+
+const PodSchema = z
+  .object({
+    metadata: MetadataSchema,
+    status: z.object({
+      phase: PodPhaseSchema,
+      podIP: z.string().optional(),
+      reason: z.string().optional(),
+      message: z.string().optional(),
+      initContainerStatuses: z.array(ContainerStatusSchema).default([]),
+      containerStatuses: z.array(ContainerStatusSchema).default([]),
+    }),
+  })
+  .transform(({metadata, status}): ClusterPod => {
+    const startVersion = metadata.labels[START_VERSION_LABEL] ?? '';
+    return {
+      ...toClusterResource(metadata),
+      startVersion: /^\d+$/.test(startVersion) ? Number(startVersion) : null,
+      phase: status.phase,
+      podIp: status.podIP ?? null,
+      reason: status.reason ?? null,
+      message: status.message ?? null,
+      initContainers: status.initContainerStatuses,
+      containers: status.containerStatuses,
+    };
+  });

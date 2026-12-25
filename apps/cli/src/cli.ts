@@ -6,6 +6,7 @@ import {
   fetchProjects,
   fetchWorkspaces,
   removeWorkspace,
+  retryWorkspace,
   sleepWorkspace,
 } from './api.ts';
 import {attachWorkspace} from './attach.ts';
@@ -31,6 +32,7 @@ Commands:
       [--tsv | --json]
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
+  retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
 
 Options:
@@ -140,6 +142,18 @@ export async function runCli(
       const {apiUrl, ssh} = await loadAttachConfig();
       await connectToWorkspace({apiUrl, target: ssh, name, useSsh: values.ssh ?? false}, terminal);
       return '';
+    }
+    case 'retry': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await retryWorkspace(apiUrl, required);
+      await workspacesCache.upsert(apiUrl, workspace);
+      return values.json
+        ? JSON.stringify(workspace, null, 2)
+        : `Retrying workspace ${workspace.name} (state: ${workspace.state})`;
     }
     case 'rm': {
       allowOptions(values, 'json');
