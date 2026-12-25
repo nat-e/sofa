@@ -1,0 +1,68 @@
+[
+  {
+    "id": "schema.public",
+    "label": "Create schema \"public\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres"
+    },
+    "precheck": [],
+    "execute": [
+      {
+        "description": "Create schema \"public\"",
+        "sql": "CREATE SCHEMA IF NOT EXISTS \"public\"",
+        "params": []
+      }
+    ],
+    "postcheck": []
+  },
+  {
+    "id": "table.Settings",
+    "label": "Create table \"Settings\"",
+    "summary": "Creates table \"Settings\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "Settings"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"Settings\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Settings\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"Settings\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"Settings\"",
+        "sql": "CREATE TABLE \"public\".\"Settings\" (\n  \"id\" int4 DEFAULT 1 NOT NULL,\n  \"maxLargeWorkspaces\" int4 DEFAULT 4 NOT NULL,\n  \"paused\" bool DEFAULT false NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"settings_single_row_7faf435e\" CHECK (id = 1)\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"Settings\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"Settings\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"Settings\""
+        }
+      }
+    ]
+  }
+]

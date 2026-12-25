@@ -1,0 +1,33 @@
+{
+  "name": "@sofa/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc && prisma migration check",
+    "contract": "prisma contract emit",
+    "dev": "node --watch src/main.ts",
+    "migrate": "prisma db migrate --no-advance-ref",
+    "start": "node src/main.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@prisma/orm-family-sql": "~8.0.1",
+    "@prisma/orm-framework": "~8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "~8.0.1",
+    "@prisma/orm-toolchain": "~8.0.1",
+    "@sofa/contract": "workspace:*",
+    "hono": "5.0.5",
+    "pg": "^8.23.1",
+    "prisma": "8.0.1",
+    "temporal-polyfill": "^1.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
