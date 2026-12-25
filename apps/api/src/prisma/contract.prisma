@@ -1,0 +1,16 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+/// The control plane's settings, a single row.
+model Settings {
+  id                 Int                @id @default(1)
+  paused             Boolean            @default(false)
+  maxLargeWorkspaces Int                @default(4)
+  updatedAt          temporal.UpdatedAt
+
+  @@check(expression: sql`id = 1`, name: "settings_single_row")
+}

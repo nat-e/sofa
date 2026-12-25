@@ -1,0 +1,38 @@
+import {type HealthResponse, MIN_CLI_VERSION, type StatusResponse} from '@sofa/contract';
+import type {Hono} from 'hono';
+import {createApp} from './app.ts';
+import {requireSupportedCli} from './cli-version.ts';
+import type {Database} from './database.ts';
+import {log} from './log.ts';
+
+/** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
+export function createPrivateApp(database: Database, version: string): Hono {
+  const app = createApp('private', {quietPaths: ['/healthz', '/readyz']});
+
+  app.get('/healthz', c => c.json({ok: true} satisfies HealthResponse));
+  app.get('/readyz', async c => {
+    try {
+      await database.ping();
+    } catch (error) {
+      log.warn('Not ready', {error});
+      return c.json({ok: false, database: 'error'} satisfies HealthResponse, 503);
+    }
+    return c.json({ok: true, database: 'ok'} satisfies HealthResponse);
+  });
+
+  app.use('/v1/*', requireSupportedCli);
+
+  app.get('/v1/status', async c => {
+    const {paused, maxLargeWorkspaces} = await database.getOrCreateSettings();
+    const status: StatusResponse = {
+      version,
+      minCliVersion: MIN_CLI_VERSION,
+      database: 'ok',
+      paused,
+      maxLargeWorkspaces,
+    };
+    return c.json(status);
+  });
+
+  return app;
+}

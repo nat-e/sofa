@@ -1,0 +1,14 @@
+# The local Postgres, for development and tests. CI starts the same one.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sofa
+    ports: ["127.0.0.1:5454:5432"]
+    healthcheck:
+      # Over TCP: the socket already answers while the image initializes the database
+      test: pg_isready --host localhost --username postgres
+      interval: 1s
+      timeout: 5s
+      retries: 30

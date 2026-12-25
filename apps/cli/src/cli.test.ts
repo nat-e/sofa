@@ -1,0 +1,115 @@
+import {once} from 'node:events';
+import {createServer, type IncomingMessage, type Server} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {API_VERSION_HEADER, type StatusResponse} from '@sofa/contract';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {runCli} from './cli.ts';
+import {CliError} from './cli-error.ts';
+
+const STATUS: StatusResponse = {
+  version: 'sha-1234567',
+  minCliVersion: '0.1.0',
+  database: 'ok',
+  paused: false,
+  maxLargeWorkspaces: 4,
+};
+
+describe('sofa status', () => {
+  let server: Server;
+  let requests: IncomingMessage[];
+  let answer: {status: number; body: string};
+
+  beforeEach(async () => {
+    requests = [];
+    server = createServer((request, response) => {
+      requests.push(request);
+      response.writeHead(answer.status).end(answer.body);
+    });
+    server.listen(0, 'localhost');
+    await once(server, 'listening');
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
+    const {port} = server.address() as AddressInfo;
+    vi.stubEnv('SOFA_API_URL', `http://localhost:${port}/`);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    server.close();
+  });
+
+  it('prints the status', async () => {
+    answer = {status: 200, body: JSON.stringify(STATUS)};
+
+    expect(await runCli(['status'])).toMatchInlineSnapshot(`
+      "Version:               sha-1234567
+      Minimum CLI version:   0.1.0
+      Database:              ok
+      Paused:                no
+      Max large workspaces:  4"
+    `);
+    expect(requests[0]?.url).toBe('/v1/status');
+    expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.1.0');
+  });
+
+  it('prints JSON with --json, and ignores fields a newer API adds', async () => {
+    answer = {status: 200, body: JSON.stringify({...STATUS, addedLater: {nested: true}})};
+
+    expect(JSON.parse(await runCli(['status', '--json']))).toEqual(STATUS);
+  });
+
+  it('asks to upgrade when the API requires a newer CLI', async () => {
+    const error = {
+      code: 'CLI_UPGRADE_REQUIRED',
+      message: 'sofa CLI >= 0.2.0 required',
+      minVersion: '0.2.0',
+    };
+    answer = {status: 426, body: JSON.stringify({error})};
+
+    await expect(runCli(['status'])).rejects.toThrow(
+      'sofa CLI >= 0.2.0 required (this is 0.1.0). Upgrade sofa',
+    );
+  });
+
+  it.each([
+    [
+      503,
+      '{"error": {"code": "ADDED_LATER", "message": "The database is unavailable"}}',
+      'The database is unavailable',
+    ],
+    [502, 'Bad gateway', 'HTTP 502'],
+    [200, '<html>', 'did not answer like a Sofa API'],
+    [200, JSON.stringify({...STATUS, paused: undefined}), 'did not answer like a Sofa API'],
+  ])('fails when the API answers %i %s', async (status, body, message) => {
+    answer = {status, body};
+
+    const run = runCli(['status']);
+
+    await expect(run).rejects.toThrow(CliError);
+    await expect(run).rejects.toThrow(message);
+  });
+
+  it('suggests checking Tailscale when the API is unreachable', async () => {
+    vi.stubEnv('SOFA_API_URL', 'http://localhost:1');
+
+    await expect(runCli(['status'])).rejects.toThrow(/^Cannot reach .*Tailscale/);
+  });
+});
+
+it.each(['--version', '-V'])('prints the version with %s', async option => {
+  expect(await runCli([option])).toBe('0.1.0');
+});
+
+it.each(['--help', '-h'])('prints the help with %s', async option => {
+  expect(await runCli([option])).toContain('Usage: sofa');
+});
+
+it.each([
+  [[], /^Usage: sofa/],
+  [['stop'], /^Unknown command: stop/],
+  [['status', '--yaml'], /--yaml/],
+])('rejects the arguments %j', async (args, message) => {
+  const run = runCli(args);
+
+  await expect(run).rejects.toThrow(CliError);
+  await expect(run).rejects.toThrow(message);
+});
