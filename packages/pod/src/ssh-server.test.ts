@@ -160,6 +160,7 @@ it('stops an sshd that never accepts connections', async () => {
   ).rejects.toThrow('sshd did not start');
 
   const pid = Number(readFileSync(pidPath, 'utf8'));
+  expect(pid).toBeGreaterThan(0);
   await expect.poll(() => isRunning(pid)).toBe(false);
 });
 

@@ -12,7 +12,7 @@ import {unattachableReason, type WorkspaceStatus} from './workspaces.ts';
 /** A reason why a terminal is not connected, which the user reads before it closes. */
 interface Interruption {
   problem: string;
-  /** What connecting again does, such as "wake". Without it, the terminal can only close. */
+  /** The action that connecting again performs, such as "wake". Without it, the terminal can only close. */
   retryAction?: string;
   /** Whether the command fails when it closes. */
   isFailure: boolean;

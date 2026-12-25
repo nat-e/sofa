@@ -24,7 +24,9 @@ rmSync(SOCKET_PATH, {force: true});
 const agent = spawn(process.execPath, [fileURLToPath(new URL('sofa-agent.js', import.meta.url))], {
   stdio: ['ignore', 'inherit', 'inherit'],
 });
-agent.once('exit', (code, signal) => exitAfter('sofa-agent', signal ?? code));
+agent.once('exit', (code, signal) => {
+  exitAfter('sofa-agent', signal ?? code);
+});
 
 const deadline = Date.now() + AGENT_START_TIMEOUT_MS;
 while (!existsSync(SOCKET_PATH)) {
@@ -47,7 +49,9 @@ if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
     workspaceName: requiredVariable('SOFA_WORKSPACE_NAME'),
     gatewayPublicKey: env.SOFA_GATEWAY_SSH_PUBLIC_KEY,
   });
-  void server.exited.then(reason => exitAfter('sshd', reason));
+  void server.exited.then(reason => {
+    exitAfter('sshd', reason);
+  });
   sshHostPublicKey = server.hostPublicKey;
 }
 await sendReady(SOCKET_PATH, {sshHostPublicKey});
