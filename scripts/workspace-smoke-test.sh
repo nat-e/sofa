@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
-# project's commands in tmux, and that a restart keeps its files.
+# project's commands in tmux, that the gateway can attach to it, and that a restart keeps its files.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -15,8 +15,8 @@ cleanup() {
     docker exec "$name" tmux capture-pane -p -t main:pi || true
     docker logs "$name-api" || true
   fi
-  docker rm --force "$name" "$name-api" >/dev/null 2>&1 || true
-  docker volume rm "$name" >/dev/null || true
+  docker rm --force "$name" "$name-api" "$name-client" >/dev/null 2>&1 || true
+  docker volume rm "$name" "$name-client" >/dev/null || true
   docker network rm "$name" >/dev/null || true
 }
 trap cleanup EXIT
@@ -37,14 +37,27 @@ in_workspace() {
 }
 # Whether the control plane got a report that contains the text
 reported() {
-  docker logs "$name-api" | grep --fixed-strings --quiet -- "$1"
+  grep --fixed-strings --quiet -- "$1" <<<"$(docker logs "$name-api")"
 }
 pane_contains() {
-  in_workspace tmux capture-pane -p -t "main:$1" | grep --fixed-strings --quiet -- "$2"
+  grep --fixed-strings --quiet -- "$2" <<<"$(in_workspace tmux capture-pane -p -t "main:$1")"
+}
+
+pane_shell_is() {
+  [[ $(in_workspace tmux display-message -p -t main:shell '#{pane_current_command}') == "$1" ]]
 }
 
 docker network create "$name" >/dev/null
 docker volume create "$name" >/dev/null
+docker volume create "$name-client" >/dev/null
+# The gateway's key, and another one
+docker run --rm --user 0:0 --volume "$name-client:/client" --entrypoint bash "$image" -c '
+  for key in gateway other; do
+    ssh-keygen -q -t ed25519 -N "" -C "" -f "/client/$key"
+  done
+  chown 1000:1000 /client/*'
+gateway_key=$(docker run --rm --volume "$name-client:/client" --entrypoint cut "$image" \
+  --delimiter=' ' --fields=1,2 /client/gateway.pub)
 
 docker run --detach --name "$name-api" --network "$name" --entrypoint node "$image" --eval '
   const {createServer} = require("node:http");
@@ -88,10 +101,16 @@ boot_config='{
 docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 \
+  --env SOFA_WORKSPACE_NAME=smoke-test --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
   --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
 
 eventually reported 'POST /internal/report Bearer secret-token {"ready":true,"agentState":"idle"'
+# The host keys the control plane got, one for each start
+host_keys() {
+  docker logs "$name-api" | grep --only-matching 'ssh-ed25519 [A-Za-z0-9+/]*' | awk '!seen[$0]++'
+}
+[[ $(host_keys | wc -l) -eq 1 ]]
 [[ $(in_workspace git -C /workspace/repos/hello branch --show-current) == sofa/smoke-test ]]
 [[ $(in_workspace tmux list-windows -t main -F '#{window_name}' | xargs) == "pi dev" ]]
 
@@ -109,7 +128,40 @@ if in_workspace test -e /tmp/pwned; then
   exit 1
 fi
 
-for command in chezmoi curl fd gh git mise node npm pi psql python3 rg ssh; do
+# Connects like the gateway does, with a key and the host key that the pod reported
+connect() {
+  local key=$1
+  shift
+  docker run --name "$name-client" --network "$name" --user 1000:1000 --env TERM=tmux-256color \
+    --env "HOST_KEY=$(host_keys | tail -n 1)" --volume "$name-client:/client:ro" "$@" \
+    --entrypoint bash "$image" -c '
+      echo "[$1]:2222 $HOST_KEY" >/tmp/known_hosts
+      exec ssh -tt -F /dev/null -p 2222 -i "/client/$2" -o BatchMode=yes -o IdentitiesOnly=yes \
+        -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/known_hosts "sofa@$1" id' \
+    bash "$name" "$key"
+}
+attached() {
+  [[ $(in_workspace tmux list-clients -t main -F '#{client_termname}') == tmux-256color ]]
+}
+connect gateway --detach --tty >/dev/null
+eventually attached
+# A tab it opens has the login shell
+in_workspace tmux new-window -t main: -n shell
+eventually pane_shell_is zsh
+in_workspace tmux kill-window -t main:shell
+docker rm --force "$name-client" >/dev/null
+if output=$(connect other 2>&1) || [[ $output != *"Permission denied (publickey)"* ]]; then
+  echo "Another key must be refused: $output" >&2
+  exit 1
+fi
+docker rm "$name-client" >/dev/null
+[[ $(in_workspace bash -c 'type -ap tmux') == /usr/local/bin/tmux ]]
+if in_workspace bash -c 'ls /etc/ssh/ssh_host_*' 2>/dev/null; then
+  echo "The image must not have host keys" >&2
+  exit 1
+fi
+
+for command in chezmoi curl fd gh git mise node npm pi psql python3 rg ssh tmux zsh; do
   in_workspace bash -lc "command -v $command" >/dev/null
 done
 
@@ -120,7 +172,16 @@ ready_count() {
 }
 eventually ready_count
 in_workspace test -e /workspace/repos/hello/uncommitted
+new_host_key() {
+  [[ $(host_keys | wc -l) -eq 2 ]]
+}
+eventually new_host_key
 
-# A workspace without sofa-agent could not be seen: Kubernetes must restart it
+# A workspace without sofa-agent could not be seen, and one without sshd not be used: Kubernetes must
+# restart it
 in_workspace pkill --full sofa-agent.js
+[[ $(docker wait "$name") == 1 ]]
+docker start "$name" >/dev/null
+eventually in_workspace pgrep --full sshd_config
+in_workspace pkill --full sshd_config
 [[ $(docker wait "$name") == 1 ]]

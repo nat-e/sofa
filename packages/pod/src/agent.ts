@@ -3,9 +3,14 @@ import {chmodSync, rmSync} from 'node:fs';
 import {createServer, type Socket} from 'node:net';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {type AgentState, AgentStateSchema, type WorkspaceReport} from '@sofa/contract';
+import {
+  type AgentState,
+  AgentStateSchema,
+  SshEd25519PublicKeySchema,
+  type WorkspaceReport,
+} from '@sofa/contract';
 import {z} from 'zod';
-import type {AgentMessage, TabState} from './protocol.ts';
+import type {AgentMessage, Readiness, TabState} from './protocol.ts';
 
 /** A line that `sofa-agent` receives. */
 export const AgentMessageSchema = z.discriminatedUnion('type', [
@@ -14,7 +19,10 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     state: AgentStateSchema,
     waitingFor: z.string().optional(),
   }),
-  z.object({type: z.literal('ready')}),
+  z.object({
+    type: z.literal('ready'),
+    sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
+  }),
 ]) satisfies z.ZodType<AgentMessage>;
 
 /** The states of a tab, from the one that needs the user most. */
@@ -108,7 +116,7 @@ export class Agent {
       this.onChange();
     } else if (!this.isReady) {
       this.isReady = true;
-      void this.reportForever();
+      void this.reportForever(message);
     }
   }
 
@@ -132,7 +140,7 @@ export class Agent {
   }
 
   /** Reports one state after the other, so that an older one never arrives last. */
-  private async reportForever(): Promise<void> {
+  private async reportForever({sshHostPublicKey}: Readiness): Promise<void> {
     const {sendReport, debounceMs, heartbeatMs, retryMs} = this.options;
     while (!this.isClosed) {
       this.wait = new AbortController();
@@ -146,6 +154,7 @@ export class Agent {
           agentState: state,
           waitingFor: waitingFor ?? null,
           activity: state === 'working' || state === 'background',
+          sshHostPublicKey,
         });
       } catch (error) {
         console.error('Could not report', error);

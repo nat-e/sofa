@@ -5,10 +5,10 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 - `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`
 - `apps/cli`: the `sofa` command, compiled into a binary with Bun
-- `apps/gateway`: `sofa-gateway-helper`, which decides what an SSH connection to the gateway can do, and finds the workspace it wants. Compiled with Bun, as it ends before the session starts
+- `apps/gateway`: `sofa-gateway-helper`, which decides what an SSH connection to the gateway can do, and finds the workspace it wants. Compiled with Bun
 - `images/gateway`: the SSH and mosh server on the tailnet, with the scripts around `sofa-gateway-helper`. `sshd_config` is the source of klabs' copy
-- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener, and `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does
-- `images/workspace`: the image of a workspace's pod. Pi is its last layer
+- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up and starts its SSH server, `sofa-agent` reports to the API's internal listener, and `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does
+- `images/workspace`: the image of a workspace's pod, with its own build of tmux. Pi is its last layer
 
 They only share code through `packages/contract`.
 

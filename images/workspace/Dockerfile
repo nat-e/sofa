@@ -16,15 +16,31 @@ COPY tsconfig.base.json ./
 COPY packages packages
 RUN pnpm --filter @sofa/pod build
 
-FROM debian:trixie-slim
-# The second list is what headless Chrome needs. Projects install Chrome itself
+FROM debian:trixie-slim AS tmux
 RUN apt-get update \
   && apt-get install --yes --no-install-recommends \
-    build-essential ca-certificates curl fd-find git less libssl-dev openssh-client pkg-config \
-    postgresql-client procps python3 ripgrep tini tmux unzip xz-utils \
+    autoconf automake bison build-essential libevent-dev libncurses-dev libpng-dev libutf8proc-dev \
+    pkg-config
+# Not released yet: shows images, and sets the colors of panes
+ADD https://github.com/tmux/tmux.git#ce276a1d26271725d8164967cccba4ed11fe2bec /tmux
+WORKDIR /tmux
+# Without libpng, configure would leave out images without failing
+RUN sh autogen.sh \
+  && ./configure --prefix=/usr/local --enable-images --enable-utf8proc --disable-debug \
+  && grep -q -- '-DHAVE_LIBPNG=1' Makefile \
+  && make -j"$(nproc)" install
+
+FROM debian:trixie-slim
+# The second list is what tmux needs, and the third what headless Chrome does. Projects install Chrome
+# itself. The host keys that openssh-server makes would be the same in every workspace
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends \
+    build-essential ca-certificates curl fd-find git less libssl-dev ncurses-term openssh-client \
+    openssh-server pkg-config postgresql-client procps python3 ripgrep tini unzip xz-utils zsh \
+    libevent-core-2.1-7t64 libpng16-16t64 libutf8proc3 \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64 libdrm2 libgbm1 \
     libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 \
-  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* \
   && ln -s /usr/bin/fdfind /usr/local/bin/fd
 
 # From their releases, as Debian has no recent ones
@@ -37,13 +53,18 @@ ADD --checksum=sha256:a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564
 ADD --checksum=sha256:939c4014ba174d7cc8af9080d6f140746454775605fab551badf2877fc09e98a --chmod=755 \
   https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi-linux-amd64 \
   /usr/local/bin/chezmoi
+COPY --from=tmux /usr/local/bin/tmux /usr/local/bin/tmux
 COPY --from=node /usr/local/bin /usr/local/bin
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 
-# The workspace's volume is mounted there
+# The workspace's volume is mounted at /workspace. sshd needs the other folders, and an account that is
+# not locked. Baked in, as it refuses keys in folders that others can write to, like /tmp
 RUN groupadd --gid 1000 sofa \
-  && useradd --uid 1000 --gid sofa --shell /bin/bash --home-dir /workspace/home --no-create-home sofa \
-  && install --directory --owner=sofa --group=sofa /workspace /workspace/home /workspace/repos
+  && useradd --uid 1000 --gid sofa --shell /usr/bin/zsh --home-dir /workspace/home --no-create-home \
+    --password '*' sofa \
+  && install --directory --owner=sofa --group=sofa /workspace /workspace/home /workspace/repos \
+  && install --directory --mode=0755 /run/sshd \
+  && install --directory --owner=sofa --group=sofa --mode=0700 /var/lib/sofa-sshd
 COPY --from=pod /app/packages/pod/dist /opt/sofa
 
 # tmux needs it to draw more than ASCII

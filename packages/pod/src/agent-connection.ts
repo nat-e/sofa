@@ -1,6 +1,6 @@
 import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
-import {encodeMessage, type TabState} from './protocol.ts';
+import {encodeMessage, type Readiness, type TabState} from './protocol.ts';
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
@@ -68,9 +68,9 @@ export class AgentConnection {
 }
 
 /** Tells `sofa-agent` that the workspace is set up. */
-export async function sendReady(socketPath: string): Promise<void> {
+export async function sendReady(socketPath: string, readiness: Readiness = {}): Promise<void> {
   const socket = createConnection(socketPath);
   socket.resume();
-  socket.end(encodeMessage({type: 'ready'}));
+  socket.end(encodeMessage({type: 'ready', ...readiness}));
   await once(socket, 'close');
 }

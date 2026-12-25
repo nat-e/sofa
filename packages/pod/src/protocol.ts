@@ -10,8 +10,14 @@ export interface TabState {
   waitingFor?: string;
 }
 
+/** The end of a workspace's setup. */
+export interface Readiness {
+  /** The host key of the workspace's SSH server, if it has one. */
+  sshHostPublicKey?: string;
+}
+
 /** A message to `sofa-agent`: the state of a Pi tab, or that the workspace is set up. */
-export type AgentMessage = ({type: 'state'} & TabState) | {type: 'ready'};
+export type AgentMessage = ({type: 'state'} & TabState) | ({type: 'ready'} & Readiness);
 
 /** Returns the line that carries a message. */
 export function encodeMessage(message: AgentMessage): string {
