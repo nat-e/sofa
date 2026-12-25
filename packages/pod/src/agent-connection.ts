@@ -1,19 +1,33 @@
 import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
+import {createInterface} from 'node:readline';
 import {addAbortSignal} from 'node:stream';
 import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
-import {encodeMessage, type GitCredentialReply, type Readiness, type TabState} from './protocol.ts';
+import {
+  encodeMessage,
+  type GitCredentialReply,
+  type Readiness,
+  type ReloadAck,
+  type ReloadRequest,
+  type TabState,
+} from './protocol.ts';
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
 const REPLY_TIMEOUT_MS = 15_000;
 
+interface AgentConnectionOptions {
+  /** The listener for `sofa-agent` asking the tab to reload, which `acknowledgeReload` answers. */
+  onReloadRequest: (syncId: string) => void;
+}
+
 /**
- * A Pi tab's connection to `sofa-agent`, which carries the tab's state. Connects again by itself, and
- * never keeps Pi from exiting.
+ * A Pi tab's connection to `sofa-agent`, which carries the tab's state and the requests to reload it.
+ * Connects again by itself, and never keeps Pi from exiting.
  */
 export class AgentConnection {
   private readonly socketPath: string;
+  private readonly options: AgentConnectionOptions;
   private socket?: Socket;
   private retryTimer?: NodeJS.Timeout;
   private retryMs = MIN_RETRY_MS;
@@ -21,8 +35,9 @@ export class AgentConnection {
   /** The line with the tab's current state. */
   private line: string;
 
-  constructor(socketPath: string, state: TabState) {
+  constructor(socketPath: string, state: TabState, options: AgentConnectionOptions) {
     this.socketPath = socketPath;
+    this.options = options;
     this.line = encodeMessage({type: 'state', ...state});
     this.connect();
   }
@@ -40,19 +55,39 @@ export class AgentConnection {
     }
   }
 
-  /** Disconnects for good, which makes `sofa-agent` forget the tab. */
+  /** Answers a request to reload, and calls `onSent` once the answer has left this process. */
+  acknowledgeReload(ack: ReloadAck, onSent: () => void): void {
+    this.socket?.write(encodeMessage({type: 'reload-ack', ...ack}), error => {
+      if (!error) {
+        onSent();
+      }
+    });
+  }
+
+  /** Disconnects for good once all is sent, which makes `sofa-agent` forget the tab. */
   close(): void {
     this.isClosed = true;
     clearTimeout(this.retryTimer);
-    this.socket?.destroy();
+    if (this.socket?.readyState === 'open') {
+      this.socket.end();
+    } else {
+      this.socket?.destroy();
+    }
   }
 
   private connect(): void {
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     socket.unref();
-    // Without reading, the end of the connection would go unnoticed
-    socket.resume();
+    const lines = createInterface({input: socket});
+    lines.on('line', line => {
+      const message = parseJson(line);
+      if (!this.isClosed && isReloadRequest(message)) {
+        this.options.onReloadRequest(message.syncId);
+      }
+    });
+    // It repeats the errors of the socket
+    lines.on('error', () => undefined);
     socket.on('connect', () => {
       this.retryMs = MIN_RETRY_MS;
       socket.write(this.line);
@@ -123,24 +158,29 @@ export async function requestGitCredential(
 }
 
 function parseReply(line: string): GitCredentialReply {
-  let reply: unknown;
-  try {
-    reply = JSON.parse(line);
-  } catch (error) {
-    // Without the cause, whose message can quote the credential
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
+  const reply = parseJson(line);
   if (!isGitCredentialReply(reply)) {
     throw new Error('sofa-agent sent an invalid reply');
   }
   return reply;
 }
 
-/** Returns whether a value is a reply. */
+/** Returns the value of a text, or undefined if it is not JSON. No error quotes the text, a secret. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+// The messages are checked without Zod, which would end up in the Pi extension
+
+function isReloadRequest(value: unknown): value is ReloadRequest {
+  return isRecord(value) && value.type === 'reload' && typeof value.syncId === 'string';
+}
+
 function isGitCredentialReply(value: unknown): value is GitCredentialReply {
-  // Checked without Zod, which would end up in the Pi extension
   if (!isRecord(value)) {
     return false;
   }

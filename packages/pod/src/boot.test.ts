@@ -33,7 +33,7 @@ beforeEach(() => {
     home,
     tmp: join(directory, 'tmp'),
     instructions: join(directory, 'instructions.md'),
-    piBridge: '/opt/sofa/pi-bridge/index.js',
+    bakedPi: join(directory, 'pi'),
   };
   // Not the Git config and hooks of the user who runs the tests
   vi.stubEnv('HOME', home);
@@ -68,10 +68,11 @@ function commit(name: string, content: string): void {
   git(origin, 'commit', '--quiet', `--message=${name}`);
 }
 
-/** Puts a command in the path that writes its arguments to a file, and exits with a code. */
-function fakeCommand(name: string, exitCode = 0): void {
+/** Puts a command in the path that writes its arguments to a file, runs a script, and exits. */
+function fakeCommand(name: string, exitCode = 0, script = ':'): void {
   const path = join(directory, 'bin', name);
-  writeFileSync(path, `#!/bin/sh\nprintf '%s\\0' "$@" > '${logPath(name)}'\nexit ${exitCode}\n`);
+  const log = `printf '%s\\0' "$@" > '${logPath(name)}'`;
+  writeFileSync(path, `#!/bin/sh\n${log}\n${script}\nexit ${exitCode}\n`);
   chmodSync(path, 0o755);
 }
 
@@ -84,7 +85,7 @@ function argumentsOf(name: string): string[] {
   return readFileSync(logPath(name), 'utf8').split('\0').slice(0, -1);
 }
 
-function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): void {
+async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Promise<void> {
   const config: BootConfig = {
     repos: [],
     setupCommand: null,
@@ -93,7 +94,7 @@ function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): void {
     prompt: null,
     ...fields,
   };
-  setUpWorkspace(config, {paths, chezmoiRepo});
+  await setUpWorkspace(config, {paths, chezmoiRepo});
 }
 
 function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
@@ -102,8 +103,8 @@ function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
 }
 
 describe('repos', () => {
-  it('checks out the branch, from the default one', () => {
-    setUp({repos: [repo(), {...repo('trunk'), name: 'docs'}]});
+  it('checks out the branch, from the default one', async () => {
+    await setUp({repos: [repo(), {...repo('trunk'), name: 'docs'}]});
 
     const app = join(paths.repos, 'app');
     expect(git(app, 'branch', '--show-current')).toBe('sofa/fix');
@@ -113,7 +114,7 @@ describe('repos', () => {
     expect(git(join(paths.repos, 'docs'), 'branch', '--show-current')).toBe('trunk');
   });
 
-  it('keeps the folders that are mounted in services', () => {
+  it('keeps the folders that are mounted in services', async () => {
     const catalog = join(paths.repos, 'app/tmp/catalog');
     const empty = join(paths.repos, 'app/data/empty');
     mkdirSync(catalog, {recursive: true});
@@ -123,15 +124,15 @@ describe('repos', () => {
     writeFileSync(join(catalog, 'cache'), 'cache');
     const inodes = [catalog, empty].map(path => statSync(path).ino);
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect([catalog, empty].map(path => statSync(path).ino)).toEqual(inodes);
     expect(readFileSync(join(catalog, 'movie'), 'utf8')).toBe('movie');
     expect(readFileSync(join(catalog, 'cache'), 'utf8')).toBe('cache');
   });
 
-  it('keeps commits and changes when the pod starts again', () => {
-    setUp({repos: [repo()]});
+  it('keeps commits and changes when the pod starts again', async () => {
+    await setUp({repos: [repo()]});
     const app = join(paths.repos, 'app');
     writeFileSync(join(app, 'committed'), 'mine');
     git(app, 'add', 'committed');
@@ -141,7 +142,7 @@ describe('repos', () => {
     writeFileSync(join(app, 'untracked'), 'new');
     commit('README', 'second');
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect(git(app, 'rev-parse', 'HEAD')).toBe(head);
     expect(readFileSync(join(app, 'README'), 'utf8')).toBe('changed');
@@ -149,52 +150,50 @@ describe('repos', () => {
     expect(git(app, 'rev-parse', 'origin/trunk')).toBe(git(origin, 'rev-parse', 'HEAD'));
   });
 
-  it('keeps the history that new commits share with the workspace when the pod starts again', () => {
-    setUp({repos: [repo()]});
+  it('keeps the history that new commits share with the workspace when the pod starts again', async () => {
+    await setUp({repos: [repo()]});
     const app = join(paths.repos, 'app');
     const start = git(app, 'rev-parse', 'HEAD');
     commit('README', 'second');
     commit('README', 'third');
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect(git(app, 'merge-base', 'HEAD', 'origin/trunk')).toBe(start);
     expect(git(app, 'rev-list', '--count', 'HEAD..origin/trunk')).toBe('2');
   });
 
-  it('starts again without the network', () => {
-    setUp({repos: [repo()]});
+  it('starts again without the network', async () => {
+    await setUp({repos: [repo()]});
     rmSync(origin, {recursive: true});
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect(readFileSync(join(paths.repos, 'app/README'), 'utf8')).toBe('first');
   });
 
-  it('finishes a checkout that stopped halfway', () => {
+  it('finishes a checkout that stopped halfway', async () => {
     const app = join(paths.repos, 'app');
     mkdirSync(app, {recursive: true});
     git(app, 'init', '--quiet');
     git(app, 'remote', 'add', 'origin', 'file:///missing');
     writeFileSync(join(app, 'README'), 'partial');
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect(readFileSync(join(app, 'README'), 'utf8')).toBe('first');
     expect(git(app, 'status', '--porcelain')).toBe('');
   });
 
-  it('fails when a repo cannot be fetched', () => {
-    expect(() => {
-      setUp({repos: [{...repo(), url: 'file:///missing'}]});
-    }).toThrow();
+  it('fails when a repo cannot be fetched', async () => {
+    await expect(setUp({repos: [{...repo(), url: 'file:///missing'}]})).rejects.toThrow();
     expect(existsSync(logPath('tmux'))).toBe(false);
   });
 
-  it('does not take a URL for an option', () => {
-    expect(() => {
-      setUp({repos: [{...repo(), url: `--upload-pack=touch ${directory}/pwned`}]});
-    }).toThrow();
+  it('does not take a URL for an option', async () => {
+    await expect(
+      setUp({repos: [{...repo(), url: `--upload-pack=touch ${directory}/pwned`}]}),
+    ).rejects.toThrow();
     expect(existsSync(join(directory, 'pwned'))).toBe(false);
   });
 });
@@ -204,8 +203,8 @@ describe('the default branch', () => {
   const hook = () => join(app(), '.git/hooks/pre-push');
 
   /** Sets up a workspace with a new commit. */
-  function setUpWithCommit(fields: Partial<BootConfig['repos'][number]> = {}): void {
-    setUp({repos: [{...repo(), ...fields}]});
+  async function setUpWithCommit(fields: Partial<BootConfig['repos'][number]> = {}): Promise<void> {
+    await setUp({repos: [{...repo(), ...fields}]});
     git(app(), 'commit', '--quiet', '--allow-empty', '--message=mine');
   }
 
@@ -219,17 +218,20 @@ describe('the default branch', () => {
     }
   }
 
-  it.each(['HEAD:trunk', '+HEAD:refs/heads/trunk', ':trunk'])('refuses to push %s', refspec => {
-    setUpWithCommit();
+  it.each(['HEAD:trunk', '+HEAD:refs/heads/trunk', ':trunk'])(
+    'refuses to push %s',
+    async refspec => {
+      await setUpWithCommit();
 
-    expect(push('HEAD:sofa/ok', refspec)).toContain(
-      'push another branch than refs/heads/trunk, and open a pull request',
-    );
-    expect(git(origin, 'branch', '--format=%(refname:short)')).toBe('trunk');
-  });
+      expect(push('HEAD:sofa/ok', refspec)).toContain(
+        'push another branch than refs/heads/trunk, and open a pull request',
+      );
+      expect(git(origin, 'branch', '--format=%(refname:short)')).toBe('trunk');
+    },
+  );
 
-  it('allows other branches', () => {
-    setUpWithCommit();
+  it('allows other branches', async () => {
+    await setUpWithCommit();
 
     expect(push('HEAD:sofa/fix', 'HEAD:trunk-2', 'HEAD:refs/tags/v1')).toBe('');
     expect(push(':trunk-2')).toBe('');
@@ -238,10 +240,10 @@ describe('the default branch', () => {
 
   it.each(["it's-$(touch\tpwned)", '`touch<pwned`', "';exit#", '$HOME"&%s'])(
     'can have the name %j',
-    name => {
+    async name => {
       const defaultBranch = name.replaceAll('\t', '$IFS');
       git(origin, 'branch', '--', defaultBranch);
-      setUpWithCommit({defaultBranch});
+      await setUpWithCommit({defaultBranch});
 
       expect(push(`HEAD:refs/heads/${defaultBranch}`)).toContain('Sofa: push another branch');
       expect(push('HEAD:sofa/fix')).toBe('');
@@ -249,38 +251,38 @@ describe('the default branch', () => {
     },
   );
 
-  it('is protected after it changed', () => {
-    setUpWithCommit();
+  it('is protected after it changed', async () => {
+    await setUpWithCommit();
     git(origin, 'checkout', '--quiet', '-b', 'next');
-    setUp({repos: [{...repo(), defaultBranch: 'next'}]});
+    await setUp({repos: [{...repo(), defaultBranch: 'next'}]});
 
     expect(push('HEAD:next')).toContain('push another branch than refs/heads/next');
     expect(push('HEAD:trunk')).toBe('');
   });
 
-  it('is protected again after a restart, but never in place of another hook', () => {
-    setUp({repos: [repo()]});
+  it('is protected again after a restart, but never in place of another hook', async () => {
+    await setUp({repos: [repo()]});
     rmSync(hook());
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
     expect(statSync(hook()).mode & 0o111).toBe(0o111);
 
     writeFileSync(hook(), 'mine');
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
     expect(readFileSync(hook(), 'utf8')).toBe('mine');
   });
 
-  it.each(['direct', 'read'] as const)('is not protected with the access %s', access => {
-    setUp({repos: [{...repo(), access}]});
+  it.each(['direct', 'read'] as const)('is not protected with the access %s', async access => {
+    await setUp({repos: [{...repo(), access}]});
 
     expect(existsSync(hook())).toBe(false);
   });
 
-  it('does not keep the workspace from starting when it cannot be protected', () => {
-    setUp({repos: [repo()]});
+  it('does not keep the workspace from starting when it cannot be protected', async () => {
+    await setUp({repos: [repo()]});
     rmSync(join(app(), '.git/hooks'), {recursive: true});
     writeFileSync(join(app(), '.git/hooks'), '');
 
-    setUp({repos: [repo()]});
+    await setUp({repos: [repo()]});
 
     expect(argumentsOf('tmux')).toContain('new-session');
   });
@@ -295,8 +297,8 @@ describe('tmux', () => {
     return words.slice(start + 1, end === -1 ? undefined : end);
   }
 
-  it('starts Pi in the first repo, and keeps the windows of commands that end', () => {
-    setUp({repos: [repo(), {...repo(), name: 'docs'}]});
+  it('starts Pi in the first repo, and keeps the windows of commands that end', async () => {
+    await setUp({repos: [repo(), {...repo(), name: 'docs'}]});
 
     const app = join(paths.repos, 'app');
     expect(argumentsOf('tmux')).toEqual([
@@ -309,24 +311,24 @@ describe('tmux', () => {
     ]);
   });
 
-  it('starts at home without repos', () => {
-    setUp();
+  it('starts at home without repos', async () => {
+    await setUp();
 
     const words = argumentsOf('tmux');
     expect(words[words.indexOf('-c') + 1]).toBe(paths.home);
   });
 
-  it('passes the commands to a second window in files', () => {
-    setUp({setupCommand: `echo ${TRICKY}`, devCommand: 'pnpm dev'});
+  it('passes the commands to a second window in files', async () => {
+    await setUp({setupCommand: `echo ${TRICKY}`, devCommand: 'pnpm dev'});
 
     const [setupPath = '', devPath = ''] = scriptArguments('dev');
     expect(readFileSync(setupPath, 'utf8')).toBe(`echo ${TRICKY}`);
     expect(readFileSync(devPath, 'utf8')).toBe('pnpm dev');
   });
 
-  it('keeps long texts out of the command, which tmux limits to 16 KiB', () => {
+  it('keeps long texts out of the command, which tmux limits to 16 KiB', async () => {
     const text = 'a'.repeat(20_000);
-    setUp({setupCommand: text, devCommand: text, prompt: text});
+    await setUp({setupCommand: text, devCommand: text, prompt: text});
 
     expect(argumentsOf('tmux').join(' ').length).toBeLessThan(2_000);
   });
@@ -334,34 +336,32 @@ describe('tmux', () => {
   it.each([
     [{setupCommand: 'make'}, ['sofa-setup.sh', '']],
     [{devCommand: 'make'}, ['', 'sofa-dev.sh']],
-  ])('opens the window for %j', (fields, files) => {
-    setUp(fields);
+  ])('opens the window for %j', async (fields, files) => {
+    await setUp(fields);
 
     expect(scriptArguments('dev')).toEqual(files.map(file => file && join(paths.tmp, file)));
   });
 
-  it('gives Pi the prompt in a file, but not again after a restart', () => {
-    setUp({prompt: TRICKY});
+  it('gives Pi the prompt in a file, but not again after a restart', async () => {
+    await setUp({prompt: TRICKY});
     expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
     expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(TRICKY);
 
-    setUp({prompt: TRICKY});
+    await setUp({prompt: TRICKY});
     expect(scriptArguments('pi')).toEqual(['']);
   });
 
-  it('gives Pi the prompt again if tmux did not start', () => {
+  it('gives Pi the prompt again if tmux did not start', async () => {
     fakeCommand('tmux', /* exitCode= */ 1);
-    expect(() => {
-      setUp({prompt: 'Fix it'});
-    }).toThrow();
+    await expect(setUp({prompt: 'Fix it'})).rejects.toThrow();
 
     fakeCommand('tmux');
-    setUp({prompt: 'Fix it'});
+    await setUp({prompt: 'Fix it'});
     expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
   });
 
-  it('keeps Pi from reading a prompt as the name of a file', () => {
-    setUp({prompt: '@someone asked for this'});
+  it('keeps Pi from reading a prompt as the name of a file', async () => {
+    await setUp({prompt: '@someone asked for this'});
 
     expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(
       ' @someone asked for this',
@@ -389,71 +389,70 @@ describe('the scripts', () => {
     }
   }
 
-  it('starts Pi with exactly the prompt', () => {
+  it('starts Pi with exactly the prompt', async () => {
     fakeCommand('pi');
-    setUp({prompt: TRICKY});
+    await setUp({prompt: TRICKY});
     run('pi');
     expect(argumentsOf('pi')).toEqual(['--', TRICKY]);
 
-    setUp({prompt: TRICKY});
+    await setUp({prompt: TRICKY});
     run('pi');
     expect(argumentsOf('pi')).toEqual(['--continue']);
     expect(existsSync(join(directory, 'pwned'))).toBe(false);
   });
 
-  it('runs the setup command, then the dev command', () => {
-    setUp({setupCommand: 'echo "a;b"', devCommand: 'echo dev;'});
+  it('runs the setup command, then the dev command', async () => {
+    await setUp({setupCommand: 'echo "a;b"', devCommand: 'echo dev;'});
 
     expect(run('dev')).toEqual({output: 'a;b\ndev\n', status: 0});
   });
 
-  it('does not run the dev command when the setup fails', () => {
-    setUp({setupCommand: 'exit 3', devCommand: 'echo dev'});
+  it('does not run the dev command when the setup fails', async () => {
+    await setUp({setupCommand: 'exit 3', devCommand: 'echo dev'});
 
     expect(run('dev')).toEqual({output: '', status: 3});
   });
 });
 
 describe('Pi', () => {
-  it('loads the extension, after a restart too', () => {
-    setUp();
-    setUp();
+  it('gets the packages of the image, whatever the dotfiles say', async () => {
+    const agent = join(paths.home, '.pi/agent');
+    const packages = ['npm:pi-tidy@1.0.0', '/opt/pi/pi-extensions/packages/pi-usage'];
+    mkdirSync(paths.bakedPi);
+    writeFileSync(join(paths.bakedPi, 'packages.json'), JSON.stringify({packages}));
+    mkdirSync(agent, {recursive: true});
+    fakeCommand('chezmoi', 0, `echo '{"packages": ["npm:other"]}' > '${agent}/settings.json'`);
 
-    expect(readlinkSync(join(paths.home, '.pi/agent/extensions/sofa-bridge.js'))).toBe(
+    await setUp({}, 'https://github.com/nat-e/dotfiles.git');
+
+    expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({packages});
+    expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
       '/opt/sofa/pi-bridge/index.js',
     );
   });
 
-  it('gets the instructions of the project, outside of its repos', () => {
-    setUp({repos: [repo()], instructions: TRICKY});
+  it('gets the instructions of the project, outside of its repos', async () => {
+    await setUp({repos: [repo()], instructions: TRICKY});
 
     expect(readFileSync(paths.instructions, 'utf8')).toBe(TRICKY);
     expect(git(join(paths.repos, 'app'), 'status', '--porcelain')).toBe('');
   });
 
-  it('gets no instructions when there are none', () => {
-    setUp();
+  it('gets no instructions when there are none', async () => {
+    await setUp();
 
     expect(existsSync(paths.instructions)).toBe(false);
   });
 });
 
 describe('dotfiles', () => {
-  it('are applied without secrets and scripts', () => {
-    setUp({}, 'https://github.com/nat-e/dotfiles.git');
-
-    expect(argumentsOf('chezmoi')).toEqual([
-      ...['init', '--apply', '--exclude=encrypted,scripts'],
-      ...['--', 'https://github.com/nat-e/dotfiles.git'],
-    ]);
-  });
-
-  it('are optional', () => {
-    setUp();
+  it('are optional', async () => {
+    await setUp();
     expect(existsSync(logPath('chezmoi'))).toBe(false);
 
     fakeCommand('chezmoi', /* exitCode= */ 1);
-    setUp({}, 'https://github.com/nat-e/dotfiles.git');
+    await setUp({}, 'https://github.com/nat-e/dotfiles.git');
+    expect(argumentsOf('chezmoi')).toContain('https://github.com/nat-e/dotfiles.git');
     expect(argumentsOf('tmux')).toContain('new-session');
   });
 });

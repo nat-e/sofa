@@ -1,10 +1,9 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
+import {bootDotfiles, wireBakedPiRuntime} from './dotfiles.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
-
-const DOTFILES_TIMEOUT_MS = 120_000;
 
 type BootRepo = BootConfig['repos'][number];
 
@@ -34,8 +33,8 @@ export interface WorkspacePaths {
   /** The folder for the files that only this start needs. */
   tmp: string;
   instructions: string;
-  /** The bundled Pi extension. */
-  piBridge: string;
+  /** The folder of the image with Pi's packages. */
+  bakedPi: string;
 }
 
 /** The paths in a pod. */
@@ -44,11 +43,11 @@ const POD_PATHS: WorkspacePaths = {
   home: '/workspace/home',
   tmp: '/tmp',
   instructions: INSTRUCTIONS_PATH,
-  piBridge: '/opt/sofa/pi-bridge/index.js',
+  bakedPi: '/opt/pi',
 };
 
 interface SetUpOptions {
-  /** The public dotfiles repo to apply. */
+  /** The dotfiles repo to apply. */
   chezmoiRepo?: string;
   paths?: WorkspacePaths;
 }
@@ -59,10 +58,10 @@ interface SetUpOptions {
  *
  * @throws {Error} If a repo cannot be checked out, or tmux does not start.
  */
-export function setUpWorkspace(
+export async function setUpWorkspace(
   config: BootConfig,
   {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
-): void {
+): Promise<void> {
   for (const repo of config.repos) {
     const path = join(paths.repos, repo.name);
     checkOut(repo, path);
@@ -70,14 +69,9 @@ export function setUpWorkspace(
       protectDefaultBranch(repo, path);
     }
   }
-  if (chezmoiRepo) {
-    applyDotfiles(chezmoiRepo);
-  }
-
-  const extension = join(paths.home, '.pi/agent/extensions/sofa-bridge.js');
-  mkdirSync(dirname(extension), {recursive: true});
-  rmSync(extension, {force: true});
-  symlinkSync(paths.piBridge, extension);
+  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo});
+  // After the dotfiles, whose settings of Pi list packages too
+  wireBakedPiRuntime({home: paths.home, bakedPath: paths.bakedPi});
   if (config.instructions !== null) {
     writeFileSync(paths.instructions, config.instructions);
   }
@@ -153,18 +147,6 @@ function protectDefaultBranch({defaultBranch}: BootRepo, path: string): void {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
       console.error(`Could not protect the default branch of ${path}`, error);
     }
-  }
-}
-
-/** Applies the dotfiles, except for what needs a key or runs scripts. The workspace works without. */
-function applyDotfiles(repo: string): void {
-  try {
-    execFileSync('chezmoi', ['init', '--apply', '--exclude=encrypted,scripts', '--', repo], {
-      stdio: ['ignore', 'inherit', 'inherit'],
-      timeout: DOTFILES_TIMEOUT_MS,
-    });
-  } catch (error) {
-    console.error('Could not apply the dotfiles', error);
   }
 }
 

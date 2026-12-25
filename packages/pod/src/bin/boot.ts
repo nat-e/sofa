@@ -41,7 +41,7 @@ const {env} = process;
 delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
 
-setUpWorkspace(config, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+await setUpWorkspace(config, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
 
 let sshHostPublicKey: string | undefined;
 if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
