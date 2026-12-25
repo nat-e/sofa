@@ -165,7 +165,7 @@ function parseReply(line: string): GitCredentialReply {
   return reply;
 }
 
-/** Returns the value of a text, or undefined if it is not JSON. No error quotes the text, a secret. */
+/** Returns the value of a text, or undefined if it is not JSON: an error could quote a credential. */
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
