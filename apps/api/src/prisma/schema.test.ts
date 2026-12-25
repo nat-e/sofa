@@ -40,6 +40,7 @@ const WORKSPACE = {
 };
 const OTHER_WORKSPACE = {...WORKSPACE, name: 'a', tokenHash: null, previewToken: 'a'};
 const BRANCH = {workspaceId: WORKSPACE_ID, repo: 'app', branch: 'sofa/fix'};
+const MESSAGE = {workspaceId: WORKSPACE_ID, text: 'Do it', createdAt: NOW};
 
 beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
@@ -53,6 +54,7 @@ beforeEach(async () => {
   await insert('Preview', PREVIEW);
   await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE});
   await insert('WorkspaceBranch', BRANCH);
+  await insert('Message', MESSAGE);
 });
 
 afterEach(() => sql.end());
@@ -81,6 +83,7 @@ it.each([
   ['Workspace', {...OTHER_WORKSPACE, previewToken: 'token'}, 'Workspace_previewToken_key'],
   ['Workspace', {...OTHER_WORKSPACE, projectId: SERVICE_ID}, 'Workspace_projectId_fkey'],
   ['WorkspaceBranch', BRANCH, 'WorkspaceBranch_workspaceId_repo_key'],
+  ['Message', {...MESSAGE, workspaceId: SERVICE_ID}, 'Message_workspaceId_fkey'],
 ])('refuses the %s %j', async (table, row, constraint) => {
   await expect(insert(table, row)).rejects.toThrow(constraint);
 });
@@ -90,20 +93,35 @@ it('stores a mount without a folder', async () => {
 });
 
 it('creates a workspace that is queued', async () => {
-  const {rows} = await sql.query('SELECT kind, state, "agentState", version FROM "Workspace"');
+  const {rows} = await sql.query(
+    'SELECT kind, state, "agentState", "wakeRequested", version FROM "Workspace"',
+  );
 
-  expect(rows).toEqual([{kind: 'task', state: 'queued', agentState: 'idle', version: 1}]);
+  expect(rows).toEqual([
+    {kind: 'task', state: 'queued', agentState: 'idle', wakeRequested: false, version: 1},
+  ]);
+});
+
+it('creates a message that waits', async () => {
+  const {rows} = await sql.query('SELECT text, "deliveredAt" FROM "Message"');
+
+  expect(rows).toEqual([{text: 'Do it', deliveredAt: null}]);
 });
 
 it('keeps a project that has a workspace', async () => {
   await expect(sql.query('DELETE FROM "Project"')).rejects.toThrow('Workspace_projectId_fkey');
 });
 
-it('deletes the branches of a workspace with it', async () => {
-  await sql.query('DELETE FROM "Workspace"');
+it.each(['WorkspaceBranch', 'Message'])(
+  'deletes the rows of %s with their workspace',
+  async table => {
+    expect((await sql.query(`SELECT FROM "${table}"`)).rowCount).toBe(1);
 
-  expect((await sql.query('SELECT FROM "WorkspaceBranch"')).rowCount).toBe(0);
-});
+    await sql.query('DELETE FROM "Workspace"');
+
+    expect((await sql.query(`SELECT FROM "${table}"`)).rowCount).toBe(0);
+  },
+);
 
 it('deletes the config of a project with it', async () => {
   await sql.query('DELETE FROM "Workspace"');

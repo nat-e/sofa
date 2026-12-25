@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'a66e7e62c64be5570e95eece9d7ac9f29b6c7b1e8ca627f894967987071acdce'>;
+  StorageHashBase<'af11b28f01e8bb8aef4dce5341c057664eb37612c1db025f8f1283c8ec9654de'>;
 export type ExecutionHash =
-  ExecutionHashBase<'3e200742630ed3c0f30a4f37ce0e08c4d5b42adb44b7a492887fa961cae8896e'>;
+  ExecutionHashBase<'b64e6e0790c05851a1376137d1b3a1b4229f762f291338eda766b5cf84eea956'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -410,6 +410,15 @@ export type StorageColumnInputTypes = ColumnTypesFromStorage<
 >;
 
 export namespace Models {
+  export type public_Message = {
+    createdAt: FieldOutputTypes['public']['Message']['createdAt'];
+    deliveredAt: FieldOutputTypes['public']['Message']['deliveredAt'];
+    id: FieldOutputTypes['public']['Message']['id'];
+    text: FieldOutputTypes['public']['Message']['text'];
+    workspaceId: FieldOutputTypes['public']['Message']['workspaceId'];
+    workspace: public_Workspace;
+    readonly [RelationKeys]?: 'workspace';
+  };
   export type public_Preview = {
     id: FieldOutputTypes['public']['Preview']['id'];
     name: FieldOutputTypes['public']['Preview']['name'];
@@ -501,9 +510,11 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['Workspace']['updatedAt'];
     version: FieldOutputTypes['public']['Workspace']['version'];
     waitingFor: FieldOutputTypes['public']['Workspace']['waitingFor'];
+    wakeRequested: FieldOutputTypes['public']['Workspace']['wakeRequested'];
     branches: public_WorkspaceBranch[];
+    messages: public_Message[];
     project: public_Project;
-    readonly [RelationKeys]?: 'branches' | 'project';
+    readonly [RelationKeys]?: 'branches' | 'messages' | 'project';
   };
   export type public_WorkspaceBranch = {
     branch: FieldOutputTypes['public']['WorkspaceBranch']['branch'];
@@ -517,6 +528,7 @@ export namespace Models {
 
 export declare const models: {
   public: {
+    Message: Models.public_Message;
     Preview: Models.public_Preview;
     Project: Models.public_Project;
     Repo: Models.public_Repo;
@@ -547,6 +559,72 @@ type ContractBase = Omit<
         readonly kind: 'postgres-schema';
         readonly entries: {
           readonly table: {
+            readonly Message: {
+              columns: {
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly deliveredAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly text: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly workspaceId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'Message_workspaceId_deliveredAt_createdAt_idx_1e5c1aaf';
+                  readonly prefix: 'Message_workspaceId_deliveredAt_createdAt_idx';
+                  readonly columns: readonly ['workspaceId', 'deliveredAt', 'createdAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Message_workspaceId_idx_ba65f874';
+                  readonly prefix: 'Message_workspaceId_idx';
+                  readonly columns: readonly ['workspaceId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Message';
+                    readonly columns: readonly ['workspaceId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly Preview: {
               columns: {
                 readonly id: {
@@ -1110,6 +1188,16 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly wakeRequested: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
               };
               primaryKey: { readonly columns: readonly ['id'] };
               uniques: readonly [
@@ -1247,6 +1335,7 @@ type ContractBase = Omit<
   readonly target: 'postgres';
   readonly targetFamily: 'sql';
   readonly roots: {
+    readonly Message: { readonly namespace: 'public' & NamespaceId; readonly model: 'Message' };
     readonly Preview: { readonly namespace: 'public' & NamespaceId; readonly model: 'Preview' };
     readonly Project: { readonly namespace: 'public' & NamespaceId; readonly model: 'Project' };
     readonly Repo: { readonly namespace: 'public' & NamespaceId; readonly model: 'Repo' };
@@ -1270,6 +1359,63 @@ type ContractBase = Omit<
     readonly namespaces: {
       readonly public: {
         readonly models: {
+          readonly Message: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly deliveredAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly text: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly workspaceId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly workspace: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['workspaceId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'Message';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly deliveredAt: { readonly column: 'deliveredAt' };
+                readonly id: { readonly column: 'id' };
+                readonly text: { readonly column: 'text' };
+                readonly workspaceId: { readonly column: 'workspaceId' };
+              };
+            };
+          };
           readonly Preview: {
             readonly fields: {
               readonly id: {
@@ -1780,12 +1926,27 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly wakeRequested: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
             };
             readonly relations: {
               readonly branches: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
                   readonly model: 'WorkspaceBranch';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['workspaceId'];
+                };
+              };
+              readonly messages: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Message';
                 };
                 readonly cardinality: '1:N';
                 readonly on: {
@@ -1826,6 +1987,7 @@ type ContractBase = Omit<
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly version: { readonly column: 'version' };
                 readonly waitingFor: { readonly column: 'waitingFor' };
+                readonly wakeRequested: { readonly column: 'wakeRequested' };
               };
             };
           };
@@ -1992,6 +2154,26 @@ type ContractBase = Omit<
     readonly executionHash: ExecutionHash;
     readonly mutations: {
       readonly defaults: readonly [
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Message';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'Message';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
         {
           readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
           readonly ref: {
