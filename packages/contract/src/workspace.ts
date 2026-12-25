@@ -1,0 +1,96 @@
+import {z} from 'zod';
+import {ProjectNameSchema, ProjectSizeSchema, TextSchema} from './project.ts';
+
+/** The kinds of workspaces. */
+export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
+/** The purpose of a workspace: a task, a project's desk, the triage of an event or a scheduled job. */
+export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
+
+/** The states of a workspace. */
+export const WorkspaceStateSchema = z.enum([
+  'queued',
+  'proposed',
+  'starting',
+  'running',
+  'sleeping',
+  'asleep',
+  'failed',
+  'archived',
+]);
+/** The state of a workspace. `starting`, `running` and `sleeping` ones have a pod. */
+export type WorkspaceState = z.infer<typeof WorkspaceStateSchema>;
+
+/** The states of Pi in a workspace. */
+export const AgentStateSchema = z.enum([
+  'idle',
+  'working',
+  'background',
+  'waiting',
+  'done',
+  'error',
+]);
+/** The state of Pi in a workspace: that of its most urgent tab. */
+export type AgentState = z.infer<typeof AgentStateSchema>;
+
+/** The name of a workspace, unique among all workspaces, removed ones included. */
+export const WorkspaceNameSchema = z
+  .string()
+  // Leaves room for "-" and a 32-character token in a DNS label
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/,
+    'Must be 1 to 30 lowercase letters, digits or -, and start and end with a letter or digit',
+  );
+
+/** The body of `POST /v1/workspaces`. The API derives the name from the prompt when missing. */
+export const CreateWorkspaceRequestSchema = z.strictObject({
+  project: ProjectNameSchema,
+  name: WorkspaceNameSchema.optional(),
+  prompt: TextSchema.trim().min(1).max(32_768).optional(),
+});
+/** The workspace to create: its project, and its first message to Pi. */
+export type CreateWorkspaceRequest = z.infer<typeof CreateWorkspaceRequestSchema>;
+
+/** A repo of a workspace, and the branch it works on there. */
+export const WorkspaceBranchSchema = z.object({repo: z.string(), branch: z.string()});
+/** The branch a workspace works on in one of its repos. */
+export type WorkspaceBranch = z.infer<typeof WorkspaceBranchSchema>;
+
+/** The body of `GET /v1/workspaces/:idOrName`, and of a successful `POST` or `DELETE`. */
+export const WorkspaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The project's name. */
+  project: z.string(),
+  size: ProjectSizeSchema,
+  kind: WorkspaceKindSchema,
+  state: WorkspaceStateSchema,
+  agentState: AgentStateSchema,
+  /** The question Pi waits for an answer to, when it has a title. */
+  waitingFor: z.string().nullable(),
+  prompt: z.string().nullable(),
+  failureReason: z.string().nullable(),
+  /** In the order of the project's repos. */
+  branches: z.array(WorkspaceBranchSchema),
+  lastActiveAt: z.iso.datetime(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+/** A remote working environment of a project. */
+export type Workspace = z.infer<typeof WorkspaceSchema>;
+
+/** The body of `GET /v1/workspaces`. */
+export const WorkspaceListResponseSchema = z.object({workspaces: z.array(WorkspaceSchema)});
+/** The workspaces, newest first. */
+export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
+
+/** The body of `POST /internal/report`, which a workspace's pod sends. */
+export const WorkspaceReportSchema = z.strictObject({
+  /** Whether the pod finished setting itself up. */
+  ready: z.boolean().optional(),
+  agentState: AgentStateSchema,
+  waitingFor: TextSchema.trim().min(1).max(200).nullable().optional(),
+  /** Whether Pi is at work, which keeps the workspace active. */
+  activity: z.boolean().optional(),
+});
+/** The state of a workspace, as its pod reports it. */
+export type WorkspaceReport = z.infer<typeof WorkspaceReportSchema>;

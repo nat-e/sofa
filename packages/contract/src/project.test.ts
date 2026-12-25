@@ -267,9 +267,19 @@ describe('services', () => {
     {path: '/config', folder: 'services/radarr'},
     {path: '/var/lib/postgresql/18/docker', folder: 'db'},
     {path: '/process/..data', folder: '.cache/...'},
-    {path: '/devices', folder: 'watch_club/tmp/my catalog'},
+    {path: '/devices', folder: 'repos/watch_club/tmp/my catalog'},
+    {path: '/run', folder: null},
+    {path: '/run'},
   ])('accepts the mount %j', mount => {
     expect(invalidPaths({services: [service({mounts: [mount]})]})).toEqual([]);
+  });
+
+  it('has no folder in the workspace when it is left out', () => {
+    const services = [service({mounts: [{path: '/run'}]})];
+
+    expect(parseProjectConfig({name: 'life', services})).toMatchObject({
+      config: {services: [{mounts: [{path: '/run', folder: null}]}]},
+    });
   });
 
   it.each([

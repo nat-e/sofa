@@ -1,5 +1,6 @@
 import {
   API_VERSION_HEADER,
+  MIN_CLI_VERSION,
   type Project,
   type ProjectConfig,
   ProjectConfigSchema,
@@ -69,7 +70,7 @@ afterEach(async () => {
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   return app.request(path, {
     method,
-    headers: {[API_VERSION_HEADER]: '0.1.0'},
+    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
@@ -290,7 +291,7 @@ it('requires a recent CLI', async () => {
 });
 
 it.each(['public', 'internal'])('is not served on the %s listener', async listener => {
-  const headers = {[API_VERSION_HEADER]: '0.1.0'};
+  const headers = {[API_VERSION_HEADER]: MIN_CLI_VERSION};
 
   for (const path of ['/v1/projects', '/v1/projects/life']) {
     expect((await createApp(listener).request(path, {headers})).status).toBe(404);

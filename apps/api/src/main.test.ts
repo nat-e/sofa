@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
-import {API_VERSION_HEADER} from '@sofa/contract';
+import {API_VERSION_HEADER, MIN_CLI_VERSION} from '@sofa/contract';
 import {afterEach, describe, expect, it} from 'vitest';
 
 type Listener = 'public' | 'private' | 'internal';
@@ -55,7 +55,7 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
 
   return {
     process: child,
-    get(listener, path, cliVersion = '0.1.0') {
+    get(listener, path, cliVersion = MIN_CLI_VERSION) {
       const port = ports.get(listener);
       assert(port !== undefined, `The ${listener} listener did not start`);
       const headers = new Headers();
@@ -80,7 +80,7 @@ describe('with Postgres', () => {
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual({
       version: 'sha-1234567',
-      minCliVersion: '0.1.0',
+      minCliVersion: MIN_CLI_VERSION,
       database: 'ok',
       paused: false,
       maxLargeWorkspaces: 4,
@@ -98,14 +98,14 @@ describe('with Postgres', () => {
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {
     api = await startApi();
 
-    for (const cliVersion of [null, 'latest', '0.1.0-beta.1', '0.0.9']) {
+    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.1.0']) {
       const response = await api.get('private', '/v1/status', cliVersion);
       expect(response.status).toBe(426);
       expect(await response.json()).toEqual({
         error: {
           code: 'CLI_UPGRADE_REQUIRED',
-          message: 'sofa CLI >= 0.1.0 required',
-          minVersion: '0.1.0',
+          message: `sofa CLI >= ${MIN_CLI_VERSION} required`,
+          minVersion: MIN_CLI_VERSION,
         },
       });
     }

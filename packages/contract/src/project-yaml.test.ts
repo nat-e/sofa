@@ -2,34 +2,68 @@ import {describe, expect, it} from 'vitest';
 import {type Project, type ProjectConfig, ProjectConfigSchema} from './project.ts';
 import {formatProjectYaml, parseProjectYaml, renderProjectTemplate} from './project-yaml.ts';
 
+/** The project of INF-61's spec, without the quotes that YAML does not need. */
 const WATCH_CLUB_YAML = `name: watch_club
 size: large
-setupCommand: ./scripts/sofa-setup.sh
-devCommand: process-compose up
+setupCommand: ./scripts/workspace/setup.sh
+devCommand: mise exec -- process-compose up --use-uds
 secretName: sofa-project-watch-club
 repos:
   - name: watch_club
     url: https://github.com/nat-e/watch_club.git
-    defaultBranch: main
+    defaultBranch: rust
     access: branches
 services:
   - name: db
     image: postgres:18.3-trixie
     variables:
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_INITDB_ARGS: -c max_connections=500
     mounts:
       - path: /var/lib/postgresql/18/docker
         folder: services/db
+      - path: /var/run/postgresql
   - name: radarr
     image: lscr.io/linuxserver/radarr:6.2.1
+    variables:
+      RADARR__AUTH__METHOD: External
     mounts:
       - path: /config
         folder: services/radarr
       - path: /media
-        folder: watch_club/tmp/catalog
+        folder: repos/watch_club/tmp/catalog
+      - path: /run
+  - name: sonarr
+    image: lscr.io/linuxserver/sonarr:4.0.19
+    variables:
+      SONARR__AUTH__METHOD: External
+    mounts:
+      - path: /config
+        folder: services/sonarr
+      - path: /media
+        folder: repos/watch_club/tmp/catalog
+      - path: /run
+  - name: sportarr
+    image: sportarr/sportarr:4.1.12.1122
+    mounts:
+      - path: /config
+        folder: services/sportarr
+      - path: /media
+        folder: repos/watch_club/tmp/catalog
+  - name: chaptarr
+    image: chaptarr/chaptarr:0.9.1000
+    variables:
+      CHAPTARR__AUTH__METHOD: External
+    mounts:
+      - path: /config
+        folder: services/chaptarr
+      - path: /media
+        folder: repos/watch_club/tmp/catalog
 previews:
   - name: web
-    port: 5173
+    port: 4101
+  - name: expo
+    port: 4102
 `;
 
 const LIFE_YAML = `name: life
@@ -195,7 +229,7 @@ describe('renderProjectTemplate', () => {
     const config = parse(yaml);
     expect(config).toMatchObject({instructions: 'Answer in French.\n', paused: true});
     expect(config.repos).toHaveLength(1);
-    expect(config.services[0]?.mounts).toHaveLength(1);
+    expect(config.services[0]?.mounts).toHaveLength(2);
     expect(config.previews).toHaveLength(1);
   });
 });

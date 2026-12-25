@@ -68,7 +68,9 @@ export function formatProjectYaml(config: ProjectConfig): string {
         name,
         image,
         variables: Object.keys(variables).length > 0 ? variables : undefined,
-        mounts: undefinedIfEmpty(mounts.map(({path, folder}) => ({path, folder}))),
+        mounts: undefinedIfEmpty(
+          mounts.map(({path, folder}) => ({path, folder: folder ?? undefined})),
+        ),
       })),
     ),
     previews: undefinedIfEmpty(config.previews.map(({name, port}) => ({name, port}))),
@@ -136,7 +138,8 @@ size: small
 #     access: branches
 
 # Containers that run next to the workspace, on localhost. Their images must be pinned to a version.
-# A mount's folder is in the workspace. Variables are not secret
+# A mount's folder is in the workspace. Without one, the path is an empty folder that restarts clear.
+# Variables are not secret
 # services:
 #   - name: db
 #     image: postgres:18.3-trixie
@@ -145,6 +148,7 @@ size: small
 #     mounts:
 #       - path: /var/lib/postgresql/18/docker
 #         folder: services/db
+#       - path: /var/run/postgresql
 
 # The ports of the workspace to open in a browser
 # previews:
