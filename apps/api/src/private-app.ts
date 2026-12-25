@@ -12,12 +12,19 @@ import {createWorkspaceRoutes} from './workspace-routes.ts';
 interface PrivateAppOptions {
   database: Database;
   workspaces: WorkspaceManager;
+  /** The domain that previews are under. Without it, workspaces have no preview URLs. */
+  previewDomain?: string;
   /** The control plane's own version. */
   version: string;
 }
 
 /** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
-export function createPrivateApp({database, workspaces, version}: PrivateAppOptions): Hono {
+export function createPrivateApp({
+  database,
+  workspaces,
+  previewDomain,
+  version,
+}: PrivateAppOptions): Hono {
   const app = createApp('private', {quietPaths: ['/healthz', '/readyz']});
 
   app.get('/healthz', c => c.json({ok: true} satisfies HealthResponse));
@@ -49,7 +56,7 @@ export function createPrivateApp({database, workspaces, version}: PrivateAppOpti
     return c.json(status);
   });
   app.route('/v1/projects', createProjectRoutes(database));
-  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces));
+  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, previewDomain));
 
   return app;
 }

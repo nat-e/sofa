@@ -1,0 +1,90 @@
+import {describe, expect, it} from 'vitest';
+import {PREVIEW_TOKEN} from '../test/fixtures.ts';
+import {buildPreviewUrls, parsePreviewDomain, parsePreviewHost} from './preview-url.ts';
+
+const DOMAIN = 'preview.example';
+/** The longest domain with room for the label of a preview. */
+const LONG_DOMAIN = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(61)}`;
+
+describe('parsePreviewDomain', () => {
+  it.each([
+    ['preview.example', 'preview.example'],
+    [' Preview.EXAMPLE.\n', 'preview.example'],
+    ['a-1.b.c', 'a-1.b.c'],
+    [LONG_DOMAIN, LONG_DOMAIN],
+    [undefined, undefined],
+  ])('accepts %j', (value, domain) => {
+    expect(parsePreviewDomain(value)).toBe(domain);
+  });
+
+  it.each([
+    '',
+    '.',
+    'example',
+    'example.',
+    'preview.example..',
+    '.preview.example',
+    '*.preview.example',
+    'https://preview.example',
+    'preview.example:443',
+    'preview.example/',
+    'pre_view.example',
+    '-a.example',
+    'a-.example',
+    `${'a'.repeat(64)}.example`,
+    `${LONG_DOMAIN}c`,
+  ])('rejects %j', value => {
+    expect(() => parsePreviewDomain(value)).toThrow('Invalid SOFA_PREVIEW_DOMAIN');
+  });
+});
+
+describe('parsePreviewHost', () => {
+  it.each([
+    ['web', `web-${PREVIEW_TOKEN}.${DOMAIN}`],
+    ['web', `WEB-${PREVIEW_TOKEN.toUpperCase()}.Preview.Example`],
+    ['web', `web-${PREVIEW_TOKEN}.${DOMAIN}.`],
+    ['web', `web-${PREVIEW_TOKEN}.${DOMAIN}:443`],
+    ['web', `web-${PREVIEW_TOKEN}.${DOMAIN}.:443`],
+    ['a-b--c', `a-b--c-${PREVIEW_TOKEN}.${DOMAIN}`],
+    ['a'.repeat(30), `${'a'.repeat(30)}-${PREVIEW_TOKEN}.${DOMAIN}`],
+  ])('finds the preview %s in %s', (previewName, host) => {
+    expect(parsePreviewHost(host, DOMAIN)).toEqual({
+      previewName,
+      previewToken: PREVIEW_TOKEN,
+      canonicalHost: `${previewName}-${PREVIEW_TOKEN}.${DOMAIN}`,
+    });
+  });
+
+  it.each([
+    '',
+    DOMAIN,
+    `.${DOMAIN}`,
+    `web.${DOMAIN}`,
+    `${PREVIEW_TOKEN}.${DOMAIN}`,
+    `-${PREVIEW_TOKEN}.${DOMAIN}`,
+    `1a-${PREVIEW_TOKEN}.${DOMAIN}`,
+    `web--${PREVIEW_TOKEN}.${DOMAIN}`,
+    `web-${PREVIEW_TOKEN.slice(1)}.${DOMAIN}`,
+    `web-${PREVIEW_TOKEN.slice(1)}g.${DOMAIN}`,
+    `${'a'.repeat(31)}-${PREVIEW_TOKEN}.${DOMAIN}`,
+    `a.web-${PREVIEW_TOKEN}.${DOMAIN}`,
+    `web-${PREVIEW_TOKEN}.${DOMAIN}..`,
+    `web-${PREVIEW_TOKEN}.${DOMAIN}.evil.example`,
+    `web-${PREVIEW_TOKEN}.evil${DOMAIN}`,
+    `web-${PREVIEW_TOKEN}.previewxexample`,
+  ])('finds none in "%s"', host => {
+    expect(parsePreviewHost(host, DOMAIN)).toBeNull();
+  });
+});
+
+it('builds the URL of each preview, without those on a port that is refused', () => {
+  const previews = [
+    {name: 'web', port: 5173},
+    {name: 'ssh', port: 2222},
+    {name: 'http', port: 80},
+  ];
+
+  expect(buildPreviewUrls(previews, PREVIEW_TOKEN, DOMAIN)).toEqual([
+    {name: 'web', port: 5173, url: `https://web-${PREVIEW_TOKEN}.${DOMAIN}`},
+  ]);
+});

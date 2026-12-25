@@ -8,6 +8,7 @@ import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -29,6 +30,7 @@ const {
   SOFA_API_INTERNAL_URL = 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   SOFA_CHEZMOI_REPO,
   SOFA_GATEWAY_SSH_PUBLIC_KEY,
+  SOFA_PREVIEW_DOMAIN,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
 } = process.env;
 
@@ -63,6 +65,7 @@ function listen(listener: string, app: Hono, port: string) {
   });
 }
 
+const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
@@ -85,6 +88,7 @@ const workspaces = new WorkspaceManager({
     internalApiUrl: SOFA_API_INTERNAL_URL,
     chezmoiRepo: SOFA_CHEZMOI_REPO,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
+    previewDomain,
   },
   onWorkspaceRevoked(workspaceId) {
     github?.clearWorkspace(workspaceId);
@@ -100,7 +104,11 @@ const reconciler = new Reconciler({
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
-  listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
+  listen(
+    'private',
+    createPrivateApp({database, workspaces, previewDomain, version: SOFA_VERSION}),
+    PRIVATE_PORT,
+  ),
   listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
 ];
 

@@ -22,6 +22,7 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import {log} from './log.ts';
+import type {Preview} from './preview-url.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
@@ -183,6 +184,88 @@ export async function findSshHost(
       .select('id', 'name', 'state', 'sshHostPublicKey')
       .first(),
   );
+}
+
+/** A workspace with the addresses of its previews, which its token makes secret. */
+interface WorkspacePreviews {
+  id: string;
+  name: string;
+  state: WorkspaceState;
+  previewToken: string;
+  previews: Preview[];
+}
+
+/**
+ * Returns the previews of the workspace with this ID or name, ordered by name, or null if there is no
+ * such workspace.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findWorkspacePreviews(
+  database: Database,
+  idOrName: string,
+): Promise<WorkspacePreviews | null> {
+  const key = workspaceKey(idOrName);
+  if (!key) {
+    return null;
+  }
+  return database.run(async client => {
+    const row = await selectPreviews(client).where(key).first();
+    if (!row) {
+      return null;
+    }
+    const {id, name, state, previewToken, project} = row;
+    return {id, name, state, previewToken, previews: project?.previews ?? []};
+  });
+}
+
+/** A workspace that the token of a preview's address belongs to. */
+export interface PreviewedWorkspace extends WorkspaceSnapshot {
+  name: string;
+  previews: Preview[];
+}
+
+/**
+ * Returns the workspace that a preview token belongs to, archived ones included, or null if there is
+ * none.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findWorkspaceByPreviewToken(
+  database: Database,
+  previewToken: string,
+): Promise<PreviewedWorkspace | null> {
+  const row = await database.run(client => selectPreviews(client).where({previewToken}).first());
+  if (!row || !isSameToken(row.previewToken, previewToken)) {
+    return null;
+  }
+  const {id, name, state, version, updatedAt, project} = row;
+  return {id, name, state, version, updatedAt, previews: project?.previews ?? []};
+}
+
+/** Returns the query of workspaces with their previews. */
+function selectPreviews(client: Client) {
+  return client.orm.public.Workspace.select(
+    'id',
+    'name',
+    'state',
+    'version',
+    'updatedAt',
+    'previewToken',
+  ).include('project', project =>
+    project
+      .select('id')
+      .include('previews', previews =>
+        previews.select('name', 'port').orderBy(preview => preview.name.asc()),
+      ),
+  );
+}
+
+/** Returns whether two tokens are equal, in a time that does not tell how much of them is. */
+function isSameToken(stored: string, given: string): boolean {
+  const a = Buffer.from(stored);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -522,18 +605,18 @@ export async function fillSlots(
 }
 
 /**
- * Returns a workspace that is still `starting` in this version, or null if its state has changed
- * since.
+ * Returns a workspace that is still `starting` in this version, with the token of its previews, or
+ * null if its state has changed since.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findStartingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
-): Promise<Workspace | null> {
+): Promise<{workspace: Workspace; previewToken: string} | null> {
   return database.run(async client => {
     const row = await selectWorkspaces(client).where({id, version, state: 'starting'}).first();
-    return row && toWorkspace(row);
+    return row && {workspace: toWorkspace(row), previewToken: row.previewToken};
   });
 }
 

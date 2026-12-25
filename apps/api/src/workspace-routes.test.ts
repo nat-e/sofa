@@ -6,12 +6,13 @@ import {
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
+  WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {containerStatus, createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -446,7 +447,7 @@ describe('starting', () => {
       if (method === 'createPod' && staleToken === '') {
         const [{id}] = (await sql.query('SELECT id FROM "Workspace"')).rows;
         staleToken = 'stale';
-        const start = {version: 2, token: staleToken};
+        const start = {version: 2, token: staleToken, previewToken: PREVIEW_TOKEN};
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
       }
@@ -483,7 +484,9 @@ describe('starting', () => {
       let id = '';
       let newerPod: ClusterPod | undefined;
       const addPod = (start: {version: number; token: string}) =>
-        cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
+        cluster.addPod(
+          buildPod({...WORKSPACE, id}, PROJECT, {...start, previewToken: PREVIEW_TOKEN}, RUNTIME),
+        );
       cluster.before = async method => {
         if (newerPod) {
           return;
@@ -738,6 +741,92 @@ describe('GET /v1/workspaces/:idOrName/connect', () => {
     await issueToken(database, rows[0]);
 
     expect(await storedKeys()).toEqual([null]);
+  });
+});
+
+describe('GET /v1/workspaces/:idOrName/urls', () => {
+  const urls = (idOrName: string) => request('GET', `/v1/workspaces/${idOrName}/urls`);
+
+  let id: string;
+  let previewToken: string;
+
+  beforeEach(async () => {
+    const previews = [
+      {name: 'web', port: 5173},
+      {name: 'admin-api', port: 8080},
+    ];
+    await createProject(database, ProjectConfigSchema.parse({name: 'app', previews}));
+    ({id} = await create({project: 'app', name: 'login'}));
+    const {rows} = await sql.query('SELECT "previewToken" FROM "Workspace"');
+    [{previewToken}] = rows;
+    app = createPrivateApp({
+      database,
+      workspaces: manager,
+      previewDomain: 'preview.example',
+      version: 'dev',
+    });
+  });
+
+  it('returns the URLs of the previews in order, by name or ID', async () => {
+    for (const idOrName of ['login', id]) {
+      const response = await urls(idOrName);
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toEqual({
+        workspaceId: id,
+        name: 'login',
+        state: 'queued',
+        previews: [
+          {
+            name: 'admin-api',
+            port: 8080,
+            url: `https://admin-api-${previewToken}.preview.example`,
+          },
+          {name: 'web', port: 5173, url: `https://web-${previewToken}.preview.example`},
+        ],
+      });
+      expect(WorkspaceUrlsResponseSchema.parse(body)).toEqual(body);
+    }
+  });
+
+  it('leaves out the ports that an older API accepted', async () => {
+    await sql.query(`UPDATE "Preview" SET port = 2222 WHERE name = 'web'`);
+    await sql.query(`UPDATE "Preview" SET port = 80 WHERE name = 'admin-api'`);
+
+    expect(await (await urls('login')).json()).toMatchObject({previews: []});
+  });
+
+  it('answers with 503 without a preview domain, whether or not the workspace exists', async () => {
+    app = createPrivateApp({database, workspaces: manager, version: 'dev'});
+
+    for (const idOrName of ['login', 'missing']) {
+      const response = await urls(idOrName);
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual(refusal('PREVIEW_NOT_CONFIGURED'));
+    }
+  });
+
+  it('refuses a workspace that does not exist or was removed', async () => {
+    const missing = await urls('missing');
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual(refusal('NOT_FOUND', 'Workspace missing not found'));
+
+    await remove('login');
+    const removed = await urls('login');
+    expect(removed.status).toBe(409);
+    expect(await removed.json()).toEqual(
+      refusal('WORKSPACE_ARCHIVED', 'Workspace login was removed'),
+    );
+  });
+
+  it('is the only route with the token', async () => {
+    for (const path of ['', '?includeArchived=true', '/login']) {
+      const response = await request('GET', `/v1/workspaces${path}`);
+
+      expect(await response.text()).not.toContain(previewToken);
+    }
   });
 });
 

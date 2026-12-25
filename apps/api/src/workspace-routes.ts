@@ -2,10 +2,12 @@ import {
   CreateWorkspaceRequestSchema,
   type WorkspaceConnectResponse,
   type WorkspaceListResponse,
+  type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {buildPreviewUrls} from './preview-url.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type WorkspaceManager,
@@ -14,6 +16,7 @@ import {
 } from './workspace-manager.ts';
 import {
   findWorkspace,
+  findWorkspacePreviews,
   listWorkspaces,
   ProjectPausedError,
   SofaPausedError,
@@ -21,8 +24,15 @@ import {
   WorkspaceNotFailedError,
 } from './workspace-store.ts';
 
-/** Returns the routes that list, read, create, connect to, retry and remove workspaces. */
-export function createWorkspaceRoutes(database: Database, manager: WorkspaceManager): Hono {
+/**
+ * Returns the routes that list, read, create, connect to, retry and remove workspaces, and that
+ * return the URLs of their previews under `previewDomain`.
+ */
+export function createWorkspaceRoutes(
+  database: Database,
+  manager: WorkspaceManager,
+  previewDomain?: string,
+): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
@@ -76,6 +86,29 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
       throw error;
     }
     return target ? c.json(target) : workspaceNotFound(c, idOrName);
+  });
+
+  // Apart from the workspace itself, which the CLI keeps in a cache: the URLs are secrets
+  app.get('/:idOrName/urls', async c => {
+    if (previewDomain === undefined) {
+      return c.json(errorEnvelope('PREVIEW_NOT_CONFIGURED', 'Sofa has no preview domain'), 503);
+    }
+    const idOrName = c.req.param('idOrName');
+    const workspace = await findWorkspacePreviews(database, idOrName);
+    if (!workspace) {
+      return workspaceNotFound(c, idOrName);
+    }
+    const {id, name, state, previewToken, previews} = workspace;
+    if (state === 'archived') {
+      return c.json(errorEnvelope('WORKSPACE_ARCHIVED', `Workspace ${name} was removed`), 409);
+    }
+    const urls: WorkspaceUrlsResponse = {
+      workspaceId: id,
+      name,
+      state,
+      previews: buildPreviewUrls(previews, previewToken, previewDomain),
+    };
+    return c.json(urls);
   });
 
   app.post('/:idOrName/retry', async c => {
