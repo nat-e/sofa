@@ -1,0 +1,11 @@
+{
+  "piVersion": "1.11.0",
+  "npmPackages": [
+    "npm:@gotgenes/pi-anthropic-auth@3.9.0",
+    "npm:@gotgenes/pi-subagents@26.0.2",
+    "npm:pi-web-access@0.48.0",
+    "npm:pi-tidy@0.13.1",
+    "npm:@plannotator/pi-extension@0.29.27",
+    "npm:@cortexkit/pi-antigravity-auth@3.2.14"
+  ]
+}

@@ -1,0 +1,115 @@
+name: Workspace image
+
+# Publishes the image of workspaces when it changes here, or when nat-e/pi-extensions asks for it after
+# a push to its main. Only the layers of Pi and its extensions then change
+on:
+  pull_request:
+    paths: &paths
+      - images/workspace/**
+      - packages/pod/**
+      - packages/contract/**
+      - pnpm-lock.yaml
+      - .dockerignore
+      - .github/workflows/workspace-image.yml
+      - scripts/workspace-smoke-test.sh
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      pi_extensions_sha:
+        description: The commit of nat-e/pi-extensions, or its latest one if empty
+        type: string
+
+permissions: {}
+
+# Runs queue up, so that an older image never replaces a newer one
+concurrency:
+  group: workspace-image-${{ github.ref }}
+  cancel-in-progress: false
+
+# Only main writes to the cache, so a pull request cannot change what main's runs reuse
+jobs:
+  test:
+    name: Workspace image smoke test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      pi_extensions_sha: ${{ steps.pi-extensions.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the commit of nat-e/pi-extensions
+        id: pi-extensions
+        env:
+          REQUESTED_SHA: ${{ inputs.pi_extensions_sha }}
+        run: |
+          sha=$REQUESTED_SHA
+          if [[ -z $sha ]]; then
+            sha=$(git ls-remote https://github.com/nat-e/pi-extensions.git refs/heads/main | cut -f 1)
+          fi
+          if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The commit of nat-e/pi-extensions must have 40 hexadecimal digits"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/workspace/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: sofa-workspace:ci
+          build-args: PI_EXTENSIONS_SHA=${{ steps.pi-extensions.outputs.sha }}
+          cache-from: type=gha,scope=workspace
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=workspace' || '' }}
+
+      - run: scripts/workspace-smoke-test.sh sofa-workspace:ci
+
+  publish:
+    name: Publish the sofa-workspace image
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/nat-e/sofa-workspace
+      PI_EXTENSIONS_SHA: ${{ needs.test.outputs.pi_extensions_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Name the version after both commits
+        run: echo "VERSION=sha-${GITHUB_SHA::7}-${PI_EXTENSIONS_SHA::7}" >> "$GITHUB_ENV"
+
+      # Reuses the layers the smoke test built
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/workspace/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: PI_EXTENSIONS_SHA=${{ env.PI_EXTENSIONS_SHA }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:main
+          cache-from: type=gha,scope=workspace
