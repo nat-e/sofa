@@ -25,12 +25,14 @@ describe('StatusResponseSchema', () => {
 });
 
 describe('HealthResponseSchema', () => {
-  it.each([{ok: true}, {ok: true, database: 'ok'}, {ok: false, database: 'error'}])(
-    'accepts %j',
-    health => {
-      expect(HealthResponseSchema.parse(health)).toEqual(health);
-    },
-  );
+  it.each([
+    {ok: true},
+    {ok: true, database: 'ok'},
+    {ok: false, database: 'error'},
+    {ok: false, database: 'ok'},
+  ])('accepts %j', health => {
+    expect(HealthResponseSchema.parse(health)).toEqual(health);
+  });
 
   it.each([{ok: false}, {ok: true, database: 'error'}])('rejects %j', health => {
     expect(HealthResponseSchema.safeParse(health).success).toBe(false);

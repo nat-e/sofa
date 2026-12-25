@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
-import {API_VERSION_HEADER} from '@sofa/contract';
+import {API_VERSION_HEADER, MIN_CLI_VERSION} from '@sofa/contract';
 import {afterEach, describe, expect, it} from 'vitest';
 
 type Listener = 'public' | 'private' | 'internal';
@@ -55,7 +55,7 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
 
   return {
     process: child,
-    get(listener, path, cliVersion = '0.1.0') {
+    get(listener, path, cliVersion = MIN_CLI_VERSION) {
       const port = ports.get(listener);
       assert(port !== undefined, `The ${listener} listener did not start`);
       const headers = new Headers();
@@ -80,7 +80,7 @@ describe('with Postgres', () => {
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual({
       version: 'sha-1234567',
-      minCliVersion: '0.1.0',
+      minCliVersion: MIN_CLI_VERSION,
       database: 'ok',
       paused: false,
       maxLargeWorkspaces: 4,
@@ -90,22 +90,23 @@ describe('with Postgres', () => {
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ok: true});
 
-    const readiness = await api.get('private', '/readyz', /* cliVersion= */ null);
-    expect(readiness.status).toBe(200);
-    expect(await readiness.json()).toEqual({ok: true, database: 'ok'});
+    // Once the jobs have started
+    await expect
+      .poll(async () => (await api?.get('private', '/readyz', /* cliVersion= */ null))?.json())
+      .toEqual({ok: true, database: 'ok'});
   });
 
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {
     api = await startApi();
 
-    for (const cliVersion of [null, 'latest', '0.1.0-beta.1', '0.0.9']) {
+    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.1.0']) {
       const response = await api.get('private', '/v1/status', cliVersion);
       expect(response.status).toBe(426);
       expect(await response.json()).toEqual({
         error: {
           code: 'CLI_UPGRADE_REQUIRED',
-          message: 'sofa CLI >= 0.1.0 required',
-          minVersion: '0.1.0',
+          message: `sofa CLI >= ${MIN_CLI_VERSION} required`,
+          minVersion: MIN_CLI_VERSION,
         },
       });
     }
@@ -157,6 +158,22 @@ it('stays up without Postgres, and reports it', async () => {
   expect(await readiness.json()).toEqual({ok: false, database: 'error'});
 
   expect((await api.get('private', '/healthz')).status).toBe(200);
+});
+
+it('exits cleanly without Postgres', async () => {
+  api = await startApi({DATABASE_URL: 'postgres://sofa:sofa@localhost:1/sofa'});
+
+  api.process.kill('SIGTERM');
+
+  expect(await once(api.process, 'exit')).toEqual([0, null]);
+});
+
+it('only accepts reports on the internal listener', async () => {
+  api = await startApi();
+
+  expect((await api.get('internal', '/internal/report')).status).toBe(401);
+  expect((await api.get('private', '/internal/report')).status).toBe(404);
+  expect((await api.get('public', '/internal/report')).status).toBe(404);
 });
 
 it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"', port => {

@@ -42,6 +42,14 @@ if "$sofa" project new --file - <<<"$yaml"; then
   exit 1
 fi
 
+# Without a cluster, the workspace cannot start, but is stored and removed
+"$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
+"$sofa" ls | grep "^$project-hi "
+"$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
+"$sofa" rm "$project-hi"
+[[ -z $("$sofa" ls --tsv) ]]
+"$sofa" ls --all | grep --quiet "^$project-hi .* archived "
+
 docker stop "$container" >/dev/null
 if [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") != 0 ]]; then
   echo "The API did not shut down cleanly" >&2

@@ -1,5 +1,9 @@
 import {SqlConnectionError, SqlQueryError} from '@prisma/orm-family-sql/errors';
-import postgres, {type PostgresClient} from '@prisma/orm-postgres/runtime';
+import postgres, {
+  type PostgresClient,
+  type PostgresTransactionContext,
+  param,
+} from '@prisma/orm-postgres/runtime';
 import {contractFromJson} from '@prisma/orm-postgres/static';
 import {Client, Pool} from 'pg';
 import {log} from './log.ts';
@@ -10,6 +14,23 @@ const CONTRACT = contractFromJson<Contract>(contractJson);
 
 /** The SQLSTATE of a statement Postgres canceled, as `statement_timeout` does. */
 const QUERY_CANCELED = '57014';
+
+/** The SQLSTATE of a row that repeats another one's unique value. */
+export const UNIQUE_VIOLATION = '23505';
+
+/** The SQLSTATE of a row that refers to a missing one. */
+export const FOREIGN_KEY_VIOLATION = '23503';
+
+/** The SQLSTATE of deleting a row that `ON DELETE RESTRICT` protects, as another one refers to it. */
+export const RESTRICT_VIOLATION = '23001';
+
+/** A Prisma transaction. */
+export type Transaction = PostgresTransactionContext<Contract>;
+
+/** The part of a database that pg-boss needs: SQL, with a value for each `$1`, `$2`… */
+export interface SqlExecutor {
+  executeSql(text: string, values?: unknown[]): Promise<{rows: unknown[]}>;
+}
 
 /** An error thrown when Postgres cannot be reached, or does not answer in time. */
 export class DatabaseUnavailableError extends Error {
@@ -40,11 +61,14 @@ class DisconnectingClient extends Client {
 
 /** The control plane's Postgres. Connects on first use, and again after Postgres restarts. */
 export class Database {
+  /** The URL, with the password, for libraries that open their own connections. */
+  readonly url: string;
   private readonly pool: Pool;
   private readonly client: PostgresClient<Contract>;
   private closePromise?: Promise<void>;
 
   constructor(url: string) {
+    this.url = url;
     this.pool = new Pool({
       Client: DisconnectingClient,
       connectionString: url,
@@ -110,4 +134,20 @@ export class Database {
       throw error;
     }
   }
+}
+
+/** Returns what runs SQL in a transaction. Its statements can only return an `id` that is a UUID. */
+export function sqlExecutor(transaction: Transaction): SqlExecutor {
+  return {
+    async executeSql(text, values = []) {
+      // Prisma takes the parts of the text around `$1`, `$2`…, and a value for each
+      const parts = text.split(/\$\d+/);
+      const strings = Object.assign(parts, {raw: parts});
+      const params = [...text.matchAll(/\$(\d+)/g)].map(([, index]) =>
+        param(values[Number(index) - 1], {codecId: 'pg/text@1'}),
+      );
+      const plan = transaction.raw.sql(strings, ...params).returnsRow({id: 'pg/uuid@1'});
+      return {rows: await transaction.query(plan.build())};
+    },
+  };
 }

@@ -41,7 +41,7 @@ jobs:
       - run: pnpm test
 
   image:
-    name: Image smoke test
+    name: API image smoke test
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,16 +73,50 @@ jobs:
         run: pnpm db
       - run: scripts/smoke-test.sh sofa-api:ci
 
+  workspace-image:
+    name: Workspace image smoke test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/workspace/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: sofa-workspace:ci
+          cache-from: type=gha,scope=workspace
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=workspace' || '' }}
+
+      - run: scripts/workspace-smoke-test.sh sofa-workspace:ci
+
   publish:
-    name: Publish the image
-    needs: [checks, image]
+    name: Publish the ${{ matrix.image }} image
+    needs: [checks, image, workspace-image]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    strategy:
+      matrix:
+        include:
+          - image: sofa-api
+            file: apps/api/Dockerfile
+            cache: type=gha
+          - image: sofa-workspace
+            file: images/workspace/Dockerfile
+            cache: type=gha,scope=workspace
     env:
-      IMAGE: ghcr.io/nat-e/sofa-api
+      IMAGE: ghcr.io/nat-e/${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,12 +137,12 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: apps/api/Dockerfile
+          file: ${{ matrix.file }}
           platforms: linux/amd64
           push: true
-          build-args: SOFA_VERSION=${{ env.VERSION }}
+          build-args: ${{ matrix.image == 'sofa-api' && format('SOFA_VERSION={0}', env.VERSION) || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
             ${{ env.IMAGE }}:${{ env.VERSION }}
             ${{ env.IMAGE }}:main
-          cache-from: type=gha
+          cache-from: ${{ matrix.cache }}

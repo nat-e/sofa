@@ -9,7 +9,12 @@ type ApiErrorCode =
   | 'INTERNAL_ERROR'
   | 'NOT_FOUND'
   | 'PROJECT_ALREADY_EXISTS'
-  | 'VALIDATION_ERROR';
+  | 'PROJECT_HAS_WORKSPACES'
+  | 'PROJECT_PAUSED'
+  | 'SOFA_PAUSED'
+  | 'UNAUTHORIZED'
+  | 'VALIDATION_ERROR'
+  | 'WORKSPACE_ALREADY_EXISTS';
 
 interface ErrorFields {
   /** The oldest CLI version that would be accepted. */

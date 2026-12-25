@@ -1,0 +1,371 @@
+import {execFileSync} from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
+import type {BootConfig} from '@sofa/contract';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {setUpWorkspace, type WorkspacePaths} from './boot.ts';
+
+/** Text that a shell or tmux could run. */
+const TRICKY = 'a "b" \'c\' `touch pwned` $(touch pwned) $HOME\n#{pane_id} & touch pwned ;';
+
+let directory: string;
+let paths: WorkspacePaths;
+let origin: string;
+
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), 'sofa-boot-'));
+  const home = join(directory, 'home');
+  mkdirSync(home);
+  mkdirSync(join(directory, 'tmp'));
+  paths = {
+    repos: join(directory, 'repos'),
+    home,
+    tmp: join(directory, 'tmp'),
+    instructions: join(directory, 'instructions.md'),
+    piBridge: '/opt/sofa/pi-bridge/index.js',
+  };
+  // Not the Git config and hooks of the user who runs the tests
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+
+  origin = join(directory, 'origin');
+  mkdirSync(join(origin, 'tmp/catalog'), {recursive: true});
+  writeFileSync(join(origin, 'tmp/catalog/movie'), 'movie');
+  git(origin, 'init', '--quiet', '--initial-branch=trunk');
+  commit('README', 'first');
+
+  mkdirSync(join(directory, 'bin'));
+  vi.stubEnv('PATH', `${join(directory, 'bin')}${delimiter}${process.env.PATH}`);
+  fakeCommand('tmux');
+  fakeCommand('chezmoi');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(directory, {recursive: true});
+});
+
+function git(path: string, ...args: string[]): string {
+  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
+  return execFileSync('git', [...identity, ...args], {cwd: path, encoding: 'utf8'}).trim();
+}
+
+/** Commits a file to the origin. */
+function commit(name: string, content: string): void {
+  writeFileSync(join(origin, name), content);
+  git(origin, 'add', '--all');
+  git(origin, 'commit', '--quiet', `--message=${name}`);
+}
+
+/** Puts a command in the path that writes its arguments to a file, and exits with a code. */
+function fakeCommand(name: string, exitCode = 0): void {
+  const path = join(directory, 'bin', name);
+  writeFileSync(path, `#!/bin/sh\nprintf '%s\\0' "$@" > '${logPath(name)}'\nexit ${exitCode}\n`);
+  chmodSync(path, 0o755);
+}
+
+function logPath(name: string): string {
+  return join(directory, `${name}.log`);
+}
+
+/** Returns the arguments of the last call of a fake command. */
+function argumentsOf(name: string): string[] {
+  return readFileSync(logPath(name), 'utf8').split('\0').slice(0, -1);
+}
+
+function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): void {
+  const config: BootConfig = {
+    repos: [],
+    setupCommand: null,
+    devCommand: null,
+    instructions: null,
+    prompt: null,
+    ...fields,
+  };
+  setUpWorkspace(config, {paths, chezmoiRepo});
+}
+
+function repo(branch = 'sofa/fix') {
+  return {name: 'app', url: `file://${origin}`, defaultBranch: 'trunk', branch};
+}
+
+describe('repos', () => {
+  it('checks out the branch, from the default one', () => {
+    setUp({repos: [repo(), {...repo('trunk'), name: 'docs'}]});
+
+    const app = join(paths.repos, 'app');
+    expect(git(app, 'branch', '--show-current')).toBe('sofa/fix');
+    expect(git(app, 'rev-parse', 'HEAD')).toBe(git(origin, 'rev-parse', 'HEAD'));
+    expect(git(app, 'remote', 'get-url', 'origin')).toBe(`file://${origin}`);
+    expect(git(app, 'status', '--porcelain')).toBe('');
+    expect(git(join(paths.repos, 'docs'), 'branch', '--show-current')).toBe('trunk');
+  });
+
+  it('keeps the folders that are mounted in services', () => {
+    const catalog = join(paths.repos, 'app/tmp/catalog');
+    const empty = join(paths.repos, 'app/data/empty');
+    mkdirSync(catalog, {recursive: true});
+    mkdirSync(empty, {recursive: true});
+    // Written by a service before the checkout
+    writeFileSync(join(catalog, 'movie'), 'other');
+    writeFileSync(join(catalog, 'cache'), 'cache');
+    const inodes = [catalog, empty].map(path => statSync(path).ino);
+
+    setUp({repos: [repo()]});
+
+    expect([catalog, empty].map(path => statSync(path).ino)).toEqual(inodes);
+    expect(readFileSync(join(catalog, 'movie'), 'utf8')).toBe('movie');
+    expect(readFileSync(join(catalog, 'cache'), 'utf8')).toBe('cache');
+  });
+
+  it('keeps commits and changes when the pod starts again', () => {
+    setUp({repos: [repo()]});
+    const app = join(paths.repos, 'app');
+    writeFileSync(join(app, 'committed'), 'mine');
+    git(app, 'add', 'committed');
+    git(app, 'commit', '--quiet', '--message=mine');
+    const head = git(app, 'rev-parse', 'HEAD');
+    writeFileSync(join(app, 'README'), 'changed');
+    writeFileSync(join(app, 'untracked'), 'new');
+    commit('README', 'second');
+
+    setUp({repos: [repo()]});
+
+    expect(git(app, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(app, 'README'), 'utf8')).toBe('changed');
+    expect(readFileSync(join(app, 'untracked'), 'utf8')).toBe('new');
+    expect(git(app, 'rev-parse', 'origin/trunk')).toBe(git(origin, 'rev-parse', 'HEAD'));
+  });
+
+  it('keeps the history that new commits share with the workspace when the pod starts again', () => {
+    setUp({repos: [repo()]});
+    const app = join(paths.repos, 'app');
+    const start = git(app, 'rev-parse', 'HEAD');
+    commit('README', 'second');
+    commit('README', 'third');
+
+    setUp({repos: [repo()]});
+
+    expect(git(app, 'merge-base', 'HEAD', 'origin/trunk')).toBe(start);
+    expect(git(app, 'rev-list', '--count', 'HEAD..origin/trunk')).toBe('2');
+  });
+
+  it('starts again without the network', () => {
+    setUp({repos: [repo()]});
+    rmSync(origin, {recursive: true});
+
+    setUp({repos: [repo()]});
+
+    expect(readFileSync(join(paths.repos, 'app/README'), 'utf8')).toBe('first');
+  });
+
+  it('finishes a checkout that stopped halfway', () => {
+    const app = join(paths.repos, 'app');
+    mkdirSync(app, {recursive: true});
+    git(app, 'init', '--quiet');
+    git(app, 'remote', 'add', 'origin', 'file:///missing');
+    writeFileSync(join(app, 'README'), 'partial');
+
+    setUp({repos: [repo()]});
+
+    expect(readFileSync(join(app, 'README'), 'utf8')).toBe('first');
+    expect(git(app, 'status', '--porcelain')).toBe('');
+  });
+
+  it('fails when a repo cannot be fetched', () => {
+    expect(() => {
+      setUp({repos: [{...repo(), url: 'file:///missing'}]});
+    }).toThrow();
+    expect(existsSync(logPath('tmux'))).toBe(false);
+  });
+
+  it('does not take a URL for an option', () => {
+    expect(() => {
+      setUp({repos: [{...repo(), url: `--upload-pack=touch ${directory}/pwned`}]});
+    }).toThrow();
+    expect(existsSync(join(directory, 'pwned'))).toBe(false);
+  });
+});
+
+describe('tmux', () => {
+  /** Returns the words after the script that bash runs in a window. */
+  function scriptArguments(window: 'pi' | 'dev'): string[] {
+    const words = argumentsOf('tmux');
+    const start = words.lastIndexOf(window);
+    const end = words.indexOf(';', start);
+    return words.slice(start + 1, end === -1 ? undefined : end);
+  }
+
+  it('starts Pi in the first repo, and keeps the windows of commands that end', () => {
+    setUp({repos: [repo(), {...repo(), name: 'docs'}]});
+
+    const app = join(paths.repos, 'app');
+    expect(argumentsOf('tmux')).toEqual([
+      'start-server',
+      ';',
+      ...['set-option', '-g', 'remain-on-exit', 'on'],
+      ';',
+      ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', app],
+      ...['bash', '-lc', expect.stringContaining('exec pi'), 'pi', ''],
+    ]);
+  });
+
+  it('starts at home without repos', () => {
+    setUp();
+
+    const words = argumentsOf('tmux');
+    expect(words[words.indexOf('-c') + 1]).toBe(paths.home);
+  });
+
+  it('passes the commands to a second window in files', () => {
+    setUp({setupCommand: `echo ${TRICKY}`, devCommand: 'pnpm dev'});
+
+    const [setupPath = '', devPath = ''] = scriptArguments('dev');
+    expect(readFileSync(setupPath, 'utf8')).toBe(`echo ${TRICKY}`);
+    expect(readFileSync(devPath, 'utf8')).toBe('pnpm dev');
+  });
+
+  it('keeps long texts out of the command, which tmux limits to 16 KiB', () => {
+    const text = 'a'.repeat(20_000);
+    setUp({setupCommand: text, devCommand: text, prompt: text});
+
+    expect(argumentsOf('tmux').join(' ').length).toBeLessThan(2_000);
+  });
+
+  it.each([
+    [{setupCommand: 'make'}, ['sofa-setup.sh', '']],
+    [{devCommand: 'make'}, ['', 'sofa-dev.sh']],
+  ])('opens the window for %j', (fields, files) => {
+    setUp(fields);
+
+    expect(scriptArguments('dev')).toEqual(files.map(file => file && join(paths.tmp, file)));
+  });
+
+  it('gives Pi the prompt in a file, but not again after a restart', () => {
+    setUp({prompt: TRICKY});
+    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
+    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(TRICKY);
+
+    setUp({prompt: TRICKY});
+    expect(scriptArguments('pi')).toEqual(['']);
+  });
+
+  it('gives Pi the prompt again if tmux did not start', () => {
+    fakeCommand('tmux', /* exitCode= */ 1);
+    expect(() => {
+      setUp({prompt: 'Fix it'});
+    }).toThrow();
+
+    fakeCommand('tmux');
+    setUp({prompt: 'Fix it'});
+    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
+  });
+
+  it('keeps Pi from reading a prompt as the name of a file', () => {
+    setUp({prompt: '@someone asked for this'});
+
+    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(
+      ' @someone asked for this',
+    );
+  });
+});
+
+describe('the scripts', () => {
+  // Runs the script of a window like tmux does, with a fake Pi
+  function run(window: 'pi' | 'dev'): {output: string; status: number} {
+    const words = argumentsOf('tmux').map(word => word.replace(/\\;$/, ';'));
+    const start = words.lastIndexOf(window);
+    const command = words.slice(start - 3, start + 3).filter(word => word !== undefined);
+    const [bash = '', ...args] = command.slice(0, window === 'pi' ? 5 : 6);
+    // Without -l, which would read the profile of the user who runs the tests
+    args[0] = '-c';
+    try {
+      const output = execFileSync(bash, args, {cwd: directory, encoding: 'utf8', stdio: 'pipe'});
+      return {output, status: 0};
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && typeof error.status === 'number') {
+        return {output: '', status: error.status};
+      }
+      throw error;
+    }
+  }
+
+  it('starts Pi with exactly the prompt', () => {
+    fakeCommand('pi');
+    setUp({prompt: TRICKY});
+    run('pi');
+    expect(argumentsOf('pi')).toEqual(['--', TRICKY]);
+
+    setUp({prompt: TRICKY});
+    run('pi');
+    expect(argumentsOf('pi')).toEqual(['--continue']);
+    expect(existsSync(join(directory, 'pwned'))).toBe(false);
+  });
+
+  it('runs the setup command, then the dev command', () => {
+    setUp({setupCommand: 'echo "a;b"', devCommand: 'echo dev;'});
+
+    expect(run('dev')).toEqual({output: 'a;b\ndev\n', status: 0});
+  });
+
+  it('does not run the dev command when the setup fails', () => {
+    setUp({setupCommand: 'exit 3', devCommand: 'echo dev'});
+
+    expect(run('dev')).toEqual({output: '', status: 3});
+  });
+});
+
+describe('Pi', () => {
+  it('loads the extension, after a restart too', () => {
+    setUp();
+    setUp();
+
+    expect(readlinkSync(join(paths.home, '.pi/agent/extensions/sofa-bridge.js'))).toBe(
+      '/opt/sofa/pi-bridge/index.js',
+    );
+  });
+
+  it('gets the instructions of the project, outside of its repos', () => {
+    setUp({repos: [repo()], instructions: TRICKY});
+
+    expect(readFileSync(paths.instructions, 'utf8')).toBe(TRICKY);
+    expect(git(join(paths.repos, 'app'), 'status', '--porcelain')).toBe('');
+  });
+
+  it('gets no instructions when there are none', () => {
+    setUp();
+
+    expect(existsSync(paths.instructions)).toBe(false);
+  });
+});
+
+describe('dotfiles', () => {
+  it('are applied without secrets and scripts', () => {
+    setUp({}, 'https://github.com/nat-e/dotfiles.git');
+
+    expect(argumentsOf('chezmoi')).toEqual([
+      ...['init', '--apply', '--exclude=encrypted,scripts'],
+      ...['--', 'https://github.com/nat-e/dotfiles.git'],
+    ]);
+  });
+
+  it('are optional', () => {
+    setUp();
+    expect(existsSync(logPath('chezmoi'))).toBe(false);
+
+    fakeCommand('chezmoi', /* exitCode= */ 1);
+    setUp({}, 'https://github.com/nat-e/dotfiles.git');
+    expect(argumentsOf('tmux')).toContain('new-session');
+  });
+});

@@ -1,9 +1,12 @@
-# Only what apps/api/Dockerfile copies
+# Only what the Dockerfiles copy
 *
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !apps/api
 !packages/contract
+!packages/pod
+!tsconfig.base.json
 **/node_modules
+**/dist
 **/*.test.ts

@@ -8,7 +8,7 @@ import {CliError} from './cli-error.ts';
 
 const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.1.0',
+  minCliVersion: '0.2.0',
   database: 'ok',
   paused: false,
   maxLargeWorkspaces: 4,
@@ -42,13 +42,13 @@ describe('sofa status', () => {
 
     expect(await runCli(['status'])).toMatchInlineSnapshot(`
       "Version:               sha-1234567
-      Minimum CLI version:   0.1.0
+      Minimum CLI version:   0.2.0
       Database:              ok
       Paused:                no
       Max large workspaces:  4"
     `);
     expect(requests[0]?.url).toBe('/v1/status');
-    expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.1.0');
+    expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.2.0');
   });
 
   it('prints JSON with --json, and ignores fields a newer API adds', async () => {
@@ -60,13 +60,13 @@ describe('sofa status', () => {
   it('asks to upgrade when the API requires a newer CLI', async () => {
     const error = {
       code: 'CLI_UPGRADE_REQUIRED',
-      message: 'sofa CLI >= 0.2.0 required',
-      minVersion: '0.2.0',
+      message: 'sofa CLI >= 0.3.0 required',
+      minVersion: '0.3.0',
     };
     answer = {status: 426, body: JSON.stringify({error})};
 
     await expect(runCli(['status'])).rejects.toThrow(
-      'sofa CLI >= 0.2.0 required (this is 0.1.0). Upgrade sofa',
+      'sofa CLI >= 0.3.0 required (this is 0.2.0). Upgrade sofa',
     );
   });
 
@@ -96,7 +96,7 @@ describe('sofa status', () => {
 });
 
 it.each(['--version', '-V'])('prints the version with %s', async option => {
-  expect(await runCli([option])).toBe('0.1.0');
+  expect(await runCli([option])).toBe('0.2.0');
 });
 
 it.each(['--help', '-h'])('prints the help with %s', async option => {
@@ -121,6 +121,14 @@ it.each([
   [['project', 'edit'], /^Give the name/],
   [['project', 'export'], /^Give the name/],
   [['project', 'export', 'life', '--json'], /--json/],
+  [['new'], /^Give the name of a project/],
+  [['new', 'life', '--all'], /--all/],
+  [['ls', 'life'], /^Too many arguments: life/],
+  [['ls', '--name', 'life'], /--name/],
+  [['ls', '--tsv', '--json'], /^Choose --tsv or --json/],
+  [['rm'], /^Give the name of a workspace/],
+  [['rm', 'a', 'b'], /^Too many arguments: b/],
+  [['rm', 'a', '--tsv'], /--tsv/],
 ])('rejects the arguments %j before it needs a config', async (args, message) => {
   vi.stubEnv('SOFA_API_URL', '');
   vi.stubEnv('XDG_CONFIG_HOME', '/missing');

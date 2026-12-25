@@ -1,0 +1,23 @@
+{
+  "name": "@sofa/pod",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sofa/contract": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@types/node": "catalog:",
+    "esbuild": "0.28.2",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

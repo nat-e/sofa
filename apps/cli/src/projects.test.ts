@@ -199,7 +199,7 @@ describe('sofa project export', () => {
   });
 
   it.each(['.', '..'])('refuses the name %s', async name => {
-    await expect(runCli(['project', 'export', name])).rejects.toThrow('Invalid project name');
+    await expect(runCli(['project', 'export', name])).rejects.toThrow('Invalid name');
     expect(requests).toEqual([]);
   });
 });

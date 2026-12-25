@@ -11,6 +11,7 @@ import {
 import {createProject, fetchProject, replaceProject} from './api.ts';
 import {CliError, formatDetails} from './cli-error.ts';
 import {editYaml} from './editor.ts';
+import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
 /** Returns a table of projects. */
@@ -19,7 +20,7 @@ export function formatProjects({projects}: ProjectListResponse): string {
     return 'No projects yet.';
   }
 
-  const rows = [
+  return formatTable([
     ['NAME', 'SIZE', 'REPOS', 'SERVICES', 'PREVIEWS', 'PAUSED'],
     ...projects.map(({name, size, repoCount, serviceCount, previewCount, paused}) => [
       name,
@@ -29,18 +30,7 @@ export function formatProjects({projects}: ProjectListResponse): string {
       `${previewCount}`,
       paused ? 'yes' : 'no',
     ]),
-  ];
-  const widths = rows[0]?.map((_, column) =>
-    Math.max(...rows.map(cells => cells[column]?.length ?? 0)),
-  );
-  return rows
-    .map(cells =>
-      cells
-        .map((cell, column) => cell.padEnd(widths?.[column] ?? 0))
-        .join('  ')
-        .trimEnd(),
-    )
-    .join('\n');
+  ]);
 }
 
 interface NewProjectOptions {

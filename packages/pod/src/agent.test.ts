@@ -1,0 +1,251 @@
+import {once} from 'node:events';
+import {mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {type AddressInfo, createConnection, type Socket} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {json} from 'node:stream/consumers';
+import {setTimeout as sleep} from 'node:timers/promises';
+import type {WorkspaceReport} from '@sofa/contract';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
+import {Agent, createReporter} from './agent.ts';
+import {AgentConnection, sendReady} from './agent-connection.ts';
+import type {TabState} from './protocol.ts';
+
+let directory: string;
+let socketPath: string;
+let reports: WorkspaceReport[];
+let sendReport: (report: WorkspaceReport) => Promise<void>;
+let agent: Agent;
+const connections: Array<{close(): void}> = [];
+
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), 'sofa-'));
+  socketPath = join(directory, 'agent.sock');
+  reports = [];
+  sendReport = () => Promise.resolve();
+  agent = createAgent();
+  await agent.listen();
+});
+
+afterEach(() => {
+  for (const connection of connections.splice(0)) {
+    connection.close();
+  }
+  agent.close();
+  rmSync(directory, {recursive: true});
+});
+
+function createAgent({heartbeatMs = 60_000} = {}): Agent {
+  return new Agent({
+    socketPath,
+    async sendReport(report) {
+      reports.push(report);
+      await sendReport(report);
+    },
+    debounceMs: 30,
+    retryMs: 50,
+    heartbeatMs,
+  });
+}
+
+/** Opens a Pi tab with this state. */
+function openTab(state: TabState['state'], waitingFor?: string): AgentConnection {
+  const connection = new AgentConnection(socketPath, {state, waitingFor});
+  connections.push(connection);
+  return connection;
+}
+
+async function connectRaw(): Promise<Socket> {
+  const socket = createConnection(socketPath);
+  connections.push({
+    close() {
+      socket.destroy();
+    },
+  });
+  await once(socket, 'connect');
+  return socket;
+}
+
+function reportedStates() {
+  return reports.map(({agentState}) => agentState);
+}
+
+function lastReport() {
+  return reports.at(-1);
+}
+
+it('only lets this user connect', () => {
+  expect(statSync(socketPath).mode & 0o777).toBe(0o600);
+});
+
+it('replaces a socket left by an earlier process', async () => {
+  agent.close();
+  writeFileSync(socketPath, '');
+
+  agent = createAgent();
+  await agent.listen();
+  await sendReady(socketPath);
+
+  await expect.poll(reportedStates).toEqual(['idle']);
+});
+
+it('reports nothing before the workspace is ready', async () => {
+  openTab('working');
+  await sleep(100);
+  expect(reports).toEqual([]);
+
+  await sendReady(socketPath);
+
+  await expect
+    .poll(() => reports)
+    .toEqual([{ready: true, agentState: 'working', waitingFor: null, activity: true}]);
+});
+
+describe('once the workspace is ready', () => {
+  beforeEach(async () => {
+    await sendReady(socketPath);
+    await expect
+      .poll(() => reports)
+      .toEqual([{ready: true, agentState: 'idle', waitingFor: null, activity: false}]);
+  });
+
+  it('reports the most urgent tab', async () => {
+    const states = ['background', 'working', 'done', 'error', 'waiting'] as const;
+    for (const state of states) {
+      openTab(state, state === 'waiting' ? 'Deploy?' : undefined);
+      await expect.poll(() => lastReport()?.agentState).toBe(state);
+    }
+    expect(lastReport()).toMatchObject({waitingFor: 'Deploy?'});
+
+    openTab('idle');
+    openTab('working');
+    await sleep(100);
+    expect(reportedStates()).toEqual(['idle', ...states]);
+  });
+
+  it('forgets a tab whose process ends, however it ends', async () => {
+    const waiting = openTab('waiting', 'Deploy?');
+    openTab('background');
+    await expect.poll(() => lastReport()?.agentState).toBe('waiting');
+
+    waiting.close();
+
+    await expect.poll(lastReport).toMatchObject({agentState: 'background', waitingFor: null});
+  });
+
+  it('reports a burst of changes once', async () => {
+    const tab = openTab('working');
+    await expect.poll(() => lastReport()?.agentState).toBe('working');
+
+    for (const state of ['waiting', 'working', 'error', 'working', 'done'] as const) {
+      tab.send({state});
+    }
+
+    await expect.poll(reportedStates).toEqual(['idle', 'working', 'done']);
+    await sleep(100);
+    expect(reports).toHaveLength(3);
+  });
+
+  it('reports changes one after the other', async () => {
+    const first = Promise.withResolvers<void>();
+    sendReport = () => first.promise;
+    const tab = openTab('working');
+    await expect.poll(reportedStates).toEqual(['idle', 'working']);
+
+    tab.send({state: 'done'});
+    await sleep(100);
+    expect(reports).toHaveLength(2);
+    first.resolve();
+
+    await expect.poll(reportedStates).toEqual(['idle', 'working', 'done']);
+  });
+
+  it('tries again when a report fails', async () => {
+    let failures = 2;
+    sendReport = async () => {
+      if (failures > 0) {
+        failures--;
+        throw new Error('No answer');
+      }
+    };
+
+    openTab('working');
+
+    await expect.poll(reportedStates).toEqual(['idle', 'working', 'working', 'working']);
+    await sleep(100);
+    expect(reports).toHaveLength(4);
+  });
+
+  it.each(['invalid', '{"type": "state", "state": "asleep"}', '[]', ''])(
+    'ignores the message %j',
+    async line => {
+      const socket = await connectRaw();
+
+      socket.write(`${line}\n{"type": "state", "state": "working", "addedLater": 1}\n`);
+
+      await expect.poll(reportedStates).toEqual(['idle', 'working']);
+    },
+  );
+});
+
+it('reports regularly when nothing changes', async () => {
+  agent.close();
+  agent = createAgent({heartbeatMs: 20});
+  await agent.listen();
+  openTab('working');
+  await sendReady(socketPath);
+
+  await expect.poll(() => reports.length).toBeGreaterThan(3);
+  expect(lastReport()).toEqual({
+    ready: true,
+    agentState: 'working',
+    waitingFor: null,
+    activity: true,
+  });
+});
+
+describe('AgentConnection', () => {
+  it('connects again, and sends its current state', async () => {
+    const tab = openTab('working');
+    await sendReady(socketPath);
+    await expect.poll(() => lastReport()?.agentState).toBe('working');
+    agent.close();
+    tab.send({state: 'done'});
+
+    reports = [];
+    agent = createAgent();
+    await agent.listen();
+    await sendReady(socketPath);
+
+    await expect.poll(() => lastReport()?.agentState).toBe('done');
+  });
+});
+
+describe('createReporter', () => {
+  it('sends the report with the token, and fails when it is refused', async () => {
+    const requests: unknown[] = [];
+    let status = 200;
+    const server = createServer(async (request, response) => {
+      const {method, url, headers} = request;
+      requests.push({method, url, token: headers.authorization, body: await json(request)});
+      response.writeHead(status).end('{}');
+    });
+    server.listen(0, 'localhost');
+    onTestFinished(() => {
+      server.close();
+    });
+    await once(server, 'listening');
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
+    const {port} = server.address() as AddressInfo;
+    const send = createReporter(`http://localhost:${port}`, 'secret');
+    const report: WorkspaceReport = {ready: true, agentState: 'idle'};
+
+    await send(report);
+    status = 401;
+    await expect(send(report)).rejects.toThrow('HTTP 401');
+
+    const request = {method: 'POST', url: '/internal/report', token: 'Bearer secret', body: report};
+    expect(requests).toEqual([request, request]);
+  });
+});

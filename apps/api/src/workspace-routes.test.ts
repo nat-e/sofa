@@ -1,0 +1,787 @@
+import {
+  API_VERSION_HEADER,
+  MIN_CLI_VERSION,
+  ProjectConfigSchema,
+  type Workspace,
+  WorkspaceListResponseSchema,
+  WorkspaceSchema,
+} from '@sofa/contract';
+import type {Hono} from 'hono';
+import {Client} from 'pg';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {createApp} from './app.ts';
+import {Database} from './database.ts';
+import {databaseUrl} from './db-url.ts';
+import {createInternalApp} from './internal-app.ts';
+import {ClusterRefusedError} from './k8s.ts';
+import {createPrivateApp} from './private-app.ts';
+import {createProject, replaceProject} from './project-store.ts';
+import type {WorkspaceManager} from './workspace-manager.ts';
+import {buildPod} from './workspace-manifests.ts';
+import {fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
+
+const WATCH_CLUB = ProjectConfigSchema.parse({
+  name: PROJECT.name,
+  size: PROJECT.size,
+  repos: PROJECT.repos,
+  services: PROJECT.services,
+});
+const LIFE = ProjectConfigSchema.parse({name: 'life'});
+
+let database: Database;
+let sql: Client;
+let cluster: FakeCluster;
+let manager: WorkspaceManager;
+let app: Hono;
+let internalApp: Hono;
+
+beforeEach(async () => {
+  database = new Database(databaseUrl());
+  sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  cluster = new FakeCluster();
+  manager = createTestManager(database, cluster);
+  app = createPrivateApp({database, workspaces: manager, version: 'dev'});
+  internalApp = createInternalApp(database);
+  await createProject(database, WATCH_CLUB);
+  await createProject(database, LIFE);
+});
+
+afterEach(async () => {
+  await manager.stop();
+  await database.close();
+  await sql.end();
+});
+
+/** Sends a request as the CLI. A `body` that is not text is sent as JSON. */
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  return app.request(path, {
+    method,
+    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+async function create(body: Record<string, unknown>): Promise<Workspace> {
+  const response = await request('POST', '/v1/workspaces', body);
+  expect(response.status).toBe(201);
+  return WorkspaceSchema.parse(await response.json());
+}
+
+async function read(idOrName: string): Promise<Workspace> {
+  const response = await request('GET', `/v1/workspaces/${idOrName}`);
+  return WorkspaceSchema.parse(await response.json());
+}
+
+async function remove(idOrName: string): Promise<Workspace> {
+  const response = await request('DELETE', `/v1/workspaces/${idOrName}`);
+  expect(response.status).toBe(200);
+  return WorkspaceSchema.parse(await response.json());
+}
+
+async function list(query = ''): Promise<string[]> {
+  const response = await request('GET', `/v1/workspaces${query}`);
+  const {workspaces} = WorkspaceListResponseSchema.parse(await response.json());
+  return workspaces.map(({name}) => name);
+}
+
+/** Waits until a workspace has this state. */
+async function waitForState(name: string, state: Workspace['state']): Promise<void> {
+  await expect.poll(async () => (await read(name)).state).toBe(state);
+}
+
+/** Waits until the pod of a workspace exists, and returns its token. */
+async function waitForToken(name: string): Promise<string> {
+  const {id} = await read(name);
+  await expect.poll(() => cluster.pods.has(`ws-${id}`)).toBe(true);
+  return podToken(id);
+}
+
+function podToken(id: string): string {
+  const env = cluster.pods.get(`ws-${id}`)?.spec.containers[0]?.env ?? [];
+  return env.find(({name}) => name === 'SOFA_WORKSPACE_TOKEN')?.value ?? '';
+}
+
+async function report(token: string, body: unknown = {agentState: 'idle'}): Promise<Response> {
+  return internalApp.request('/internal/report', {
+    method: 'POST',
+    headers: {authorization: `Bearer ${token}`},
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+/** Makes the jobs of a queue that wait for a later time run now. */
+async function hurry(queue: string): Promise<void> {
+  await sql.query(
+    `UPDATE pgboss.job SET start_after = now() WHERE name = $1 AND state IN ('created', 'retry')`,
+    [queue],
+  );
+}
+
+/** Waits until no job of a queue runs or waits. */
+async function waitForJobs(queue: string): Promise<void> {
+  await expect
+    .poll(async () => {
+      const {rowCount} = await sql.query(
+        `SELECT FROM pgboss.job WHERE name = $1 AND state < 'completed'`,
+        [queue],
+      );
+      return rowCount;
+    })
+    .toBe(0);
+}
+
+function refusal(code: string, message: unknown = expect.any(String)) {
+  return {error: {code, message}};
+}
+
+describe('POST /v1/workspaces', () => {
+  it('stores a workspace that is queued, with its branches', async () => {
+    const response = await request('POST', '/v1/workspaces', {
+      project: 'watch_club',
+      name: 'login',
+      prompt: ' Fix it\n',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get('Location')).toBe('/v1/workspaces/login');
+    const workspace = await response.json();
+    expect(workspace).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      name: 'login',
+      project: 'watch_club',
+      size: 'large',
+      kind: 'task',
+      state: 'queued',
+      agentState: 'idle',
+      waitingFor: null,
+      prompt: 'Fix it',
+      failureReason: null,
+      branches: [
+        {repo: 'watch_club', branch: 'sofa/login'},
+        {repo: 'docs', branch: 'main'},
+      ],
+      lastActiveAt: expect.any(String),
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(WorkspaceSchema.parse(workspace)).toEqual(workspace);
+    expect(await read('login')).toEqual(workspace);
+    expect(await read(workspace.id)).toEqual(workspace);
+  });
+
+  it.each([
+    [{project: 'life', prompt: 'Fix the _login_ page!'}, 'fix-the-login-page'],
+    [{project: 'life', prompt: 'A long prompt with a cut-off word'}, 'a-long-prompt-with-a-cut'],
+    [{project: 'life', prompt: 'Twenty-three characters or so'}, 'twenty-three-characters'],
+    [{project: 'life', prompt: '日本語'}, 'ws'],
+    [{project: 'watch_club'}, 'watch-club'],
+  ])('derives the name of %j', async (body, name) => {
+    expect((await create(body)).name).toBe(name);
+    expect((await create(body)).name).toMatch(new RegExp(`^${name}-[0-9a-f]{4}$`));
+  });
+
+  it('gives concurrent workspaces different names', async () => {
+    const workspaces = await Promise.all(
+      Array.from({length: 5}, () => create({project: 'life', prompt: 'Taxes'})),
+    );
+
+    expect(new Set(workspaces.map(({name}) => name)).size).toBe(5);
+  });
+
+  it('refuses a name that is taken, even by a removed workspace', async () => {
+    await create({project: 'life', name: 'taxes'});
+    await remove('taxes');
+
+    const response = await request('POST', '/v1/workspaces', {project: 'life', name: 'taxes'});
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(
+      refusal('WORKSPACE_ALREADY_EXISTS', expect.stringContaining('taxes already exists')),
+    );
+  });
+
+  it('refuses a project that is missing', async () => {
+    const response = await request('POST', '/v1/workspaces', {project: 'work'});
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(refusal('NOT_FOUND', 'Project work not found'));
+  });
+
+  it('refuses a project that is deleted meanwhile', async () => {
+    await sql.query('BEGIN');
+    await sql.query(`DELETE FROM "Project" WHERE name = 'life'`);
+    const creation = request('POST', '/v1/workspaces', {project: 'life'});
+    // Its insert waits for the deletion
+    await expect
+      .poll(async () => {
+        const {rowCount} = await sql.query(
+          `SELECT FROM pg_locks JOIN pg_stat_activity USING (pid)
+           WHERE NOT granted AND datname = current_database()`,
+        );
+        return rowCount;
+      })
+      .toBe(1);
+    await sql.query('COMMIT');
+
+    const response = await creation;
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(refusal('NOT_FOUND', 'Project life not found'));
+  });
+
+  it('refuses when the project is paused', async () => {
+    await replaceProject(database, {...LIFE, paused: true});
+
+    const response = await request('POST', '/v1/workspaces', {project: 'life'});
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(refusal('PROJECT_PAUSED', 'Project life is paused'));
+    expect(await list()).toEqual([]);
+  });
+
+  it('refuses when Sofa is paused', async () => {
+    await sql.query('INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())');
+
+    const response = await request('POST', '/v1/workspaces', {project: 'life'});
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(refusal('SOFA_PAUSED', 'Sofa is paused'));
+  });
+
+  it.each([
+    ['{"project": ', ['']],
+    [{}, ['project']],
+    [{project: 'life', name: 'No', prompt: ''}, ['name', 'prompt']],
+    [{project: 'life', kind: 'desk'}, ['kind']],
+  ])('refuses the body %j', async (body, paths) => {
+    const response = await request('POST', '/v1/workspaces', body);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {code: 'VALIDATION_ERROR', details: paths.map(path => ({path}))},
+    });
+  });
+});
+
+describe('GET /v1/workspaces', () => {
+  it('lists the newest first, and archived ones on request', async () => {
+    await create({project: 'life', name: 'first'});
+    await create({project: 'life', name: 'second'});
+    await create({project: 'watch_club', name: 'third'});
+    await remove('second');
+
+    expect(await list()).toEqual(['third', 'first']);
+    expect(await list('?includeArchived=true')).toEqual(['third', 'second', 'first']);
+  });
+
+  it('never shows the tokens', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await waitForToken('taxes');
+
+    const workspace = await (await request('GET', '/v1/workspaces/taxes')).json();
+
+    expect(Object.keys(workspace)).not.toContain('tokenHash');
+    expect(Object.keys(workspace)).not.toContain('previewToken');
+  });
+});
+
+it.each([
+  ['GET', 'missing'],
+  ['DELETE', 'missing'],
+  ['GET', '0197f3a0-0000-7000-8000-000000000000'],
+  ['DELETE', '0197f3a0-0000-7000-8000-000000000000'],
+  ['GET', 'foo%00bar'],
+  ['DELETE', 'foo%00bar'],
+])('answers %s of the unknown workspace %s with 404', async (method, name) => {
+  const response = await request(method, `/v1/workspaces/${name}`);
+
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject(refusal('NOT_FOUND'));
+});
+
+it('is ready once the jobs have started', async () => {
+  const starting = await app.request('/readyz');
+  expect(starting.status).toBe(503);
+  expect(await starting.json()).toEqual({ok: false, database: 'ok'});
+
+  await manager.start();
+
+  const ready = await app.request('/readyz');
+  expect(ready.status).toBe(200);
+  expect(await ready.json()).toEqual({ok: true, database: 'ok'});
+});
+
+it('requires a recent CLI', async () => {
+  expect((await app.request('/v1/workspaces')).status).toBe(426);
+});
+
+it.each(['public', 'internal'])('is not served on the %s listener', async listener => {
+  const other = listener === 'internal' ? internalApp : createApp(listener);
+  const headers = {[API_VERSION_HEADER]: MIN_CLI_VERSION};
+
+  expect((await other.request('/v1/workspaces', {headers})).status).toBe(404);
+});
+
+describe('starting', () => {
+  it('creates the volume and the pod, and runs once the pod is ready', async () => {
+    await manager.start();
+    const {id} = await create({project: 'watch_club', name: 'login', prompt: 'Fix it'});
+
+    const token = await waitForToken('login');
+
+    expect((await read('login')).state).toBe('starting');
+    expect(cluster.pvcs.get(`ws-${id}`)?.spec.resources.requests.storage).toBe('25Gi');
+    const pod = cluster.pods.get(`ws-${id}`);
+    expect(pod?.spec).toMatchObject({
+      hostUsers: false,
+      shareProcessNamespace: false,
+      priorityClassName: 'sofa-workspace',
+      resources: {limits: {memory: '8Gi'}},
+    });
+    expect(pod?.spec.containers.map(({name}) => name)).toEqual(['workspace', 'db', 'radarr']);
+
+    const response = await report(token, {ready: true, agentState: 'idle'});
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ok: true});
+    expect((await read('login')).state).toBe('running');
+    const {rows} = await sql.query('SELECT version, "tokenHash" FROM "Workspace"');
+    expect(rows[0].version).toBe(3);
+    expect(rows[0].tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(rows[0].tokenHash).not.toContain(token);
+  });
+
+  it('starts the workspaces that were created before it', async () => {
+    await create({project: 'life', name: 'taxes'});
+
+    await manager.start();
+
+    await waitForToken('taxes');
+  });
+
+  it('makes the fifth large workspace wait, but not a small one', async () => {
+    await manager.start();
+    for (const name of ['l1', 'l2', 'l3', 'l4', 'l5']) {
+      await create({project: 'watch_club', name});
+    }
+    await create({project: 'life', name: 'small'});
+    for (const name of ['l1', 'l2', 'l3', 'l4', 'small']) {
+      await waitForToken(name);
+    }
+    await waitForJobs('workspace.schedule');
+    expect((await read('l5')).state).toBe('queued');
+
+    await report(await waitForToken('l2'), {ready: true, agentState: 'working'});
+    await remove('l2');
+
+    await waitForToken('l5');
+    expect(cluster.pods.size).toBe(5);
+  });
+
+  it('starts no more workspaces of a project than it allows', async () => {
+    await replaceProject(database, {...LIFE, maxWorkspaces: 1});
+    await manager.start();
+    await create({project: 'life', name: 'first'});
+    await create({project: 'life', name: 'second'});
+    await create({project: 'watch_club', name: 'other'});
+    await waitForToken('first');
+    await waitForToken('other');
+    await waitForJobs('workspace.schedule');
+    expect((await read('second')).state).toBe('queued');
+
+    await remove('first');
+
+    await waitForToken('second');
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['Sofa', () => sql.query('UPDATE "Settings" SET paused = true WHERE id = 1')],
+    ['the project', () => sql.query(`UPDATE "Project" SET paused = true WHERE name = 'life'`)],
+  ])('keeps workspaces queued while %s is paused', async (_name, pause) => {
+    await create({project: 'life', name: 'taxes'});
+    await pause();
+
+    await manager.start();
+    await expect
+      .poll(async () => {
+        const {rowCount} = await sql.query(
+          `SELECT FROM pgboss.job WHERE name = 'workspace.schedule' AND state = 'completed'`,
+        );
+        return rowCount;
+      })
+      .toBeGreaterThan(0);
+
+    expect((await read('taxes')).state).toBe('queued');
+    expect(cluster.calls).toEqual([]);
+  });
+
+  it('replaces the pod of an attempt that failed halfway', async () => {
+    let staleToken = '';
+    cluster.before = async method => {
+      // The pod exists, but the API does not learn it
+      if (method === 'createPod' && staleToken === '') {
+        const [workspace] = (await sql.query('SELECT id FROM "Workspace"')).rows;
+        staleToken = 'stale';
+        cluster.pods.set(`ws-${workspace.id}`, buildPod(WORKSPACE, PROJECT, staleToken, RUNTIME));
+        throw new Error('Connection reset');
+      }
+    };
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    await expect.poll(() => staleToken).toBe('stale');
+    await expect
+      .poll(async () => {
+        await hurry('workspace.start');
+        return podToken(id);
+      })
+      .not.toBe('stale');
+
+    await waitForJobs('workspace.start');
+    expect(cluster.calls).toEqual([
+      ...['createPvc', 'createPod'],
+      // The old pod has to stop before another attempt creates the new one
+      ...['createPvc', 'createPod', 'deletePod'],
+      ...['createPvc', 'createPod'],
+    ]);
+    expect((await report('stale')).status).toBe(401);
+    expect((await report(podToken(id), {ready: true, agentState: 'idle'})).status).toBe(200);
+    expect((await read('taxes')).state).toBe('running');
+  });
+
+  it('retries for longer than an old pod can take to stop', async () => {
+    cluster.before = method => {
+      if (method === 'createPod') {
+        throw new Error('No answer');
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await expect.poll(() => cluster.calls).toContain('createPod');
+
+    const {rows} = await sql.query(
+      `SELECT retry_limit, retry_delay, retry_backoff FROM pgboss.job WHERE name = 'workspace.start'`,
+    );
+    expect(rows).toEqual([{retry_limit: 4, retry_delay: 5, retry_backoff: true}]);
+  });
+
+  it('fails at once when Kubernetes refuses the pod, and frees the slot', async () => {
+    await replaceProject(database, {...LIFE, maxWorkspaces: 1});
+    cluster.before = method => {
+      if (method === 'createPod') {
+        cluster.before = () => undefined;
+        throw new ClusterRefusedError('No such image');
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'first'});
+    await create({project: 'life', name: 'second'});
+
+    await waitForState('first', 'failed');
+
+    expect((await read('first')).failureReason).toBe('No such image');
+    await waitForToken('second');
+    await waitForJobs('workspace.start');
+    expect(cluster.pvcs.size).toBe(1);
+    const {rows} = await sql.query(`SELECT "tokenHash" FROM "Workspace" WHERE name = 'first'`);
+    expect(rows).toEqual([{tokenHash: null}]);
+  });
+
+  it('fails when Kubernetes does not answer any attempt', async () => {
+    cluster.before = method => {
+      if (method === 'createPvc') {
+        throw new Error('No answer');
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+
+    await expect
+      .poll(async () => {
+        await hurry('workspace.start');
+        return (await read('taxes')).state;
+      })
+      .toBe('failed');
+
+    expect((await read('taxes')).failureReason).toBe('No answer');
+    expect(cluster.calls.filter(method => method === 'createPvc')).toHaveLength(5);
+  });
+
+  it('fails a workspace that is not ready in time, and frees the slot', async () => {
+    await replaceProject(database, {...LIFE, maxWorkspaces: 1});
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'stuck'});
+    await create({project: 'life', name: 'next'});
+    const token = await waitForToken('stuck');
+    const {rows} = await sql.query(
+      `SELECT extract(epoch FROM start_after - created_on)::int AS delay
+       FROM pgboss.job WHERE name = 'workspace.start-timeout'`,
+    );
+    expect(rows).toEqual([{delay: 300}]);
+
+    await hurry('workspace.start-timeout');
+
+    await waitForState('stuck', 'failed');
+    expect((await read('stuck')).failureReason).toBe(
+      'Workspace did not become ready within 5 minutes',
+    );
+    expect((await report(token)).status).toBe(401);
+    await waitForToken('next');
+    await expect.poll(() => cluster.pods.has(`ws-${id}`)).toBe(false);
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(false);
+  });
+
+  it('leaves a workspace that is ready alone after the time limit', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await report(await waitForToken('taxes'), {ready: true, agentState: 'idle'});
+
+    await hurry('workspace.start-timeout');
+    await waitForJobs('workspace.start-timeout');
+
+    expect((await read('taxes')).state).toBe('running');
+    expect(cluster.pods.size).toBe(1);
+  });
+
+  it('survives a restart of the API', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await waitForToken('taxes');
+    await manager.stop();
+
+    await create({project: 'life', name: 'later'});
+    manager = createTestManager(database, cluster);
+    await manager.start();
+
+    await waitForToken('later');
+    expect((await read('taxes')).state).toBe('starting');
+  });
+});
+
+describe('DELETE /v1/workspaces/:idOrName', () => {
+  it('revokes the token, and deletes the pod and the volume', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    const token = await waitForToken('taxes');
+    await report(token, {ready: true, agentState: 'idle'});
+
+    expect((await remove('taxes')).state).toBe('archived');
+
+    expect(cluster.pods.size).toBe(0);
+    expect(cluster.pvcs.size).toBe(0);
+    expect((await report(token)).status).toBe(401);
+  });
+
+  it('can be repeated, by ID too', async () => {
+    const {id} = await create({project: 'life', name: 'taxes'});
+    const archived = await remove('taxes');
+
+    expect(await remove('taxes')).toEqual(archived);
+    expect(await remove(id)).toEqual(archived);
+  });
+
+  it('deletes in a job what Kubernetes does not delete at once', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await waitForToken('taxes');
+    await waitForJobs('workspace.start');
+    let failures = 2;
+    cluster.before = method => {
+      if (method === 'deletePvc' && failures > 0) {
+        failures--;
+        throw new Error('No answer');
+      }
+    };
+
+    expect((await remove('taxes')).state).toBe('archived');
+    expect(cluster.pvcs.size).toBe(1);
+
+    await expect
+      .poll(async () => {
+        await hurry('workspace.cleanup');
+        return cluster.pvcs.size;
+      })
+      .toBe(0);
+  });
+
+  it('keeps a deletion that is requested while another one runs', async () => {
+    const creating = Promise.withResolvers<void>();
+    const created = Promise.withResolvers<void>();
+    const cleaning = Promise.withResolvers<void>();
+    const cleaned = Promise.withResolvers<void>();
+    cluster.before = async method => {
+      if (method === 'createPod') {
+        creating.resolve();
+        await created.promise;
+      } else if (method === 'deletePod') {
+        throw new Error('No answer');
+      }
+    };
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    await creating.promise;
+    await remove('taxes');
+    const failing = cluster.before;
+    cluster.before = async method => {
+      if (method === 'deletePvc') {
+        cluster.before = failing;
+        cleaning.resolve();
+        await cleaned.promise;
+      } else {
+        await failing(method);
+      }
+    };
+    await cleaning.promise;
+
+    // The start ends now, and finds that its new pod has to go too
+    created.resolve();
+    await waitForJobs('workspace.start');
+
+    const {rowCount} = await sql.query(
+      `SELECT FROM pgboss.job WHERE name = 'workspace.cleanup' AND state < 'completed'`,
+    );
+    expect(rowCount).toBe(2);
+    cluster.before = () => undefined;
+    cleaned.resolve();
+    await expect
+      .poll(async () => {
+        await hurry('workspace.cleanup');
+        return cluster.pods.has(`ws-${id}`);
+      })
+      .toBe(false);
+  });
+
+  it('removes a workspace while its pod is created', async () => {
+    const creating = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    cluster.before = async method => {
+      if (method === 'createPod') {
+        creating.resolve();
+        await finished.promise;
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await creating.promise;
+
+    await remove('taxes');
+    finished.resolve();
+
+    await waitForJobs('workspace.start');
+    expect(cluster.pods.size).toBe(0);
+    expect(cluster.pvcs.size).toBe(0);
+    await hurry('workspace.start-timeout');
+    await waitForJobs('workspace.start-timeout');
+    expect(await read('taxes')).toMatchObject({state: 'archived', failureReason: null});
+  });
+
+  it('keeps a removed workspace archived when its start then fails', async () => {
+    cluster.before = async method => {
+      if (method === 'createPod') {
+        await remove('taxes');
+        throw new ClusterRefusedError('Refused');
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+
+    await waitForState('taxes', 'archived');
+    await waitForJobs('workspace.start');
+
+    expect(await read('taxes')).toMatchObject({state: 'archived', failureReason: null});
+    expect(cluster.pvcs.size).toBe(0);
+  });
+});
+
+describe('POST /internal/report', () => {
+  let starting: WorkspaceVersion;
+  let token: string;
+
+  beforeEach(async () => {
+    await create({project: 'life', name: 'taxes'});
+    await fillSlots(database, async (_transaction, workspace) => {
+      starting = workspace;
+    });
+    token = (await issueToken(database, starting)) ?? '';
+    await report(token, {ready: true, agentState: 'idle'});
+  });
+
+  it('stores what Pi does, and forgets the question once it is answered', async () => {
+    await report(token, {agentState: 'waiting', waitingFor: 'Which year?'});
+    expect(await read('taxes')).toMatchObject({agentState: 'waiting', waitingFor: 'Which year?'});
+
+    // Only a waiting Pi has a question
+    await report(token, {agentState: 'working', waitingFor: 'Which year?'});
+    expect(await read('taxes')).toMatchObject({agentState: 'working', waitingFor: null});
+  });
+
+  it('counts work and changes as activity, but not a heartbeat', async () => {
+    const {lastActiveAt} = await read('taxes');
+    const wasActive = async () => (await read('taxes')).lastActiveAt !== lastActiveAt;
+
+    await report(token, {agentState: 'idle', activity: false});
+    expect(await wasActive()).toBe(false);
+    await report(token, {agentState: 'idle', activity: true});
+    expect(await wasActive()).toBe(true);
+
+    const second = (await read('taxes')).lastActiveAt;
+    await report(token, {agentState: 'done'});
+    expect((await read('taxes')).lastActiveAt).not.toBe(second);
+  });
+
+  it('stays running when it reports again that it is ready', async () => {
+    await report(token, {ready: true, agentState: 'working'});
+
+    expect((await read('taxes')).state).toBe('running');
+    const {rows} = await sql.query('SELECT version FROM "Workspace"');
+    expect(rows).toEqual([{version: 3}]);
+  });
+
+  it.each([
+    ['starting', 200],
+    ['running', 200],
+    ['sleeping', 200],
+    ['queued', 401],
+    ['proposed', 401],
+    ['asleep', 401],
+    ['failed', 401],
+    ['archived', 401],
+  ])('answers a workspace that is %s with %i', async (state, status) => {
+    await sql.query('UPDATE "Workspace" SET state = $1', [state]);
+
+    expect((await report(token)).status).toBe(status);
+  });
+
+  it.each([undefined, '', 'Bearer', 'Bearer ', 'Bearer wrong', 'Basic dGF4ZXM='])(
+    'refuses the authorization %j',
+    async authorization => {
+      const response = await internalApp.request('/internal/report', {
+        method: 'POST',
+        headers: authorization === undefined ? {} : {authorization},
+        body: '{}',
+      });
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual(refusal('UNAUTHORIZED'));
+    },
+  );
+
+  it('does not accept the hash of the token', async () => {
+    const {rows} = await sql.query('SELECT "tokenHash" FROM "Workspace"');
+
+    expect((await report(rows[0].tokenHash)).status).toBe(401);
+  });
+
+  it.each(['{', {}, {agentState: 'idle', state: 'archived'}])(
+    'refuses the report %j',
+    async body => {
+      const response = await report(token, body);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject(refusal('VALIDATION_ERROR'));
+    },
+  );
+});

@@ -1,0 +1,288 @@
+import type {CreateWorkspaceRequest, Workspace} from '@sofa/contract';
+import {type JobWithMetadata, PgBoss, type SendOptions} from 'pg-boss';
+import type {Database} from './database.ts';
+import {ClusterRefusedError, PodAlreadyExistsError, type WorkspaceCluster} from './k8s.ts';
+import {log} from './log.ts';
+import {findProject} from './project-store.ts';
+import {
+  BootConfigTooLargeError,
+  buildPod,
+  buildPvc,
+  resourceName,
+  type WorkspaceRuntime,
+} from './workspace-manifests.ts';
+import {
+  archiveWorkspace,
+  createWorkspace,
+  failStartingWorkspace,
+  fillSlots,
+  findStartingWorkspace,
+  findWorkspace,
+  issueToken,
+  type WorkspaceVersion,
+} from './workspace-store.ts';
+
+/** The queue of the job that gives free slots to queued workspaces. */
+const SCHEDULE_QUEUE = 'workspace.schedule';
+/** The queue of jobs that create the volume and pod of a workspace that got a slot. */
+const START_QUEUE = 'workspace.start';
+/** The queue of jobs that fail a workspace whose pod did not become ready. */
+const START_TIMEOUT_QUEUE = 'workspace.start-timeout';
+/** The queue of jobs that delete the pod and volume that Kubernetes did not delete at once. */
+const CLEANUP_QUEUE = 'workspace.cleanup';
+
+const START_TIMEOUT_MINUTES = 5;
+
+/** The time a request waits for Kubernetes before it leaves the deletion to `CLEANUP_QUEUE`. */
+const INLINE_DELETE_TIMEOUT_MS = 2_000;
+
+/** The time running jobs get to finish: less than the 30 seconds Kubernetes gives the API to stop. */
+const STOP_TIMEOUT_MS = 20_000;
+
+const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
+
+interface CleanupJob {
+  workspaceId: string;
+}
+
+interface WorkspaceManagerOptions {
+  database: Database;
+  cluster: WorkspaceCluster;
+  runtime: WorkspaceRuntime;
+}
+
+/**
+ * Creates, starts and removes workspaces. Slow or repeatable work runs in jobs, which survive a
+ * restart of the API.
+ */
+export class WorkspaceManager {
+  private readonly database: Database;
+  private readonly cluster: WorkspaceCluster;
+  private readonly runtime: WorkspaceRuntime;
+  private readonly boss: PgBoss;
+  private hasStarted = false;
+
+  constructor({database, cluster, runtime}: WorkspaceManagerOptions) {
+    this.database = database;
+    this.cluster = cluster;
+    this.runtime = runtime;
+
+    this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
+    // Without a listener, a lost connection would crash Node
+    this.boss.on('error', error => {
+      log.error('Job queue failed', {error});
+    });
+    this.boss.on('warning', warning => {
+      log.warn('Job queue', {warning});
+    });
+  }
+
+  /** Whether jobs run. */
+  get isReady(): boolean {
+    return this.hasStarted;
+  }
+
+  /**
+   * Starts to run jobs, once Postgres answers. Until then, new workspaces stay queued. Rejects if
+   * `stop` is called first.
+   */
+  async start(): Promise<void> {
+    await this.boss.start({attempts: Number.MAX_SAFE_INTEGER});
+
+    // One job runs and one waits, so that what changes during a run is not missed
+    for (const queue of [SCHEDULE_QUEUE, CLEANUP_QUEUE]) {
+      await this.boss.createQueue(queue, {policy: 'stately'});
+    }
+    for (const queue of [START_QUEUE, START_TIMEOUT_QUEUE]) {
+      await this.boss.createQueue(queue, {policy: 'exclusive'});
+    }
+
+    await this.boss.work(SCHEDULE_QUEUE, {...WORK_OPTIONS, localConcurrency: 1}, () =>
+      this.scheduleWorkspaces(),
+    );
+    await this.boss.work(
+      START_QUEUE,
+      {...WORK_OPTIONS, includeMetadata: true},
+      async (jobs: Array<JobWithMetadata<WorkspaceVersion>>) => {
+        for (const {data, retryCount, retryLimit} of jobs) {
+          await this.startWorkspace(data, retryCount >= retryLimit);
+        }
+      },
+    );
+    await this.boss.work<WorkspaceVersion>(START_TIMEOUT_QUEUE, WORK_OPTIONS, async jobs => {
+      for (const {data} of jobs) {
+        await this.failWorkspace(
+          data,
+          `Workspace did not become ready within ${START_TIMEOUT_MINUTES} minutes`,
+        );
+        await this.deleteIfStopped(data.id);
+      }
+    });
+    await this.boss.work<CleanupJob>(CLEANUP_QUEUE, WORK_OPTIONS, async jobs => {
+      for (const {data} of jobs) {
+        await this.deleteResources(data.workspaceId);
+      }
+    });
+
+    // Every minute too, for a limit that was raised or a pause that ended
+    await this.boss.schedule(SCHEDULE_QUEUE, '* * * * *', null, {singletonKey: 'tick'});
+    await this.requestSchedule();
+    this.hasStarted = true;
+  }
+
+  /** Waits for the running jobs, then disconnects. */
+  async stop(): Promise<void> {
+    await this.boss.stop({timeout: STOP_TIMEOUT_MS});
+  }
+
+  /**
+   * Creates a workspace, which starts when there is a slot for it. Returns null if its project does
+   * not exist.
+   *
+   * @throws {WorkspaceAlreadyExistsError} If its name is taken.
+   * @throws {SofaPausedError}
+   * @throws {ProjectPausedError}
+   * @throws {DatabaseUnavailableError}
+   */
+  async create(request: CreateWorkspaceRequest): Promise<Workspace | null> {
+    const workspace = await createWorkspace(this.database, request);
+    if (workspace) {
+      await this.requestSchedule();
+    }
+    return workspace;
+  }
+
+  /**
+   * Archives a workspace and deletes its pod and volume. Returns it, or null if there is none with
+   * this ID or name.
+   *
+   * @throws {DatabaseUnavailableError}
+   */
+  async remove(idOrName: string): Promise<Workspace | null> {
+    const result = await archiveWorkspace(this.database, idOrName);
+    if (result?.isChanged) {
+      try {
+        await this.deleteSoon(result.workspace.id);
+      } catch (error) {
+        // The workspace is archived whatever happens to its pod
+        log.error('Workspace not deleted', {workspaceId: result.workspace.id, error});
+      }
+      await this.requestSchedule();
+    }
+    return result?.workspace ?? null;
+  }
+
+  /** Makes a job look for free slots. Never fails, as another job looks for them within a minute. */
+  private async requestSchedule(): Promise<void> {
+    try {
+      await this.boss.send(SCHEDULE_QUEUE, null, {singletonKey: 'tick'});
+    } catch (error) {
+      log.warn('Could not request a schedule', {error});
+    }
+  }
+
+  private async scheduleWorkspaces(): Promise<void> {
+    await fillSlots(this.database, async (transaction, workspace) => {
+      const options: SendOptions = {singletonKey: workspace.id, db: transaction};
+      await this.boss.send(START_QUEUE, workspace, {
+        ...options,
+        // At least 75 seconds of retries, as an old pod can take 30 to stop
+        retryLimit: 4,
+        retryDelay: 5,
+        retryBackoff: true,
+        // More than an attempt can take, so that two never overlap
+        expireInSeconds: 60,
+      });
+      await this.boss.send(START_TIMEOUT_QUEUE, workspace, {
+        ...options,
+        startAfter: START_TIMEOUT_MINUTES * 60,
+        retryLimit: 10,
+        retryDelay: 5,
+      });
+    });
+  }
+
+  /**
+   * Creates the volume and pod of a `starting` workspace. An error makes the job try again, unless
+   * this is its last attempt or Kubernetes would refuse again: the workspace then fails.
+   */
+  private async startWorkspace(version: WorkspaceVersion, isLastAttempt: boolean): Promise<void> {
+    try {
+      await this.createResources(version);
+    } catch (error) {
+      const isPermanent =
+        error instanceof ClusterRefusedError || error instanceof BootConfigTooLargeError;
+      if (!(error instanceof Error) || !(isPermanent || isLastAttempt)) {
+        throw error;
+      }
+      log.error('Workspace could not start', {workspaceId: version.id, error});
+      await this.failWorkspace(version, error.message);
+    }
+    await this.deleteIfStopped(version.id);
+  }
+
+  private async createResources(version: WorkspaceVersion): Promise<void> {
+    const workspace = await findStartingWorkspace(this.database, version);
+    const project = workspace && (await findProject(this.database, workspace.project));
+    if (!project) {
+      return;
+    }
+    // The pod of an earlier attempt then has a token that no longer works
+    const token = await issueToken(this.database, version);
+    if (token === null) {
+      return;
+    }
+    const pod = buildPod(workspace, project, token, this.runtime);
+    await this.cluster.createPvc(buildPvc(workspace, this.runtime));
+    try {
+      await this.cluster.createPod(pod);
+    } catch (error) {
+      if (error instanceof PodAlreadyExistsError) {
+        // A later attempt succeeds once the old pod has stopped: two must never share a volume
+        await this.cluster.deletePod(pod.metadata.name);
+      }
+      throw error;
+    }
+  }
+
+  /** Fails a workspace that is still `starting` in this version, and frees its slot. */
+  private async failWorkspace(version: WorkspaceVersion, reason: string): Promise<void> {
+    if (await failStartingWorkspace(this.database, version, reason)) {
+      log.warn('Workspace failed', {workspaceId: version.id, reason});
+      await this.requestSchedule();
+    }
+  }
+
+  /** Deletes what a start created for a workspace that failed, or was removed meanwhile. */
+  private async deleteIfStopped(workspaceId: string): Promise<void> {
+    const workspace = await findWorkspace(this.database, workspaceId);
+    if (workspace?.state === 'failed' || workspace?.state === 'archived') {
+      await this.deleteSoon(workspaceId);
+    }
+  }
+
+  /** Deletes the pod and volume of a workspace now, or in a job if Kubernetes does not answer. */
+  private async deleteSoon(workspaceId: string): Promise<void> {
+    try {
+      await this.deleteResources(workspaceId, INLINE_DELETE_TIMEOUT_MS);
+    } catch (error) {
+      log.warn('Workspace not deleted yet', {workspaceId, error});
+      const job: CleanupJob = {workspaceId};
+      await this.boss.send(CLEANUP_QUEUE, job, {
+        singletonKey: workspaceId,
+        retryLimit: 20,
+        retryDelay: 5,
+        retryBackoff: true,
+        retryDelayMax: 600,
+      });
+    }
+  }
+
+  private async deleteResources(workspaceId: string, timeoutMs?: number): Promise<void> {
+    const name = resourceName(workspaceId);
+    await Promise.all([
+      this.cluster.deletePod(name, {timeoutMs}),
+      this.cluster.deletePvc(name, {timeoutMs}),
+    ]);
+  }
+}

@@ -74,8 +74,8 @@ function uniqueBy<Field extends string>(field: Field) {
   };
 }
 
-// Postgres cannot store NUL characters
-const TextSchema = z.string().refine(value => !value.includes('\0'), 'Must not contain NUL');
+/** Text without NUL characters, which Postgres cannot store. */
+export const TextSchema = z.string().refine(value => !value.includes('\0'), 'Must not contain NUL');
 
 /** A text field that is null when missing. */
 const OptionalTextSchema = TextSchema.refine(value => value.trim() !== '', 'Must not be blank')
@@ -91,7 +91,8 @@ const OptionalToolsUrlSchema = z
   .nullable()
   .default(null);
 
-const ProjectSizeSchema = z.enum(['small', 'large']);
+/** The size of a project, which sets the memory and disk of its workspaces. */
+export const ProjectSizeSchema = z.enum(['small', 'large']);
 const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
 
 /** The name of a project, which never changes. */
@@ -128,9 +129,12 @@ const MountConfigSchema = z.strictObject({
       isMountPath,
       'Must be an absolute path without . or .. segments, outside /proc, /sys and /dev',
     ),
+  /** The folder in the workspace, or null for an empty one that lasts as long as the pod. */
   folder: z
     .string()
-    .refine(isInnerPath, 'Must be a relative path in the workspace, without . or .. segments'),
+    .refine(isInnerPath, 'Must be a relative path in the workspace, without . or .. segments')
+    .nullable()
+    .default(null),
 });
 
 const ServiceConfigSchema = z.strictObject({
@@ -244,7 +248,7 @@ export const ProjectSchema = z.object({
       name: z.string(),
       image: z.string(),
       variables: z.record(z.string(), z.string()),
-      mounts: z.array(z.object({path: z.string(), folder: z.string()})),
+      mounts: z.array(z.object({path: z.string(), folder: z.string().nullable()})),
     }),
   ),
   previews: z.array(z.object({name: z.string(), port: z.number()})),

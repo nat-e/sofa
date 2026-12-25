@@ -3,14 +3,27 @@ import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {createInternalApp} from './internal-app.ts';
+import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
+import {WorkspaceManager} from './workspace-manager.ts';
 
 const {
   PUBLIC_PORT = '8080',
   PRIVATE_PORT = '8081',
   INTERNAL_PORT = '8082',
   SOFA_VERSION = 'dev',
+  KUBERNETES_SERVICE_HOST,
+  KUBERNETES_SERVICE_PORT,
+  SOFA_WORKSPACES_NAMESPACE = 'sofa-workspaces',
+  SOFA_WORKSPACE_IMAGE = 'ghcr.io/nat-e/sofa-workspace:main',
+  SOFA_STORAGE_CLASS = 'sofa-workspace',
+  SOFA_PRIORITY_CLASS = 'sofa-workspace',
+  SOFA_SMALL_PVC_SIZE = '5Gi',
+  SOFA_LARGE_PVC_SIZE = '25Gi',
+  SOFA_API_INTERNAL_URL = 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
+  SOFA_CHEZMOI_REPO,
 } = process.env;
 
 function parsePort(value: string): number {
@@ -28,16 +41,32 @@ function listen(listener: string, app: Hono, port: string) {
 }
 
 const database = new Database(databaseUrl());
+const workspaces = new WorkspaceManager({
+  database,
+  cluster: createKubernetesCluster({
+    namespace: SOFA_WORKSPACES_NAMESPACE,
+    host: KUBERNETES_SERVICE_HOST,
+    port: KUBERNETES_SERVICE_PORT,
+  }),
+  runtime: {
+    image: SOFA_WORKSPACE_IMAGE,
+    storageClass: SOFA_STORAGE_CLASS,
+    priorityClass: SOFA_PRIORITY_CLASS,
+    volumeSizes: {small: SOFA_SMALL_PVC_SIZE, large: SOFA_LARGE_PVC_SIZE},
+    internalApiUrl: SOFA_API_INTERNAL_URL,
+    chezmoiRepo: SOFA_CHEZMOI_REPO,
+  },
+});
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
-  listen('private', createPrivateApp(database, SOFA_VERSION), PRIVATE_PORT),
-  listen('internal', createApp('internal'), INTERNAL_PORT),
+  listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
+  listen('internal', createInternalApp(database), INTERNAL_PORT),
 ];
 
 let isShuttingDown = false;
 
 /**
- * Lets running requests finish, then closes the database, after which Node exits by itself. Does
+ * Lets running requests, then running jobs finish, and closes the database. Node then exits by itself. Does
  * nothing when a shutdown is already running, as when both signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
@@ -57,12 +86,22 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   );
   try {
     await Promise.all(closed);
+    await workspaces.stop();
     await database.close();
   } catch (error) {
     log.error('Shutdown failed', {error});
     process.exitCode = 1;
   }
 }
+
+workspaces.start().catch((error: Error) => {
+  // Stopping also ends a start that still waits for Postgres
+  if (!isShuttingDown) {
+    log.error('Could not start the jobs', {error});
+    process.exitCode = 1;
+    process.kill(process.pid, 'SIGTERM');
+  }
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

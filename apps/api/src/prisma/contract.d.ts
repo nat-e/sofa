@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'499b899beaab627030a323c974143fdf714bc1bd4738aadb44692aa3955b33a0'>;
+  StorageHashBase<'2d1c0aff555b3bd68bd817b5e2bebfdadcdf4a4f962dc3eb39656f2c6379ab28'>;
 export type ExecutionHash =
-  ExecutionHashBase<'66944e4e6b11aaa1477952eafd026c5b168f53b1bb7ea755f10bc5875297fea1'>;
+  ExecutionHashBase<'3e200742630ed3c0f30a4f37ce0e08c4d5b42adb44b7a492887fa961cae8896e'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -302,6 +302,36 @@ type FieldTypeOverrides = {
           readonly input: 'read' | 'branches' | 'direct';
         };
       };
+      readonly Workspace: {
+        readonly agentState: {
+          readonly output: 'idle' | 'working' | 'background' | 'waiting' | 'done' | 'error';
+          readonly input: 'idle' | 'working' | 'background' | 'waiting' | 'done' | 'error';
+        };
+        readonly kind: {
+          readonly output: 'task' | 'desk' | 'triage' | 'job';
+          readonly input: 'task' | 'desk' | 'triage' | 'job';
+        };
+        readonly state: {
+          readonly output:
+            | 'queued'
+            | 'proposed'
+            | 'starting'
+            | 'running'
+            | 'sleeping'
+            | 'asleep'
+            | 'failed'
+            | 'archived';
+          readonly input:
+            | 'queued'
+            | 'proposed'
+            | 'starting'
+            | 'running'
+            | 'sleeping'
+            | 'asleep'
+            | 'failed'
+            | 'archived';
+        };
+      };
     };
   };
 };
@@ -330,6 +360,36 @@ type ColumnTypeOverrides = {
       readonly access: {
         readonly output: 'read' | 'branches' | 'direct';
         readonly input: 'read' | 'branches' | 'direct';
+      };
+    };
+    readonly Workspace: {
+      readonly agentState: {
+        readonly output: 'idle' | 'working' | 'background' | 'waiting' | 'done' | 'error';
+        readonly input: 'idle' | 'working' | 'background' | 'waiting' | 'done' | 'error';
+      };
+      readonly kind: {
+        readonly output: 'task' | 'desk' | 'triage' | 'job';
+        readonly input: 'task' | 'desk' | 'triage' | 'job';
+      };
+      readonly state: {
+        readonly output:
+          | 'queued'
+          | 'proposed'
+          | 'starting'
+          | 'running'
+          | 'sleeping'
+          | 'asleep'
+          | 'failed'
+          | 'archived';
+        readonly input:
+          | 'queued'
+          | 'proposed'
+          | 'starting'
+          | 'running'
+          | 'sleeping'
+          | 'asleep'
+          | 'failed'
+          | 'archived';
       };
     };
   };
@@ -377,7 +437,8 @@ export namespace Models {
     previews: public_Preview[];
     repos: public_Repo[];
     services: public_Service[];
-    readonly [RelationKeys]?: 'previews' | 'repos' | 'services';
+    workspaces: public_Workspace[];
+    readonly [RelationKeys]?: 'previews' | 'repos' | 'services' | 'workspaces';
   };
   export type public_Repo = {
     access: FieldOutputTypes['public']['Repo']['access'];
@@ -423,6 +484,34 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['Settings']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
+  export type public_Workspace = {
+    agentState: FieldOutputTypes['public']['Workspace']['agentState'];
+    createdAt: FieldOutputTypes['public']['Workspace']['createdAt'];
+    failureReason: FieldOutputTypes['public']['Workspace']['failureReason'];
+    id: FieldOutputTypes['public']['Workspace']['id'];
+    kind: FieldOutputTypes['public']['Workspace']['kind'];
+    lastActiveAt: FieldOutputTypes['public']['Workspace']['lastActiveAt'];
+    name: FieldOutputTypes['public']['Workspace']['name'];
+    previewToken: FieldOutputTypes['public']['Workspace']['previewToken'];
+    projectId: FieldOutputTypes['public']['Workspace']['projectId'];
+    prompt: FieldOutputTypes['public']['Workspace']['prompt'];
+    state: FieldOutputTypes['public']['Workspace']['state'];
+    tokenHash: FieldOutputTypes['public']['Workspace']['tokenHash'];
+    updatedAt: FieldOutputTypes['public']['Workspace']['updatedAt'];
+    version: FieldOutputTypes['public']['Workspace']['version'];
+    waitingFor: FieldOutputTypes['public']['Workspace']['waitingFor'];
+    branches: public_WorkspaceBranch[];
+    project: public_Project;
+    readonly [RelationKeys]?: 'branches' | 'project';
+  };
+  export type public_WorkspaceBranch = {
+    branch: FieldOutputTypes['public']['WorkspaceBranch']['branch'];
+    id: FieldOutputTypes['public']['WorkspaceBranch']['id'];
+    repo: FieldOutputTypes['public']['WorkspaceBranch']['repo'];
+    workspaceId: FieldOutputTypes['public']['WorkspaceBranch']['workspaceId'];
+    workspace: public_Workspace;
+    readonly [RelationKeys]?: 'workspace';
+  };
 }
 
 export declare const models: {
@@ -434,6 +523,8 @@ export declare const models: {
     ServiceMount: Models.public_ServiceMount;
     ServiceVariable: Models.public_ServiceVariable;
     Settings: Models.public_Settings;
+    Workspace: Models.public_Workspace;
+    WorkspaceBranch: Models.public_WorkspaceBranch;
   };
 };
 
@@ -757,7 +848,7 @@ type ContractBase = Omit<
                 readonly folder: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly id: {
@@ -901,8 +992,218 @@ type ContractBase = Omit<
               indexes: readonly [];
               foreignKeys: readonly [];
             };
+            readonly Workspace: {
+              columns: {
+                readonly agentState: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'idle'>;
+                  };
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly failureReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly kind: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'task'>;
+                  };
+                  readonly many: false;
+                };
+                readonly lastActiveAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly previewToken: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly projectId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly prompt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly state: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'queued'>;
+                  };
+                  readonly many: false;
+                };
+                readonly tokenHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 1>;
+                  };
+                  readonly many: false;
+                };
+                readonly waitingFor: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [
+                { readonly columns: readonly ['name'] },
+                { readonly columns: readonly ['previewToken'] },
+                { readonly columns: readonly ['tokenHash'] },
+              ];
+              indexes: readonly [
+                {
+                  readonly name: 'Workspace_projectId_idx_a96e4d92';
+                  readonly prefix: 'Workspace_projectId_idx';
+                  readonly columns: readonly ['projectId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Workspace_state_createdAt_idx_f9712fdb';
+                  readonly prefix: 'Workspace_state_createdAt_idx';
+                  readonly columns: readonly ['state', 'createdAt'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['projectId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Project';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly WorkspaceBranch: {
+              columns: {
+                readonly branch: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly repo: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly workspaceId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['workspaceId', 'repo'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'WorkspaceBranch_workspaceId_idx_ba65f874';
+                  readonly prefix: 'WorkspaceBranch_workspaceId_idx';
+                  readonly columns: readonly ['workspaceId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'WorkspaceBranch';
+                    readonly columns: readonly ['workspaceId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
           };
           readonly valueSet: {
+            readonly AgentState: {
+              readonly kind: 'valueSet';
+              readonly values: readonly [
+                'idle',
+                'working',
+                'background',
+                'waiting',
+                'done',
+                'error',
+              ];
+            };
             readonly ProjectSize: {
               readonly kind: 'valueSet';
               readonly values: readonly ['small', 'large'];
@@ -910,6 +1211,23 @@ type ContractBase = Omit<
             readonly RepoAccess: {
               readonly kind: 'valueSet';
               readonly values: readonly ['read', 'branches', 'direct'];
+            };
+            readonly WorkspaceKind: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['task', 'desk', 'triage', 'job'];
+            };
+            readonly WorkspaceState: {
+              readonly kind: 'valueSet';
+              readonly values: readonly [
+                'queued',
+                'proposed',
+                'starting',
+                'running',
+                'sleeping',
+                'asleep',
+                'failed',
+                'archived',
+              ];
             };
           };
         };
@@ -935,6 +1253,11 @@ type ContractBase = Omit<
       readonly model: 'ServiceVariable';
     };
     readonly Settings: { readonly namespace: 'public' & NamespaceId; readonly model: 'Settings' };
+    readonly Workspace: { readonly namespace: 'public' & NamespaceId; readonly model: 'Workspace' };
+    readonly WorkspaceBranch: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'WorkspaceBranch';
+    };
   };
   readonly domain: {
     readonly namespaces: {
@@ -1083,6 +1406,17 @@ type ContractBase = Omit<
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
                   readonly model: 'Service';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['projectId'];
+                };
+              };
+              readonly workspaces: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
                 };
                 readonly cardinality: '1:N';
                 readonly on: {
@@ -1241,7 +1575,7 @@ type ContractBase = Omit<
           readonly ServiceMount: {
             readonly fields: {
               readonly folder: {
-                readonly nullable: false;
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly id: {
@@ -1361,8 +1695,185 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly Workspace: {
+            readonly fields: {
+              readonly agentState: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly failureReason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly kind: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastActiveAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly name: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly previewToken: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly projectId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly prompt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly state: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly tokenHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly version: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly waitingFor: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: {
+              readonly branches: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'WorkspaceBranch';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['workspaceId'];
+                };
+              };
+              readonly project: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Project';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['projectId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'Workspace';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly agentState: { readonly column: 'agentState' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly failureReason: { readonly column: 'failureReason' };
+                readonly id: { readonly column: 'id' };
+                readonly kind: { readonly column: 'kind' };
+                readonly lastActiveAt: { readonly column: 'lastActiveAt' };
+                readonly name: { readonly column: 'name' };
+                readonly previewToken: { readonly column: 'previewToken' };
+                readonly projectId: { readonly column: 'projectId' };
+                readonly prompt: { readonly column: 'prompt' };
+                readonly state: { readonly column: 'state' };
+                readonly tokenHash: { readonly column: 'tokenHash' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly version: { readonly column: 'version' };
+                readonly waitingFor: { readonly column: 'waitingFor' };
+              };
+            };
+          };
+          readonly WorkspaceBranch: {
+            readonly fields: {
+              readonly branch: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly repo: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly workspaceId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly workspace: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['workspaceId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'WorkspaceBranch';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly branch: { readonly column: 'branch' };
+                readonly id: { readonly column: 'id' };
+                readonly repo: { readonly column: 'repo' };
+                readonly workspaceId: { readonly column: 'workspaceId' };
+              };
+            };
+          };
         };
         readonly enum: {
+          readonly AgentState: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'idle'; readonly value: 'idle' },
+              { readonly name: 'working'; readonly value: 'working' },
+              { readonly name: 'background'; readonly value: 'background' },
+              { readonly name: 'waiting'; readonly value: 'waiting' },
+              { readonly name: 'done'; readonly value: 'done' },
+              { readonly name: 'error'; readonly value: 'error' },
+            ];
+          };
           readonly ProjectSize: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
@@ -1378,8 +1889,38 @@ type ContractBase = Omit<
               { readonly name: 'direct'; readonly value: 'direct' },
             ];
           };
+          readonly WorkspaceKind: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'task'; readonly value: 'task' },
+              { readonly name: 'desk'; readonly value: 'desk' },
+              { readonly name: 'triage'; readonly value: 'triage' },
+              { readonly name: 'job'; readonly value: 'job' },
+            ];
+          };
+          readonly WorkspaceState: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'queued'; readonly value: 'queued' },
+              { readonly name: 'proposed'; readonly value: 'proposed' },
+              { readonly name: 'starting'; readonly value: 'starting' },
+              { readonly name: 'running'; readonly value: 'running' },
+              { readonly name: 'sleeping'; readonly value: 'sleeping' },
+              { readonly name: 'asleep'; readonly value: 'asleep' },
+              { readonly name: 'failed'; readonly value: 'failed' },
+              { readonly name: 'archived'; readonly value: 'archived' },
+            ];
+          };
         };
         readonly enumMemberTypes?: {
+          readonly AgentState: readonly [
+            { readonly name: 'idle'; readonly value: 'idle' },
+            { readonly name: 'working'; readonly value: 'working' },
+            { readonly name: 'background'; readonly value: 'background' },
+            { readonly name: 'waiting'; readonly value: 'waiting' },
+            { readonly name: 'done'; readonly value: 'done' },
+            { readonly name: 'error'; readonly value: 'error' },
+          ];
           readonly ProjectSize: readonly [
             { readonly name: 'small'; readonly value: 'small' },
             { readonly name: 'large'; readonly value: 'large' },
@@ -1388,6 +1929,22 @@ type ContractBase = Omit<
             { readonly name: 'read'; readonly value: 'read' },
             { readonly name: 'branches'; readonly value: 'branches' },
             { readonly name: 'direct'; readonly value: 'direct' },
+          ];
+          readonly WorkspaceKind: readonly [
+            { readonly name: 'task'; readonly value: 'task' },
+            { readonly name: 'desk'; readonly value: 'desk' },
+            { readonly name: 'triage'; readonly value: 'triage' },
+            { readonly name: 'job'; readonly value: 'job' },
+          ];
+          readonly WorkspaceState: readonly [
+            { readonly name: 'queued'; readonly value: 'queued' },
+            { readonly name: 'proposed'; readonly value: 'proposed' },
+            { readonly name: 'starting'; readonly value: 'starting' },
+            { readonly name: 'running'; readonly value: 'running' },
+            { readonly name: 'sleeping'; readonly value: 'sleeping' },
+            { readonly name: 'asleep'; readonly value: 'asleep' },
+            { readonly name: 'failed'; readonly value: 'failed' },
+            { readonly name: 'archived'; readonly value: 'archived' },
           ];
         };
       };
@@ -1514,6 +2071,51 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'Settings';
             readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Workspace';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'Workspace';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Workspace';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'WorkspaceBranch';
+            readonly field: 'id';
             readonly namespace: 'public';
           };
         },

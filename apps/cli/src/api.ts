@@ -1,5 +1,6 @@
 import {
   API_VERSION_HEADER,
+  type CreateWorkspaceRequest,
   ErrorEnvelopeSchema,
   type Project,
   type ProjectConfig,
@@ -8,6 +9,10 @@ import {
   ProjectSchema,
   type StatusResponse,
   StatusResponseSchema,
+  type Workspace,
+  type WorkspaceListResponse,
+  WorkspaceListResponseSchema,
+  WorkspaceSchema,
 } from '@sofa/contract';
 import type {z} from 'zod';
 import {CliError, formatDetails} from './cli-error.ts';
@@ -38,7 +43,7 @@ export function fetchProjects(apiUrl: string): Promise<ProjectListResponse> {
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function fetchProject(apiUrl: string, name: string): Promise<Project> {
-  return request(ProjectSchema, 'GET', projectUrl(apiUrl, name));
+  return request(ProjectSchema, 'GET', resourceUrl(apiUrl, 'projects', name));
 }
 
 /**
@@ -60,15 +65,49 @@ export function replaceProject(
   name: string,
   config: ProjectConfig,
 ): Promise<Project> {
-  return request(ProjectSchema, 'PUT', projectUrl(apiUrl, name), config);
+  return request(ProjectSchema, 'PUT', resourceUrl(apiUrl, 'projects', name), config);
 }
 
-function projectUrl(apiUrl: string, name: string): string {
+/**
+ * Returns the workspaces, newest first.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchWorkspaces(
+  apiUrl: string,
+  {includeArchived}: {includeArchived: boolean},
+): Promise<WorkspaceListResponse> {
+  const query = includeArchived ? '?includeArchived=true' : '';
+  return request(WorkspaceListResponseSchema, 'GET', `${apiUrl}/v1/workspaces${query}`);
+}
+
+/**
+ * Creates a workspace.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function createWorkspace(
+  apiUrl: string,
+  workspace: CreateWorkspaceRequest,
+): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, workspace);
+}
+
+/**
+ * Removes the workspace with this name or ID, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function removeWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'DELETE', resourceUrl(apiUrl, 'workspaces', name));
+}
+
+function resourceUrl(apiUrl: string, collection: 'projects' | 'workspaces', name: string): string {
   // `fetch` resolves these even when encoded, which would request another path
   if (name === '.' || name === '..') {
-    throw new CliError(`Invalid project name: ${name}`);
+    throw new CliError(`Invalid name: ${name}`);
   }
-  return `${apiUrl}/v1/projects/${encodeURIComponent(name)}`;
+  return `${apiUrl}/v1/${collection}/${encodeURIComponent(name)}`;
 }
 
 /** Sends a request, with `body` as JSON, and returns the answer that `schema` describes. */

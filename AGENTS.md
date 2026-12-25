@@ -2,11 +2,15 @@
 
 Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tailscale. `docs/spec.md` describes the product, `docs/specs` each change.
 
-- `packages/contract`: what the API and the CLI share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
+- `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`
 - `apps/cli`: the `sofa` command, compiled into a binary with Bun
+- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener, and `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does
+- `images/workspace`: the image of a workspace's pod. Pi is its last layer
 
-The API and the CLI only share code through `packages/contract`.
+They only share code through `packages/contract`.
+
+In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. Never log a workspace's token or its pod.
 
 ## Commands
 
@@ -15,11 +19,14 @@ The API and the CLI only share code through `packages/contract`.
 - `pnpm db` starts Postgres in Docker, which the tests need
 - `pnpm check` runs Biome, the type checks and Prisma's migration check. `pnpm fix` formats the code
 - `pnpm test` runs the tests. The API's use a database of their own, created for each run
-- `pnpm build` compiles the CLI to `apps/cli/dist/sofa`
+- `pnpm build` compiles the CLI to `apps/cli/dist/sofa`, and bundles `packages/pod` into `packages/pod/dist`
 - `pnpm --filter @sofa/api dev` starts the API, after `pnpm --filter @sofa/api migrate`
 - `scripts/smoke-test.sh <image>` checks an image built from `apps/api/Dockerfile`, with the compiled CLI
+- `scripts/workspace-smoke-test.sh <image>` checks an image built from `images/workspace/Dockerfile`, for `linux/amd64`
 
 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm --filter @sofa/api contract && git diff --exit-code` before each push.
+
+Outside a cluster, the API runs but workspaces fail to start.
 
 ## Rules
 
@@ -27,4 +34,5 @@ Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm --filter @sofa/api contrac
 - Node runs the API's TypeScript as is: import files with their `.ts` extension, and only use syntax Node can strip, so no enums or parameter properties
 - To change the database, edit `apps/api/src/prisma/contract.prisma`, then in `apps/api` run `pnpm contract` and `pnpm prisma migration plan --from <last migration> --name <change>`. Review the SQL it prints, and commit everything it writes
 - Never edit a migration that is on `main`: klabs has already run it
+- Never put text from a project or a prompt in a shell script: pass it as an argument or in a file
 - Older CLIs must keep working: only add response fields, or raise `MIN_CLI_VERSION`

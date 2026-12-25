@@ -1,0 +1,117 @@
+import {describe, expect, it} from 'vitest';
+import {MAX_WAITING_FOR_LENGTH} from './limits.ts';
+import {
+  AgentStateSchema,
+  type CreateWorkspaceRequest,
+  CreateWorkspaceRequestSchema,
+  type Workspace,
+  WorkspaceListResponseSchema,
+  WorkspaceNameSchema,
+  WorkspaceReportSchema,
+  WorkspaceSchema,
+  WorkspaceStateSchema,
+} from './workspace.ts';
+
+describe('WorkspaceNameSchema', () => {
+  it.each(['a', '1', 'fix-login', 'a--b', 'a'.repeat(30)])('accepts %s', name => {
+    expect(WorkspaceNameSchema.safeParse(name).success).toBe(true);
+  });
+
+  it.each(['', 'A', '-a', 'a-', 'a_b', 'a.b', 'a b', 'a\n', '../a', 'a'.repeat(31)])(
+    'rejects %j',
+    name => {
+      expect(WorkspaceNameSchema.safeParse(name).success).toBe(false);
+    },
+  );
+});
+
+describe('CreateWorkspaceRequestSchema', () => {
+  it.each<CreateWorkspaceRequest>([
+    {project: 'watch_club'},
+    {project: 'life', name: 'taxes', prompt: 'Do "my" $(taxes)\n; please'},
+    {project: 'life', prompt: 'a'.repeat(32_768)},
+  ])('accepts %j', request => {
+    expect(CreateWorkspaceRequestSchema.parse(request)).toEqual(request);
+  });
+
+  it('trims the prompt', () => {
+    const request = {project: 'life', prompt: ' \nDo it\n'};
+
+    expect(CreateWorkspaceRequestSchema.parse(request).prompt).toBe('Do it');
+  });
+
+  it.each([
+    {},
+    {project: 'Life'},
+    {project: 'life', name: 'Taxes'},
+    {project: 'life', prompt: ' \n'},
+    {project: 'life', prompt: 'a\0b'},
+    {project: 'life', prompt: 'a'.repeat(32_769)},
+    {project: 'life', kind: 'desk'},
+  ])('rejects %j', request => {
+    expect(CreateWorkspaceRequestSchema.safeParse(request).success).toBe(false);
+  });
+});
+
+describe('WorkspaceSchema', () => {
+  const workspace: Workspace = {
+    id: '0197f3a0-0000-7000-8000-000000000000',
+    name: 'taxes',
+    project: 'life',
+    size: 'small',
+    kind: 'task',
+    state: 'running',
+    agentState: 'waiting',
+    waitingFor: 'Which year?',
+    prompt: null,
+    failureReason: null,
+    branches: [{repo: 'notes', branch: 'sofa/taxes'}],
+    lastActiveAt: '2026-12-25T10:00:00.000Z',
+    createdAt: '2026-12-25T10:00:00.000Z',
+    updatedAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  it('drops unknown fields, so older CLIs accept newer responses', () => {
+    const workspaces = [{...workspace, addedLater: true}];
+
+    expect(WorkspaceListResponseSchema.parse({workspaces})).toEqual({workspaces: [workspace]});
+  });
+
+  it.each(Object.keys(workspace))('requires %s', field => {
+    expect(WorkspaceSchema.safeParse({...workspace, [field]: undefined}).success).toBe(false);
+  });
+
+  it.each(WorkspaceStateSchema.options)('can be %s', state => {
+    expect(WorkspaceSchema.parse({...workspace, state}).state).toBe(state);
+  });
+});
+
+describe('WorkspaceReportSchema', () => {
+  it.each(AgentStateSchema.options)('accepts an agent that is %s', agentState => {
+    expect(WorkspaceReportSchema.parse({agentState})).toEqual({agentState});
+  });
+
+  it('accepts every field', () => {
+    const report = {ready: true, agentState: 'waiting', waitingFor: 'Deploy?', activity: false};
+
+    expect(WorkspaceReportSchema.parse(report)).toEqual(report);
+    expect(WorkspaceReportSchema.parse({...report, waitingFor: null}).waitingFor).toBeNull();
+  });
+
+  it.each([
+    {},
+    {agentState: 'sleeping'},
+    {agentState: 'waiting', waitingFor: ''},
+    {agentState: 'waiting', waitingFor: 'a\0'},
+    {agentState: 'waiting', waitingFor: 'a\nb'},
+    {agentState: 'waiting', waitingFor: 'a\bb'},
+    // Writes to the clipboard, and changes colors
+    {agentState: 'waiting', waitingFor: '\u001b]52;c;cHduZWQ=\u0007Deploy?'},
+    {agentState: 'waiting', waitingFor: '\u001b[31mDeploy?'},
+    {agentState: 'waiting', waitingFor: '\u009b31mDeploy?'},
+    {agentState: 'waiting', waitingFor: 'a'.repeat(MAX_WAITING_FOR_LENGTH + 1)},
+    {agentState: 'idle', state: 'running'},
+  ])('rejects %j', report => {
+    expect(WorkspaceReportSchema.safeParse(report).success).toBe(false);
+  });
+});

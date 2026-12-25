@@ -1,22 +1,22 @@
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
-import type {PostgresClient, PostgresTransactionContext} from '@prisma/orm-postgres/runtime';
+import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type Project,
   type ProjectConfig,
   ProjectNameSchema,
   type ProjectSummary,
 } from '@sofa/contract';
-import type {Database} from './database.ts';
+import {type Database, RESTRICT_VIOLATION, type Transaction, UNIQUE_VIOLATION} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-
-type Transaction = PostgresTransactionContext<Contract>;
-
-/** The SQLSTATE of a row that repeats another one's unique value. */
-const UNIQUE_VIOLATION = '23505';
 
 /** An error thrown when a new project has the name of another one. */
 export class ProjectAlreadyExistsError extends Error {
   override readonly name = 'ProjectAlreadyExistsError';
+}
+
+/** An error thrown when a project cannot be deleted, because it has workspaces. */
+export class ProjectHasWorkspacesError extends Error {
+  override readonly name = 'ProjectHasWorkspacesError';
 }
 
 /**
@@ -124,6 +124,29 @@ export function replaceProject(database: Database, config: ProjectConfig): Promi
       return readProject(tx, config.name);
     }),
   );
+}
+
+/**
+ * Deletes a project with its config. Returns whether there was one with this name.
+ *
+ * @throws {ProjectHasWorkspacesError} If it has workspaces, removed ones included.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function deleteProject(database: Database, name: string): Promise<boolean> {
+  if (!ProjectNameSchema.safeParse(name).success) {
+    return false;
+  }
+  try {
+    const count = await database.run(client =>
+      client.orm.public.Project.where({name}).deleteAndCount(),
+    );
+    return count > 0;
+  } catch (error) {
+    if (SqlQueryError.is(error) && error.sqlState === RESTRICT_VIOLATION) {
+      throw new ProjectHasWorkspacesError(`Project ${name} has workspaces`, {cause: error});
+    }
+    throw error;
+  }
 }
 
 /** Returns the columns of `Project` that the user can edit. */

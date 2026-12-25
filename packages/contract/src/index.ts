@@ -1,10 +1,12 @@
 import {z} from 'zod';
 
+export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
   type ErrorEnvelope,
   ErrorEnvelopeSchema,
   type ValidationDetail,
   ValidationDetailSchema,
+  validationDetails,
 } from './error.ts';
 export {
   type ParseProjectResult,
@@ -24,12 +26,31 @@ export {
   parseProjectYaml,
   renderProjectTemplate,
 } from './project-yaml.ts';
+export {
+  type AgentState,
+  AgentStateSchema,
+  type CreateWorkspaceRequest,
+  CreateWorkspaceRequestSchema,
+  type Workspace,
+  type WorkspaceBranch,
+  WorkspaceBranchSchema,
+  type WorkspaceKind,
+  WorkspaceKindSchema,
+  type WorkspaceListResponse,
+  WorkspaceListResponseSchema,
+  WorkspaceNameSchema,
+  type WorkspaceReport,
+  WorkspaceReportSchema,
+  WorkspaceSchema,
+  type WorkspaceState,
+  WorkspaceStateSchema,
+} from './workspace.ts';
 
 /** The request header that carries the CLI's version. */
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.1.0';
+export const MIN_CLI_VERSION = '0.2.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [
@@ -39,7 +60,8 @@ export const HealthResponseSchema = z.discriminatedUnion('ok', [
   }),
   z.object({
     ok: z.literal(false),
-    database: z.literal('error'),
+    /** The state of the database, which is `ok` while the API still starts its jobs. */
+    database: z.enum(['ok', 'error']),
   }),
 ]);
 /** The answer to a health probe. */
