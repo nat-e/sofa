@@ -48,7 +48,7 @@ class DisconnectingClient extends Client {
 export class Database {
   private readonly pool: Pool;
   private readonly client;
-  private closePromise: Promise<void> | undefined;
+  private closePromise?: Promise<void>;
 
   constructor(url: string) {
     this.pool = new Pool({
