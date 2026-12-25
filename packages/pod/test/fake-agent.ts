@@ -30,7 +30,7 @@ export class FakeAgent {
 
   /** Answers with a credential that has these fields. */
   give(fields: Partial<GitCredentialResponse> = {}): void {
-    const credential = {
+    const credential: GitCredentialResponse = {
       username: 'x-access-token',
       password: 'ghs_secret',
       expiresAt: '2026-12-25T11:00:00.900Z',

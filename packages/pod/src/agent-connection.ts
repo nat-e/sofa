@@ -138,8 +138,9 @@ function parseReply(line: string): GitCredentialReply {
   return reply;
 }
 
-/** Whether a value is a reply. Checked without Zod, which would end up in the Pi extension. */
+/** Returns whether a value is a reply. */
 function isGitCredentialReply(value: unknown): value is GitCredentialReply {
+  // Checked without Zod, which would end up in the Pi extension
   if (!isRecord(value)) {
     return false;
   }

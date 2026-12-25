@@ -1,4 +1,4 @@
-import {execFileSync, spawn} from 'node:child_process';
+import {type ChildProcess, execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {constants} from 'node:os';
 import type {GitCredentialRequest} from '@sofa/contract';
@@ -32,15 +32,16 @@ export async function runGh({args, env, cwd, socketPath, ghPath}: GhOptions): Pr
   }
 
   const signals = ['SIGINT', 'SIGTERM'] as const;
+  let gh: ChildProcess | undefined;
   const forward = (signal: NodeJS.Signals) => {
-    gh.kill(signal);
+    gh?.kill(signal);
   };
   // Before `gh` starts, as a signal would otherwise end only this process and leave `gh` behind
   for (const signal of signals) {
     process.on(signal, forward);
   }
-  const gh = spawn(ghPath, args, {env: ghEnv, cwd, stdio: 'inherit'});
   try {
+    gh = spawn(ghPath, args, {env: ghEnv, cwd, stdio: 'inherit'});
     await once(gh, 'close');
     const {exitCode, signalCode} = gh;
     // Like a shell does
