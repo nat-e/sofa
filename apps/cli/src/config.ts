@@ -21,6 +21,11 @@ export async function loadApiUrl(env: NodeJS.ProcessEnv = process.env): Promise<
   return normalizeApiUrl(await readConfigApiUrl(path), path);
 }
 
+/** Returns the directory of the files that can be deleted at any time. */
+export function cacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'sofa');
+}
+
 async function readConfigApiUrl(path: string): Promise<string> {
   let content: string;
   try {
