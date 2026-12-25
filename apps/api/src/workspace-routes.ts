@@ -1,4 +1,5 @@
 import {
+  CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
   type WorkspaceConnectResponse,
   type WorkspaceListResponse,
@@ -19,9 +20,12 @@ import {
   SofaPausedError,
   WorkspaceAlreadyExistsError,
   WorkspaceNotFailedError,
+  WorkspaceNotMessageableError,
+  WorkspaceNotSleepableError,
+  WorkspaceNotWakeableError,
 } from './workspace-store.ts';
 
-/** Returns the routes that list, read, create, connect to, retry and remove workspaces. */
+/** Returns the routes that read workspaces, change their state, and send them messages. */
 export function createWorkspaceRoutes(database: Database, manager: WorkspaceManager): Hono {
   const app = new Hono();
 
@@ -78,6 +82,28 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
     return target ? c.json(target) : workspaceNotFound(c, idOrName);
   });
 
+  app.post('/:idOrName/sleep', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.sleep(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/wake', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.wake(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/messages', async c => {
+    const body = await readBody(c, CreateWorkspaceMessageRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid message', body.errors);
+    }
+    const idOrName = c.req.param('idOrName');
+    const message = await manager.sendMessage(idOrName, body.value.text);
+    return message ? c.json(message, 201) : workspaceNotFound(c, idOrName);
+  });
+
   app.post('/:idOrName/retry', async c => {
     const idOrName = c.req.param('idOrName');
     const workspace = await manager.retry(idOrName);
@@ -100,6 +126,15 @@ function refusalCode(error: Error): ApiErrorCode | null {
   }
   if (error instanceof WorkspaceNotFailedError) {
     return 'WORKSPACE_NOT_FAILED';
+  }
+  if (error instanceof WorkspaceNotSleepableError) {
+    return 'WORKSPACE_NOT_SLEEPABLE';
+  }
+  if (error instanceof WorkspaceNotWakeableError) {
+    return 'WORKSPACE_NOT_WAKEABLE';
+  }
+  if (error instanceof WorkspaceNotMessageableError) {
+    return 'WORKSPACE_NOT_MESSAGEABLE';
   }
   if (error instanceof SofaPausedError) {
     return 'SOFA_PAUSED';

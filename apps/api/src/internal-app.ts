@@ -1,4 +1,8 @@
-import {GitCredentialRequestSchema, WorkspaceReportSchema} from '@sofa/contract';
+import {
+  GitCredentialRequestSchema,
+  type WorkspaceMessageListResponse,
+  WorkspaceReportSchema,
+} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {defineMiddleware} from 'hono/handler';
 import {createApp, errorEnvelope} from './app.ts';
@@ -13,7 +17,9 @@ import {log} from './log.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type AuthenticatedWorkspace,
+  ackMessage,
   authenticateWorkspace,
+  listPendingMessages,
   recordReport,
 } from './workspace-store.ts';
 
@@ -55,12 +61,26 @@ export function createInternalApp({database, github}: InternalAppOptions): Hono 
     return isRecorded ? c.json({ok: true}) : unauthorized(c);
   });
 
-  routes.post('/git-credential', async c => {
-    const workspace = c.get('workspace');
-    // The pod of a `sleeping` one is stopping
-    if (workspace.state !== 'starting' && workspace.state !== 'running') {
-      return unauthorized(c);
+  routes.get('/messages', async c => {
+    const messages: WorkspaceMessageListResponse = {
+      messages: await listPendingMessages(database, c.get('workspace').id),
+    };
+    return c.json(messages);
+  });
+
+  routes.post('/messages/:messageId/ack', async c => {
+    const messageId = c.req.param('messageId');
+    switch (await ackMessage(database, c.get('workspace'), messageId)) {
+      case 'acknowledged':
+        return c.json({ok: true});
+      case 'revoked':
+        return unauthorized(c);
+      case 'missing':
+        return c.json(errorEnvelope('NOT_FOUND', `Message ${messageId} not found`), 404);
     }
+  });
+
+  routes.post('/git-credential', async c => {
     if (!github) {
       return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
     }
@@ -69,6 +89,7 @@ export function createInternalApp({database, github}: InternalAppOptions): Hono 
       return invalidBody(c, 'Invalid credential request', body.errors);
     }
 
+    const workspace = c.get('workspace');
     try {
       return c.json(await github.getCredential(workspace, body.value));
     } catch (error) {

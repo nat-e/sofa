@@ -3,6 +3,8 @@ import {
   WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceConnectResponse,
+  type WorkspaceMessage,
+  type WorkspaceState,
 } from '@sofa/contract';
 import {type JobWithMetadata, PgBoss} from 'pg-boss';
 import type {Database} from './database.ts';
@@ -25,6 +27,7 @@ import {
 import {
   archiveWorkspace,
   authenticateWorkspace,
+  createMessage,
   createWorkspace,
   fillSlots,
   findSshHost,
@@ -36,7 +39,9 @@ import {
   markWorkspaceFailed,
   type OnWorkspaceFailed,
   retryWorkspace,
+  sleepWorkspace,
   type WorkspaceVersion,
+  wakeWorkspace,
 } from './workspace-store.ts';
 
 /** The queue of the job that gives free slots to queued workspaces. */
@@ -76,10 +81,12 @@ interface WorkspaceManagerOptions {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   /** The listener for each workspace that cannot start. */
   onWorkspaceFailed: OnWorkspaceFailed;
+  /** The callback invoked when a workspace begins to sleep, or must wake once it has. */
+  onSleepActivity?: () => void;
 }
 
 /**
- * The manager that creates, starts, retries and removes workspaces. Slow or repeatable work runs in
+ * The manager that creates, starts, wakes, retries and removes workspaces, and puts them to sleep. Slow or repeatable work runs in
  * jobs, which survive a restart of the API.
  */
 export class WorkspaceManager {
@@ -88,6 +95,7 @@ export class WorkspaceManager {
   private readonly runtime: WorkspaceRuntime;
   private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly onWorkspaceFailed: OnWorkspaceFailed;
+  private readonly onSleepActivity: () => void;
   private readonly boss: PgBoss;
   private hasStarted = false;
 
@@ -97,12 +105,14 @@ export class WorkspaceManager {
     runtime,
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
+    onSleepActivity = () => undefined,
   }: WorkspaceManagerOptions) {
     this.database = database;
     this.cluster = cluster;
     this.runtime = runtime;
     this.onWorkspaceRevoked = onWorkspaceRevoked;
     this.onWorkspaceFailed = onWorkspaceFailed;
+    this.onSleepActivity = onSleepActivity;
 
     this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
     // Without a listener, a lost connection would crash Node
@@ -193,6 +203,72 @@ export class WorkspaceManager {
       await this.requestSchedule();
     }
     return workspace;
+  }
+
+  /**
+   * Puts a running workspace to sleep: its pod stops, and its volume stays. The reconciler ends the
+   * sleep once the pod is gone. Returns the workspace, or null if there is none with this ID or name.
+   *
+   * @throws {WorkspaceNotSleepableError}
+   * @throws {DatabaseUnavailableError}
+   */
+  async sleep(idOrName: string): Promise<Workspace | null> {
+    const result = await sleepWorkspace(this.database, idOrName);
+    if (result?.isChanged) {
+      const {id} = result.workspace;
+      this.onWorkspaceRevoked(id);
+      try {
+        await this.cluster.deletePod(resourceName(id), {timeoutMs: INLINE_TIMEOUT_MS});
+      } catch (error) {
+        log.warn('Pod not deleted yet', {workspaceId: id, error});
+      }
+      // The next pass also deletes the pod if this did not
+      this.onSleepActivity();
+    }
+    return result?.workspace ?? null;
+  }
+
+  /**
+   * Wakes a workspace, which then starts on the volume it had. One that is still `sleeping` does so
+   * once its pod is gone. Returns it, or null if there is none with this ID or name.
+   *
+   * @throws {WorkspaceNotWakeableError}
+   * @throws {SofaPausedError}
+   * @throws {ProjectPausedError}
+   * @throws {DatabaseUnavailableError}
+   */
+  async wake(idOrName: string): Promise<Workspace | null> {
+    const workspace = await wakeWorkspace(this.database, idOrName);
+    if (workspace) {
+      await this.continueWaking(workspace.state);
+    }
+    return workspace;
+  }
+
+  /**
+   * Stores a message to a workspace's Pi, and wakes the workspace if needed. Returns the message, or
+   * null if there is no workspace with this ID or name.
+   *
+   * @throws {WorkspaceNotMessageableError}
+   * @throws {SofaPausedError}
+   * @throws {ProjectPausedError}
+   * @throws {DatabaseUnavailableError}
+   */
+  async sendMessage(idOrName: string, text: string): Promise<WorkspaceMessage | null> {
+    const result = await createMessage(this.database, idOrName, text);
+    if (result) {
+      await this.continueWaking(result.state);
+    }
+    return result?.message ?? null;
+  }
+
+  /** Triggers what a workspace that must wake waits for in this state. */
+  private async continueWaking(state: WorkspaceState): Promise<void> {
+    if (state === 'queued') {
+      await this.requestSchedule();
+    } else if (state === 'sleeping') {
+      this.onSleepActivity();
+    }
   }
 
   /**
