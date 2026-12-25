@@ -96,6 +96,7 @@ describe('createGitHubApp', () => {
   it('returns null without variables, even with denied repos', () => {
     expect(createGitHubApp({})).toBeNull();
     expect(createGitHubApp({SOFA_GITHUB_DENIED_REPOS: 'secret'})).toBeNull();
+    expect(createGitHubApp({SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles'})).toBeNull();
   });
 
   it.each(Object.keys(ENV))('refuses to work without %s', name => {
@@ -130,6 +131,95 @@ describe('createGitHubApp', () => {
         /^Invalid SOFA_GITHUB_APP_PRIVATE_KEY: it must be an RSA private key, as PEM$/,
       );
     }
+  });
+});
+
+describe('the dotfiles repo', () => {
+  const DOTFILES = {SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/Dotfiles.git'};
+  const DOTFILES_SCOPE = {
+    repositories: ['Dotfiles'],
+    permissions: {contents: 'read', metadata: 'read'},
+  };
+
+  beforeEach(() => {
+    app = createApp(DOTFILES);
+  });
+
+  it.each(['nat-e/dotfiles', 'NAT-E/DOTFILES.git', 'nat-e/dotfiles.git/info/lfs'])(
+    'can be read by every workspace, as %s',
+    async path => {
+      for (const workspace of [WORKSPACE, withRepos([]), withRepos([['app', 'read']], 'triage')]) {
+        app = createApp(DOTFILES);
+        await getToken(path, workspace);
+        expect(requestedScope()).toEqual(DOTFILES_SCOPE);
+      }
+    },
+  );
+
+  it('is never part of a request without a path', async () => {
+    await getToken();
+    expect(requestedScope()).toEqual(scope(['Watch_Club'], 'write'));
+    await getToken(undefined, withRepos([['app', 'read']]));
+    expect(requestedScope()).toEqual(scope(['app'], 'read'));
+
+    await expect(getToken(undefined, withRepos([]))).rejects.toThrow(RepoForbiddenError);
+  });
+
+  it.each([
+    ['branches', 'write'],
+    ['read', 'read'],
+  ] as const)('has the rights of a project that lists it with %s', async (access, permission) => {
+    const workspace = withRepos([['dotfiles', access]]);
+
+    await getToken('nat-e/dotfiles', workspace);
+
+    expect(requestedScope()).toEqual(scope(['dotfiles'], permission));
+  });
+
+  it('shares its tokens with no other request', async () => {
+    const listed = withRepos([['dotfiles', 'read']]);
+
+    const tokens = [
+      await getToken('nat-e/dotfiles', withRepos([])),
+      await getToken('nat-e/dotfiles', listed),
+      await getToken(undefined, listed),
+      await getToken('nat-e/dotfiles', withRepos([])),
+    ];
+
+    expect(tokens).toEqual(['ghs_1', 'ghs_2', 'ghs_2', 'ghs_1']);
+    app.clearWorkspace('w1');
+    expect(await getToken('nat-e/dotfiles', withRepos([]))).toBe('ghs_3');
+  });
+
+  it.each(['nat-e/dotfiles-2', 'nat-e/klabs', 'someone/dotfiles'])(
+    'gives no access to %s',
+    async path => {
+      await expect(getToken(path)).rejects.toThrow(RepoForbiddenError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['https://github.com/nat-e/klabs.git', undefined],
+    ['https://github.com/NAT-E/KLABS', undefined],
+    ['https://github.com/nat-e/dotfiles', 'other, Dotfiles'],
+  ])('cannot be %s when %s is denied', (repo, denied) => {
+    expect(() => createApp({SOFA_CHEZMOI_REPO: repo, SOFA_GITHUB_DENIED_REPOS: denied})).toThrow(
+      'Invalid SOFA_CHEZMOI_REPO',
+    );
+  });
+
+  it.each([
+    '',
+    'nat-e/dotfiles',
+    'git@github.com:nat-e/dotfiles.git',
+    'https://gitlab.com/nat-e/dotfiles',
+    'https://github.com/someone/dotfiles',
+    'https://github.com/nat-e/dotfiles/tree/main',
+  ])('gives no access when it is %j', async repo => {
+    app = createApp({SOFA_CHEZMOI_REPO: repo});
+
+    await expect(getToken('nat-e/dotfiles')).rejects.toThrow(RepoForbiddenError);
   });
 });
 

@@ -15,6 +15,7 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 
 const WATCH_CLUB: ProjectConfig = {
   name: 'watch_club',
@@ -61,6 +62,7 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   app = createPrivateApp({
+    syncs: new WorkspaceSyncCoordinator(),
     database,
     workspaces: createTestManager(database, new FakeCluster()),
     version: 'dev',
