@@ -7,6 +7,7 @@ import {
   PodAlreadyExistsError,
   type WorkspaceCluster,
 } from '../src/k8s.ts';
+import type {OnWorkspaceFailed} from '../src/workspace-failure.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -162,6 +163,10 @@ export class FakeCluster implements WorkspaceCluster {
 }
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
-export function createTestManager(database: Database, cluster: WorkspaceCluster): WorkspaceManager {
-  return new WorkspaceManager({database, cluster, runtime: RUNTIME});
+export function createTestManager(
+  database: Database,
+  cluster: WorkspaceCluster,
+  onWorkspaceFailed: OnWorkspaceFailed = () => undefined,
+): WorkspaceManager {
+  return new WorkspaceManager({database, cluster, runtime: RUNTIME, onWorkspaceFailed});
 }

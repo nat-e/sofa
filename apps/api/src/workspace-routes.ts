@@ -1,10 +1,6 @@
-import {
-  CreateWorkspaceRequestSchema,
-  type Workspace,
-  type WorkspaceListResponse,
-} from '@sofa/contract';
+import {CreateWorkspaceRequestSchema, type WorkspaceListResponse} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
-import {errorEnvelope} from './app.ts';
+import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
@@ -14,11 +10,21 @@ import {
   ProjectPausedError,
   SofaPausedError,
   WorkspaceAlreadyExistsError,
+  WorkspaceNotFailedError,
 } from './workspace-store.ts';
 
-/** Returns the routes that list, read, create and remove workspaces. */
+/** Returns the routes that list, read, create, retry and remove workspaces. */
 export function createWorkspaceRoutes(database: Database, manager: WorkspaceManager): Hono {
   const app = new Hono();
+
+  app.onError((error, c) => {
+    const code = refusalCode(error);
+    if (!code) {
+      // The app that has these routes answers
+      throw error;
+    }
+    return c.json(errorEnvelope(code, error.message), 409);
+  });
 
   app.get('/', async c => {
     const includeArchived = c.req.query('includeArchived') === 'true';
@@ -34,21 +40,7 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
       return invalidBody(c, 'Invalid workspace', body.errors);
     }
 
-    let workspace: Workspace | null;
-    try {
-      workspace = await manager.create(body.value);
-    } catch (error) {
-      if (error instanceof WorkspaceAlreadyExistsError) {
-        return c.json(errorEnvelope('WORKSPACE_ALREADY_EXISTS', error.message), 409);
-      }
-      if (error instanceof SofaPausedError) {
-        return c.json(errorEnvelope('SOFA_PAUSED', error.message), 409);
-      }
-      if (error instanceof ProjectPausedError) {
-        return c.json(errorEnvelope('PROJECT_PAUSED', error.message), 409);
-      }
-      throw error;
-    }
+    const workspace = await manager.create(body.value);
     if (!workspace) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);
     }
@@ -61,6 +53,12 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
     return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
   });
 
+  app.post('/:idOrName/retry', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.retry(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
   app.delete('/:idOrName', async c => {
     const idOrName = c.req.param('idOrName');
     const workspace = await manager.remove(idOrName);
@@ -68,6 +66,23 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
   });
 
   return app;
+}
+
+/** Returns the code of an error that refuses a request, or null for a failure of the API. */
+function refusalCode(error: Error): ApiErrorCode | null {
+  if (error instanceof WorkspaceAlreadyExistsError) {
+    return 'WORKSPACE_ALREADY_EXISTS';
+  }
+  if (error instanceof WorkspaceNotFailedError) {
+    return 'WORKSPACE_NOT_FAILED';
+  }
+  if (error instanceof SofaPausedError) {
+    return 'SOFA_PAUSED';
+  }
+  if (error instanceof ProjectPausedError) {
+    return 'PROJECT_PAUSED';
+  }
+  return null;
 }
 
 function workspaceNotFound(c: Context, idOrName: string) {

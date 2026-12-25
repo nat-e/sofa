@@ -3,7 +3,8 @@ import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
 
-type ApiErrorCode =
+/** The codes of the API's errors. */
+export type ApiErrorCode =
   | 'CLI_UPGRADE_REQUIRED'
   | 'DATABASE_UNAVAILABLE'
   | 'INTERNAL_ERROR'
@@ -14,7 +15,8 @@ type ApiErrorCode =
   | 'SOFA_PAUSED'
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
-  | 'WORKSPACE_ALREADY_EXISTS';
+  | 'WORKSPACE_ALREADY_EXISTS'
+  | 'WORKSPACE_NOT_FAILED';
 
 interface ErrorFields {
   /** The oldest CLI version that would be accepted. */

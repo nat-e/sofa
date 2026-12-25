@@ -7,6 +7,7 @@ import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
+import {logWorkspaceFailure} from './workspace-failure.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 
 const {
@@ -56,6 +57,7 @@ const workspaces = new WorkspaceManager({
     internalApiUrl: SOFA_API_INTERNAL_URL,
     chezmoiRepo: SOFA_CHEZMOI_REPO,
   },
+  onWorkspaceFailed: logWorkspaceFailure,
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),

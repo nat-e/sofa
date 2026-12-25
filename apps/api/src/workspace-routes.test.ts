@@ -296,6 +296,9 @@ it.each([
   ['DELETE', '0197f3a0-0000-7000-8000-000000000000'],
   ['GET', 'foo%00bar'],
   ['DELETE', 'foo%00bar'],
+  ['POST', 'missing/retry'],
+  ['POST', '0197f3a0-0000-7000-8000-000000000000/retry'],
+  ['POST', 'foo%00bar/retry'],
 ])('answers %s of the unknown workspace %s with 404', async (method, name) => {
   const response = await request(method, `/v1/workspaces/${name}`);
 
@@ -313,6 +316,16 @@ it('is ready once the jobs have started', async () => {
   const ready = await app.request('/readyz');
   expect(ready.status).toBe(200);
   expect(await ready.json()).toEqual({ok: true, database: 'ok'});
+});
+
+it('answers like other routes when Postgres is unreachable', async () => {
+  const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
+  app = createPrivateApp({database: unreachable, workspaces: manager, version: 'dev'});
+
+  const response = await request('GET', '/v1/workspaces');
+
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual(refusal('DATABASE_UNAVAILABLE'));
 });
 
 it('requires a recent CLI', async () => {
@@ -486,7 +499,9 @@ describe('starting', () => {
     expect((await read('first')).failureReason).toBe('No such image');
     await waitForToken('second');
     await waitForJobs('workspace.start');
-    expect(cluster.pvcs.size).toBe(1);
+    expect(cluster.pods.size).toBe(1);
+    // A retry of the first finds its files
+    expect(cluster.pvcs.size).toBe(2);
     const {rows} = await sql.query(`SELECT "tokenHash" FROM "Workspace" WHERE name = 'first'`);
     expect(rows).toEqual([{tokenHash: null}]);
   });
@@ -511,42 +526,6 @@ describe('starting', () => {
     expect(cluster.calls.filter(method => method === 'createPvc')).toHaveLength(5);
   });
 
-  it('fails a workspace that is not ready in time, and frees the slot', async () => {
-    await replaceProject(database, {...LIFE, maxWorkspaces: 1});
-    await manager.start();
-    const {id} = await create({project: 'life', name: 'stuck'});
-    await create({project: 'life', name: 'next'});
-    const token = await waitForToken('stuck');
-    const {rows} = await sql.query(
-      `SELECT extract(epoch FROM start_after - created_on)::int AS delay
-       FROM pgboss.job WHERE name = 'workspace.start-timeout'`,
-    );
-    expect(rows).toEqual([{delay: 300}]);
-
-    await hurry('workspace.start-timeout');
-
-    await waitForState('stuck', 'failed');
-    expect((await read('stuck')).failureReason).toBe(
-      'Workspace did not become ready within 5 minutes',
-    );
-    expect((await report(token)).status).toBe(401);
-    await waitForToken('next');
-    await expect.poll(() => cluster.pods.has(`ws-${id}`)).toBe(false);
-    expect(cluster.pvcs.has(`ws-${id}`)).toBe(false);
-  });
-
-  it('leaves a workspace that is ready alone after the time limit', async () => {
-    await manager.start();
-    await create({project: 'life', name: 'taxes'});
-    await report(await waitForToken('taxes'), {ready: true, agentState: 'idle'});
-
-    await hurry('workspace.start-timeout');
-    await waitForJobs('workspace.start-timeout');
-
-    expect((await read('taxes')).state).toBe('running');
-    expect(cluster.pods.size).toBe(1);
-  });
-
   it('survives a restart of the API', async () => {
     await manager.start();
     await create({project: 'life', name: 'taxes'});
@@ -559,6 +538,151 @@ describe('starting', () => {
 
     await waitForToken('later');
     expect((await read('taxes')).state).toBe('starting');
+  });
+});
+
+describe('POST /v1/workspaces/:idOrName/retry', () => {
+  /** Makes a workspace look like its pod failed while Pi asked a question. */
+  async function fail(name: string): Promise<void> {
+    await sql.query(
+      `UPDATE "Workspace"
+       SET state = 'failed', "failureReason" = 'Out of memory', "agentState" = 'waiting',
+         "waitingFor" = 'Which year?', "tokenHash" = 'old', version = 4,
+         "lastActiveAt" = '2020-01-01'
+       WHERE name = $1`,
+      [name],
+    );
+  }
+
+  it('queues the workspace again, by name or ID', async () => {
+    const created = await create({project: 'life', name: 'taxes'});
+
+    for (const key of ['taxes', created.id]) {
+      await fail('taxes');
+      const response = await request('POST', `/v1/workspaces/${key}/retry`);
+
+      expect(response.status).toBe(200);
+      const workspace = WorkspaceSchema.parse(await response.json());
+      expect(workspace).toEqual({
+        ...created,
+        lastActiveAt: expect.any(String),
+        updatedAt: expect.any(String),
+      });
+      expect(workspace.lastActiveAt >= created.lastActiveAt).toBe(true);
+      expect(await read('taxes')).toEqual(workspace);
+      const {rows} = await sql.query('SELECT version, "tokenHash" FROM "Workspace"');
+      expect(rows).toEqual([{version: 5, tokenHash: null}]);
+    }
+  });
+
+  it('starts it again on its volume, once its old pod has stopped', async () => {
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    const token = await waitForToken('taxes');
+    await waitForJobs('workspace.start');
+    const pvc = cluster.pvcs.get(`ws-${id}`);
+    await fail('taxes');
+
+    await request('POST', '/v1/workspaces/taxes/retry');
+    await expect
+      .poll(async () => {
+        await hurry('workspace.start');
+        return podToken(id);
+      })
+      .not.toBe(token);
+    await waitForToken('taxes');
+    await waitForJobs('workspace.start');
+
+    expect(cluster.pvcs.get(`ws-${id}`)).toBe(pvc);
+    expect(cluster.calls).not.toContain('deletePvc');
+    const {lastActiveAt} = await read('taxes');
+    expect((await report(podToken(id), {ready: true, agentState: 'idle'})).status).toBe(200);
+    const running = await read('taxes');
+    expect(running.state).toBe('running');
+    expect(running.lastActiveAt > lastActiveAt).toBe(true);
+  });
+
+  it('starts although a job of the failed start still waits to try again', async () => {
+    cluster.before = method => {
+      if (method === 'createPod') {
+        throw new Error('No answer');
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await expect
+      .poll(async () => {
+        const {rowCount} = await sql.query(
+          `SELECT FROM pgboss.job WHERE name = 'workspace.start' AND state = 'retry'`,
+        );
+        return rowCount;
+      })
+      .toBe(1);
+    await fail('taxes');
+    cluster.before = () => undefined;
+
+    await request('POST', '/v1/workspaces/taxes/retry');
+
+    await waitForToken('taxes');
+    expect((await read('taxes')).state).toBe('starting');
+  });
+
+  it('keeps the new pod and the volume when an old deletion runs late', async () => {
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    cluster.before = method => {
+      if (method === 'createPod') {
+        throw new ClusterRefusedError('Refused');
+      } else if (method === 'deletePod') {
+        throw new Error('No answer');
+      }
+    };
+    await waitForState('taxes', 'failed');
+    await waitForJobs('workspace.start');
+    cluster.before = () => undefined;
+    // The deletion waits to try again
+    await sql.query(
+      `UPDATE pgboss.job SET start_after = now() + interval '1 hour' WHERE name = 'workspace.cleanup'`,
+    );
+
+    await request('POST', '/v1/workspaces/taxes/retry');
+    await waitForToken('taxes');
+    await hurry('workspace.cleanup');
+    await waitForJobs('workspace.cleanup');
+
+    expect(cluster.pods.has(`ws-${id}`)).toBe(true);
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
+  });
+
+  it.each(['queued', 'starting', 'running', 'sleeping', 'asleep', 'archived', 'proposed'])(
+    'refuses a workspace that is %s',
+    async state => {
+      await create({project: 'life', name: 'taxes'});
+      await sql.query('UPDATE "Workspace" SET state = $1', [state]);
+
+      const response = await request('POST', '/v1/workspaces/taxes/retry');
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual(
+        refusal('WORKSPACE_NOT_FAILED', 'Workspace taxes has not failed'),
+      );
+      expect((await read('taxes')).state).toBe(state);
+    },
+  );
+
+  it.each([
+    ['SOFA_PAUSED', 'UPDATE "Settings" SET paused = true'],
+    ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
+  ])('refuses with %s', async (code, pause) => {
+    await create({project: 'life', name: 'taxes'});
+    await fail('taxes');
+    await sql.query(pause);
+
+    const response = await request('POST', '/v1/workspaces/taxes/retry');
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(refusal(code));
+    expect((await read('taxes')).state).toBe('failed');
   });
 });
 
@@ -674,8 +798,6 @@ describe('DELETE /v1/workspaces/:idOrName', () => {
     await waitForJobs('workspace.start');
     expect(cluster.pods.size).toBe(0);
     expect(cluster.pvcs.size).toBe(0);
-    await hurry('workspace.start-timeout');
-    await waitForJobs('workspace.start-timeout');
     expect(await read('taxes')).toMatchObject({state: 'archived', failureReason: null});
   });
 

@@ -7,6 +7,7 @@ import {
   type Workspace,
   WorkspaceNameSchema,
   type WorkspaceReport,
+  type WorkspaceState,
 } from '@sofa/contract';
 import {
   type Database,
@@ -25,6 +26,9 @@ type Client = PostgresClient<Contract>;
 /** The states of workspaces with a pod. Each takes a slot, and its pod's token is valid. */
 const ACTIVE_STATES = ['starting', 'running', 'sleeping'] as const;
 
+/** The fields that describe the agent of a workspace whose pod is gone, and its access to the API. */
+export const STOPPED_AGENT = {agentState: 'idle', waitingFor: null, tokenHash: null} as const;
+
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const MAX_DERIVED_NAME_LENGTH = 24;
@@ -35,12 +39,17 @@ export class WorkspaceAlreadyExistsError extends Error {
   override readonly name = 'WorkspaceAlreadyExistsError';
 }
 
-/** An error thrown when a workspace cannot be created, because its project is paused. */
+/** An error thrown when a workspace cannot be retried, because it has not failed. */
+export class WorkspaceNotFailedError extends Error {
+  override readonly name = 'WorkspaceNotFailedError';
+}
+
+/** An error thrown when a workspace cannot be queued, because its project is paused. */
 export class ProjectPausedError extends Error {
   override readonly name = 'ProjectPausedError';
 }
 
-/** An error thrown when a workspace cannot be created, because Sofa is paused. */
+/** An error thrown when a workspace cannot be queued, because Sofa is paused. */
 export class SofaPausedError extends Error {
   override readonly name = 'SofaPausedError';
 }
@@ -49,6 +58,16 @@ export class SofaPausedError extends Error {
 export interface WorkspaceVersion {
   id: string;
   version: number;
+}
+
+/** Returns whether a workspace keeps its pod in this state, which is undefined if it is missing. */
+export function keepsPod(state: WorkspaceState | undefined): boolean {
+  return ACTIVE_STATES.some(active => active === state);
+}
+
+/** Returns whether a workspace keeps its volume in this state, which is undefined if it is missing. */
+export function keepsVolume(state: WorkspaceState | undefined): boolean {
+  return state !== undefined && state !== 'archived' && state !== 'proposed';
 }
 
 /**
@@ -105,12 +124,7 @@ export async function createWorkspace(
   if (!project) {
     return null;
   }
-  if ((await getOrCreateSettings(database)).paused) {
-    throw new SofaPausedError('Sofa is paused');
-  }
-  if (project.paused) {
-    throw new ProjectPausedError(`Project ${projectName} is paused`);
-  }
+  await checkNotPaused(database, project);
 
   if (name !== undefined) {
     return insertWorkspace(database, project, name, prompt);
@@ -125,6 +139,16 @@ export async function createWorkspace(
         throw error;
       }
     }
+  }
+}
+
+/** Throws a `SofaPausedError` or `ProjectPausedError` if workspaces of a project must not start. */
+async function checkNotPaused(database: Database, project: Project): Promise<void> {
+  if ((await getOrCreateSettings(database)).paused) {
+    throw new SofaPausedError('Sofa is paused');
+  }
+  if (project.paused) {
+    throw new ProjectPausedError(`Project ${project.name} is paused`);
   }
 }
 
@@ -193,6 +217,44 @@ async function insertWorkspace(
 }
 
 /**
+ * Queues a failed workspace again, and returns it, or null if there is none with this ID or name.
+ *
+ * @throws {WorkspaceNotFailedError}
+ * @throws {SofaPausedError}
+ * @throws {ProjectPausedError}
+ * @throws {DatabaseUnavailableError}
+ */
+export async function retryWorkspace(
+  database: Database,
+  idOrName: string,
+): Promise<Workspace | null> {
+  const workspace = await findWorkspace(database, idOrName);
+  const project = workspace && (await findProject(database, workspace.project));
+  if (!project) {
+    return null;
+  }
+  await checkNotPaused(database, project);
+
+  const {id, name} = workspace;
+  const isRetried = await database.run(async client => {
+    const retried = await client.orm.public.Workspace.where({id, state: 'failed'})
+      .select('id')
+      .updateFirst(({version}, {fns}) => ({
+        ...STOPPED_AGENT,
+        state: 'queued',
+        failureReason: null,
+        lastActiveAt: new Date(),
+        version: fns.raw`${version} + 1`.returns('pg/int4@1'),
+      }));
+    return retried !== null;
+  });
+  if (!isRetried) {
+    throw new WorkspaceNotFailedError(`Workspace ${name} has not failed`);
+  }
+  return findWorkspace(database, id);
+}
+
+/**
  * Archives a workspace, which revokes its token. Returns the workspace and whether this call archived
  * it, or null if there is none with this ID or name.
  *
@@ -240,7 +302,7 @@ export async function fillSlots(
 
   await database.run(client =>
     client.transaction(async tx => {
-      // Held until the end of the transaction. Any number works, as nothing else locks one
+      // Held until the end of the transaction. Any number works, if nothing else locks it
       await tx.execute(tx.raw.sql`SELECT pg_advisory_xact_lock(57)`.affectedCount().build());
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
@@ -321,28 +383,6 @@ export async function issueToken(
   return count > 0 ? token : null;
 }
 
-/**
- * Marks a workspace that is still `starting` in this version as failed, which revokes its token.
- * Returns whether it was.
- *
- * @throws {DatabaseUnavailableError}
- */
-export async function failStartingWorkspace(
-  database: Database,
-  {id, version}: WorkspaceVersion,
-  failureReason: string,
-): Promise<boolean> {
-  const count = await database.run(client =>
-    client.orm.public.Workspace.where({id, version, state: 'starting'}).updateAndCount({
-      state: 'failed',
-      failureReason,
-      tokenHash: null,
-      version: version + 1,
-    }),
-  );
-  return count > 0;
-}
-
 /** A workspace whose pod proved who it is with its token. */
 export interface AuthenticatedWorkspace extends WorkspaceVersion {
   state: (typeof ACTIVE_STATES)[number];
@@ -372,7 +412,8 @@ export async function authenticateWorkspace(
 }
 
 /**
- * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`.
+ * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`, and
+ * active.
  * Returns false if its token was revoked since it authenticated.
  *
  * @throws {DatabaseUnavailableError}
@@ -399,7 +440,7 @@ export function recordReport(
       if (ready && state === 'starting') {
         await workspaces
           .where({state, version})
-          .updateAndCount({state: 'running', version: version + 1});
+          .updateAndCount({state: 'running', version: version + 1, lastActiveAt: new Date()});
       }
       return true;
     }),
