@@ -1,0 +1,6 @@
+.wt/
+node_modules/
+dist/
+.turbo/
+.env
+.env.local
