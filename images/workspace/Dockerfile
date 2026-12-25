@@ -30,6 +30,7 @@ RUN apt-get update \
 # From their releases, as Debian has no recent ones
 ADD --checksum=sha256:76a64c047e63e296c7dc193ec56918dd852b6da8f1dbeeab5e60eb1faed01b7f \
   https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.deb /tmp/gh.deb
+# As /usr/bin/gh, which the gh of /opt/sofa runs
 RUN dpkg --install /tmp/gh.deb && rm /tmp/gh.deb
 ADD --checksum=sha256:a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564183438 --chmod=755 \
   https://github.com/jdx/mise/releases/download/v2026.12.18/mise-v2026.12.18-linux-x64 \
@@ -45,6 +46,23 @@ RUN groupadd --gid 1000 sofa \
   && useradd --uid 1000 --gid sofa --shell /bin/bash --home-dir /workspace/home --no-create-home sofa \
   && install --directory --owner=sofa --group=sofa /workspace /workspace/home /workspace/repos
 COPY --from=pod /app/packages/pod/dist /opt/sofa
+# /opt/sofa's commands run this Node, whichever one a project puts first in the PATH
+RUN ln -s /usr/local/bin/node /usr/bin/node \
+  && ln -s /opt/sofa/sofa-gh.mjs /usr/local/bin/gh
+
+# Not in the home, where the dotfiles replace .gitconfig. Its user is for those without dotfiles
+COPY <<EOF /etc/gitconfig
+[user]
+	name = Sofa
+	email = sofa@k-labs.io
+[credential "https://github.com"]
+	helper =
+	helper = /opt/sofa/sofa-git-credential.mjs
+	useHttpPath = true
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+EOF
 
 # tmux needs it to draw more than ASCII
 ENV LANG=C.UTF-8

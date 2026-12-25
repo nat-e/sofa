@@ -6,12 +6,26 @@ import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 
 const DOTFILES_TIMEOUT_MS = 120_000;
 
+type BootRepo = BootConfig['repos'][number];
+
 /** The script that starts Pi with the prompt in the file `$1`, or else in its last session. */
 const PI_SCRIPT = 'if [ -n "$1" ]; then exec pi -- "$(cat -- "$1")"; else exec pi --continue; fi';
 
 /** The script that runs the file `$1`, then the file `$2` if that succeeds. Both can be empty. */
 const DEV_SCRIPT =
   'if [ -n "$1" ]; then bash "$1" || exit; fi; if [ -n "$2" ]; then exec bash "$2"; fi';
+
+/** The `pre-push` hook that refuses to push to the ref in Git's setting `sofa.protectedRef`. */
+const PRE_PUSH_SCRIPT = `#!/bin/sh
+# Installed by Sofa. Refuses to push to the default branch
+protected=$(git config --get sofa.protectedRef) || exit 0
+while IFS=' ' read -r _ _ remote_ref _; do
+  if [ "$remote_ref" = "$protected" ]; then
+    printf 'Sofa: push another branch than %s, and open a pull request\\n' "$remote_ref" >&2
+    exit 1
+  fi
+done
+`;
 
 /** The paths of the parts of a workspace. */
 export interface WorkspacePaths {
@@ -50,7 +64,11 @@ export function setUpWorkspace(
   {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
 ): void {
   for (const repo of config.repos) {
-    checkOut(repo, join(paths.repos, repo.name));
+    const path = join(paths.repos, repo.name);
+    checkOut(repo, path);
+    if (repo.access === 'branches') {
+      protectDefaultBranch(repo, path);
+    }
   }
   if (chezmoiRepo) {
     applyDotfiles(chezmoiRepo);
@@ -75,7 +93,7 @@ export function setUpWorkspace(
  * Checks out a repo's branch. The folder can already have others in it, where services have their
  * mounts: they stay in place, as a mount would not follow a new folder.
  */
-function checkOut({url, defaultBranch, branch}: BootConfig['repos'][number], path: string): void {
+function checkOut({url, defaultBranch, branch}: BootRepo, path: string): void {
   const git = (...args: string[]) => {
     execFileSync('git', args, {
       cwd: path,
@@ -115,6 +133,26 @@ function isCheckedOut(path: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Makes Git refuse to push to a repo's default branch or delete it, unless the repo has a `pre-push`
+ * hook already. Only catches mistakes: the rules of the repo on GitHub are what protects it.
+ */
+function protectDefaultBranch({defaultBranch}: BootRepo, path: string): void {
+  const hook = join(path, '.git/hooks/pre-push');
+  try {
+    // At every start, as the project's default branch can change
+    execFileSync('git', ['config', 'sofa.protectedRef', `refs/heads/${defaultBranch}`], {
+      cwd: path,
+    });
+    mkdirSync(dirname(hook), {recursive: true});
+    writeFileSync(hook, PRE_PUSH_SCRIPT, {flag: 'wx', mode: 0o755});
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
+      console.error(`Could not protect the default branch of ${path}`, error);
+    }
   }
 }
 

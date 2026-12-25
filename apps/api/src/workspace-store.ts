@@ -4,7 +4,9 @@ import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
   type CreateWorkspaceRequest,
   type Project,
+  type RepoAccess,
   type Workspace,
+  type WorkspaceKind,
   WorkspaceNameSchema,
   type WorkspaceReport,
   type WorkspaceState,
@@ -521,8 +523,11 @@ export async function issueToken(
 
 /** A workspace whose pod proved who it is with its token. */
 export interface AuthenticatedWorkspace extends WorkspaceVersion {
+  kind: WorkspaceKind;
   state: ActiveState;
   tokenHash: string;
+  /** The repos of its project. */
+  repos: Array<{url: string; access: RepoAccess}>;
 }
 
 /**
@@ -537,14 +542,25 @@ export async function authenticateWorkspace(
   const hash = hashToken(token);
   const row = await database.run(client =>
     client.orm.public.Workspace.where({tokenHash: hash})
-      .select('id', 'version', 'state', 'tokenHash')
+      .select('id', 'version', 'kind', 'state', 'tokenHash')
+      .include('project', project =>
+        project
+          .select('id')
+          .include('repos', repos =>
+            repos.select('url', 'access').orderBy(repo => repo.position.asc()),
+          ),
+      )
       .first(),
   );
   if (!row?.tokenHash || !timingSafeEqual(Buffer.from(row.tokenHash), Buffer.from(hash))) {
     return null;
   }
   const state = ACTIVE_STATES.find(active => active === row.state);
-  return state ? {...row, state, tokenHash: row.tokenHash} : null;
+  if (!state) {
+    return null;
+  }
+  const {id, version, kind, tokenHash, project} = row;
+  return {id, version, kind, state, tokenHash, repos: project?.repos ?? []};
 }
 
 /**

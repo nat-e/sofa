@@ -50,6 +50,8 @@ interface WorkspaceManagerOptions {
   database: Database;
   cluster: WorkspaceCluster;
   runtime: WorkspaceRuntime;
+  /** The callback invoked when the token of a workspace stops working for good. */
+  onWorkspaceRevoked?: (workspaceId: string) => void;
   /** The listener for each workspace that cannot start. */
   onWorkspaceFailed: OnWorkspaceFailed;
 }
@@ -62,14 +64,22 @@ export class WorkspaceManager {
   private readonly database: Database;
   private readonly cluster: WorkspaceCluster;
   private readonly runtime: WorkspaceRuntime;
+  private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly onWorkspaceFailed: OnWorkspaceFailed;
   private readonly boss: PgBoss;
   private hasStarted = false;
 
-  constructor({database, cluster, runtime, onWorkspaceFailed}: WorkspaceManagerOptions) {
+  constructor({
+    database,
+    cluster,
+    runtime,
+    onWorkspaceRevoked = () => undefined,
+    onWorkspaceFailed,
+  }: WorkspaceManagerOptions) {
     this.database = database;
     this.cluster = cluster;
     this.runtime = runtime;
+    this.onWorkspaceRevoked = onWorkspaceRevoked;
     this.onWorkspaceFailed = onWorkspaceFailed;
 
     this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
@@ -172,6 +182,7 @@ export class WorkspaceManager {
   async remove(idOrName: string): Promise<Workspace | null> {
     const result = await archiveWorkspace(this.database, idOrName);
     if (result?.isChanged) {
+      this.onWorkspaceRevoked(result.workspace.id);
       try {
         await this.deleteSoon(result.workspace.id);
       } catch (error) {
@@ -229,6 +240,7 @@ export class WorkspaceManager {
         this.onWorkspaceFailed,
       );
       if (isFailed) {
+        this.onWorkspaceRevoked(version.id);
         await this.requestSchedule();
       }
     }

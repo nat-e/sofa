@@ -164,11 +164,22 @@ export class FakeCluster implements WorkspaceCluster {
   }
 }
 
+interface ManagerListeners {
+  onWorkspaceRevoked?: (workspaceId: string) => void;
+  onWorkspaceFailed?: OnWorkspaceFailed;
+}
+
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
 export function createTestManager(
   database: Database,
   cluster: WorkspaceCluster,
-  onWorkspaceFailed: OnWorkspaceFailed = () => undefined,
+  {onWorkspaceRevoked, onWorkspaceFailed = () => undefined}: ManagerListeners = {},
 ): WorkspaceManager {
-  return new WorkspaceManager({database, cluster, runtime: RUNTIME, onWorkspaceFailed});
+  return new WorkspaceManager({
+    database,
+    cluster,
+    runtime: RUNTIME,
+    onWorkspaceRevoked,
+    onWorkspaceFailed,
+  });
 }

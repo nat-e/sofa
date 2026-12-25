@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
-# project's commands in tmux, and that a restart keeps its files.
+# project's commands in tmux, that Git and gh get their credentials, and that a restart keeps its
+# files.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -53,6 +54,11 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
+    if (request.url === "/internal/git-credential") {
+      const expiresAt = "2100-01-01T00:00:00Z";
+      response.end(JSON.stringify({username: "x-access-token", password: "ghs_fake", expiresAt}));
+      return;
+    }
     if (!request.url.endsWith("/chat/completions")) {
       response.end("{}");
       return;
@@ -89,7 +95,7 @@ boot_config='{
 }'
 docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
-  --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 \
+  --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
   --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
 
@@ -114,6 +120,30 @@ fi
 for command in chezmoi curl fd gh git mise node npm pi psql python3 rg ssh; do
   in_workspace bash -lc "command -v $command" >/dev/null
 done
+
+# Git and gh get a credential for the repo from the control plane, through sofa-agent. A project's own
+# Node, first in the PATH, does not matter
+credential=$(in_workspace bash -c '
+  mkdir /tmp/bin && printf "#!/bin/sh\nexit 1\n" >/tmp/bin/node && chmod +x /tmp/bin/node
+  printf "url=https://github.com/octocat/private.git\n\n" | PATH=/tmp/bin:$PATH git credential fill')
+grep --quiet '^password=ghs_fake$' <<<"$credential"
+grep --quiet '^password_expiry_utc=4102444800$' <<<"$credential"
+reported 'git-credential Bearer secret-token {"host":"github.com","path":"octocat/private.git"}'
+[[ $(in_workspace sh -c 'cd /workspace/repos/hello && gh auth token') == ghs_fake ]]
+reported 'git-credential Bearer secret-token {"host":"github.com","path":"octocat/Hello-World.git"}'
+[[ $(in_workspace bash -lc 'command -v gh') == /usr/local/bin/gh ]]
+[[ $(in_workspace gh --version) == 'gh version '* ]]
+
+for url in git@github.com:octocat/private.git ssh://git@github.com/octocat/private.git; do
+  [[ $(in_workspace git ls-remote --get-url "$url") == https://github.com/octocat/private.git ]]
+done
+[[ $(in_workspace git config --system user.email) == sofa@k-labs.io ]]
+in_workspace test -x /workspace/repos/hello/.git/hooks/pre-push
+
+if in_workspace grep --recursive --quiet --no-messages ghs_fake /workspace /tmp; then
+  echo "A token is on the disk" >&2
+  exit 1
+fi
 
 in_workspace touch /workspace/repos/hello/uncommitted
 docker restart "$name" >/dev/null

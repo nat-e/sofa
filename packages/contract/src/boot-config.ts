@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {RepoAccessSchema} from './project.ts';
 
 /** The value of `SOFA_BOOT_CONFIG`, from which a workspace's pod sets itself up. */
 export const BootConfigSchema = z.object({
@@ -10,6 +11,7 @@ export const BootConfigSchema = z.object({
       defaultBranch: z.string(),
       /** The branch to work on, created from the default one if they differ. */
       branch: z.string(),
+      access: RepoAccessSchema.default('branches'),
     }),
   ),
   setupCommand: z.string().nullable(),

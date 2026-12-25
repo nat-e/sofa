@@ -39,7 +39,7 @@ beforeEach(async () => {
   cluster = new FakeCluster();
   onWorkspaceFailed = vi.fn<OnWorkspaceFailed>();
   onSlotsFreed = vi.fn(async () => undefined);
-  manager = createTestManager(database, cluster, onWorkspaceFailed);
+  manager = createTestManager(database, cluster, {onWorkspaceFailed});
   reconciler = createReconciler();
   await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
   await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
@@ -757,7 +757,7 @@ describe('with the jobs', () => {
   }
 
   async function report(token: string): Promise<number> {
-    const response = await createInternalApp(database).request('/internal/report', {
+    const response = await createInternalApp({database, github: null}).request('/internal/report', {
       method: 'POST',
       headers: {authorization: `Bearer ${token}`},
       body: JSON.stringify({ready: true, agentState: 'idle'}),
@@ -827,7 +827,7 @@ describe('with the jobs', () => {
     await manager.stop();
     cluster.before = () => undefined;
 
-    manager = createTestManager(database, cluster, onWorkspaceFailed);
+    manager = createTestManager(database, cluster, {onWorkspaceFailed});
     await manager.start();
     await reconciler.reconcileOnce();
     expect(await stateOf(id)).toBe('starting');
