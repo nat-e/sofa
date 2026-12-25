@@ -139,6 +139,12 @@ describe('parseProjectYaml', () => {
     expect(parseErrors(yaml).map(({path}) => path)).toEqual(['services.0.variables.PORT']);
   });
 
+  it('names a project that has no name', () => {
+    expect(parseProjectYaml('size: large', 'work')).toMatchObject({config: {name: 'work'}});
+    expect(parseProjectYaml('name: life', 'work')).toMatchObject({config: {name: 'life'}});
+    expect(parseErrors('size: large').map(({path}) => path)).toEqual(['name']);
+  });
+
   it('reads YAML 1.2, in which "no" is text', () => {
     expect(parse('name: no').name).toBe('no');
   });

@@ -1,8 +1,8 @@
 import {LineCounter, parseDocument, stringify} from 'yaml';
 import {type ParseProjectResult, type ProjectConfig, parseProjectConfig} from './project.ts';
 
-/** Reads and validates a project's YAML. */
-export function parseProjectYaml(source: string): ParseProjectResult {
+/** Reads and validates a project's YAML. `defaultName` names the project when the file does not. */
+export function parseProjectYaml(source: string, defaultName?: string): ParseProjectResult {
   const lineCounter = new LineCounter();
   const document = parseDocument(source, {
     lineCounter,
@@ -32,6 +32,9 @@ export function parseProjectYaml(source: string): ParseProjectResult {
     return {ok: false, errors: [{path: '', message: error.message}]};
   }
 
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    value = {name: defaultName, ...value};
+  }
   return parseProjectConfig(value);
 }
 
