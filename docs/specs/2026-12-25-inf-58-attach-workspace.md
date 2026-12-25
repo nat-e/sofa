@@ -165,10 +165,9 @@ sequenceDiagram
 - **Config (`~/.config/sofa/config.json` & env):** existing `apiUrl` (`SOFA_API_URL`) remains the only required setting. Optional validated fields/env overrides: `sshHost` (`SOFA_SSH_HOST`, defaults to `new URL(apiUrl).hostname` with `[...]` IPv6 brackets stripped, validated safe hostname/IP), `sshPort` (`SOFA_SSH_PORT`, integer `1..65535`, default `2222`), `sshUser` (`SOFA_SSH_USER`, `/^[a-z_][a-z0-9_-]{0,31}$/`, default `"sofa"`), `sshIdentityFile` (`SOFA_SSH_IDENTITY_FILE`, optional `-i` shell-quoted cleanly for Perl `shellwords` inside `mosh --ssh=...`).
 - **`sofa attach [--ssh] [workspace]`:**
   1. If `workspace` is omitted: fetch `GET /v1/workspaces`; if empty exit `1` (`"No workspaces."`); if interactive TTY + `fzf` on `PATH`, run `fzf` over urgency-sorted rows (`name`, `project`, `state`, `agentState`, `branch`) to select `<workspace>` (exiting `0` cleanly if user cancels `fzf` with `Esc`/`Ctrl+C`); else exit `1` (`"Workspace name required."`).
-  2. Verify target exists via `GET /v1/workspaces/<workspace>` (fail fast on `404`/`archived`/`failed`).
-  3. Local wrapper session name: `☁ <name>` (default mosh) or `☁ <name> (ssh)` (`--ssh`).
-  4. If a local tmux session with exact name `=<session>` already exists: switch/attach (`tmux switch-client -t "=<session>"` if `$TMUX` is set, else `tmux attach-session -t "=<session>"`).
-  5. Otherwise invoke self (`[process.execPath, ...selfArgs, "_connect", ...(ssh ? ["--ssh"] : []), name]` — handling both compiled Bun binary and dev `node`/`tsx` argv cleanly) inside **one atomic chained tmux command**:
+  2. Local wrapper session name: `☁ <name>` (default mosh) or `☁ <name> (ssh)` (`--ssh`). If a local tmux session with exact name `=<session>` already exists, switch/attach immediately (`tmux switch-client -t "=<session>"` if `$TMUX` is set, else `tmux attach-session -t "=<session>"`) before calling the API so re-entering a live wrapper works even while offline.
+  3. Otherwise verify target exists via `GET /v1/workspaces/<workspace>` (fail fast on `404`/`archived`/`failed`).
+  4. Invoke self (`[process.execPath, ...selfArgs, "_connect", ...(ssh ? ["--ssh"] : []), name]` — handling both compiled Bun binary and dev `node`/`tsx` argv cleanly) inside **one atomic chained tmux command**:
      `tmux new-session -d -s <session> -- <cmd...> \; set -t "=<session>" status off \; set -t "=<session>" prefix None \; set -t "=<session>" key-table sofa-remote \; set -t "=<session>" mouse off`
      then switch/attach to `=<session>`. (If `tmux` is not installed, run `_connect` directly in the foreground.)
 - **`sofa _connect [--ssh] <name>` (internal wrapper loop):**
