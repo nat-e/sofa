@@ -75,7 +75,7 @@ describe('signals', () => {
   }
 
   it.each(SIGNALS)('deletes the file when %s arrives while saving', async signal => {
-    const child = await startEditing('echo "name: work" > "$1"', 60_000);
+    const child = await startEditing('echo "name: work" > "$1"', /* saveMs= */ 60_000);
     await expect.poll(readLog).toBe('saving\n');
 
     child.kill(signal);
@@ -90,7 +90,7 @@ describe('signals', () => {
         `trap 'echo stopped >> "$LOG"; exit 1' ${signal.replace('SIG', '')}
         echo open >> "$LOG"
         while :; do sleep 0.05; done`,
-        0,
+        /* saveMs= */ 0,
       );
       await expect.poll(readLog).toBe('open\n');
 
@@ -106,7 +106,7 @@ describe('signals', () => {
       `echo open >> "$LOG"
       while [ ! -e "$LOG.close" ]; do sleep 0.05; done
       echo "name: work" > "$1"`,
-      0,
+      /* saveMs= */ 0,
     );
     await expect.poll(readLog).toBe('open\n');
 

@@ -1,6 +1,11 @@
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import type {PostgresClient, PostgresTransactionContext} from '@prisma/orm-postgres/runtime';
-import type {Project, ProjectConfig, ProjectSummary} from '@sofa/contract';
+import {
+  type Project,
+  type ProjectConfig,
+  ProjectNameSchema,
+  type ProjectSummary,
+} from '@sofa/contract';
 import type {Database} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
 
@@ -52,7 +57,11 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
  *
  * @throws {DatabaseUnavailableError}
  */
-export function findProject(database: Database, name: string): Promise<Project | null> {
+export async function findProject(database: Database, name: string): Promise<Project | null> {
+  // No project has an invalid name, and Postgres refuses some, such as those with NUL
+  if (!ProjectNameSchema.safeParse(name).success) {
+    return null;
+  }
   return database.run(client => readProject(client, name));
 }
 

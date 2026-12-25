@@ -2,7 +2,6 @@ import {
   type ParseProjectResult,
   type Project,
   type ProjectListResponse,
-  ProjectNameSchema,
   parseProjectConfig,
   type ValidationDetail,
 } from '@sofa/contract';
@@ -46,11 +45,6 @@ export function createProjectRoutes(database: Database): Hono {
 
   app.get('/:name', async c => {
     const name = c.req.param('name');
-    // No project has an invalid name, and Postgres refuses some, such as those with NUL
-    if (!ProjectNameSchema.safeParse(name).success) {
-      return projectNotFound(c, name);
-    }
-
     const project = await findProject(database, name);
     return project ? c.json(project) : projectNotFound(c, name);
   });

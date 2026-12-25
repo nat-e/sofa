@@ -65,7 +65,7 @@ export async function runCli(
 
 type CliOptions = ReturnType<typeof parseCliArgs>['values'];
 
-/** Runs the `sofa project` command that `positionals` describes, and returns what to print. */
+/** Runs the `sofa project` command with this action and project name, and returns what to print. */
 async function runProjectCommand(
   [action, name, ...rest]: string[],
   options: CliOptions,
