@@ -137,7 +137,7 @@ export class Database {
 }
 
 /** Returns what runs SQL in a transaction. Its statements can only return an `id` that is a UUID. */
-export function sqlExecutor(tx: Transaction): SqlExecutor {
+export function sqlExecutor(transaction: Transaction): SqlExecutor {
   return {
     async executeSql(text, values = []) {
       // Prisma takes the parts of the text around `$1`, `$2`…, and a value for each
@@ -146,8 +146,8 @@ export function sqlExecutor(tx: Transaction): SqlExecutor {
       const params = [...text.matchAll(/\$(\d+)/g)].map(([, index]) =>
         param(values[Number(index) - 1], {codecId: 'pg/text@1'}),
       );
-      const plan = tx.raw.sql(strings, ...params).returnsRow({id: 'pg/uuid@1'});
-      return {rows: await tx.query(plan.build())};
+      const plan = transaction.raw.sql(strings, ...params).returnsRow({id: 'pg/uuid@1'});
+      return {rows: await transaction.query(plan.build())};
     },
   };
 }
