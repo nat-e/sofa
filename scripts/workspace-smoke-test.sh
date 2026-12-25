@@ -35,12 +35,14 @@ eventually() {
 in_workspace() {
   docker exec "$name" "$@"
 }
+# Neither function pipes into `grep --quiet`: it stops at the first match, which can fail the command
+# that still writes to it
 # Whether the control plane got a report that contains the text
 reported() {
-  docker logs "$name-api" | grep --fixed-strings --quiet -- "$1"
+  [[ $(docker logs "$name-api") == *"$1"* ]]
 }
 pane_contains() {
-  in_workspace tmux capture-pane -p -t "main:$1" | grep --fixed-strings --quiet -- "$2"
+  [[ $(in_workspace tmux capture-pane -p -t "main:$1") == *"$2"* ]]
 }
 
 docker network create "$name" >/dev/null
