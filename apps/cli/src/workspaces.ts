@@ -23,21 +23,14 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
   'proposed',
 ];
 
-/** The part of a workspace that decides whether a terminal can attach to it. */
-export interface WorkspaceStatus {
-  name: string;
-  state: WorkspaceState;
-  failureReason: string | null;
-}
-
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
  * help.
  */
-export function unattachableReason({name, state, failureReason}: WorkspaceStatus): string | null {
+export function unattachableReason({name, state, failureReason}: Workspace): string | null {
   switch (state) {
     case 'archived':
-      return `Workspace ${name} was removed`;
+      return removedProblem(name);
     case 'failed':
       return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`;
     case 'proposed':
@@ -45,6 +38,11 @@ export function unattachableReason({name, state, failureReason}: WorkspaceStatus
     default:
       return null;
   }
+}
+
+/** Returns why nobody can attach to a workspace that no longer exists. */
+export function removedProblem(name: string): string {
+  return `Workspace ${name} was removed`;
 }
 
 /** Returns a workspace that was just created. */

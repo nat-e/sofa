@@ -356,6 +356,14 @@ describe('sofa sleep', () => {
     ]);
   });
 
+  it('says when the workspace is already asleep', async () => {
+    await warmCache(FIX);
+    routes[sleepRoute] = {status: 200, body: {...FIX, state: 'asleep'}};
+
+    expect(await runCli(['sleep', 'fix-login'])).toBe('Workspace fix-login is already asleep');
+    expect(await cachedStates()).toEqual([['fix-login', 'asleep']]);
+  });
+
   it('prints JSON with --json', async () => {
     expect(JSON.parse(await runCli(['sleep', 'fix-login', '--json']))).toEqual({
       ...FIX,
@@ -417,6 +425,52 @@ describe('sofa sleep', () => {
     await expect(runCli(['sleep', '..'])).rejects.toThrow('Invalid name');
     await expect(runCli(['sleep', '.'])).rejects.toThrow('Invalid name');
   });
+});
+
+describe('sofa wake', () => {
+  beforeEach(() => {
+    answer = {status: 200, body: {...FIX, state: 'queued'}};
+  });
+
+  it.each([
+    ['queued', 'Waking workspace fix-login (state: queued)'],
+    ['sleeping', 'Waking workspace fix-login (state: sleeping)'],
+    ['running', 'Workspace fix-login is already running'],
+  ])('wakes a workspace that is then %s, in the cache too', async (state, output) => {
+    await warmCache({...FIX, state: 'asleep'});
+    answer = {status: 200, body: {...FIX, state}};
+
+    expect(await runCli(['wake', 'fix-login'])).toBe(output);
+    expect(requests).toEqual([{method: 'POST', url: '/v1/workspaces/fix-login/wake', body: ''}]);
+    expect(await cachedStates()).toEqual([['fix-login', state]]);
+  });
+
+  it('prints JSON with --json', async () => {
+    expect(JSON.parse(await runCli(['wake', 'fix-login', '--json']))).toEqual(answer.body);
+  });
+
+  it('prints why the API refuses, and leaves the cache as it was', async () => {
+    await warmCache({...FIX, state: 'asleep'});
+    answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
+
+    await expect(runCli(['wake', 'fix-login'])).rejects.toThrow('Sofa is paused');
+    expect(await cachedStates()).toEqual([['fix-login', 'asleep']]);
+  });
+
+  it('encodes the name, so it cannot request another path', async () => {
+    await runCli(['wake', '../a?b']);
+    expect(requests[0]?.url).toBe('/v1/workspaces/..%2Fa%3Fb/wake');
+
+    await expect(runCli(['wake', '..'])).rejects.toThrow('Invalid name');
+  });
+
+  it.each([[[]], [['fix-login', 'taxes']], [['fix-login', '--all']]])(
+    'refuses the arguments %j',
+    async args => {
+      await expect(runCli(['wake', ...args])).rejects.toThrow('See sofa --help');
+      expect(requests).toEqual([]);
+    },
+  );
 });
 
 describe('sofa retry', () => {

@@ -8,6 +8,7 @@ import {
   removeWorkspace,
   retryWorkspace,
   sleepWorkspace,
+  wakeWorkspace,
 } from './api.ts';
 import {attachWorkspace} from './attach.ts';
 import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} from './cache.ts';
@@ -32,6 +33,7 @@ Commands:
       [--tsv | --json]
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
+  wake <workspace> [--json]            Start a workspace that sleeps again
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
 
@@ -175,9 +177,27 @@ export async function runCli(
       const apiUrl = await loadApiUrl();
       const workspace = await sleepWorkspace(apiUrl, required);
       await workspacesCache.upsert(apiUrl, workspace);
-      return values.json
-        ? JSON.stringify(workspace, null, 2)
+      if (values.json) {
+        return JSON.stringify(workspace, null, 2);
+      }
+      return workspace.state === 'asleep'
+        ? `Workspace ${workspace.name} is already asleep`
         : `Sleeping workspace ${workspace.name}`;
+    }
+    case 'wake': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await wakeWorkspace(apiUrl, required);
+      await workspacesCache.upsert(apiUrl, workspace);
+      if (values.json) {
+        return JSON.stringify(workspace, null, 2);
+      }
+      return workspace.state === 'running'
+        ? `Workspace ${workspace.name} is already running`
+        : `Waking workspace ${workspace.name} (state: ${workspace.state})`;
     }
     case REFRESH_COMMAND: {
       allowOptions(values);

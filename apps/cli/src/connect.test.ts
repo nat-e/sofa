@@ -12,6 +12,7 @@ import {
   WORKSPACE,
 } from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
+import {workspacesCache} from './cache.ts';
 import {runCli} from './cli.ts';
 import type {SshTarget} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
@@ -222,6 +223,44 @@ describe('before it connects', () => {
 
     expect(wakeRequests()).toEqual(['POST /v1/workspaces/taxes/wake']);
   });
+
+  it('wakes the workspace again if it falls asleep after all', async () => {
+    workspaces = [inState('sleeping'), inState('asleep'), inState('queued'), inState('running')];
+
+    await connect();
+
+    expect(wakeRequests()).toHaveLength(2);
+  });
+
+  it('updates the cache once the workspace runs', async () => {
+    api.answer = request => {
+      if (request === 'GET /v1/workspaces') {
+        return [200, {workspaces: [{...WORKSPACE, state: 'asleep'}]}];
+      }
+      return request.endsWith('/connect') ? connection : [200, WORKSPACE];
+    };
+    await workspacesCache.fetch(api.url);
+
+    await connect();
+
+    const {workspaces: cached} = (await workspacesCache.read(api.url)) ?? {};
+    expect(cached?.map(({state}) => state)).toEqual(['running']);
+  });
+
+  it.each(['asleep', 'sleeping'])(
+    'waits for a key when the workspace is %s and Sofa is paused',
+    async state => {
+      workspaces = [inState(state)];
+      wake = refusal(409, 'Sofa is paused');
+      keys = [true, false];
+
+      await expect(connect()).rejects.toThrow('Sofa is paused');
+
+      const prompt = [expect.stringContaining('Sofa is paused'), 'reconnect'];
+      expect(prompts).toEqual([prompt, prompt]);
+      expect(wakeRequests()).toHaveLength(2);
+    },
+  );
 
   it.each([404, 501])('closes when the API answers a wake with %i', async status => {
     workspaces = [inState('asleep')];

@@ -2,12 +2,13 @@ import {type ChildProcess, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {isIPv6} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {WorkspaceState} from '@sofa/contract';
+import type {Workspace, WorkspaceState} from '@sofa/contract';
 import {ApiError, fetchConnection, fetchWorkspace, wakeWorkspace} from './api.ts';
+import {workspacesCache} from './cache.ts';
 import {CliError} from './cli-error.ts';
 import type {SshTarget} from './config.ts';
 import type {Terminal} from './terminal.ts';
-import {unattachableReason, type WorkspaceStatus} from './workspaces.ts';
+import {removedProblem, unattachableReason} from './workspaces.ts';
 
 /** A reason why a terminal is not connected, which the user reads before it closes. */
 interface Interruption {
@@ -70,8 +71,12 @@ async function waitUntilRunning(
   try {
     for (;;) {
       const workspace = await findWorkspace(apiUrl, name);
+      if (!workspace) {
+        return {problem: removedProblem(name), isFailure: true};
+      }
       const {state} = workspace;
       if (state === 'running') {
+        await workspacesCache.upsert(apiUrl, workspace);
         return null;
       }
       const problem = unattachableReason(workspace);
@@ -160,25 +165,39 @@ async function canConnect(apiUrl: string, name: string): Promise<boolean> {
 }
 
 async function explainDisconnection(apiUrl: string, name: string): Promise<Interruption> {
-  // Without an answer, the network is the likely reason
-  const workspace = await findWorkspace(apiUrl, name).catch(() => null);
-  const problem = workspace && unattachableReason(workspace);
-  if (problem !== null) {
-    return {problem, isFailure: workspace?.state !== 'archived'};
+  const disconnected: Interruption = {
+    problem: `Disconnected from ${name}`,
+    retryAction: 'reconnect',
+    isFailure: false,
+  };
+  let workspace: Workspace | null;
+  try {
+    workspace = await findWorkspace(apiUrl, name);
+  } catch {
+    // Without an answer, the network is the likely reason
+    return disconnected;
   }
-  if (workspace?.state === 'asleep' || workspace?.state === 'sleeping') {
+
+  if (!workspace) {
+    return {problem: removedProblem(name), isFailure: false};
+  }
+  const problem = unattachableReason(workspace);
+  if (problem !== null) {
+    return {problem, isFailure: workspace.state !== 'archived'};
+  }
+  if (workspace.state === 'asleep' || workspace.state === 'sleeping') {
     return {problem: `Workspace ${name} fell asleep`, retryAction: 'wake', isFailure: false};
   }
-  return {problem: `Disconnected from ${name}`, retryAction: 'reconnect', isFailure: false};
+  return disconnected;
 }
 
-/** Returns the status of a workspace. One that the API does not know was removed. */
-async function findWorkspace(apiUrl: string, name: string): Promise<WorkspaceStatus> {
+/** Returns a workspace, or null if the API does not know it, as after its removal. */
+async function findWorkspace(apiUrl: string, name: string): Promise<Workspace | null> {
   try {
     return await fetchWorkspace(apiUrl, name);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
-      return {name, state: 'archived', failureReason: null};
+      return null;
     }
     throw error;
   }
