@@ -11,4 +11,5 @@
 !tsconfig.base.json
 **/node_modules
 **/dist
+**/test
 **/*.test.ts

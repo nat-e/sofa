@@ -4,13 +4,14 @@ import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
-import {logWorkspaceFailure} from './workspace-store.ts';
+import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 
 const {
   PUBLIC_PORT = '8080',
@@ -62,12 +63,17 @@ function listen(listener: string, app: Hono, port: string) {
   });
 }
 
+const github = createGitHubApp(process.env);
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
   namespace: SOFA_WORKSPACES_NAMESPACE,
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const onWorkspaceFailed: OnWorkspaceFailed = event => {
+  github?.clearWorkspace(event.workspaceId);
+  logWorkspaceFailure(event);
+};
 const workspaces = new WorkspaceManager({
   database,
   cluster,
@@ -80,19 +86,22 @@ const workspaces = new WorkspaceManager({
     chezmoiRepo: SOFA_CHEZMOI_REPO,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
   },
-  onWorkspaceFailed: logWorkspaceFailure,
+  onWorkspaceRevoked(workspaceId) {
+    github?.clearWorkspace(workspaceId);
+  },
+  onWorkspaceFailed,
 });
 const reconciler = new Reconciler({
   database,
   cluster,
-  onWorkspaceFailed: logWorkspaceFailure,
+  onWorkspaceFailed,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
   listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
-  listen('internal', createInternalApp(database), INTERNAL_PORT),
+  listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
 ];
 
 let isShuttingDown = false;

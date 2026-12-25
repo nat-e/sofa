@@ -73,8 +73,8 @@ beforeEach(async () => {
     });
     createInterface({input: socket}).on('line', line => {
       const message = AgentMessageSchema.parse(JSON.parse(line));
-      if (message.type === 'ready') {
-        received.push('ready');
+      if (message.type !== 'state') {
+        received.push(message.type);
         return;
       }
       const {state, waitingFor} = message;

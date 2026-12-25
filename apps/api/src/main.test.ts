@@ -168,12 +168,26 @@ it('exits cleanly without Postgres', async () => {
   expect(await once(api.process, 'exit')).toEqual([0, null]);
 });
 
-it('only accepts reports on the internal listener', async () => {
-  api = await startApi();
+it.each(['/internal/report', '/internal/git-credential'])(
+  'only serves %s on the internal listener',
+  async path => {
+    api = await startApi();
 
-  expect((await api.get('internal', '/internal/report')).status).toBe(401);
-  expect((await api.get('private', '/internal/report')).status).toBe(404);
-  expect((await api.get('public', '/internal/report')).status).toBe(404);
+    expect((await api.get('internal', path)).status).toBe(401);
+    expect((await api.get('private', path)).status).toBe(404);
+    expect((await api.get('public', path)).status).toBe(404);
+  },
+);
+
+it('refuses to start with a GitHub App that is not complete', () => {
+  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, SOFA_GITHUB_APP_ID: '1', SOFA_GITHUB_APP_PRIVATE_KEY: 'secret-key'},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('SOFA_GITHUB_INSTALLATION_ID, SOFA_GITHUB_OWNER missing');
+  expect(stderr).not.toContain('secret-key');
 });
 
 it.each(['30s', '0', '-1', '2147483648'])('refuses to start with the interval "%s"', interval => {

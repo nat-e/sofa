@@ -9,6 +9,12 @@ export {
   validationDetails,
 } from './error.ts';
 export {
+  type GitCredentialRequest,
+  GitCredentialRequestSchema,
+  type GitCredentialResponse,
+  GitCredentialResponseSchema,
+} from './git-credential.ts';
+export {
   type ParseProjectResult,
   type Project,
   type ProjectConfig,
@@ -20,6 +26,8 @@ export {
   type ProjectSummary,
   ProjectSummarySchema,
   parseProjectConfig,
+  type RepoAccess,
+  RepoAccessSchema,
 } from './project.ts';
 export {
   formatProjectYaml,

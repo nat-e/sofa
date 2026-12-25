@@ -150,6 +150,8 @@ export function buildPod(
     image: runtime.image,
     env: buildEnv({
       HOME: '/workspace/home',
+      // Git fails without a credential, instead of waiting for someone to type one
+      GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: workspace.id,
       SOFA_WORKSPACE_NAME: workspace.name,
@@ -250,9 +252,9 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
   const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
   const config: BootConfig = {
     // A repo added to the project since then has no branch in this workspace
-    repos: project.repos.flatMap(({name, url, defaultBranch}) => {
+    repos: project.repos.flatMap(({name, url, defaultBranch, access}) => {
       const branch = branches.get(name);
-      return branch === undefined ? [] : [{name, url, defaultBranch, branch}];
+      return branch === undefined ? [] : [{name, url, defaultBranch, branch, access}];
     }),
     setupCommand: project.setupCommand,
     devCommand: project.devCommand,
