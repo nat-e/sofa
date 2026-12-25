@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
-# project's commands in tmux, that the gateway can attach to it, that Git and gh get their
-# credentials, and that a restart keeps its files.
+# project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
+# Git and gh get their credentials, and that it stops cleanly and starts again with its files and chat.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -63,6 +63,9 @@ gateway_key=$(docker run --rm --volume "$name-client:/client" --entrypoint cut "
 
 docker run --detach --name "$name-api" --network "$name" --entrypoint node "$image" --eval '
   const {createServer} = require("node:http");
+  // Waits from the start, when Pi also has a prompt to begin with
+  let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
+    deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
@@ -70,6 +73,13 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       const expiresAt = "2100-01-01T00:00:00Z";
       response.end(JSON.stringify({username: "x-access-token", password: "ghs_fake", expiresAt}));
       return;
+    }
+    if (request.url === "/internal/messages") {
+      response.end(JSON.stringify({messages}));
+      return;
+    }
+    if (request.url === "/internal/messages/first/ack") {
+      messages = [];
     }
     if (!request.url.endsWith("/chat/completions")) {
       response.end("{}");
@@ -130,6 +140,13 @@ eventually pane_contains pi "Hello from the model"
 reported 'Say \"hi\"; $(touch /tmp/pwned)'
 reported 'Be brief.'
 eventually reported '"agentState":"done"'
+
+# Pi gets the message after that prompt, as text and not as its command
+eventually reported 'POST /internal/messages/first/ack Bearer secret-token'
+model_got_message() {
+  [[ $(docker logs "$name-api" | grep '/chat/completions') == *'/quit $(touch /tmp/pwned)'* ]]
+}
+eventually model_got_message
 if in_workspace test -e /tmp/pwned; then
   echo "A shell ran the prompt" >&2
   exit 1
@@ -197,12 +214,18 @@ if in_workspace grep --recursive --quiet --no-messages ghs_fake /workspace /tmp;
 fi
 
 in_workspace touch /workspace/repos/hello/uncommitted
-docker restart "$name" >/dev/null
+# Like Kubernetes when the workspace falls asleep: everything ends by itself, well before the limit
+docker stop --time 30 "$name" >/dev/null
+[[ $(docker inspect --format '{{.State.ExitCode}}' "$name") == 0 ]]
+docker start "$name" >/dev/null
 ready_count() {
   [[ $(docker logs "$name" 2>&1 | grep --count '^Workspace ready$') == 2 ]]
 }
 eventually ready_count
 in_workspace test -e /workspace/repos/hello/uncommitted
+# Pi continues its last session
+eventually pane_contains pi "Hello from the model"
+eventually pane_contains pi '/quit $(touch /tmp/pwned)'
 new_host_key() {
   [[ $(host_keys | wc -l) -eq 2 ]]
 }
