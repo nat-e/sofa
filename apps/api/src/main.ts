@@ -3,6 +3,7 @@ import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
@@ -40,6 +41,7 @@ function listen(listener: string, app: Hono, port: string) {
   });
 }
 
+const github = createGitHubApp(process.env);
 const database = new Database(databaseUrl());
 const workspaces = new WorkspaceManager({
   database,
@@ -56,11 +58,14 @@ const workspaces = new WorkspaceManager({
     internalApiUrl: SOFA_API_INTERNAL_URL,
     chezmoiRepo: SOFA_CHEZMOI_REPO,
   },
+  onWorkspaceRevoked(workspaceId) {
+    github?.clearWorkspace(workspaceId);
+  },
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
   listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
-  listen('internal', createInternalApp(database), INTERNAL_PORT),
+  listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
 ];
 
 let isShuttingDown = false;

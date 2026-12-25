@@ -127,6 +127,8 @@ export function buildPod(
     image: runtime.image,
     env: buildEnv({
       HOME: '/workspace/home',
+      // Git fails without a credential, instead of waiting for someone to type one
+      GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: workspace.id,
       SOFA_WORKSPACE_NAME: workspace.name,

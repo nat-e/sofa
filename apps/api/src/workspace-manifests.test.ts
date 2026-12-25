@@ -141,6 +141,7 @@ describe('buildPod', () => {
 
     expect(workspaceEnv(spec)).toEqual({
       HOME: '/workspace/home',
+      GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: WORKSPACE.id,
       SOFA_WORKSPACE_NAME: 'fix-login',

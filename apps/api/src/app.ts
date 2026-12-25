@@ -6,6 +6,9 @@ import {log} from './log.ts';
 type ApiErrorCode =
   | 'CLI_UPGRADE_REQUIRED'
   | 'DATABASE_UNAVAILABLE'
+  | 'FORBIDDEN'
+  | 'GITHUB_API_ERROR'
+  | 'GITHUB_NOT_CONFIGURED'
   | 'INTERNAL_ERROR'
   | 'NOT_FOUND'
   | 'PROJECT_ALREADY_EXISTS'

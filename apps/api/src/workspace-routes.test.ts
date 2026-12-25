@@ -44,7 +44,7 @@ beforeEach(async () => {
   cluster = new FakeCluster();
   manager = createTestManager(database, cluster);
   app = createPrivateApp({database, workspaces: manager, version: 'dev'});
-  internalApp = createInternalApp(database);
+  internalApp = createInternalApp({database, github: null});
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);
 });

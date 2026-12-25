@@ -1,8 +1,15 @@
-import {WorkspaceReportSchema} from '@sofa/contract';
+import {GitCredentialRequestSchema, WorkspaceReportSchema} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {defineMiddleware} from 'hono/handler';
 import {createApp, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {
+  GitHubApiError,
+  type GitHubApp,
+  InvalidRepoPathError,
+  RepoForbiddenError,
+} from './github.ts';
+import {log} from './log.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type AuthenticatedWorkspace,
@@ -17,8 +24,14 @@ interface WorkspaceEnv {
   };
 }
 
+interface InternalAppOptions {
+  database: Database;
+  /** The app that gives workspaces their GitHub credentials, or null if there is none. */
+  github: GitHubApp | null;
+}
+
 /** Returns the app that only workspaces' pods reach, each with its own token. */
-export function createInternalApp(database: Database): Hono {
+export function createInternalApp({database, github}: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
   routes.use(
@@ -40,6 +53,38 @@ export function createInternalApp(database: Database): Hono {
     }
     const isRecorded = await recordReport(database, c.get('workspace'), body.value);
     return isRecorded ? c.json({ok: true}) : unauthorized(c);
+  });
+
+  routes.post('/git-credential', async c => {
+    const workspace = c.get('workspace');
+    // The pod of a `sleeping` one is stopping
+    if (workspace.state !== 'starting' && workspace.state !== 'running') {
+      return unauthorized(c);
+    }
+    if (!github) {
+      return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
+    }
+    const body = await readBody(c, GitCredentialRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid credential request', body.errors);
+    }
+
+    try {
+      return c.json(await github.getCredential(workspace, body.value));
+    } catch (error) {
+      if (error instanceof InvalidRepoPathError) {
+        const details = [{path: 'path', message: error.message}];
+        return invalidBody(c, 'Invalid credential request', details);
+      }
+      if (error instanceof RepoForbiddenError) {
+        return c.json(errorEnvelope('FORBIDDEN', error.message), 403);
+      }
+      if (error instanceof GitHubApiError) {
+        log.error('No token from GitHub', {workspaceId: workspace.id, error});
+        return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
+      }
+      throw error;
+    }
   });
 
   const app = createApp('internal');

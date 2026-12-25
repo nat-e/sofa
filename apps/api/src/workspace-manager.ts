@@ -49,6 +49,8 @@ interface WorkspaceManagerOptions {
   database: Database;
   cluster: WorkspaceCluster;
   runtime: WorkspaceRuntime;
+  /** Called when the token of a workspace stops working for good. */
+  onWorkspaceRevoked?: (workspaceId: string) => void;
 }
 
 /**
@@ -59,13 +61,20 @@ export class WorkspaceManager {
   private readonly database: Database;
   private readonly cluster: WorkspaceCluster;
   private readonly runtime: WorkspaceRuntime;
+  private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly boss: PgBoss;
   private hasStarted = false;
 
-  constructor({database, cluster, runtime}: WorkspaceManagerOptions) {
+  constructor({
+    database,
+    cluster,
+    runtime,
+    onWorkspaceRevoked = () => undefined,
+  }: WorkspaceManagerOptions) {
     this.database = database;
     this.cluster = cluster;
     this.runtime = runtime;
+    this.onWorkspaceRevoked = onWorkspaceRevoked;
 
     this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
     // Without a listener, a lost connection would crash Node
@@ -161,6 +170,7 @@ export class WorkspaceManager {
   async remove(idOrName: string): Promise<Workspace | null> {
     const result = await archiveWorkspace(this.database, idOrName);
     if (result?.isChanged) {
+      this.onWorkspaceRevoked(result.workspace.id);
       try {
         await this.deleteSoon(result.workspace.id);
       } catch (error) {
@@ -248,6 +258,7 @@ export class WorkspaceManager {
   /** Fails a workspace that is still `starting` in this version, and frees its slot. */
   private async failWorkspace(version: WorkspaceVersion, reason: string): Promise<void> {
     if (await failStartingWorkspace(this.database, version, reason)) {
+      this.onWorkspaceRevoked(version.id);
       log.warn('Workspace failed', {workspaceId: version.id, reason});
       await this.requestSchedule();
     }

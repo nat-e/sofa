@@ -48,6 +48,10 @@ export class FakeCluster implements WorkspaceCluster {
 }
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
-export function createTestManager(database: Database, cluster: WorkspaceCluster): WorkspaceManager {
-  return new WorkspaceManager({database, cluster, runtime: RUNTIME});
+export function createTestManager(
+  database: Database,
+  cluster: WorkspaceCluster,
+  onWorkspaceRevoked?: (workspaceId: string) => void,
+): WorkspaceManager {
+  return new WorkspaceManager({database, cluster, runtime: RUNTIME, onWorkspaceRevoked});
 }
