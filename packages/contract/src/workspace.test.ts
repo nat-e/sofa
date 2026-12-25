@@ -10,6 +10,7 @@ import {
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
   WorkspaceNameSchema,
+  WorkspaceRefSchema,
   WorkspaceReportSchema,
   WorkspaceSchema,
   WorkspaceStateSchema,
@@ -29,6 +30,18 @@ describe('WorkspaceNameSchema', () => {
       expect(WorkspaceNameSchema.safeParse(name).success).toBe(false);
     },
   );
+});
+
+describe('WorkspaceRefSchema', () => {
+  const id = '0197f3a0-0000-7000-8000-000000000000';
+
+  it.each(['fix-login', id, id.toUpperCase()])('accepts %s', ref => {
+    expect(WorkspaceRefSchema.parse(ref)).toBe(ref);
+  });
+
+  it.each(['', '..', 'Taxes', `${id}0`, id.replaceAll('-', '')])('rejects %j', ref => {
+    expect(WorkspaceRefSchema.safeParse(ref).success).toBe(false);
+  });
 });
 
 describe('CreateWorkspaceRequestSchema', () => {

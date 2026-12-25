@@ -2,7 +2,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
+import {CONNECTION, type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
@@ -13,7 +13,7 @@ const TERMINAL: Terminal = {
   readInput: () => Promise.reject(new Error('Nothing to read')),
   confirm: () => Promise.reject(new Error('Nothing to confirm')),
   notify: () => undefined,
-  waitForEnter: () => Promise.reject(new Error('Nothing to wait for')),
+  promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
 };
 
 let directory: string;
@@ -79,6 +79,21 @@ describe('sofa attach', () => {
       ['attach-session', '-t', `=${session}`],
     ]);
     expect(api.requests).toEqual(['GET /v1/workspaces/taxes']);
+  });
+
+  it('escapes the words that tmux would end a command after', async () => {
+    vi.stubEnv('SOFA_SSH_IDENTITY_FILE', '/keys/a;b;');
+    const argv = process.argv;
+    process.argv = ['node', '/sofa;', 'attach'];
+    try {
+      await attach('taxes');
+    } finally {
+      process.argv = argv;
+    }
+
+    const [created = []] = tmuxActions();
+    expect(created).toContain('SOFA_SSH_IDENTITY_FILE=/keys/a;b\\;');
+    expect(created).toContain('/sofa\\;');
   });
 
   it('runs the binary again when Bun compiled it', async () => {
@@ -173,21 +188,7 @@ describe('sofa attach', () => {
     rmSync(join(directory, 'tmux'));
     vi.stubEnv('PATH', directory);
     const moshCalls = fakeCommand(directory, 'mosh');
-    api.answer = request =>
-      request.endsWith('/connect')
-        ? [
-            200,
-            {
-              workspaceId: WORKSPACE.id,
-              name: 'taxes',
-              state: 'running',
-              podIp: '10.42.0.17',
-              sshPort: 2222,
-              sshHostPublicKey:
-                'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+',
-            },
-          ]
-        : [200, WORKSPACE];
+    api.answer = request => (request.endsWith('/connect') ? [200, CONNECTION] : [200, WORKSPACE]);
 
     await attach('taxes');
 

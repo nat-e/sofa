@@ -5,7 +5,8 @@ import {
   type CreateWorkspaceRequest,
   type Project,
   type Workspace,
-  WorkspaceNameSchema,
+  WorkspaceIdSchema,
+  WorkspaceRefSchema,
   type WorkspaceReport,
 } from '@sofa/contract';
 import {
@@ -24,8 +25,6 @@ type Client = PostgresClient<Contract>;
 
 /** The states of workspaces with a pod. Each takes a slot, and its pod's token is valid. */
 const ACTIVE_STATES = ['starting', 'running', 'sleeping'] as const;
-
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
@@ -89,7 +88,7 @@ export async function findWorkspace(
 }
 
 /** The part of a workspace that decides whether, and with which host key, to connect to it. */
-export interface WorkspaceSshHost {
+interface WorkspaceSshHost {
   id: string;
   name: string;
   state: Workspace['state'];
@@ -453,11 +452,11 @@ function hashToken(token: string): string {
 
 /** Returns the filter that finds a workspace by its ID or name, or null if it can be neither. */
 function workspaceKey(idOrName: string): {id: string} | {name: string} | null {
-  if (UUID_PATTERN.test(idOrName)) {
-    return {id: idOrName};
-  }
   // No workspace has an invalid name, and Postgres refuses some, such as those with NUL
-  return WorkspaceNameSchema.safeParse(idOrName).success ? {name: idOrName} : null;
+  if (!WorkspaceRefSchema.safeParse(idOrName).success) {
+    return null;
+  }
+  return WorkspaceIdSchema.safeParse(idOrName).success ? {id: idOrName} : {name: idOrName};
 }
 
 /** Returns the query of workspaces with everything `toWorkspace` needs. */

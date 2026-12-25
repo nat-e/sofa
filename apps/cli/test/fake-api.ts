@@ -1,7 +1,7 @@
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import type {Workspace} from '@sofa/contract';
+import type {Workspace, WorkspaceConnectResponse} from '@sofa/contract';
 
 /** An answer of the API: its status and JSON. */
 export type Answer = [status: number, body: unknown];
@@ -62,4 +62,15 @@ export const WORKSPACE: Workspace = {
   lastActiveAt: '2026-12-25T10:00:00.000Z',
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',
+};
+
+/** The answer to how the gateway connects to `WORKSPACE`. */
+export const CONNECTION: WorkspaceConnectResponse = {
+  workspaceId: WORKSPACE.id,
+  name: WORKSPACE.name,
+  state: 'running',
+  podIp: '10.42.0.17',
+  sshPort: 2222,
+  sshHostPublicKey:
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+',
 };

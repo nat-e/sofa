@@ -10,6 +10,7 @@ import {text} from 'node:stream/consumers';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {
+  type ClusterPod,
   ClusterRefusedError,
   createKubernetesCluster,
   PodAlreadyExistsError,
@@ -165,7 +166,7 @@ describe('getPod', () => {
       {name: 'workspace', state: {running: {startedAt: '2026-12-25T10:00:00Z'}}},
     ],
   };
-  const running = {
+  const running: ClusterPod = {
     phase: 'Running',
     podIp: '10.42.0.17',
     deletionTimestamp: null,

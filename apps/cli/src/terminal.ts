@@ -17,10 +17,10 @@ export interface Terminal {
   /** Shows a message while the command runs. */
   notify(message: string): void;
   /**
-   * Shows a message and waits for a key. Returns true for Enter, and false for q and for leaving, such
-   * as with Ctrl+C.
+   * Shows a message, and waits for the user to choose between an action, such as "reconnect", and
+   * closing. Returns whether they chose the action, with Enter. Without one, all keys only close.
    */
-  waitForEnter(message: string): Promise<boolean>;
+  promptContinue(message: string, retryAction?: string): Promise<boolean>;
 }
 
 /** The terminal that runs this process. */
@@ -49,9 +49,14 @@ export const processTerminal: Terminal = {
     process.stderr.write(`${message}\n`);
   },
 
-  waitForEnter(message) {
-    this.notify(message);
-    return Promise.resolve(readEnterKey());
+  promptContinue(message, retryAction) {
+    const hint =
+      retryAction === undefined
+        ? 'Press Enter to close.'
+        : `Press Enter to ${retryAction}, or q to close.`;
+    processTerminal.notify(`${message}. ${hint}`);
+    const isEnter = readEnterKey();
+    return Promise.resolve(isEnter && retryAction !== undefined);
   },
 };
 

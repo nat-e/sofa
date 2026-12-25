@@ -9,8 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@sofa/contract": "workspace:*",
-    "zod": "catalog:"
+    "@sofa/contract": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

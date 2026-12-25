@@ -92,7 +92,7 @@ beforeEach(async () => {
       return Promise.resolve(true);
     },
     notify: () => undefined,
-    waitForEnter: () => Promise.reject(new Error('Nothing to wait for')),
+    promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
   };
 });
 

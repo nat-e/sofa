@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {mkdtempSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -25,7 +25,6 @@ const CONNECTION: WorkspaceConnectResponse = WorkspaceConnectResponseSchema.pars
 const MOSH = "mosh-server 'new' '-c' '256' '-s' '-l' 'LANG=en_US.UTF-8' '--' 'attach' 'taxes'";
 
 let directory: string;
-let knownHostsPath: string;
 let server: Server;
 let apiUrl: string;
 let requests: Array<{url?: string; version: unknown}>;
@@ -33,7 +32,6 @@ let answer: {status: number; body: string};
 
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-gateway-'));
-  knownHostsPath = join(directory, 'known_hosts');
   requests = [];
   answer = {status: 200, body: JSON.stringify(CONNECTION)};
   server = createServer(({url, headers}, response) => {
@@ -52,12 +50,20 @@ afterEach(() => {
   rmSync(directory, {recursive: true});
 });
 
+/** Returns the path of the only file that the helper left. */
+function knownHostsPath(): string {
+  const [name = '', ...others] = readdirSync(directory);
+  expect(name).toMatch(/^sofa-kh\./);
+  expect(others).toEqual([]);
+  return join(directory, name);
+}
+
 /** Runs the helper as `sofa-gateway-dispatch` does, for a client that sent this command. */
-function run(command: string | undefined, url = apiUrl) {
+function run(command?: string, url = apiUrl) {
   return new Promise<{code: unknown; stdout: string; stderr: string}>(resolve => {
     execFile(
       process.execPath,
-      ['src/main.ts', knownHostsPath],
+      ['src/main.ts', directory],
       {env: {...process.env, SSH_ORIGINAL_COMMAND: command, SOFA_API_PRIVATE_URL: url}},
       (error, stdout, stderr) => {
         resolve({code: error ? error.code : 0, stdout, stderr});
@@ -73,17 +79,21 @@ it.each([
   const {code, stdout} = await run(command);
 
   expect(code).toBe(0);
-  expect(stdout).toBe(`${mode}\t10.42.0.17\t2222\n`);
-  expect(readFileSync(knownHostsPath, 'utf8')).toBe(`[10.42.0.17]:2222 ${HOST_KEY}\n`);
-  expect(statSync(knownHostsPath).mode & 0o777).toBe(0o600);
+  const path = knownHostsPath();
+  expect(stdout).toBe(`${mode}\t10.42.0.17\t2222\t${path}\n`);
+  expect(readFileSync(path, 'utf8')).toBe(`[10.42.0.17]:2222 ${HOST_KEY}\n`);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(requests).toEqual([{url: '/v1/workspaces/taxes/connect', version: MIN_CLI_VERSION}]);
 });
 
 it('accepts a pod with an IPv6 address', async () => {
   answer.body = JSON.stringify({...CONNECTION, podIp: 'fd00::17'});
 
-  expect((await run('attach taxes')).stdout).toBe('ssh\tfd00::17\t2222\n');
-  expect(readFileSync(knownHostsPath, 'utf8')).toBe(`[fd00::17]:2222 ${HOST_KEY}\n`);
+  const {stdout} = await run('attach taxes');
+
+  const path = knownHostsPath();
+  expect(stdout).toBe(`ssh\tfd00::17\t2222\t${path}\n`);
+  expect(readFileSync(path, 'utf8')).toBe(`[fd00::17]:2222 ${HOST_KEY}\n`);
 });
 
 describe('fails without connecting', () => {
@@ -96,7 +106,7 @@ describe('fails without connecting', () => {
       expect(stdout).toBe('');
       expect(stderr).not.toBe('');
       expect(requests).toEqual([]);
-      expect(existsSync(knownHostsPath)).toBe(false);
+      expect(readdirSync(directory)).toEqual([]);
     },
   );
 
@@ -109,7 +119,7 @@ describe('fails without connecting', () => {
 
     // Before mosh-server would start
     expect(await run(MOSH)).toEqual({code: 1, stdout: '', stderr: `${message}\n`});
-    expect(existsSync(knownHostsPath)).toBe(false);
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it.each([
@@ -125,7 +135,7 @@ describe('fails without connecting', () => {
     answer = {status, body};
 
     expect(await run('attach taxes')).toEqual({code: 1, stdout: '', stderr});
-    expect(existsSync(knownHostsPath)).toBe(false);
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it('when the API is unreachable or unknown', async () => {

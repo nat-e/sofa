@@ -6,7 +6,6 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {SshEd25519PublicKeySchema, WORKSPACE_SSH_PORT, WorkspaceNameSchema} from '@sofa/contract';
 
-const START_TIMEOUT_MS = 10_000;
 const CONNECT_RETRY_MS = 50;
 
 interface SshServerOptions {
@@ -17,19 +16,23 @@ interface SshServerOptions {
   directory?: string;
   sshdPath?: string;
   port?: number;
+  startTimeoutMs?: number;
 }
 
 /** A running SSH server. */
 export interface SshServer {
-  process: ChildProcess;
   hostPublicKey: string;
+  /** The signal or code the server ends with, once it does. */
+  exited: Promise<string>;
+  /** Stops the server, and waits until it has ended. */
+  stop(): Promise<void>;
 }
 
 /**
  * Starts the SSH server that the gateway connects to, and waits until it accepts connections. All it
  * offers is the tmux session `main`. Its host key is new each time.
  *
- * @throws {Error} If it does not start.
+ * @throws {Error} If it does not start. It then no longer runs.
  */
 export async function startSshServer({
   workspaceName,
@@ -37,6 +40,7 @@ export async function startSshServer({
   directory = '/var/lib/sofa-sshd',
   sshdPath = '/usr/sbin/sshd',
   port = WORKSPACE_SSH_PORT,
+  startTimeoutMs = 10_000,
 }: SshServerOptions): Promise<SshServer> {
   const hostKeyPath = join(directory, 'ssh_host_ed25519_key');
   const authorizedKeysPath = join(directory, 'authorized_keys');
@@ -81,30 +85,45 @@ ForceCommand /usr/local/bin/tmux new-session -A -s main
   const child = spawn(sshdPath, ['-D', '-e', '-f', configPath], {
     stdio: ['ignore', 'inherit', 'inherit'],
   });
-  await waitForPort(port, child);
-  return {process: child, hostPublicKey};
+  // Before anything else can wait, or its exit could be missed
+  const exited = exitReason(child);
+  try {
+    await waitForPort(port, exited, startTimeoutMs);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+  return {
+    hostPublicKey,
+    exited,
+    async stop() {
+      child.kill();
+      await exited;
+    },
+  };
 }
 
-/** Waits until a port of this machine accepts connections. Throws if `server` ends before. */
-async function waitForPort(port: number, server: ChildProcess): Promise<void> {
-  const stopped = new AbortController();
-  const failure = once(server, 'exit', {signal: stopped.signal}).then(([code, signal]) => {
-    throw new Error(`sshd stopped (${signal ?? code})`);
+/** Waits until a process ends, and returns its signal or code. Rejects if it cannot start. */
+async function exitReason(child: ChildProcess): Promise<string> {
+  const [code, signal]: unknown[] = await once(child, 'exit');
+  return String(signal ?? code);
+}
+
+/** Waits until a port of this machine accepts connections. Throws if its server ends before. */
+async function waitForPort(
+  port: number,
+  exited: Promise<string>,
+  timeoutMs: number,
+): Promise<void> {
+  const failure = exited.then((reason): never => {
+    throw new Error(`sshd stopped (${reason})`);
   });
-  const connected = async () => {
-    const deadline = Date.now() + START_TIMEOUT_MS;
-    while (!stopped.signal.aborted && !(await acceptsConnections(port))) {
-      if (Date.now() > deadline) {
-        throw new Error('sshd did not start');
-      }
-      await sleep(CONNECT_RETRY_MS);
+  const deadline = Date.now() + timeoutMs;
+  while (!(await Promise.race([failure, acceptsConnections(port)]))) {
+    if (Date.now() > deadline) {
+      throw new Error('sshd did not start');
     }
-  };
-  try {
-    await Promise.race([failure, connected()]);
-  } finally {
-    stopped.abort();
-    failure.catch(() => undefined);
+    await Promise.race([failure, sleep(CONNECT_RETRY_MS)]);
   }
 }
 

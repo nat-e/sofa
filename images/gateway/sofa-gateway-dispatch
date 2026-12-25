@@ -3,21 +3,26 @@
 # sofa-gateway-helper finds in the client's command, and refuses anything else.
 set -euf
 
-known_hosts=$(mktemp /tmp/sofa-kh.XXXXXX)
-if ! target=$(/usr/local/bin/sofa-gateway-helper "$known_hosts"); then
-  rm -f "$known_hosts"
-  exit 1
-fi
-# The mode, the pod's address and its port
+target=$(/usr/local/bin/sofa-gateway-helper)
+# The mode, the pod's address, its port, and the known_hosts file, which sofa-attach deletes
 # shellcheck disable=SC2086 # split on purpose
 set -- $target
+trap 'rm -f "$4"' EXIT HUP INT TERM
 
 case $1 in
   ssh)
-    exec /usr/local/bin/sofa-attach "$known_hosts" "$2" "$3"
+    trap - EXIT HUP INT TERM
+    exec /usr/local/bin/sofa-attach "$4" "$2" "$3"
     ;;
   mosh)
-    exec /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 \
-      -- /usr/local/bin/sofa-attach "$known_hosts" "$2" "$3"
+    # Ends a server whose client has been gone for a week, or it would take memory forever
+    export MOSH_SERVER_NETWORK_TMOUT=604800
+    # Not exec: it goes on in the background, or fails, which must delete the file
+    /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 \
+      -- /usr/local/bin/sofa-attach "$4" "$2" "$3" || exit 1
+    trap - EXIT HUP INT TERM
+    ;;
+  *)
+    exit 1
     ;;
 esac

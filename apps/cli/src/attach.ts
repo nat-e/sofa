@@ -1,25 +1,14 @@
 import {type ChildProcess, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {text} from 'node:stream/consumers';
-import {WorkspaceNameSchema} from '@sofa/contract';
-import {z} from 'zod';
+import {WorkspaceRefSchema} from '@sofa/contract';
 import {fetchWorkspace, fetchWorkspaces} from './api.ts';
 import {CliError} from './cli-error.ts';
-import {loadApiUrl, loadSshTarget} from './config.ts';
+import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
 import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
-import {sortByUrgency} from './workspaces.ts';
-
-/** The variables of the config. A new tmux session has those of the tmux server instead. */
-const CONFIG_VARIABLES = [
-  'XDG_CONFIG_HOME',
-  'SOFA_API_URL',
-  'SOFA_SSH_HOST',
-  'SOFA_SSH_PORT',
-  'SOFA_SSH_USER',
-  'SOFA_SSH_IDENTITY_FILE',
-];
+import {sortByUrgency, unattachableReason} from './workspaces.ts';
 
 /** The exit codes of fzf when nothing matches, and when the user leaves. */
 const FZF_CANCEL_CODES: readonly unknown[] = [1, 130];
@@ -44,39 +33,34 @@ export async function attachWorkspace(
   if (nameOrId === null) {
     return;
   }
-  if (!z.union([WorkspaceNameSchema, z.uuid()]).safeParse(nameOrId).success) {
+  if (!WorkspaceRefSchema.safeParse(nameOrId).success) {
     throw new CliError(`Invalid workspace name: ${nameOrId}`);
   }
   const hasTmux = await isTmuxInstalled();
-  if (hasTmux && (await enterSession(sessionName(nameOrId, useSsh)))) {
+  if (hasTmux && (await enterExistingSession(sessionName(nameOrId, useSsh)))) {
     return;
   }
 
   // Fails here, as the new session would close before the user could read why
-  const target = await loadSshTarget();
-  const apiUrl = await loadApiUrl();
-  const {name, state, failureReason} = await fetchWorkspace(apiUrl, nameOrId);
-  if (state === 'archived') {
-    throw new CliError(`Workspace ${name} was removed`);
+  const {apiUrl, ssh} = await loadAttachConfig();
+  const workspace = await fetchWorkspace(apiUrl, nameOrId);
+  const problem = unattachableReason(workspace);
+  if (problem !== null) {
+    throw new CliError(problem);
   }
-  if (state === 'failed') {
-    throw new CliError(`Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`);
-  }
-  if (state === 'proposed') {
-    throw new CliError(`Workspace ${name} has not been approved yet`);
-  }
+  const {name} = workspace;
 
   if (!hasTmux) {
-    await connectToWorkspace({apiUrl, target, name, useSsh}, terminal);
+    await connectToWorkspace({apiUrl, target: ssh, name, useSsh}, terminal);
     return;
   }
   const session = sessionName(name, useSsh);
   // It can exist if the user gave an ID
-  if (await enterSession(session)) {
+  if (await enterExistingSession(session)) {
     return;
   }
   await createSession(session, [...selfCommand(), '_connect', ...(useSsh ? ['--ssh'] : []), name]);
-  await enterSession(session);
+  await attachSession(session);
 }
 
 /** Lets the user pick a workspace with fzf, and returns its name, or null if they leave. */
@@ -136,34 +120,53 @@ async function isTmuxInstalled(): Promise<boolean> {
   }
 }
 
-/** Shows a local tmux session, and waits until the user leaves unless this is already in tmux. */
-async function enterSession(session: string): Promise<boolean> {
-  // Without =, tmux would also accept the start of another name
-  const target = `=${session}`;
-  if ((await exitCode(spawn('tmux', ['has-session', '-t', target], {stdio: 'ignore'}))) !== 0) {
+/** Shows a local tmux session as `attachSession` does, if it exists. Returns whether it does. */
+async function enterExistingSession(session: string): Promise<boolean> {
+  const find = spawn('tmux', ['has-session', '-t', exactSession(session)], {stdio: 'ignore'});
+  if ((await exitCode(find)) !== 0) {
     return false;
   }
-  const {TMUX} = process.env;
-  await runTmux([TMUX ? 'switch-client' : 'attach-session', '-t', target]);
+  await attachSession(session);
   return true;
+}
+
+/** Shows a local tmux session, and waits until the user leaves unless this is already in tmux. */
+async function attachSession(session: string): Promise<void> {
+  const {TMUX} = process.env;
+  await runTmux([TMUX ? 'switch-client' : 'attach-session', '-t', exactSession(session)]);
+}
+
+/** Returns the target of a session. Without =, tmux would also accept the start of another name. */
+function exactSession(session: string): string {
+  return `=${session}`;
 }
 
 /** Creates a local tmux session that runs a command, and that has no keys or status of its own. */
 async function createSession(session: string, command: string[]): Promise<void> {
-  const environment = CONFIG_VARIABLES.flatMap(name => {
-    const value = process.env[name];
-    return value ? ['-e', `${name}=${value}`] : [];
-  });
+  // Otherwise, it would have the variables of the tmux server
+  const environment = configEnvironment().flatMap(([name, value]) => ['-e', `${name}=${value}`]);
   // With the colon, as tmux takes it for a window otherwise
-  const setOption = (...option: string[]) => [';', 'set-option', '-t', `=${session}:`, ...option];
+  const setOption = (...option: string[]) => [
+    ';',
+    'set-option',
+    '-t',
+    `${exactSession(session)}:`,
+    ...option,
+  ];
   await runTmux([
-    ...['new-session', '-d', '-s', session, ...environment, '--', ...command],
+    ...['new-session', '-d', '-s', session],
+    ...[...environment, '--', ...command].map(word => escapeTmuxWord(word)),
     ...setOption('status', 'off'),
     ...setOption('prefix', 'None'),
     // Has the only key that stays local, in the user's tmux.conf
     ...setOption('key-table', 'sofa-remote'),
     ...setOption('mouse', 'off'),
   ]);
+}
+
+/** Escapes a `;` at the end of a word, where tmux would start another command. */
+function escapeTmuxWord(word: string): string {
+  return word.endsWith(';') ? `${word.slice(0, -1)}\\;` : word;
 }
 
 async function runTmux(args: string[]): Promise<void> {

@@ -1,4 +1,4 @@
-import type {Workspace, WorkspaceListResponse} from '@sofa/contract';
+import type {Workspace, WorkspaceListResponse, WorkspaceState} from '@sofa/contract';
 import {formatTable} from './table.ts';
 
 /** The states of agents and workspaces, from the one that needs the user most. */
@@ -16,6 +16,30 @@ const URGENCY = [
   'asleep',
   'archived',
 ] as const;
+
+/** The part of a workspace that decides whether a terminal can attach to it. */
+export interface WorkspaceStatus {
+  name: string;
+  state: WorkspaceState;
+  failureReason: string | null;
+}
+
+/**
+ * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
+ * help.
+ */
+export function unattachableReason({name, state, failureReason}: WorkspaceStatus): string | null {
+  switch (state) {
+    case 'archived':
+      return `Workspace ${name} was removed`;
+    case 'failed':
+      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`;
+    case 'proposed':
+      return `Workspace ${name} has not been approved yet`;
+    default:
+      return null;
+  }
+}
 
 /** Returns a workspace that was just created. */
 export function formatNewWorkspace({name, state, project, branches}: Workspace): string {

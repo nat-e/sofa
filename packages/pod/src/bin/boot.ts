@@ -1,4 +1,4 @@
-import {type ChildProcess, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {existsSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -11,12 +11,10 @@ import {startSshServer} from '../ssh-server.ts';
 
 const AGENT_START_TIMEOUT_MS = 10_000;
 
-/** Stops this process when another one does, for Kubernetes to restart the container. */
-function exitWith(child: ChildProcess, name: string): void {
-  child.once('exit', (code, signal) => {
-    console.error(`${name} stopped (${signal ?? code})`);
-    process.exit(1);
-  });
+/** Stops this process because another one did, for Kubernetes to restart the container. */
+function exitAfter(name: string, reason: unknown): never {
+  console.error(`${name} stopped (${reason})`);
+  process.exit(1);
 }
 
 const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
@@ -26,7 +24,7 @@ rmSync(SOCKET_PATH, {force: true});
 const agent = spawn(process.execPath, [fileURLToPath(new URL('sofa-agent.js', import.meta.url))], {
   stdio: ['ignore', 'inherit', 'inherit'],
 });
-exitWith(agent, 'sofa-agent');
+agent.once('exit', (code, signal) => exitAfter('sofa-agent', signal ?? code));
 
 const deadline = Date.now() + AGENT_START_TIMEOUT_MS;
 while (!existsSync(SOCKET_PATH)) {
@@ -49,7 +47,7 @@ if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
     workspaceName: requiredVariable('SOFA_WORKSPACE_NAME'),
     gatewayPublicKey: env.SOFA_GATEWAY_SSH_PUBLIC_KEY,
   });
-  exitWith(server.process, 'sshd');
+  void server.exited.then(reason => exitAfter('sshd', reason));
   sshHostPublicKey = server.hostPublicKey;
 }
 await sendReady(SOCKET_PATH, {sshHostPublicKey});

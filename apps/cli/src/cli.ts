@@ -10,7 +10,7 @@ import {
 } from './api.ts';
 import {attachWorkspace} from './attach.ts';
 import {CliError} from './cli-error.ts';
-import {loadApiUrl, loadSshTarget} from './config.ts';
+import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
@@ -113,9 +113,8 @@ export async function runCli(
       const [workspace, ...others] = rest;
       const name = requireName(workspace, 'workspace');
       rejectArguments(others);
-      const target = await loadSshTarget();
-      const apiUrl = await loadApiUrl();
-      await connectToWorkspace({apiUrl, target, name, useSsh: values.ssh ?? false}, terminal);
+      const {apiUrl, ssh} = await loadAttachConfig();
+      await connectToWorkspace({apiUrl, target: ssh, name, useSsh: values.ssh ?? false}, terminal);
       return '';
     }
     case 'rm': {

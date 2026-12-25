@@ -1,21 +1,19 @@
 import {type ChildProcess, spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {isIPv6} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {Workspace} from '@sofa/contract';
+import type {WorkspaceState} from '@sofa/contract';
 import {ApiError, fetchConnection, fetchWorkspace, wakeWorkspace} from './api.ts';
 import {CliError} from './cli-error.ts';
 import type {SshTarget} from './config.ts';
 import type {Terminal} from './terminal.ts';
-
-const CLOSE_HINT = 'Press Enter to close.';
-const RECONNECT_HINT = 'Press Enter to reconnect, or q to close.';
+import {unattachableReason, type WorkspaceStatus} from './workspaces.ts';
 
 /** A reason why a terminal is not connected, which the user reads before it closes. */
 interface Interruption {
   problem: string;
-  hint: string;
-  /** Whether Enter connects again, instead of closing. */
-  canRetry: boolean;
+  /** What connecting again does, such as "wake". Without it, the terminal can only close. */
+  retryAction?: string;
   /** Whether the command fails when it closes. */
   isFailure: boolean;
 }
@@ -50,9 +48,8 @@ export async function connectToWorkspace(
     if (!interruption) {
       return;
     }
-    const {problem, hint, canRetry, isFailure} = interruption;
-    const isEnter = await terminal.waitForEnter(`${problem}. ${hint}`);
-    if (!(isEnter && canRetry)) {
+    const {problem, retryAction, isFailure} = interruption;
+    if (!(await terminal.promptContinue(problem, retryAction))) {
       if (isFailure) {
         throw new CliError(problem);
       }
@@ -67,27 +64,24 @@ async function waitUntilRunning(
   terminal: Terminal,
 ): Promise<Interruption | null> {
   const deadline = Date.now() + startTimeoutMs;
-  let shownState: Workspace['state'] | undefined;
+  let shownState: WorkspaceState | undefined;
   let hasWoken = false;
 
   try {
     for (;;) {
       const workspace = await findWorkspace(apiUrl, name);
-      const state = workspace?.state ?? 'archived';
+      const {state} = workspace;
       if (state === 'running') {
         return null;
       }
-      if (state === 'archived') {
-        return {...removed(name), isFailure: true};
-      }
-      if (state === 'failed') {
-        return failed(name, workspace?.failureReason);
+      const problem = unattachableReason(workspace);
+      if (problem !== null) {
+        return {problem, isFailure: true};
       }
       if (Date.now() > deadline) {
         return {
           problem: `Workspace ${name} is still ${state}`,
-          hint: 'Press Enter to keep waiting, or q to close.',
-          canRetry: true,
+          retryAction: 'keep waiting',
           isFailure: true,
         };
       }
@@ -98,7 +92,12 @@ async function waitUntilRunning(
       }
       // One that is falling asleep remembers the first request
       if (state === 'asleep' || (state === 'sleeping' && !hasWoken)) {
-        await wake(apiUrl, name);
+        if (!(await wake(apiUrl, name))) {
+          return {
+            problem: `Workspace ${name} is asleep, and this Sofa cannot wake it`,
+            isFailure: true,
+          };
+        }
         hasWoken = true;
       }
       await sleep(pollMs);
@@ -107,17 +106,18 @@ async function waitUntilRunning(
     if (!(error instanceof CliError)) {
       throw error;
     }
-    return {problem: error.message, hint: RECONNECT_HINT, canRetry: true, isFailure: true};
+    return {problem: error.message, retryAction: 'reconnect', isFailure: true};
   }
 }
 
-async function wake(apiUrl: string, name: string): Promise<void> {
+/** Asks for a workspace to wake up. Returns false if the API cannot do so yet. */
+async function wake(apiUrl: string, name: string): Promise<boolean> {
   try {
     await wakeWorkspace(apiUrl, name);
+    return true;
   } catch (error) {
-    // The API does not have the route yet
     if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-      throw new CliError(`Workspace ${name} is asleep, and this Sofa cannot wake it`);
+      return false;
     }
     throw error;
   }
@@ -134,8 +134,6 @@ async function runTransport(options: ConnectOptions): Promise<Interruption | nul
   } catch {
     return {
       problem: `Cannot start ${command}. Install it${options.useSsh ? '' : ', or use --ssh'}`,
-      hint: CLOSE_HINT,
-      canRetry: false,
       isFailure: true,
     };
   }
@@ -163,56 +161,24 @@ async function canConnect(apiUrl: string, name: string): Promise<boolean> {
 
 async function explainDisconnection(apiUrl: string, name: string): Promise<Interruption> {
   // Without an answer, the network is the likely reason
-  const workspace = await findWorkspace(apiUrl, name).catch(() => undefined);
-  if (workspace === null || workspace?.state === 'archived') {
-    return removed(name);
+  const workspace = await findWorkspace(apiUrl, name).catch(() => null);
+  const problem = workspace && unattachableReason(workspace);
+  if (problem !== null) {
+    return {problem, isFailure: workspace?.state !== 'archived'};
   }
-  switch (workspace?.state) {
-    case 'failed':
-      return failed(name, workspace.failureReason);
-    case 'asleep':
-    case 'sleeping':
-      return {
-        problem: `Workspace ${name} fell asleep`,
-        hint: 'Press Enter to wake, or q to close.',
-        canRetry: true,
-        isFailure: false,
-      };
-    default:
-      return {
-        problem: `Disconnected from ${name}`,
-        hint: RECONNECT_HINT,
-        canRetry: true,
-        isFailure: false,
-      };
+  if (workspace?.state === 'asleep' || workspace?.state === 'sleeping') {
+    return {problem: `Workspace ${name} fell asleep`, retryAction: 'wake', isFailure: false};
   }
+  return {problem: `Disconnected from ${name}`, retryAction: 'reconnect', isFailure: false};
 }
 
-function removed(name: string): Interruption {
-  return {
-    problem: `Workspace ${name} was removed`,
-    hint: CLOSE_HINT,
-    canRetry: false,
-    isFailure: false,
-  };
-}
-
-function failed(name: string, reason: string | null | undefined): Interruption {
-  return {
-    problem: `Workspace ${name} failed: ${reason ?? 'unknown reason'}`,
-    hint: CLOSE_HINT,
-    canRetry: false,
-    isFailure: true,
-  };
-}
-
-/** Returns a workspace, or null if there is none with this name. */
-async function findWorkspace(apiUrl: string, name: string): Promise<Workspace | null> {
+/** Returns the status of a workspace. One that the API does not know was removed. */
+async function findWorkspace(apiUrl: string, name: string): Promise<WorkspaceStatus> {
   try {
     return await fetchWorkspace(apiUrl, name);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
-      return null;
+      return {name, state: 'archived', failureReason: null};
     }
     throw error;
   }
@@ -227,14 +193,15 @@ function transportCommand({target, name, useSsh}: ConnectOptions): string[] {
   ];
   const attach = ['--', `${user}@${host}`, 'attach', name];
 
-  // The gateway only listens on IPv4, for both
+  // The gateway only listens on IPv4, so a name must not resolve to an IPv6 address
+  const family = isIPv6(host) ? '-6' : '-4';
   if (useSsh) {
     const identity = identityFile === undefined ? [] : ['-i', identityFile];
-    return ['ssh', '-4', '-tt', ...sshOptions, ...identity, ...attach];
+    return ['ssh', family, '-tt', ...sshOptions, ...identity, ...attach];
   }
-  // mosh splits it into words like a shell
+  // mosh splits it into words with Perl's shellwords, which reads escapes only in double quotes
   const identity =
-    identityFile === undefined ? [] : ['-i', `'${identityFile.replaceAll("'", `'\\''`)}'`];
+    identityFile === undefined ? [] : ['-i', `"${identityFile.replaceAll(/[\\"]/g, '\\$&')}"`];
   const ssh = ['ssh', ...sshOptions, ...identity].join(' ');
-  return ['mosh', '-4', '--port=60000:61000', `--ssh=${ssh}`, ...attach];
+  return ['mosh', family, '--port=60000:61000', `--ssh=${ssh}`, ...attach];
 }

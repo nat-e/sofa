@@ -1,6 +1,5 @@
 import {isIP} from 'node:net';
-import {WorkspaceNameSchema} from '@sofa/contract';
-import {z} from 'zod';
+import {WorkspaceRefSchema} from '@sofa/contract';
 
 const MAX_COMMAND_BYTES = 1024;
 
@@ -20,10 +19,8 @@ const MOSH_OPTIONS = new Map<string, (value: string) => boolean>([
   ['-p', value => /^\d{1,5}(?::\d{1,5})?$/.test(value)],
 ]);
 
-const WorkspaceSchema = z.union([WorkspaceNameSchema, z.uuid()]);
-
 /** A request to attach to a workspace. */
-export interface AttachRequest {
+interface AttachRequest {
   /** The program that carries the terminal: SSH itself, or a mosh server that it starts. */
   mode: 'ssh' | 'mosh';
   /** The workspace's name or ID. */
@@ -53,7 +50,7 @@ export function parseSshCommand(command: string): AttachRequest {
   if (attach !== 'attach' || rest.length > 0) {
     throw refusal();
   }
-  const name = WorkspaceSchema.safeParse(workspace);
+  const name = WorkspaceRefSchema.safeParse(workspace);
   if (!name.success) {
     throw new Error('Invalid workspace name');
   }

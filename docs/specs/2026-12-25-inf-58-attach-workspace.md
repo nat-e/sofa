@@ -125,7 +125,7 @@ sequenceDiagram
   SSHD->>SSHD: ForceCommand: single sofa-gateway-helper (parse + resolve BEFORE mosh)
   SSHD->>API: GET /v1/workspaces/<name>/connect
   API-->>SSHD: { podIp, sshPort: 2222, sshHostPublicKey } (fails non-zero if unreachable)
-  SSHD->>SSHD: write pinned known_hosts (0600) in /tmp; exec mosh-server -> sofa-attach
+  SSHD->>SSHD: write pinned known_hosts (0600) in /tmp; run mosh-server -> sofa-attach
   SSHD-->>MAC: MOSH CONNECT <port> <key> (bootstrap SSH closes)
   MAC->>TS: UDP 100.x.y.z:<port> (mosh-client)
   TS->>SSHD: loopback UDP 127.0.0.1:<port> -> mosh-server
@@ -145,9 +145,9 @@ sequenceDiagram
        - `attach <workspace>`
        - `mosh-server new [validated flags: -c <digits>, -s, -i <ip>, -p <port[:port]>, zero or more -l <LOCALE_KEY=VAL> from the 15 POSIX locale names] -- attach <workspace>`
        - Rejects extra args, unknown flags, metacharacters, or invalid `<workspace>` (must match `WorkspaceNameSchema` or UUID) with exit `1`.
-    2. Immediately calls `GET ${SOFA_API_PRIVATE_URL}/v1/workspaces/${encodeURIComponent(workspace)}/connect` with `x-sofa-cli-version`, validates response with `WorkspaceConnectResponseSchema`, writes `[<podIp>]:<sshPort> <sshHostPublicKey>\n` (`0600`) to `<knownHostsPath>`, and prints `<mode>\t<podIp>\t<sshPort>` (failing non-zero **before** `mosh-server` starts if the workspace is unreachable or not running!).
+    2. Immediately calls `GET ${SOFA_API_PRIVATE_URL}/v1/workspaces/${encodeURIComponent(workspace)}/connect` with `x-sofa-cli-version`, validates response with `WorkspaceConnectResponseSchema`, writes `[<podIp>]:<sshPort> <sshHostPublicKey>\n` to a new `/tmp/sofa-kh.*` file (`0600`, `wx`), and prints `<mode>\t<podIp>\t<sshPort>\t<knownHostsPath>` (failing, without leaving a file, non-zero **before** `mosh-server` starts if the workspace is unreachable or not running!).
   - Thin POSIX `sh` shims:
-    - `sofa-gateway-dispatch`: creates `kh=$(mktemp /tmp/sofa-kh.XXXXXX)`, runs `sofa-gateway-helper "$kh"`; on failure removes `"$kh"` and exits non-zero; for `mosh`, `exec /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 -- /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`; for `ssh`, `exec /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`. (Server-side `mosh-server` flags are hardcoded, never taken from client input.)
+    - `sofa-gateway-dispatch`: runs `sofa-gateway-helper`, whose output has the path `$kh`, and removes `"$kh"` if it fails afterwards; for `mosh`, `MOSH_SERVER_NETWORK_TMOUT=604800 /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 -- /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`; for `ssh`, `exec /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`. (Server-side `mosh-server` flags are hardcoded, never taken from client input.)
     - `sofa-attach`: 6-line `sh` script (`trap 'rm -f "$1"' EXIT HUP INT TERM`, then `/usr/bin/ssh -tt -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$1" -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o IdentityFile=/run/ssh/gateway_ed25519 -o BatchMode=yes -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=5 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o LogLevel=ERROR -p "$3" -- "sofa@$2"`). Zero resident Bun memory during attached sessions!
 - **`images/gateway/Dockerfile`:** `debian:trixie-slim`, UID/GID `1000` user `sofa` with login shell **`/bin/sh`** (required by OpenSSH `ForceCommand`; unlocked `*` in `/etc/shadow`, `LANG=C.UTF-8`), `mkdir -p /run/sshd && chmod 0755 /run/sshd`, `openssh-server`, `openssh-client`, `mosh`, `tini`, `/usr/local/bin/{sofa-gateway-helper,sofa-gateway-dispatch,sofa-attach,sofa-gateway-entrypoint}`. Published by `.github/workflows/ci.yml` to private `ghcr.io/nat-e/sofa-gateway:sha-<short>` and `:main`.
 
@@ -174,9 +174,10 @@ sequenceDiagram
   1. Poll `GET /v1/workspaces/<name>` until `state === 'running'`:
      - `queued` / `starting`: print `"Waiting for <name> (<state>)..."`, poll every 1 s up to 5 min.
      - `asleep` / `sleeping`: attempt `POST /v1/workspaces/<name>/wake` (Phase 2 hook; if `404`/`501`, display clear message and wait for Enter/`q` to close), then wait until `running`.
-     - `failed` / `archived`: display reason and wait for Enter/`q` before exiting `1` (so the tmux wrapper never vanishes before the user reads it).
+     - `failed` / `archived` / `proposed`: display reason and wait for Enter/`q` before exiting `1` (so the tmux wrapper never vanishes before the user reads it).
   2. Spawn foreground transport (`stdio: "inherit"`):
-     - Default (**mosh**): `mosh -4 --port=60000:61000 --ssh="ssh -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i '<quoted-id>']" -- <user>@<host> attach <name>`
+     - Default (**mosh**): `mosh -4 --port=60000:61000 --ssh="ssh -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i \"<escaped-id>\"]" -- <user>@<host> attach <name>`
+     - Both use `-6` instead of `-4` when the host is an IPv6 address.
      - **`--ssh`**: `ssh -4 -tt -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i <id>] -- <user>@<host> attach <name>`
   3. When transport exits, check **`GET /v1/workspaces/<name>/connect`** (3 s timeout — because `mosh-client` exits `0` even on pod crash/OOM/gateway rollout!):
      - Transport exited `0` **and** `/connect` returns `200` -> intentional detach (`Alt+x`), exit `0` cleanly (destroying wrapper session; `detach-on-destroy off` + `client-session-changed` hook returns client cleanly to previous local session).

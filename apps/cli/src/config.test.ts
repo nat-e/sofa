@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {CliError} from './cli-error.ts';
-import {loadApiUrl, loadSshTarget} from './config.ts';
+import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 
 let configHome: string;
 
@@ -58,17 +58,31 @@ it.each(['invalid', '{}', '{"apiUrl": 1}'])('rejects the config file %s', async 
   );
 });
 
-describe('loadSshTarget', () => {
+it('returns the variables that change the config', () => {
+  const env = {SOFA_SSH_PORT: '22', PATH: '/bin', SOFA_API_URL: 'http://a', SOFA_SSH_HOST: ''};
+
+  expect(configEnvironment(env)).toEqual([
+    ['SOFA_API_URL', 'http://a'],
+    ['SOFA_SSH_PORT', '22'],
+  ]);
+});
+
+describe('loadAttachConfig', () => {
+  it('needs the API URL', async () => {
+    const env = {XDG_CONFIG_HOME: configHome, SOFA_SSH_HOST: 'gateway.example'};
+
+    await expect(loadAttachConfig(env)).rejects.toThrow(/^Set SOFA_API_URL/);
+  });
+
   it.each([
     ['https://sofa.example.ts.net', 'sofa.example.ts.net'],
     ['http://localhost:8081/api', 'localhost'],
     ['http://127.0.0.1:8081', '127.0.0.1'],
     ['http://[fd00::1]:8081', 'fd00::1'],
   ])('finds the host in the API URL %s', async (url, host) => {
-    expect(await loadSshTarget({XDG_CONFIG_HOME: configHome, SOFA_API_URL: url})).toEqual({
-      host,
-      port: 2222,
-      user: 'sofa',
+    expect(await loadAttachConfig({XDG_CONFIG_HOME: configHome, SOFA_API_URL: url})).toEqual({
+      apiUrl: url,
+      ssh: {host, port: 2222, user: 'sofa'},
     });
   });
 
@@ -83,21 +97,28 @@ describe('loadSshTarget', () => {
       }),
     );
 
-    expect(await loadSshTarget({XDG_CONFIG_HOME: configHome})).toEqual({
-      host: 'gateway.example.ts.net',
-      port: 22,
-      user: 'nathan',
-      identityFile: '~/.ssh/my key',
+    expect(await loadAttachConfig({XDG_CONFIG_HOME: configHome})).toEqual({
+      apiUrl: 'https://sofa.example.ts.net',
+      ssh: {
+        host: 'gateway.example.ts.net',
+        port: 22,
+        user: 'nathan',
+        identityFile: '~/.ssh/my key',
+      },
     });
     expect(
-      await loadSshTarget({
+      await loadAttachConfig({
         XDG_CONFIG_HOME: configHome,
+        SOFA_API_URL: 'http://localhost:8081',
         SOFA_SSH_HOST: '[::1]',
         SOFA_SSH_PORT: '2022',
         SOFA_SSH_USER: '_sofa',
         SOFA_SSH_IDENTITY_FILE: '/keys/id',
       }),
-    ).toEqual({host: '::1', port: 2022, user: '_sofa', identityFile: '/keys/id'});
+    ).toEqual({
+      apiUrl: 'http://localhost:8081',
+      ssh: {host: '::1', port: 2022, user: '_sofa', identityFile: '/keys/id'},
+    });
   });
 
   it.each([
@@ -115,13 +136,13 @@ describe('loadSshTarget', () => {
     ['SOFA_SSH_IDENTITY_FILE', '/a\nb', 'sshIdentityFile'],
   ])('rejects %s=%s', async (variable, value, setting) => {
     const env = {
-      XDG_CONFIG_HOME: configHome,
-      SOFA_API_URL: 'https://sofa.example',
+      'XDG_CONFIG_HOME': configHome,
+      'SOFA_API_URL': 'https://sofa.example',
       [variable]: value,
     };
 
-    await expect(loadSshTarget(env)).rejects.toThrow(CliError);
-    await expect(loadSshTarget(env)).rejects.toThrow(`${setting}: must be`);
+    await expect(loadAttachConfig(env)).rejects.toThrow(CliError);
+    await expect(loadAttachConfig(env)).rejects.toThrow(`${setting}: must be`);
   });
 
   it.each(['invalid', '[]', '{"sshPort": "a"}', '{"sshHost": 1}'])(
@@ -130,7 +151,7 @@ describe('loadSshTarget', () => {
       await writeConfig(content);
       const env = {XDG_CONFIG_HOME: configHome, SOFA_API_URL: 'https://sofa.example'};
 
-      await expect(loadSshTarget(env)).rejects.toThrow(CliError);
+      await expect(loadAttachConfig(env)).rejects.toThrow(CliError);
     },
   );
 });

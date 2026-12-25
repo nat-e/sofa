@@ -1,6 +1,7 @@
 import {
   CreateWorkspaceRequestSchema,
   type Workspace,
+  type WorkspaceConnectResponse,
   type WorkspaceListResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
@@ -67,9 +68,9 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
 
   app.get('/:idOrName/connect', async c => {
     const idOrName = c.req.param('idOrName');
+    let target: WorkspaceConnectResponse | null;
     try {
-      const target = await manager.connect(idOrName);
-      return target ? c.json(target) : workspaceNotFound(c, idOrName);
+      target = await manager.connect(idOrName);
     } catch (error) {
       if (error instanceof WorkspaceNotRunningError) {
         return c.json(errorEnvelope('WORKSPACE_NOT_RUNNING', error.message), 409);
@@ -79,6 +80,7 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
       }
       throw error;
     }
+    return target ? c.json(target) : workspaceNotFound(c, idOrName);
   });
 
   app.delete('/:idOrName', async c => {

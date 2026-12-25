@@ -24,6 +24,7 @@ const CONNECTION_TIMEOUT_MS = 3_000;
 
 /** An error thrown when the API answers a request with an error. */
 export class ApiError extends CliError {
+  override readonly name = 'ApiError';
   /** The HTTP status of the answer. */
   readonly status: number;
 

@@ -2,9 +2,15 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
-import type {WorkspaceConnectResponse} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {type Answer, type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
+import {
+  type Answer,
+  CONNECTION,
+  type FakeApi,
+  refusal,
+  startFakeApi,
+  WORKSPACE,
+} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
 import {runCli} from './cli.ts';
 import type {SshTarget} from './config.ts';
@@ -12,15 +18,6 @@ import {connectToWorkspace} from './connect.ts';
 import type {Terminal} from './terminal.ts';
 
 const TARGET: SshTarget = {host: 'sofa.example.ts.net', port: 2222, user: 'sofa'};
-const CONNECTION: WorkspaceConnectResponse = {
-  workspaceId: WORKSPACE.id,
-  name: 'taxes',
-  state: 'running',
-  podIp: '10.42.0.17',
-  sshPort: 2222,
-  sshHostPublicKey:
-    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+',
-};
 const UNREACHABLE = refusal(503, 'Workspace taxes does not accept connections now');
 
 let directory: string;
@@ -30,6 +27,8 @@ let workspaces: Answer[];
 let connection: Answer;
 let wake: Answer;
 let messages: string[];
+/** The message of each prompt, and what Enter does there. */
+let prompts: Array<[message: string, retryAction?: string]>;
 /** Whether the user presses Enter, for each prompt. */
 let keys: boolean[];
 let terminal: Terminal;
@@ -56,6 +55,7 @@ beforeEach(async () => {
   };
 
   messages = [];
+  prompts = [];
   keys = [];
   terminal = {
     isInteractive: true,
@@ -64,12 +64,12 @@ beforeEach(async () => {
     notify(message) {
       messages.push(message);
     },
-    waitForEnter(message) {
-      messages.push(message);
-      const key = keys.shift();
-      return key === undefined
+    promptContinue(message, retryAction) {
+      prompts.push(retryAction === undefined ? [message] : [message, retryAction]);
+      const isEnter = keys.shift();
+      return isEnter === undefined
         ? Promise.reject(new Error(`Unexpected prompt: ${message}`))
-        : Promise.resolve(key);
+        : Promise.resolve(isEnter && retryAction !== undefined);
     },
   };
 });
@@ -126,26 +126,47 @@ describe('the transport', () => {
     expect(sshCalls()).toEqual([['-4', '-tt', ...options, ...attach]]);
   });
 
-  it.each(['/keys/id', '/my keys/id', `/it's/"a" $(id) \\n; #`])(
-    'uses the key %s',
-    async identityFile => {
-      const target = {host: 'fd00::1', port: 22, user: 'nathan', identityFile};
-      const sshCalls = fakeCommand(directory, 'ssh');
-      const moshCalls = fakeCommand(directory, 'mosh');
+  it.each([
+    ['fd00::1', '-6'],
+    ['100.64.0.1', '-4'],
+    ['sofa.example.ts.net', '-4'],
+  ])('connects to %s with %s', async (host, family) => {
+    const target: SshTarget = {...TARGET, host};
+    const sshCalls = fakeCommand(directory, 'ssh');
+    const moshCalls = fakeCommand(directory, 'mosh');
 
-      await connect({target, useSsh: true});
-      await connect({target});
+    await connect({target, useSsh: true});
+    await connect({target});
 
-      const [ssh = []] = sshCalls();
-      expect(ssh.slice(ssh.indexOf('-i'))).toEqual([
-        ...['-i', identityFile, '--', 'nathan@fd00::1', 'attach', 'taxes'],
-      ]);
-      const option = moshCalls()[0]?.find(word => word.startsWith('--ssh=')) ?? '';
-      expect(shellwords(option.slice('--ssh='.length))).toEqual([
-        ...['ssh', '-p', '22', ...options.slice(2), '-i', identityFile],
-      ]);
-    },
-  );
+    expect(sshCalls()[0]?.[0]).toBe(family);
+    expect(moshCalls()[0]?.[0]).toBe(family);
+  });
+
+  it.each([
+    '/keys/id',
+    '/my keys/id',
+    `/it's/"a" $(id) \\n; #`,
+    "/a\\'b",
+    '/a\\"b',
+    '/a\\\\b',
+    '/ends with\\',
+  ])('uses the key %s', async identityFile => {
+    const target: SshTarget = {host: 'fd00::1', port: 22, user: 'nathan', identityFile};
+    const sshCalls = fakeCommand(directory, 'ssh');
+    const moshCalls = fakeCommand(directory, 'mosh');
+
+    await connect({target, useSsh: true});
+    await connect({target});
+
+    const [ssh = []] = sshCalls();
+    expect(ssh.slice(ssh.indexOf('-i'))).toEqual([
+      ...['-i', identityFile, '--', 'nathan@fd00::1', 'attach', 'taxes'],
+    ]);
+    const option = moshCalls()[0]?.find(word => word.startsWith('--ssh=')) ?? '';
+    expect(shellwords(option.slice('--ssh='.length))).toEqual([
+      ...['ssh', '-p', '22', ...options.slice(2), '-i', identityFile],
+    ]);
+  });
 
   it.each([
     [false, 'Cannot start mosh. Install it, or use --ssh'],
@@ -155,7 +176,7 @@ describe('the transport', () => {
     keys = [true];
 
     await expect(connect({useSsh})).rejects.toThrow(problem);
-    expect(messages).toEqual([`${problem}. Press Enter to close.`]);
+    expect(prompts).toEqual([[problem]]);
   });
 });
 
@@ -184,8 +205,8 @@ describe('before it connects', () => {
     keys = [true, false];
 
     await expect(connect({startTimeoutMs: 30})).rejects.toThrow('taxes is still starting');
-    const prompt = 'Workspace taxes is still starting. Press Enter to keep waiting, or q to close.';
-    expect(messages.filter(message => message === prompt)).toHaveLength(2);
+    const prompt = ['Workspace taxes is still starting', 'keep waiting'];
+    expect(prompts).toEqual([prompt, prompt]);
   });
 
   it('wakes the workspace once', async () => {
@@ -202,25 +223,28 @@ describe('before it connects', () => {
     expect(wakeRequests()).toEqual(['POST /v1/workspaces/taxes/wake']);
   });
 
-  it.each([404, 501])('says when the API answers a wake with %i', async status => {
+  it.each([404, 501])('closes when the API answers a wake with %i', async status => {
     workspaces = [inState('asleep')];
     wake = refusal(status, 'Not found');
-    keys = [false];
+    keys = [true];
 
-    await expect(connect()).rejects.toThrow('Workspace taxes is asleep, and this Sofa cannot wake');
-    expect(messages).toHaveLength(2);
+    const problem = 'Workspace taxes is asleep, and this Sofa cannot wake it';
+    await expect(connect()).rejects.toThrow(problem);
+    expect(prompts).toEqual([[problem]]);
+    expect(wakeRequests()).toHaveLength(1);
   });
 
   it.each([
     [inState('failed', 'No such image'), 'Workspace taxes failed: No such image'],
     [inState('archived'), 'Workspace taxes was removed'],
+    [inState('proposed'), 'Workspace taxes has not been approved yet'],
     [refusal(404, 'Not found'), 'Workspace taxes was removed'],
   ])('shows why it cannot run before it closes: %j', async (answer, problem) => {
     workspaces = [inState('starting'), answer];
     keys = [true];
 
     await expect(connect()).rejects.toThrow(problem);
-    expect(messages.at(-1)).toBe(`${problem}. Press Enter to close.`);
+    expect(prompts).toEqual([[problem]]);
   });
 
   it('offers to try again when the API does not answer', async () => {
@@ -229,10 +253,8 @@ describe('before it connects', () => {
 
     await connect();
 
-    expect(messages).toEqual([
-      expect.stringMatching(
-        /The database is unavailable\. Press Enter to reconnect, or q to close/,
-      ),
+    expect(prompts).toEqual([
+      [expect.stringContaining('The database is unavailable'), 'reconnect'],
     ]);
   });
 });
@@ -255,9 +277,9 @@ describe('when the connection ends', () => {
     await connect();
 
     expect(moshCalls()).toHaveLength(2);
-    expect(messages).toEqual([
-      'Disconnected from taxes. Press Enter to reconnect, or q to close.',
-      'Disconnected from taxes. Press Enter to reconnect, or q to close.',
+    expect(prompts).toEqual([
+      ['Disconnected from taxes', 'reconnect'],
+      ['Disconnected from taxes', 'reconnect'],
     ]);
   });
 
@@ -267,7 +289,7 @@ describe('when the connection ends', () => {
 
     await connect({useSsh: true});
 
-    expect(messages).toEqual(['Disconnected from taxes. Press Enter to reconnect, or q to close.']);
+    expect(prompts).toEqual([['Disconnected from taxes', 'reconnect']]);
   });
 
   it('offers to reconnect when the network is gone', async () => {
@@ -282,7 +304,7 @@ describe('when the connection ends', () => {
 
     await connect();
 
-    expect(messages).toEqual(['Disconnected from taxes. Press Enter to reconnect, or q to close.']);
+    expect(prompts).toEqual([['Disconnected from taxes', 'reconnect']]);
   });
 
   it('offers to wake a workspace that fell asleep', async () => {
@@ -299,7 +321,7 @@ describe('when the connection ends', () => {
 
     await connect();
 
-    expect(messages[0]).toBe('Workspace taxes fell asleep. Press Enter to wake, or q to close.');
+    expect(prompts[0]).toEqual(['Workspace taxes fell asleep', 'wake']);
     expect(wakeRequests()).toHaveLength(1);
     expect(moshCalls()).toHaveLength(2);
   });
@@ -314,7 +336,7 @@ describe('when the connection ends', () => {
 
       await connect();
 
-      expect(messages).toEqual(['Workspace taxes was removed. Press Enter to close.']);
+      expect(prompts).toEqual([['Workspace taxes was removed']]);
     },
   );
 
@@ -325,7 +347,7 @@ describe('when the connection ends', () => {
     keys = [true];
 
     await expect(connect()).rejects.toThrow('Workspace taxes failed: Out of memory');
-    expect(messages).toEqual(['Workspace taxes failed: Out of memory. Press Enter to close.']);
+    expect(prompts).toEqual([['Workspace taxes failed: Out of memory']]);
   });
 });
 

@@ -21,6 +21,7 @@ cleanup() {
   docker rm --force "$name" "$name-api" "$name-pod" >/dev/null 2>&1 || true
   docker volume rm "$name-config" "$name-secrets" "$name-client" "$name-pod" >/dev/null || true
   docker network rm "$name" >/dev/null || true
+  rm -f "/tmp/$name.log"
 }
 trap cleanup EXIT
 
@@ -164,7 +165,6 @@ eventually pinned
 wait "$attached"
 grep --quiet "Hello from the pod" "/tmp/$name.log"
 grep --quiet "It has a terminal" "/tmp/$name.log"
-rm "/tmp/$name.log"
 eventually no_known_hosts
 refused "Host key verification failed" gateway_ssh -tt sofa@127.0.0.1 attach impostor
 
@@ -206,3 +206,8 @@ refused "remote port forwarding failed" \
 refused "Permission denied (publickey)" \
   client bash -c 'ssh -i /client/other "$@" sofa@127.0.0.1 attach taxes 2>&1' bash "${ssh_options[@]}"
 refused "Permission denied (publickey)" gateway_ssh root@127.0.0.1 attach taxes
+
+# Last, as this server only ends a minute later, without a client
+echo "mosh-server ends once its client has been gone for a week"
+gateway_ssh sofa@127.0.0.1 "$mosh_server 'attach' 'taxes'" >/dev/null
+in_gateway 'grep --quiet --text MOSH_SERVER_NETWORK_TMOUT=604800 /proc/[0-9]*/environ 2>/dev/null'

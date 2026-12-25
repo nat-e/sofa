@@ -36,7 +36,7 @@ function parsePort(value: string): number {
   return port;
 }
 
-function parseSshPublicKey(value: string | undefined): string | undefined {
+function parseSshPublicKey(value?: string): string | undefined {
   const {data, error} = SshEd25519PublicKeySchema.optional().safeParse(value);
   if (error) {
     throw new Error(`Invalid SOFA_GATEWAY_SSH_PUBLIC_KEY: ${error.issues[0]?.message}`);

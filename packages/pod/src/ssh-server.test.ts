@@ -30,8 +30,8 @@ beforeEach(async () => {
   port = await freePort();
 });
 
-afterEach(() => {
-  server?.process.kill();
+afterEach(async () => {
+  await server?.stop();
   server = undefined;
   rmSync(directory, {recursive: true});
 });
@@ -62,6 +62,14 @@ function listenAfter(delayMs: number): string {
 
 function start(workspaceName = 'fix-login', gatewayPublicKey = GATEWAY_KEY): Promise<SshServer> {
   return startSshServer({workspaceName, gatewayPublicKey, directory, sshdPath, port});
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 function readServerFile(name: string): string {
@@ -115,14 +123,13 @@ it('only lets the gateway in, and only to tmux', async () => {
 
 it('makes a new host key each time', async () => {
   fakeSshd(listenAfter(0));
-  const {process: first, hostPublicKey} = await start();
-  first.kill();
-  await once(first, 'exit');
+  const first = await start();
+  await first.stop();
 
   server = await start();
 
-  expect(SshEd25519PublicKeySchema.parse(hostPublicKey)).toBe(hostPublicKey);
-  expect(server.hostPublicKey).not.toBe(hostPublicKey);
+  expect(SshEd25519PublicKeySchema.parse(first.hostPublicKey)).toBe(first.hostPublicKey);
+  expect(server.hostPublicKey).not.toBe(first.hostPublicKey);
   const derived = execFileSync('ssh-keygen', ['-y', '-f', join(directory, 'ssh_host_ed25519_key')]);
   expect(derived.toString().trim()).toBe(server.hostPublicKey);
 });
@@ -131,6 +138,29 @@ it('fails when sshd stops', async () => {
   fakeSshd('process.exit(255);');
 
   await expect(start()).rejects.toThrow('sshd stopped (255)');
+});
+
+it('tells when sshd ends', async () => {
+  fakeSshd(`${listenAfter(0)} setTimeout(() => process.exit(3), 1_000);`);
+
+  const {exited} = await start();
+
+  expect(await exited).toBe('3');
+});
+
+it('stops an sshd that never accepts connections', async () => {
+  const pidPath = join(directory, 'pid');
+  // Not with fakeSshd, as Node may start too slowly to write the file in time
+  writeFileSync(sshdPath, `#!/bin/sh\necho $$ >'${pidPath}'\nexec sleep 60\n`);
+  chmodSync(sshdPath, 0o755);
+
+  const options = {workspaceName: 'fix-login', gatewayPublicKey: GATEWAY_KEY};
+  await expect(
+    startSshServer({...options, directory, sshdPath, port, startTimeoutMs: 1_000}),
+  ).rejects.toThrow('sshd did not start');
+
+  const pid = Number(readFileSync(pidPath, 'utf8'));
+  await expect.poll(() => isRunning(pid)).toBe(false);
 });
 
 it('fails when sshd is missing', async () => {
