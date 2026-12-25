@@ -159,6 +159,22 @@ it('stays up without Postgres, and reports it', async () => {
   expect((await api.get('private', '/healthz')).status).toBe(200);
 });
 
+it('exits cleanly without Postgres', async () => {
+  api = await startApi({DATABASE_URL: 'postgres://sofa:sofa@localhost:1/sofa'});
+
+  api.process.kill('SIGTERM');
+
+  expect(await once(api.process, 'exit')).toEqual([0, null]);
+});
+
+it('only accepts reports on the internal listener', async () => {
+  api = await startApi();
+
+  expect((await api.get('internal', '/internal/report')).status).toBe(401);
+  expect((await api.get('private', '/internal/report')).status).toBe(404);
+  expect((await api.get('public', '/internal/report')).status).toBe(404);
+});
+
 it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"', port => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {...process.env, PUBLIC_PORT: port},

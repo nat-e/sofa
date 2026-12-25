@@ -6,9 +6,18 @@ import type {Database} from './database.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import type {WorkspaceManager} from './workspace-manager.ts';
+import {createWorkspaceRoutes} from './workspace-routes.ts';
+
+interface PrivateAppOptions {
+  database: Database;
+  workspaces: WorkspaceManager;
+  /** The control plane's own version. */
+  version: string;
+}
 
 /** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
-export function createPrivateApp(database: Database, version: string): Hono {
+export function createPrivateApp({database, workspaces, version}: PrivateAppOptions): Hono {
   const app = createApp('private', {quietPaths: ['/healthz', '/readyz']});
 
   app.get('/healthz', c => c.json({ok: true} satisfies HealthResponse));
@@ -36,6 +45,7 @@ export function createPrivateApp(database: Database, version: string): Hono {
     return c.json(status);
   });
   app.route('/v1/projects', createProjectRoutes(database));
+  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces));
 
   return app;
 }

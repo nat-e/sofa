@@ -1,5 +1,8 @@
+import {execFileSync} from 'node:child_process';
 import {Client} from 'pg';
 import {afterEach, beforeEach, expect, it} from 'vitest';
+import {createTestManager, FakeCluster} from '../../test/fake-cluster.ts';
+import {Database} from '../database.ts';
 import {databaseUrl} from '../db-url.ts';
 
 const PROJECT_ID = '0197f3a0-0000-7000-8000-000000000001';
@@ -119,4 +122,17 @@ it('stores no JSON', async () => {
   );
 
   expect(rows).toEqual([]);
+});
+
+it('matches the contract, and can migrate again, next to the tables of the jobs', async () => {
+  const database = new Database(databaseUrl());
+  const manager = createTestManager(database, new FakeCluster());
+  await manager.start();
+  await manager.stop();
+  await database.close();
+  expect((await sql.query('SELECT FROM pgboss.queue')).rowCount).toBeGreaterThan(0);
+
+  // Both throw when they fail
+  execFileSync('prisma', ['db', 'verify'], {stdio: 'pipe'});
+  execFileSync('prisma', ['db', 'migrate', '--no-advance-ref'], {stdio: 'pipe'});
 });

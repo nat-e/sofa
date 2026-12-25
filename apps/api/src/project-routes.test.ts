@@ -9,6 +9,7 @@ import {
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -59,7 +60,11 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  app = createPrivateApp(database, 'dev');
+  app = createPrivateApp({
+    database,
+    workspaces: createTestManager(database, new FakeCluster()),
+    version: 'dev',
+  });
 });
 
 afterEach(async () => {
