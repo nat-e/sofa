@@ -130,7 +130,7 @@ reported 'git-credential Bearer secret-token {"host":"github.com","path":"octoca
 [[ $(in_workspace sh -c 'cd /workspace/repos/hello && gh auth token') == ghs_fake ]]
 reported 'git-credential Bearer secret-token {"host":"github.com","path":"octocat/Hello-World.git"}'
 [[ $(in_workspace bash -lc 'command -v gh') == /usr/local/bin/gh ]]
-in_workspace gh --version | grep --quiet '^gh version '
+[[ $(in_workspace gh --version) == 'gh version '* ]]
 
 for url in git@github.com:octocat/private.git ssh://git@github.com/octocat/private.git; do
   [[ $(in_workspace git ls-remote --get-url "$url") == https://github.com/octocat/private.git ]]
