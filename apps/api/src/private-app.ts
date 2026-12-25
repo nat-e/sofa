@@ -1,15 +1,14 @@
 import {type HealthResponse, MIN_CLI_VERSION, type StatusResponse} from '@sofa/contract';
 import type {Hono} from 'hono';
-import {createApp, logRequests} from './app.ts';
+import {createApp} from './app.ts';
 import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import {log} from './log.ts';
 
 /** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
 export function createPrivateApp(database: Database, version: string): Hono {
-  const app = createApp();
+  const app = createApp('private', {quietPaths: ['/healthz', '/readyz']});
 
-  // Before the request log, which frequent probes would flood
   app.get('/healthz', c => c.json({ok: true} satisfies HealthResponse));
   app.get('/readyz', async c => {
     try {
@@ -21,7 +20,6 @@ export function createPrivateApp(database: Database, version: string): Hono {
     return c.json({ok: true, database: 'ok'} satisfies HealthResponse);
   });
 
-  app.use(logRequests('private'));
   app.use('/v1/*', requireSupportedCli);
 
   app.get('/v1/status', async c => {

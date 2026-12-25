@@ -49,9 +49,11 @@ function parseCliArgs(args: string[]) {
       },
     });
   } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
     // parseArgs only throws errors about the arguments, such as an unknown option
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new CliError(`${reason}. See sofa --help`);
+    throw new CliError(`${error.message}. See sofa --help`);
   }
 }
 

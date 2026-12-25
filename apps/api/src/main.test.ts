@@ -1,16 +1,37 @@
-import {type ChildProcess, spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {API_VERSION_HEADER} from '@sofa/contract';
 import {afterEach, describe, expect, it} from 'vitest';
 
+type Listener = 'public' | 'private' | 'internal';
+
 interface Api {
   process: ChildProcess;
   /** Requests a path of a listener, as the current CLI unless `cliVersion` says otherwise. */
-  get(listener: string, path: string, cliVersion?: string | null): Promise<Response>;
+  get(listener: Listener, path: string, cliVersion?: string | null): Promise<Response>;
 }
 
-let api: Api;
+let api: Api | undefined;
+
+/** Returns the listener and port of a "Listening" log line, or undefined for another line. */
+function parseListening(line: string): {listener: string; port: number} | undefined {
+  const entry: unknown = JSON.parse(line);
+  if (
+    typeof entry === 'object' &&
+    entry !== null &&
+    'message' in entry &&
+    entry.message === 'Listening' &&
+    'listener' in entry &&
+    typeof entry.listener === 'string' &&
+    'port' in entry &&
+    typeof entry.port === 'number'
+  ) {
+    return {listener: entry.listener, port: entry.port};
+  }
+  return undefined;
+}
 
 /** Starts the API as a deploy does, on free ports, and waits until it listens on all three. */
 async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
@@ -22,9 +43,9 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
   const ports = new Map<string, number>();
   const lines = createInterface({input: child.stdout});
   for await (const line of lines) {
-    const entry = JSON.parse(line);
-    if (entry.message === 'Listening') {
-      ports.set(entry.listener, entry.port);
+    const listening = parseListening(line);
+    if (listening) {
+      ports.set(listening.listener, listening.port);
     }
     if (ports.size === 3) {
       break;
@@ -35,17 +56,20 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
   return {
     process: child,
     get(listener, path, cliVersion = '0.1.0') {
+      const port = ports.get(listener);
+      assert(port !== undefined, `The ${listener} listener did not start`);
       const headers = new Headers();
       if (cliVersion !== null) {
         headers.set(API_VERSION_HEADER, cliVersion);
       }
-      return fetch(`http://localhost:${ports.get(listener)}${path}`, {headers});
+      return fetch(`http://localhost:${port}${path}`, {headers});
     },
   };
 }
 
 afterEach(() => {
-  api.process.kill('SIGKILL');
+  api?.process.kill('SIGKILL');
+  api = undefined;
 });
 
 describe('with Postgres', () => {
@@ -62,11 +86,11 @@ describe('with Postgres', () => {
       maxLargeWorkspaces: 4,
     });
 
-    const health = await api.get('private', '/healthz', null);
+    const health = await api.get('private', '/healthz', /* cliVersion= */ null);
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ok: true});
 
-    const readiness = await api.get('private', '/readyz', null);
+    const readiness = await api.get('private', '/readyz', /* cliVersion= */ null);
     expect(readiness.status).toBe(200);
     expect(await readiness.json()).toEqual({ok: true, database: 'ok'});
   });
@@ -90,7 +114,7 @@ describe('with Postgres', () => {
   it('serves nothing on the public and internal listeners', async () => {
     api = await startApi();
 
-    for (const listener of ['public', 'internal']) {
+    for (const listener of ['public', 'internal'] as const) {
       for (const path of ['/', '/healthz', '/readyz', '/v1/status']) {
         const response = await api.get(listener, path);
         expect(response.status).toBe(404);
@@ -104,6 +128,16 @@ describe('with Postgres', () => {
     await api.get('private', '/v1/status');
 
     api.process.kill(signal);
+
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+  });
+
+  it('exits cleanly when both signals arrive', async () => {
+    api = await startApi();
+    await api.get('private', '/v1/status');
+
+    api.process.kill('SIGTERM');
+    api.process.kill('SIGINT');
 
     expect(await once(api.process, 'exit')).toEqual([0, null]);
   });
@@ -123,4 +157,14 @@ it('stays up without Postgres, and reports it', async () => {
   expect(await readiness.json()).toEqual({ok: false, database: 'error'});
 
   expect((await api.get('private', '/healthz')).status).toBe(200);
+});
+
+it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"', port => {
+  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, PUBLIC_PORT: port},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain(`Invalid port "${port}"`);
 });

@@ -11,3 +11,8 @@ catalog:
 allowBuilds:
   # Its install script only checks the binary its optional dependency already installed
   esbuild: false
+
+peerDependencyRules:
+  allowedVersions:
+    # A dependency of the prisma CLI that only accepts TypeScript up to 7.0. We never bundle types with it
+    "rolldown-plugin-dts>typescript": "7"

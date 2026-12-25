@@ -17,6 +17,7 @@ export const HealthResponseSchema = z.discriminatedUnion('ok', [
     database: z.literal('error'),
   }),
 ]);
+/** The answer to a health probe. */
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
 /** The body of `GET /v1/status`. */
@@ -27,6 +28,7 @@ export const StatusResponseSchema = z.object({
   paused: z.boolean(),
   maxLargeWorkspaces: z.number().int().positive(),
 });
+/** The control plane's version, settings and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;
 
 /** The body of every error response. `code` is any string, so older CLIs accept new codes. */
@@ -37,4 +39,5 @@ export const ErrorEnvelopeSchema = z.object({
     minVersion: z.string().optional(),
   }),
 });
+/** The error a failed request answers with. */
 export type ErrorEnvelope = z.infer<typeof ErrorEnvelopeSchema>;

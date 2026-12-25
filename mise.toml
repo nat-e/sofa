@@ -4,6 +4,10 @@ pnpm = "11.12.0"
 # Compiles the CLI into a standalone binary
 bun = "1.4.5"
 
+[settings]
+# Pins the checksums of the tools in mise.lock, which `mise lock` updates
+lockfile = true
+
 [env]
 # The Postgres of compose.yaml, for the API and its tests
 DATABASE_URL = "postgres://postgres:postgres@localhost:5454/sofa"

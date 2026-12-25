@@ -1,8 +1,13 @@
 import {describe, expect, it} from 'vitest';
-import {ErrorEnvelopeSchema, HealthResponseSchema, StatusResponseSchema} from './index.ts';
+import {
+  ErrorEnvelopeSchema,
+  HealthResponseSchema,
+  type StatusResponse,
+  StatusResponseSchema,
+} from './index.ts';
 
 describe('StatusResponseSchema', () => {
-  const status = {
+  const status: StatusResponse = {
     version: 'dev',
     minCliVersion: '0.1.0',
     database: 'ok',

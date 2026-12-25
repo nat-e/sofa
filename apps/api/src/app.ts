@@ -1,6 +1,5 @@
 import type {ErrorEnvelope} from '@sofa/contract';
 import {Hono} from 'hono';
-import {defineMiddleware} from 'hono/handler';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
 
@@ -16,28 +15,24 @@ export function errorEnvelope(
   return {error: {code, message, ...details}};
 }
 
-/** Returns an app without routes, whose unknown paths and errors answer with an `ErrorEnvelope`. */
-export function createApp(): Hono {
-  const app = new Hono();
-
-  app.notFound(c => c.json(errorEnvelope('NOT_FOUND', 'Not found'), 404));
-
-  app.onError((error, c) => {
-    log.error('Request failed', {method: c.req.method, path: c.req.path, error});
-    if (error instanceof DatabaseUnavailableError) {
-      return c.json(errorEnvelope('DATABASE_UNAVAILABLE', 'The database is unavailable'), 503);
-    }
-    return c.json(errorEnvelope('INTERNAL_ERROR', 'Internal error'), 500);
-  });
-
-  return app;
+interface AppOptions {
+  /** The paths, such as frequent probes, whose requests are only logged when they fail. */
+  quietPaths?: readonly string[];
 }
 
-/** Returns a middleware that logs each request, with the name of the listener that got it. */
-export function logRequests(listener: string) {
-  return defineMiddleware(async (c, next) => {
+/**
+ * Returns an app without routes for the listener named `listener`. It logs requests, and answers
+ * unknown paths and errors with an `ErrorEnvelope`.
+ */
+export function createApp(listener: string, {quietPaths = []}: AppOptions = {}): Hono {
+  const app = new Hono();
+
+  app.use(async (c, next) => {
     const startedAt = performance.now();
     await next();
+    if (c.res.status < 400 && quietPaths.includes(c.req.path)) {
+      return;
+    }
     log.info('Request', {
       listener,
       method: c.req.method,
@@ -46,4 +41,16 @@ export function logRequests(listener: string) {
       durationMs: Math.round(performance.now() - startedAt),
     });
   });
+
+  app.notFound(c => c.json(errorEnvelope('NOT_FOUND', 'Not found'), 404));
+
+  app.onError((error, c) => {
+    log.error('Request failed', {listener, method: c.req.method, path: c.req.path, error});
+    if (error instanceof DatabaseUnavailableError) {
+      return c.json(errorEnvelope('DATABASE_UNAVAILABLE', 'The database is unavailable'), 503);
+    }
+    return c.json(errorEnvelope('INTERNAL_ERROR', 'Internal error'), 500);
+  });
+
+  return app;
 }

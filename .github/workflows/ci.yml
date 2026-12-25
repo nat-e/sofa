@@ -13,6 +13,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Only main writes to the caches, so a pull request cannot change what main's runs reuse
 jobs:
   checks:
     name: Checks and tests
@@ -26,6 +27,8 @@ jobs:
 
       # Also sets DATABASE_URL, from mise.toml
       - uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
@@ -48,6 +51,8 @@ jobs:
           persist-credentials: false
 
       - uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the image
@@ -55,10 +60,11 @@ jobs:
         with:
           context: .
           file: apps/api/Dockerfile
+          platforms: linux/amd64
           load: true
           tags: sofa-api:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
 
       - name: Compile the CLI
         run: pnpm install --frozen-lockfile && pnpm build
@@ -98,6 +104,7 @@ jobs:
         with:
           context: .
           file: apps/api/Dockerfile
+          platforms: linux/amd64
           push: true
           build-args: SOFA_VERSION=${{ env.VERSION }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}

@@ -100,7 +100,7 @@ model Settings {
 - **Workflow:** `prisma contract emit` generates committed `contract.json` and `contract.d.ts`; `prisma migration plan --name init_settings` writes reviewable SQL under `migrations/app/` (including the `CHECK (id = 1)` that `@@check` declares on `Settings`); production startup runs `prisma db migrate --no-advance-ref` inside the `migrate` initContainer. The final Docker image keeps `prisma`, `prisma.config.ts`, `src/prisma/contract.{json,d.ts}`, and `migrations/` (`app/` and the `snapshots/` it imports).
 - **Single-row invariant & DB resilience:**
   - `getOrCreateSettings()` reads the row and, only when it is missing, creates it with Prisma 8's atomic upsert (`INSERT … ON CONFLICT`), so concurrent first requests never race and later ones don't write.
-  - `pg.Pool` registers `pool.on("error", ...)` so single-instance Postgres restarts never crash Node with an unhandled error event, and sets bounded `connectionTimeoutMillis` (3s) `statement_timeout` (5s) and client-side `query_timeout` (6s, for when Postgres is too stuck to apply its own).
+  - `pg.Pool` registers `pool.on("error", ...)` so single-instance Postgres restarts never crash Node with an unhandled error event, and sets bounded `connectionTimeoutMillis` (3s) `statement_timeout` (5s) and client-side `query_timeout` (6s, for when Postgres is too stuck to apply its own). A connection that reaches `query_timeout` is dropped, and both timeouts answer `503 DATABASE_UNAVAILABLE`.
 
 ### 2. HTTP & Shared Contract (`packages/contract`)
 

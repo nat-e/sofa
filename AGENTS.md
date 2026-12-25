@@ -10,7 +10,7 @@ The API and the CLI only share code through `packages/contract`.
 
 ## Commands
 
-`mise.toml` pins Node, pnpm and Bun: run `mise install` first.
+`mise.toml` pins Node, pnpm and Bun, and sets `DATABASE_URL` to the local Postgres: run `mise install` first. After changing a version there, run `mise lock`.
 
 - `pnpm db` starts Postgres in Docker, which the tests need
 - `pnpm check` runs Biome, the type checks and Prisma's migration check. `pnpm fix` formats the code
@@ -19,7 +19,7 @@ The API and the CLI only share code through `packages/contract`.
 - `pnpm --filter @sofa/api dev` starts the API, after `pnpm --filter @sofa/api migrate`
 - `scripts/smoke-test.sh <image>` checks an image built from `apps/api/Dockerfile`, with the compiled CLI
 
-Run `pnpm check` and `pnpm test` before each push.
+Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm --filter @sofa/api contract && git diff --exit-code` before each push.
 
 ## Rules
 

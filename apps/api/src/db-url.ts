@@ -1,3 +1,17 @@
+const DATABASE_VARIABLES = [
+  'DATABASE_URL',
+  'PGHOST',
+  'PGPORT',
+  'PGDATABASE',
+  'PGUSER',
+  'PGPASSWORD',
+];
+
+/** Returns whether `env` sets a variable `databaseUrl` reads, even if others are missing. */
+export function hasDatabaseVariables(env: NodeJS.ProcessEnv = process.env): boolean {
+  return DATABASE_VARIABLES.some(name => env[name]);
+}
+
 /**
  * Returns the Postgres connection string: `DATABASE_URL`, or one built from the `PG*` variables.
  *

@@ -36,12 +36,15 @@
       },
       "style": {
         "noDefaultExport": "error",
+        "noInferrableTypes": "error",
         "useBlockStatements": "error",
+        "useConsistentMemberAccessibility": "error",
         "useConsistentTypeDefinitions": "error",
         "useFilenamingConvention": {
           "level": "error",
           "options": { "filenameCases": ["kebab-case"] }
         },
+        "useReadonlyClassProperties": "error",
         "useThrowNewError": "error",
         "useThrowOnlyError": "error"
       },
@@ -51,7 +54,9 @@
       "nursery": {
         "noFloatingPromises": "error",
         "noMisusedPromises": "error",
-        "noUnsafeTypeAssertion": "error"
+        "noUnsafeTypeAssertion": "error",
+        "useExhaustiveSwitchCases": "error",
+        "usePromiseRejectErrors": "error"
       }
     }
   },

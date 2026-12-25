@@ -18,7 +18,13 @@ function serializeError(_key: string, value: unknown): unknown {
 
 /** The structured log: one JSON object per line on stdout. */
 export const log = {
-  info: (message: string, fields: LogFields = {}) => write('info', message, fields),
-  warn: (message: string, fields: LogFields = {}) => write('warn', message, fields),
-  error: (message: string, fields: LogFields = {}) => write('error', message, fields),
+  info(message: string, fields: LogFields = {}): void {
+    write('info', message, fields);
+  },
+  warn(message: string, fields: LogFields = {}): void {
+    write('warn', message, fields);
+  },
+  error(message: string, fields: LogFields = {}): void {
+    write('error', message, fields);
+  },
 };
