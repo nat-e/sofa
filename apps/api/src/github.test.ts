@@ -2,7 +2,7 @@ import {generateKeyPairSync, verify} from 'node:crypto';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import type {GitCredentialRequest} from '@sofa/contract';
+import type {GitCredentialRequest, RepoAccess} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {
   createGitHubApp,
@@ -12,6 +12,8 @@ import {
   InvalidRepoPathError,
   RepoForbiddenError,
 } from './github.ts';
+
+type RepoSpec = [name: string, access: RepoAccess];
 
 const NOW = new Date('2026-12-25T10:00:00.500Z');
 const HOUR_MS = 3_600_000;
@@ -82,10 +84,7 @@ function scope(repositories: string[], permission: 'read' | 'write') {
   };
 }
 
-function withRepos(
-  repos: Array<[name: string, access: 'read' | 'branches' | 'direct']>,
-  kind: GitHubWorkspace['kind'] = 'task',
-): GitHubWorkspace {
+function withRepos(repos: RepoSpec[], kind: GitHubWorkspace['kind'] = 'task'): GitHubWorkspace {
   return {
     id: 'w1',
     kind,
@@ -282,11 +281,11 @@ describe('the scope of a token', () => {
   });
 
   it('only has the writable repos when no path is given', async () => {
-    const repos = [
+    const repos: RepoSpec[] = [
       ['app', 'branches'],
       ['docs', 'read'],
       ['site', 'direct'],
-    ] satisfies Parameters<typeof withRepos>[0];
+    ];
 
     await getToken(undefined, withRepos(repos));
     expect(requestedScope()).toEqual(scope(['app', 'site'], 'write'));
@@ -308,7 +307,7 @@ describe('the scope of a token', () => {
       ['app', 'branches'],
       ['APP/', 'read'],
     ],
-  ] satisfies Array<Parameters<typeof withRepos>[0]>)(
+  ] satisfies RepoSpec[][])(
     'has the least access of a repo listed as %j and %j',
     async (...repos) => {
       const workspace = withRepos(repos);
@@ -442,7 +441,7 @@ describe('the cache', () => {
   });
 
   it('does not share tokens between workspaces, rights and repos', async () => {
-    const repos = [['a', 'direct']] satisfies Parameters<typeof withRepos>[0];
+    const repos: RepoSpec[] = [['a', 'direct']];
     const tokens = [
       await getToken(undefined, withRepos(repos)),
       await getToken(undefined, {...withRepos(repos), id: 'w2'}),

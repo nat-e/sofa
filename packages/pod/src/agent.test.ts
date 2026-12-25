@@ -9,8 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import type {GitCredentialRequest, GitCredentialResponse, WorkspaceReport} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
 import {Agent, ControlPlaneError, createCredentialGetter, createReporter} from './agent.ts';
-import {AgentConnection, sendReady} from './agent-connection.ts';
-import {requestGitCredential} from './git-credential.ts';
+import {AgentConnection, requestGitCredential, sendReady} from './agent-connection.ts';
 import type {TabState} from './protocol.ts';
 
 const CREDENTIAL: GitCredentialResponse = {

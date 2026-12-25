@@ -216,7 +216,7 @@ export class GitHubApp {
     }
   }
 
-  private resolveScope(workspace: GitHubWorkspace, path: string | undefined): TokenScope {
+  private resolveScope(workspace: GitHubWorkspace, path?: string): TokenScope {
     const allowed = this.allowedRepos(workspace);
 
     if (path !== undefined) {

@@ -1,7 +1,9 @@
 import {once} from 'node:events';
 import {rmSync} from 'node:fs';
-import {createServer, type Server} from 'node:net';
+import {createServer} from 'node:net';
 import {createInterface} from 'node:readline';
+import type {GitCredentialResponse} from '@sofa/contract';
+import {encodeMessage} from '../src/protocol.ts';
 
 /** A `sofa-agent` that answers every line it gets with the same text. */
 export class FakeAgent {
@@ -9,7 +11,7 @@ export class FakeAgent {
   readonly messages: unknown[] = [];
   /** The answer, or null to disconnect instead. */
   answer: string | null = '';
-  private readonly server: Server = createServer(socket => {
+  private readonly server = createServer(socket => {
     createInterface({input: socket}).on('line', line => {
       this.messages.push(JSON.parse(line));
       if (this.answer === null) {
@@ -27,19 +29,19 @@ export class FakeAgent {
   }
 
   /** Answers with a credential that has these fields. */
-  give(fields: {username?: string; password?: string; expiresAt?: string} = {}): void {
+  give(fields: Partial<GitCredentialResponse> = {}): void {
     const credential = {
       username: 'x-access-token',
       password: 'ghs_secret',
       expiresAt: '2026-12-25T11:00:00.900Z',
       ...fields,
     };
-    this.answer = `${JSON.stringify({ok: true, credential})}\n`;
+    this.answer = encodeMessage({ok: true, credential});
   }
 
   /** Answers with an error. */
   refuse(message: string): void {
-    this.answer = `${JSON.stringify({ok: false, code: 'FORBIDDEN', message})}\n`;
+    this.answer = encodeMessage({ok: false, code: 'FORBIDDEN', message});
   }
 
   close(): void {

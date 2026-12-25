@@ -2,7 +2,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {constants} from 'node:os';
 import type {GitCredentialRequest} from '@sofa/contract';
-import {requestGitCredential} from './git-credential.ts';
+import {requestGitCredential} from './agent-connection.ts';
 
 const GITHUB_HOST = 'github.com';
 const ORIGIN_TIMEOUT_MS = 5_000;
@@ -52,13 +52,18 @@ export async function runGh({args, env, cwd, socketPath, ghPath}: GhOptions): Pr
 }
 
 function needsToken(args: readonly string[], env: NodeJS.ProcessEnv): boolean {
-  const [command] = args;
+  const [command, subcommand = ''] = args;
   if (env.GH_TOKEN || env.GITHUB_TOKEN || command === undefined) {
     return false;
   }
+  // These have an option `-h` with a value, such as a host
+  const hasOwnH =
+    command === 'auth' ||
+    command === 'config' ||
+    (command === 'repo' && ['create', 'new', 'edit'].includes(subcommand));
   return (
     !['help', 'version', '--version'].includes(command) &&
-    !optionsOf(args).some(arg => arg === '--help' || arg === '-h')
+    !optionsOf(args).some(arg => arg === '--help' || (arg === '-h' && !hasOwnH))
   );
 }
 
@@ -81,7 +86,7 @@ function findTarget(
     return parseRepo(repo, defaultHost) ?? {host: defaultHost};
   }
 
-  const origin = parseRepo(readOrigin(cwd), defaultHost);
+  const origin = parseRepo(readOrigin(cwd, env), defaultHost);
   // The origin can be on another host than `gh` works with
   return origin && isSameHost(origin.host, defaultHost) ? origin : {host: defaultHost};
 }
@@ -121,10 +126,11 @@ function isSameHost(a: string, b: string): boolean {
 }
 
 /** Returns the URL of the repo in a folder, or '' if there is none. */
-function readOrigin(cwd: string): string {
+function readOrigin(cwd: string, env: NodeJS.ProcessEnv): string {
   try {
     return execFileSync('git', ['remote', 'get-url', 'origin'], {
       cwd,
+      env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: ORIGIN_TIMEOUT_MS,

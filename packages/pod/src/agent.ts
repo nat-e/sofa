@@ -169,7 +169,7 @@ export class Agent {
     }
   }
 
-  /** Never rejects, as the process that asks gets the error. */
+  /** Answers a credential request without rejecting, as the process that asks gets the error. */
   private async answerGitCredential(socket: Socket, request: GitCredentialRequest): Promise<void> {
     try {
       reply(socket, {ok: true, credential: await this.options.getGitCredential(request)});

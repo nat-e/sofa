@@ -101,6 +101,8 @@ describe('without a token', () => {
     [['--help']],
     [['pr', 'create', '--help']],
     [['pr', '-h']],
+    [['repo', 'view', '-h']],
+    [['repo', 'create', '--help']],
   ])('runs gh %j', async args => {
     expect(await run(args)).toEqual(['', ...args]);
     expect(agent.messages).toEqual([]);
@@ -118,6 +120,11 @@ describe('without a token', () => {
     [['-v'], {}],
     [['pr', 'list', '-v'], {}],
     [['pr', 'version'], {}],
+    [['auth', 'status', '-h', 'github.com'], {}],
+    [['config', 'get', '-h', 'github.com', 'editor'], {}],
+    [['repo', 'create', 'a', '-h', 'https://a.example'], {}],
+    [['repo', 'new', 'a', '-h', 'https://a.example'], {}],
+    [['repo', 'edit', '-h', 'https://a.example'], {}],
     [['alias', 'set', '--', '--help'], {}],
     [['pr', 'list'], {GH_TOKEN: '', GITHUB_TOKEN: ''}],
   ])('does not run gh %j with %j', async (args, env) => {
@@ -172,6 +179,15 @@ describe('the repo', () => {
       ...request(path),
       host: expect.stringMatching(/^github\.com$/i),
     });
+  });
+
+  it('is the one that the environment of gh names', async () => {
+    setOrigin('https://github.com/c/d.git');
+    const other = join(directory, 'other.git');
+    execFileSync('git', ['init', '--quiet', '--bare', other]);
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/a/b.git'], {cwd: other});
+
+    expect(await target(['pr', 'list'], {GIT_DIR: other})).toEqual(request('a/b.git'));
   });
 
   it('is none outside a repo', async () => {

@@ -11,6 +11,9 @@ try {
     ghPath: '/usr/bin/gh',
   });
 } catch (error) {
-  console.error(`sofa-gh: ${error instanceof Error ? error.message : error}`);
+  if (!(error instanceof Error)) {
+    throw error;
+  }
+  console.error(`sofa-gh: ${error.message}`);
   process.exitCode = 1;
 }

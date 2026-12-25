@@ -49,7 +49,7 @@ interface WorkspaceManagerOptions {
   database: Database;
   cluster: WorkspaceCluster;
   runtime: WorkspaceRuntime;
-  /** Called when the token of a workspace stops working for good. */
+  /** The callback invoked when the token of a workspace stops working for good. */
   onWorkspaceRevoked?: (workspaceId: string) => void;
 }
 

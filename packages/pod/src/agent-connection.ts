@@ -1,9 +1,12 @@
 import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
-import {encodeMessage, type TabState} from './protocol.ts';
+import {addAbortSignal} from 'node:stream';
+import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
+import {encodeMessage, type GitCredentialReply, type TabState} from './protocol.ts';
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
+const REPLY_TIMEOUT_MS = 15_000;
 
 /**
  * A Pi tab's connection to `sofa-agent`, which carries the tab's state. Connects again by itself, and
@@ -73,4 +76,86 @@ export async function sendReady(socketPath: string): Promise<void> {
   socket.resume();
   socket.end(encodeMessage({type: 'ready'}));
   await once(socket, 'close');
+}
+
+interface ReplyOptions {
+  timeoutMs?: number;
+}
+
+/**
+ * Gets a Git credential from the control plane, through `sofa-agent`.
+ *
+ * @throws {Error} If there is none. The message is for the user.
+ */
+export async function requestGitCredential(
+  socketPath: string,
+  request: GitCredentialRequest,
+  {timeoutMs = REPLY_TIMEOUT_MS}: ReplyOptions = {},
+): Promise<GitCredentialResponse> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const socket = addAbortSignal(timeout, createConnection(socketPath));
+  socket.setEncoding('utf8');
+  socket.write(encodeMessage({type: 'git-credential', ...request}));
+
+  let line = '';
+  try {
+    // Leaving the loop disconnects
+    for await (const chunk of socket) {
+      line += chunk;
+      if (line.endsWith('\n')) {
+        break;
+      }
+    }
+  } catch (error) {
+    throw new Error(timeout.aborted ? 'sofa-agent did not answer' : 'Could not reach sofa-agent', {
+      cause: error,
+    });
+  }
+  if (!line.endsWith('\n')) {
+    throw new Error('sofa-agent stopped before it answered');
+  }
+
+  const reply = parseReply(line);
+  if (!reply.ok) {
+    throw new Error(reply.message);
+  }
+  return reply.credential;
+}
+
+function parseReply(line: string): GitCredentialReply {
+  let reply: unknown;
+  try {
+    reply = JSON.parse(line);
+  } catch (error) {
+    // Without the cause, whose message can quote the credential
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+  }
+  if (!isGitCredentialReply(reply)) {
+    throw new Error('sofa-agent sent an invalid reply');
+  }
+  return reply;
+}
+
+/** Whether a value is a reply. Checked without Zod, which would end up in the Pi extension. */
+function isGitCredentialReply(value: unknown): value is GitCredentialReply {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const {ok, code, message, credential} = value;
+  if (ok === false) {
+    return typeof code === 'string' && typeof message === 'string';
+  }
+  return (
+    ok === true &&
+    isRecord(credential) &&
+    [credential.username, credential.password, credential.expiresAt].every(
+      field => typeof field === 'string',
+    )
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }

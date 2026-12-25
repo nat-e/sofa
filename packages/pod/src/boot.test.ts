@@ -249,6 +249,15 @@ describe('the default branch', () => {
     },
   );
 
+  it('is protected after it changed', () => {
+    setUpWithCommit();
+    git(origin, 'checkout', '--quiet', '-b', 'next');
+    setUp({repos: [{...repo(), defaultBranch: 'next'}]});
+
+    expect(push('HEAD:next')).toContain('push another branch than refs/heads/next');
+    expect(push('HEAD:trunk')).toBe('');
+  });
+
   it('is protected again after a restart, but never in place of another hook', () => {
     setUp({repos: [repo()]});
     rmSync(hook());

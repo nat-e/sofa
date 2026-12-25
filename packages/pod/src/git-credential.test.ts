@@ -2,9 +2,11 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
+import type {GitCredentialRequest} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it} from 'vitest';
 import {FakeAgent} from '../test/fake-agent.ts';
-import {answerGit, requestGitCredential} from './git-credential.ts';
+import {requestGitCredential} from './agent-connection.ts';
+import {answerGit} from './git-credential.ts';
 
 const REQUEST = 'protocol=https\nhost=github.com\npath=nat-e/app.git\n\n';
 
@@ -97,8 +99,21 @@ it('fails with the reason of the control plane', async () => {
   );
 });
 
+it.each([
+  'ghs_secret',
+  'null',
+  '{}',
+  '{"ok":true}',
+  '{"ok":true,"credential":{"username":"a","password":"ghs_secret"}}',
+  '{"ok":false,"message":"No"}',
+])('refuses the reply %s', async reply => {
+  agent.answer = `${reply}\n`;
+
+  await expect(answer('get', REQUEST)).rejects.toThrow(/^sofa-agent sent an invalid reply$/);
+});
+
 it('fails when sofa-agent does not answer', async () => {
-  const request = {host: 'github.com'};
+  const request: GitCredentialRequest = {host: 'github.com'};
   agent.answer = '';
   await expect(requestGitCredential(socketPath, request, {timeoutMs: 30})).rejects.toThrow(
     'sofa-agent did not answer',
