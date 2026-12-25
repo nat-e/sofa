@@ -1,0 +1,166 @@
+import {describe, expect, it} from 'vitest';
+import {type Project, type ProjectConfig, ProjectConfigSchema} from './project.ts';
+import {formatProjectYaml, parseProjectYaml, renderProjectTemplate} from './project-yaml.ts';
+
+const WATCH_CLUB_YAML = `name: watch_club
+size: large
+setupCommand: ./scripts/sofa-setup.sh
+devCommand: process-compose up
+secretName: sofa-project-watch-club
+repos:
+  - name: watch_club
+    url: https://github.com/nat-e/watch_club.git
+    defaultBranch: main
+    access: branches
+services:
+  - name: db
+    image: postgres:18.3-trixie
+    variables:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    mounts:
+      - path: /var/lib/postgresql/18/docker
+        folder: services/db
+  - name: radarr
+    image: lscr.io/linuxserver/radarr:6.2.1
+    mounts:
+      - path: /config
+        folder: services/radarr
+      - path: /media
+        folder: watch_club/tmp/catalog
+previews:
+  - name: web
+    port: 5173
+`;
+
+const LIFE_YAML = `name: life
+size: small
+instructions: |
+  Personal assistant and accounting workspace.
+`;
+
+/** Returns the config of a valid YAML file. */
+function parse(yaml: string): ProjectConfig {
+  const result = parseProjectYaml(yaml);
+  if (!result.ok) {
+    throw new Error(JSON.stringify(result.errors));
+  }
+  return result.config;
+}
+
+function parseErrors(yaml: string) {
+  const result = parseProjectYaml(yaml);
+  return result.ok ? [] : result.errors;
+}
+
+describe('round trip', () => {
+  it.each([
+    ['Watch Club', WATCH_CLUB_YAML],
+    ['a life project', LIFE_YAML],
+  ])('writes %s as it was read', (_name, yaml) => {
+    expect(formatProjectYaml(parse(yaml))).toBe(yaml);
+  });
+
+  it.each([
+    'One line',
+    'Two\nlines',
+    'Two\nlines\n',
+    'Empty lines at the end\n\n\n',
+    '\n  Indented\n\n\ttext: "quoted" # not a comment\n',
+    'Windows\r\nlines\r\n',
+    'true',
+    '12',
+    `Long ${'text '.repeat(100)}`,
+  ])('keeps the text %j', text => {
+    const config = ProjectConfigSchema.parse({
+      name: '123',
+      instructions: text,
+      maxWorkspaces: 2,
+      paused: true,
+    });
+    const withVariables: ProjectConfig = {
+      ...config,
+      services: [
+        {name: 'a', image: 'a:1', variables: {TEXT: text, BLANK: ' \n', NO: 'no'}, mounts: []},
+      ],
+    };
+
+    for (const project of [config, withVariables]) {
+      const yaml = formatProjectYaml(project);
+      expect(parse(yaml)).toEqual(project);
+      expect(yaml).toMatch(/[^\n]\n$/);
+    }
+  });
+});
+
+it('leaves out what only a stored project has', () => {
+  const project: Project = {
+    ...parse(WATCH_CLUB_YAML),
+    id: '0197f3a0-0000-7000-8000-000000000000',
+    preparedAt: '2026-12-25T10:00:00.000Z',
+    prepareError: 'Failed',
+    createdAt: '2026-12-25T10:00:00.000Z',
+    updatedAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  expect(formatProjectYaml(project)).toBe(WATCH_CLUB_YAML);
+});
+
+describe('parseProjectYaml', () => {
+  it('reports where the YAML is invalid', () => {
+    expect(parseErrors('name: life\nname: work')).toEqual([
+      {path: '', message: 'Map keys must be unique (line 2, column 1)'},
+    ]);
+  });
+
+  it.each([
+    ['name: [life', /line 1/],
+    ['name: life\n---\nname: work', /multiple documents/],
+    ['name: !custom life', /Unresolved tag/],
+    ['name: *missing', /Unresolved alias/],
+    ['', /expected object/],
+    ['life', /expected object/],
+  ])('rejects %j', (yaml, message) => {
+    expect(parseErrors(yaml)[0]?.message).toMatch(message);
+  });
+
+  it('reports every invalid field', () => {
+    const yaml = 'name: Life\nservcies: []\nservices: [{name: db, image: postgres}]';
+
+    expect(parseErrors(yaml).map(({path}) => path)).toEqual([
+      'name',
+      'services.0.image',
+      'servcies',
+    ]);
+  });
+
+  it('does not turn numbers into text', () => {
+    const yaml = 'name: life\nservices: [{name: db, image: "postgres:18", variables: {PORT: 80}}]';
+
+    expect(parseErrors(yaml).map(({path}) => path)).toEqual(['services.0.variables.PORT']);
+  });
+
+  it('reads YAML 1.2, in which "no" is text', () => {
+    expect(parse('name: no').name).toBe('no');
+  });
+});
+
+describe('renderProjectTemplate', () => {
+  it.each([undefined, 'watch_club', '123', 'null'])('is a valid project named %s', name => {
+    expect(parse(renderProjectTemplate(name))).toEqual(
+      ProjectConfigSchema.parse({name: name ?? 'my-project'}),
+    );
+  });
+
+  it('has valid examples', () => {
+    const yaml = renderProjectTemplate().replaceAll(
+      /^# (?=\s*(?:- )?[a-zA-Z_]+:| {2}Answer)/gm,
+      '',
+    );
+
+    const config = parse(yaml);
+    expect(config).toMatchObject({instructions: 'Answer in French.\n', paused: true});
+    expect(config.repos).toHaveLength(1);
+    expect(config.services[0]?.mounts).toHaveLength(1);
+    expect(config.previews).toHaveLength(1);
+  });
+});
