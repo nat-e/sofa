@@ -8,15 +8,7 @@ import {
   removeWorkspace,
   sleepWorkspace,
 } from './api.ts';
-import {
-  isCacheName,
-  REFRESH_COMMAND,
-  removeCachedWorkspace,
-  runBackgroundRefresh,
-  statusCache,
-  upsertCachedWorkspace,
-  workspacesCache,
-} from './cache.ts';
+import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} from './cache.ts';
 import {CliError} from './cli-error.ts';
 import {loadApiUrl} from './config.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
@@ -82,9 +74,9 @@ export async function runCli(
         const {status, fetchedAt} = cached;
         return values.json
           ? JSON.stringify({...status, cached: true, fetchedAt}, null, 2)
-          : `${formatStatus(status)}\nCached:                ${fetchedAt}`;
+          : formatStatus(status, fetchedAt);
       }
-      const {status} = await statusCache.fetch(apiUrl);
+      const status = await statusCache.fetch(apiUrl);
       return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
     }
     case 'projects': {
@@ -103,7 +95,7 @@ export async function runCli(
         name: values.name,
         prompt: brief.join(' ').trim() || undefined,
       });
-      await upsertCachedWorkspace(apiUrl, workspace);
+      await workspacesCache.upsert(apiUrl, workspace);
       return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
     }
     case 'ls': {
@@ -134,7 +126,7 @@ export async function runCli(
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
       const workspace = await removeWorkspace(apiUrl, required);
-      await removeCachedWorkspace(apiUrl, workspace.id);
+      await workspacesCache.remove(apiUrl, workspace.id);
       return values.json
         ? JSON.stringify(workspace, null, 2)
         : `Removed workspace ${workspace.name}`;
@@ -146,19 +138,14 @@ export async function runCli(
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
       const workspace = await sleepWorkspace(apiUrl, required);
-      await upsertCachedWorkspace(apiUrl, workspace);
+      await workspacesCache.upsert(apiUrl, workspace);
       return values.json
         ? JSON.stringify(workspace, null, 2)
         : `Sleeping workspace ${workspace.name}`;
     }
     case REFRESH_COMMAND: {
       allowOptions(values);
-      const [name = '', token = '', ...others] = rest;
-      rejectArguments(others);
-      if (!isCacheName(name)) {
-        throw new CliError(`Unknown cache: ${name}`);
-      }
-      await runBackgroundRefresh(name, token);
+      await runBackgroundRefresh(rest);
       return '';
     }
     case 'project':
@@ -253,12 +240,14 @@ function parseCliArgs(args: string[]) {
   }
 }
 
-function formatStatus(status: StatusResponse): string {
+/** Returns the status, with the time of the API's answer if it comes from the cache. */
+function formatStatus(status: StatusResponse, fetchedAt?: string): string {
   return [
     `Version:               ${status.version}`,
     `Minimum CLI version:   ${status.minCliVersion}`,
     `Database:              ${status.database}`,
     `Paused:                ${status.paused ? 'yes' : 'no'}`,
     `Max large workspaces:  ${status.maxLargeWorkspaces}`,
+    ...(fetchedAt === undefined ? [] : [`Cached:                ${fetchedAt}`]),
   ].join('\n');
 }

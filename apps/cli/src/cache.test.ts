@@ -3,42 +3,14 @@ import {readdir, readFile, rm, stat, utimes, writeFile} from 'node:fs/promises';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
-import type {StatusResponse, Workspace} from '@sofa/contract';
+import type {Workspace} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {
-  removeCachedWorkspace,
-  runBackgroundRefresh,
-  statusCache,
-  upsertCachedWorkspace,
-  workspacesCache,
-} from './cache.ts';
+import {FIX, STATUS} from '../test/fixtures.ts';
+import {runBackgroundRefresh, statusCache, workspacesCache} from './cache.ts';
 import {cacheDir} from './config.ts';
 import {buildSelfSpawnArgs, spawnSelf} from './self-spawn.ts';
 
-const FIX: Workspace = {
-  id: '0197f3a0-0000-7000-8000-000000000000',
-  name: 'fix-login',
-  project: 'watch_club',
-  size: 'large',
-  kind: 'task',
-  state: 'running',
-  agentState: 'working',
-  waitingFor: null,
-  prompt: 'Fix the login',
-  failureReason: null,
-  branches: [{repo: 'watch_club', branch: 'sofa/fix-login'}],
-  lastActiveAt: '2026-12-25T10:00:00.000Z',
-  createdAt: '2026-12-25T10:00:00.000Z',
-  updatedAt: '2026-12-25T10:00:00.000Z',
-};
 const TAXES: Workspace = {...FIX, id: '0197f3a0-0000-7000-8000-000000000001', name: 'taxes'};
-const STATUS: StatusResponse = {
-  version: 'sha-1234567',
-  minCliVersion: '0.2.0',
-  database: 'ok',
-  paused: false,
-  maxLargeWorkspaces: 4,
-};
 
 let server: Server;
 let apiUrl: string;
@@ -142,7 +114,7 @@ describe('Cache', () => {
     await writeFile(cacheDir(), '');
 
     expect(await workspacesCache.fetch(apiUrl)).toEqual({workspaces: [FIX]});
-    await upsertCachedWorkspace(apiUrl, TAXES);
+    await workspacesCache.upsert(apiUrl, TAXES);
     await workspacesCache.refreshInBackground(apiUrl);
     expect(spawnSelf).not.toHaveBeenCalled();
   });
@@ -153,39 +125,41 @@ describe('cached workspaces', () => {
     await workspacesCache.fetch(apiUrl);
     const fetchedAt = (await workspacesCache.read(apiUrl))?.fetchedAt;
 
-    await upsertCachedWorkspace(apiUrl, TAXES);
+    await workspacesCache.upsert(apiUrl, TAXES);
     expect(await cachedNames()).toEqual(['taxes', 'fix-login']);
 
-    await upsertCachedWorkspace(apiUrl, {...FIX, state: 'asleep'});
+    await workspacesCache.upsert(apiUrl, {...FIX, state: 'asleep'});
     const cached = await workspacesCache.read(apiUrl);
     expect(cached?.workspaces.map(({state}) => state)).toEqual(['running', 'asleep']);
     expect(cached?.fetchedAt).toBe(fetchedAt);
 
-    await removeCachedWorkspace(apiUrl, FIX.id);
+    await workspacesCache.remove(apiUrl, FIX.id);
     expect(await cachedNames()).toEqual(['taxes']);
 
-    await upsertCachedWorkspace(apiUrl, {...TAXES, state: 'archived'});
+    await workspacesCache.upsert(apiUrl, {...TAXES, state: 'archived'});
     expect(await cachedNames()).toEqual([]);
   });
 
   it('are not created from only one workspace', async () => {
-    await upsertCachedWorkspace(apiUrl, FIX);
+    await workspacesCache.upsert(apiUrl, FIX);
 
     expect(await cachedNames()).toBeUndefined();
   });
 });
 
 describe('background refresh', () => {
-  /** Starts a refresh, and returns the token it passes to the new process. */
-  async function start(): Promise<string> {
+  /** Starts a refresh, and returns the arguments of its process, with the token of its lock. */
+  async function start(): Promise<{args: string[]; token: string}> {
     vi.mocked(spawnSelf).mockClear();
     await workspacesCache.refreshInBackground(apiUrl);
     expect(spawnSelf).toHaveBeenCalledExactlyOnceWith([
       '_refresh-cache',
       'workspaces',
+      expect.stringMatching(/^[0-9a-f]{12}$/),
       expect.any(String),
     ]);
-    return vi.mocked(spawnSelf).mock.calls[0]?.[0][2] ?? '';
+    const [, ...args] = vi.mocked(spawnSelf).mock.calls[0]?.[0] ?? [];
+    return {args, token: args[2] ?? ''};
   }
 
   /** Expects that no refresh can start. */
@@ -204,13 +178,13 @@ describe('background refresh', () => {
   }
 
   it('writes the cache, releases its lock and lets others wait', async () => {
-    const token = await start();
+    const {args, token} = await start();
     expect(await readLock()).toEqual({token, pid: null, startedAt: expect.any(Number)});
     beforeAnswer = async () => {
       expect(await readLock()).toMatchObject({token, pid: process.pid});
     };
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
     expect(await cachedNames()).toEqual(['fix-login']);
     expect((await readdir(await cachePath('.'))).toSorted()).toEqual([
@@ -263,7 +237,7 @@ describe('background refresh', () => {
     await start();
     await writeLock({token: 'other', pid, startedAt: Date.now() - age});
 
-    const token = await start();
+    const {token} = await start();
     expect(await readLock()).toMatchObject({token});
   });
 
@@ -279,32 +253,52 @@ describe('background refresh', () => {
   });
 
   it('does nothing once another took its lock', async () => {
-    const token = await start();
+    const {args} = await start();
     const other = {token: 'other', pid: process.pid, startedAt: Date.now()};
     await writeLock(other);
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
     expect(requestCount).toBe(0);
     expect(await readLock()).toEqual(other);
   });
 
-  it('leaves the lock another took while it ran', async () => {
-    const token = await start();
+  it('changes nothing once another took its lock while it ran', async () => {
+    await workspacesCache.fetch(apiUrl);
+    const {args} = await start();
+    const cache = await readFile(await cachePath('workspaces.json'), 'utf8');
+    const checked = await cachePath('workspaces.checked');
+    await writeFile(checked, '');
+    const past = new Date('2026-12-25T10:00:00Z');
+    await utimes(checked, past, past);
     const other = {token: 'other', pid: process.pid, startedAt: Date.now()};
+    answer.body = {workspaces: [TAXES]};
     beforeAnswer = () => writeLock(other);
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
+    expect(requestCount).toBe(2);
+    expect(await readFile(await cachePath('workspaces.json'), 'utf8')).toBe(cache);
+    expect((await stat(checked)).mtime).toEqual(past);
     expect(await readLock()).toEqual(other);
+  });
+
+  it("only releases its lock when the API's URL changed", async () => {
+    const {args} = await start();
+    vi.stubEnv('SOFA_API_URL', `${apiUrl}/other`);
+
+    await runBackgroundRefresh(args);
+
+    expect(requestCount).toBe(0);
+    expect(await readdir(await cachePath('.'))).toEqual([]);
   });
 
   it('keeps the last answer when it fails', async () => {
     await workspacesCache.fetch(apiUrl);
-    const token = await start();
+    const {args} = await start();
     answer = {status: 503, body: {}};
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
     expect(await cachedNames()).toEqual(['fix-login']);
     expect(await readdir(await cachePath('.'))).not.toContain('workspaces.lock');
@@ -313,37 +307,38 @@ describe('background refresh', () => {
 
   it('does not undo what another command changed while it ran', async () => {
     await workspacesCache.fetch(apiUrl);
-    const token = await start();
-    beforeAnswer = () => removeCachedWorkspace(apiUrl, FIX.id);
+    const {args} = await start();
+    beforeAnswer = () => workspacesCache.remove(apiUrl, FIX.id);
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
     expect(requestCount).toBe(2);
     expect(await cachedNames()).toEqual([]);
   });
 
   it("releases its lock when the API's URL is missing", async () => {
-    const token = await start();
+    const {args} = await start();
     vi.stubEnv('SOFA_API_URL', '');
     vi.stubEnv('XDG_CONFIG_HOME', '/missing');
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
     expect(await readdir(await cachePath('.'))).toEqual(['workspaces.checked']);
   });
 
-  it('releases its lock when the cache was deleted', async () => {
-    const token = await start();
+  it('does not bring back a cache that was deleted while it ran', async () => {
+    const {args} = await start();
     beforeAnswer = () => rm(cacheDir(), {recursive: true});
 
-    await runBackgroundRefresh('workspaces', token);
+    await runBackgroundRefresh(args);
 
-    expect(await cachedNames()).toEqual(['fix-login']);
+    expect(requestCount).toBe(1);
+    expect(await cachedNames()).toBeUndefined();
   });
 });
 
 describe('buildSelfSpawnArgs', () => {
-  const args = ['_refresh-cache', 'status', 'token'];
+  const args = ['_refresh-cache', 'status', '0123456789ab', 'token'];
 
   it('only passes the arguments to a compiled binary', () => {
     const argv = ['bun', '/$bunfs/root/sofa', 'ls', '--tsv'];

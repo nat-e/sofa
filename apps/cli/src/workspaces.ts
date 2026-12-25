@@ -1,14 +1,18 @@
 import type {AgentState, Workspace, WorkspaceListResponse, WorkspaceState} from '@sofa/contract';
 import {formatTable} from './table.ts';
 
-/** The states of the agent of a running workspace, from the one that needs the user most. */
-const AGENT_URGENCY: ReadonlyArray<readonly AgentState[]> = [
-  ['waiting', 'error'],
-  ['done'],
-  ['working'],
-  ['background'],
-  ['idle'],
-];
+/** The place of a running workspace among the others by its agent's state, 0 if it needs the user. */
+const AGENT_URGENCY: Record<AgentState, number> = {
+  waiting: 0,
+  error: 0,
+  done: 1,
+  working: 2,
+  background: 3,
+  idle: 4,
+};
+
+/** The place of the first workspaces that do not run, after all of `AGENT_URGENCY`. */
+const INACTIVE_URGENCY = 5;
 
 /** The states of the workspaces that come after the running ones, in order. Others are last. */
 const INACTIVE_STATES: readonly WorkspaceState[] = [
@@ -72,9 +76,9 @@ function urgency({state, agentState}: Workspace): number {
     return 0;
   }
   if (state === 'running') {
-    return AGENT_URGENCY.findIndex(states => states.includes(agentState));
+    return AGENT_URGENCY[agentState];
   }
   // The agent of a workspace that does not run has nothing to say
   const index = INACTIVE_STATES.indexOf(state);
-  return AGENT_URGENCY.length + (index === -1 ? INACTIVE_STATES.length : index);
+  return INACTIVE_URGENCY + (index === -1 ? INACTIVE_STATES.length : index);
 }

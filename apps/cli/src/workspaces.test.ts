@@ -1,35 +1,19 @@
 import {execFile} from 'node:child_process';
 import {once} from 'node:events';
+import {readdir} from 'node:fs/promises';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {promisify} from 'node:util';
 import type {Workspace} from '@sofa/contract';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {FIX} from '../test/fixtures.ts';
 import {workspacesCache} from './cache.ts';
 import {runCli} from './cli.ts';
+import {cacheDir} from './config.ts';
 import {spawnSelf} from './self-spawn.ts';
 
-const FIX: Workspace = {
-  id: '0197f3a0-0000-7000-8000-000000000000',
-  name: 'fix-login',
-  project: 'watch_club',
-  size: 'large',
-  kind: 'task',
-  state: 'running',
-  agentState: 'working',
-  waitingFor: null,
-  prompt: 'Fix the login',
-  failureReason: null,
-  branches: [
-    {repo: 'watch_club', branch: 'sofa/fix-login'},
-    {repo: 'docs', branch: 'main'},
-  ],
-  lastActiveAt: '2026-12-25T10:00:00.000Z',
-  createdAt: '2026-12-25T10:00:00.000Z',
-  updatedAt: '2026-12-25T10:00:00.000Z',
-};
 const TAXES: Workspace = {
   ...FIX,
   id: '0197f3a0-0000-7000-8000-000000000001',
@@ -258,6 +242,7 @@ describe('sofa ls', () => {
     expect(spawnSelf).toHaveBeenCalledExactlyOnceWith([
       '_refresh-cache',
       'workspaces',
+      expect.stringMatching(/^[0-9a-f]{12}$/),
       expect.any(String),
     ]);
   });
@@ -297,34 +282,36 @@ describe('sofa ls', () => {
     routes = {};
     answer = {status: 200, body: {workspaces: [TAXES]}};
     const {promise: stalled, resolve: unstall} = Promise.withResolvers<void>();
+    onTestFinished(() => unstall());
     beforeAnswer = () => stalled;
 
     // Ends once every process that shares its stdout has closed it
     expect(await runProcess('ls', '--tsv')).toMatch(/^fix-login\t/);
 
     // The refresh still waits for the API
-    await vi.waitFor(() => expect(requests).toHaveLength(1), 4_000);
+    await expect.poll(() => requests, {timeout: 4_000}).toHaveLength(1);
     expect(await cachedStates()).toEqual([['fix-login', 'running']]);
     unstall();
-    await vi.waitFor(
-      async () => expect(await cachedStates()).toEqual([['taxes', 'running']]),
-      4_000,
-    );
+    // It releases its lock last, so it no longer writes when the cache is deleted
+    await expect
+      .poll(() => readdir(cacheDir(), {recursive: true}), {timeout: 4_000})
+      .not.toContainEqual(expect.stringMatching(/workspaces\.lock$/));
+    expect(await cachedStates()).toEqual([['taxes', 'running']]);
     expect(spawnSelf).not.toHaveBeenCalled();
   });
 });
 
 describe('sofa sleep', () => {
-  const SLEEP = 'POST /v1/workspaces/fix-login/sleep';
-  const GET = 'GET /v1/workspaces/fix-login';
-  const NOT_FOUND = {
+  const sleepRoute = 'POST /v1/workspaces/fix-login/sleep';
+  const getRoute = 'GET /v1/workspaces/fix-login';
+  const notFound = {
     status: 404,
     body: {error: {code: 'NOT_FOUND', message: 'Workspace fix-login not found'}},
   };
 
   beforeEach(() => {
     answer = {status: 500, body: {}};
-    routes[SLEEP] = {status: 200, body: {...FIX, state: 'sleeping'}};
+    routes[sleepRoute] = {status: 200, body: {...FIX, state: 'sleeping'}};
   });
 
   /** Returns the requests the server got, such as `GET /v1/workspaces`. */
@@ -337,7 +324,7 @@ describe('sofa sleep', () => {
 
     expect(await runCli(['sleep', 'fix-login'])).toBe('Sleeping workspace fix-login');
 
-    expect(requestedRoutes()).toEqual([SLEEP]);
+    expect(requestedRoutes()).toEqual([sleepRoute]);
     expect(await cachedStates()).toEqual([
       ['taxes', 'running'],
       ['fix-login', 'sleeping'],
@@ -352,12 +339,12 @@ describe('sofa sleep', () => {
   });
 
   it.each([405, 501])('says when the API answers %i, as it cannot do it yet', async status => {
-    routes[SLEEP] = {status, body: {}};
+    routes[sleepRoute] = {status, body: {}};
 
     await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(
       'Sleep is not supported by this Sofa server yet',
     );
-    expect(requestedRoutes()).toEqual([SLEEP]);
+    expect(requestedRoutes()).toEqual([sleepRoute]);
   });
 
   it.each([
@@ -366,18 +353,18 @@ describe('sofa sleep', () => {
       {status: 200, body: FIX},
       'Sleep is not supported by this Sofa server yet',
     ],
-    ['the workspace is missing', NOT_FOUND, 'Workspace fix-login not found'],
+    ['the workspace is missing', notFound, 'Workspace fix-login not found'],
     ['the API fails', {status: 503, body: {}}, 'HTTP 503'],
   ])('explains a 404 when %s', async (_reason, get, message) => {
-    routes[SLEEP] = NOT_FOUND;
-    routes[GET] = get;
+    routes[sleepRoute] = notFound;
+    routes[getRoute] = get;
 
     await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(message);
-    expect(requestedRoutes()).toEqual([SLEEP, GET]);
+    expect(requestedRoutes()).toEqual([sleepRoute, getRoute]);
   });
 
   it('explains a 404 when the API can no longer be reached', async () => {
-    routes[SLEEP] = NOT_FOUND;
+    routes[sleepRoute] = notFound;
     beforeAnswer = () => {
       if (requests.length === 2) {
         server.closeAllConnections();
@@ -390,11 +377,11 @@ describe('sofa sleep', () => {
 
   it('leaves the cache as it was when the API refuses', async () => {
     await warmCache(FIX);
-    routes[SLEEP] = {status: 409, body: {error: {code: 'BUSY', message: 'Not now'}}};
+    routes[sleepRoute] = {status: 409, body: {error: {code: 'BUSY', message: 'Not now'}}};
 
     await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow('Not now');
 
-    expect(requestedRoutes()).toEqual([SLEEP]);
+    expect(requestedRoutes()).toEqual([sleepRoute]);
     expect(await cachedStates()).toEqual([['fix-login', 'running']]);
   });
 

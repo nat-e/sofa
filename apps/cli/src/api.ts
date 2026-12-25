@@ -21,6 +21,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 
 /** An answer of the API that refuses the request. */
 class RefusedError extends CliError {
+  override readonly name = 'RefusedError';
   readonly status: number;
 
   constructor(message: string, status: number) {
@@ -116,7 +117,7 @@ export function removeWorkspace(apiUrl: string, name: string): Promise<Workspace
  * Puts the workspace with this name or ID to sleep, which keeps its files, and returns it.
  *
  * @throws {CliError} If the API is unreachable, refuses the request, answers something else or is too
- *   old to put workspaces to sleep.
+ *     old to put workspaces to sleep.
  */
 export async function sleepWorkspace(apiUrl: string, name: string): Promise<Workspace> {
   const url = resourceUrl(apiUrl, 'workspaces', name);

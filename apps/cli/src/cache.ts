@@ -1,7 +1,8 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {mkdir, readdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {
+  type StatusResponse,
   StatusResponseSchema,
   type Workspace,
   type WorkspaceListResponse,
@@ -9,24 +10,25 @@ import {
 } from '@sofa/contract';
 import {z} from 'zod';
 import {fetchStatus, fetchWorkspaces} from './api.ts';
+import {CliError} from './cli-error.ts';
 import {cacheDir, loadApiUrl} from './config.ts';
 import {spawnSelf} from './self-spawn.ts';
 
-/** How long after a refresh ends the next one can start. */
+/** The time between the end of a refresh and the start of the next one. */
 const REFRESH_COOLDOWN_MS = 5_000;
-/** How long a refresh can run before another one takes over. */
+/** The time a refresh can run before another one takes over. */
 const STALE_LOCK_MS = 15_000;
-/** How long a refresh has to start and write its PID in the lock. */
+/** The time a refresh has to start and write its PID in the lock. */
 const START_TIMEOUT_MS = 5_000;
-/** How long a lock can be unreadable, as its owner may still be writing it. */
+/** The time a lock can be unreadable, as its owner may still be writing it. */
 const UNREADABLE_LOCK_MS = 1_000;
 
-/** The hidden command that `refreshInBackground` runs, with a target and a token. */
+/** The hidden command that refreshes a cache in the background, see `runBackgroundRefresh`. */
 export const REFRESH_COMMAND = '_refresh-cache';
 
 const StampSchema = z.object({
   apiUrl: z.string(),
-  /** When the API gave this answer. */
+  /** The time of the API's answer. */
   fetchedAt: z.iso.datetime(),
 });
 
@@ -60,12 +62,12 @@ class Cache<Answer extends object> {
   }
 
   /** Returns the last known answer and its time, or undefined if there is none. */
-  async read(apiUrl: string): Promise<(Answer & {fetchedAt: string}) | undefined> {
+  async read(apiUrl: string): Promise<{answer: Answer; fetchedAt: string} | undefined> {
     try {
       const content: unknown = JSON.parse(await readFile(this.path(apiUrl), 'utf8'));
       const stamp = StampSchema.parse(content);
       return stamp.apiUrl === apiUrl
-        ? {...this.schema.parse(content), fetchedAt: stamp.fetchedAt}
+        ? {answer: this.schema.parse(content), fetchedAt: stamp.fetchedAt}
         : undefined;
     } catch {
       return undefined;
@@ -87,7 +89,7 @@ class Cache<Answer extends object> {
   async update(apiUrl: string, change: (answer: Answer) => Answer): Promise<void> {
     const cached = await this.read(apiUrl);
     if (cached) {
-      await this.write(apiUrl, change(cached), cached.fetchedAt);
+      await this.write(apiUrl, change(cached.answer), cached.fetchedAt);
     }
   }
 
@@ -105,19 +107,22 @@ class Cache<Answer extends object> {
       return;
     }
     try {
-      await spawnSelf([REFRESH_COMMAND, this.name, token]);
+      await spawnSelf([REFRESH_COMMAND, this.name, cacheKey(apiUrl), token]);
     } catch {
       await releaseLock(path, token);
     }
   }
 
-  /** Asks the API, and keeps its answer unless another command changed the cache meanwhile. */
-  async refresh(apiUrl: string): Promise<void> {
+  /**
+   * Asks the API, and keeps its answer unless another command changed the cache meanwhile, or
+   * `isOwner` says that another refresh took over.
+   */
+  async refresh(apiUrl: string, isOwner: () => Promise<boolean>): Promise<void> {
     const path = this.path(apiUrl);
     const before = await modifiedAt(path);
     const answer = await this.request(apiUrl);
     // Another command's answer is more recent than this one, which may lack what it changed
-    if ((await modifiedAt(path)) === before) {
+    if ((await modifiedAt(path)) === before && (await isOwner())) {
       await this.write(apiUrl, answer, new Date().toISOString());
     }
   }
@@ -136,77 +141,139 @@ class Cache<Answer extends object> {
   }
 }
 
-/** The workspaces, without the removed ones. */
-export const workspacesCache = new Cache('workspaces', WorkspaceListResponseSchema, apiUrl =>
-  fetchWorkspaces(apiUrl, {includeArchived: false}),
-);
+const CACHES = {
+  status: new Cache('status', z.object({status: StatusResponseSchema}), async apiUrl => ({
+    status: await fetchStatus(apiUrl),
+  })),
+  workspaces: new Cache('workspaces', WorkspaceListResponseSchema, apiUrl =>
+    fetchWorkspaces(apiUrl, {includeArchived: false}),
+  ),
+};
 
 /** The control plane's status. */
-export const statusCache = new Cache(
-  'status',
-  z.object({status: StatusResponseSchema}),
-  async apiUrl => ({status: await fetchStatus(apiUrl)}),
-);
+export const statusCache = {
+  /** Returns the last known status and its time, or undefined if there is none. */
+  async read(apiUrl: string): Promise<{status: StatusResponse; fetchedAt: string} | undefined> {
+    const cached = await CACHES.status.read(apiUrl);
+    return cached && {status: cached.answer.status, fetchedAt: cached.fetchedAt};
+  },
 
-const CACHES = {workspaces: workspacesCache, status: statusCache};
-/** The name of a cache, as `REFRESH_COMMAND` takes it. */
-export type CacheName = keyof typeof CACHES;
+  /**
+   * Asks the API for the status, and keeps it.
+   *
+   * @throws {CliError} If the request fails, which leaves the last known status as it was.
+   */
+  async fetch(apiUrl: string): Promise<StatusResponse> {
+    return (await CACHES.status.fetch(apiUrl)).status;
+  },
 
-/** Returns whether a cache has this name. */
-export function isCacheName(name: string): name is CacheName {
-  return Object.hasOwn(CACHES, name);
-}
+  /** Starts a process that refreshes the status, unless one runs or just did. Never waits for it. */
+  refreshInBackground(apiUrl: string): Promise<void> {
+    return CACHES.status.refreshInBackground(apiUrl);
+  },
+};
 
-/** Adds a workspace to the cached ones, or replaces it. Takes it out if it was removed. */
-export async function upsertCachedWorkspace(apiUrl: string, workspace: Workspace): Promise<void> {
-  if (workspace.state === 'archived') {
-    await removeCachedWorkspace(apiUrl, workspace.id);
-    return;
-  }
-  await workspacesCache.update(apiUrl, ({workspaces}): WorkspaceListResponse => {
-    const isKnown = workspaces.some(({id}) => id === workspace.id);
-    return {
-      workspaces: isKnown
-        ? workspaces.map(known => (known.id === workspace.id ? workspace : known))
-        : [workspace, ...workspaces],
-    };
-  });
-}
+/** The workspaces, without the removed ones. */
+export const workspacesCache = {
+  /** Returns the last known workspaces and their time, or undefined if there are none. */
+  async read(apiUrl: string): Promise<{workspaces: Workspace[]; fetchedAt: string} | undefined> {
+    const cached = await CACHES.workspaces.read(apiUrl);
+    return cached && {workspaces: cached.answer.workspaces, fetchedAt: cached.fetchedAt};
+  },
 
-/** Takes the workspace with this ID out of the cached ones. */
-export async function removeCachedWorkspace(apiUrl: string, id: string): Promise<void> {
-  await workspacesCache.update(apiUrl, ({workspaces}) => ({
-    workspaces: workspaces.filter(workspace => workspace.id !== id),
-  }));
-}
+  /**
+   * Asks the API for the workspaces, and keeps them.
+   *
+   * @throws {CliError} If the request fails, which leaves the last known workspaces as they were.
+   */
+  fetch(apiUrl: string): Promise<WorkspaceListResponse> {
+    return CACHES.workspaces.fetch(apiUrl);
+  },
+
+  /** Starts a process that refreshes them, unless one runs or just did. Never waits for it. */
+  refreshInBackground(apiUrl: string): Promise<void> {
+    return CACHES.workspaces.refreshInBackground(apiUrl);
+  },
+
+  /** Adds a workspace to the last known ones, or replaces it. Takes it out if it was removed. */
+  async upsert(apiUrl: string, workspace: Workspace): Promise<void> {
+    if (workspace.state === 'archived') {
+      await workspacesCache.remove(apiUrl, workspace.id);
+      return;
+    }
+    await CACHES.workspaces.update(apiUrl, ({workspaces}) => {
+      const isKnown = workspaces.some(({id}) => id === workspace.id);
+      return {
+        workspaces: isKnown
+          ? workspaces.map(known => (known.id === workspace.id ? workspace : known))
+          : [workspace, ...workspaces],
+      };
+    });
+  },
+
+  /** Takes the workspace with this ID out of the last known ones. */
+  async remove(apiUrl: string, id: string): Promise<void> {
+    await CACHES.workspaces.update(apiUrl, ({workspaces}) => ({
+      workspaces: workspaces.filter(workspace => workspace.id !== id),
+    }));
+  },
+};
+
+/** The arguments of `REFRESH_COMMAND`: a cache's name, an API's cache key and a lock's token. */
+const RefreshArgsSchema = z.tuple([
+  z.enum(['status', 'workspaces']),
+  z.string().regex(/^[0-9a-f]{12}$/),
+  z.string(),
+]);
 
 /**
- * Does the refresh for which `refreshInBackground` claimed a lock with this token, then releases it.
- * Never fails, as nobody would see why: the last known answer stays instead. Does nothing if another
- * refresh has taken over the lock.
+ * Runs `REFRESH_COMMAND` with the arguments that `refreshInBackground` gave it: does the refresh,
+ * then releases its lock. A refresh that fails leaves the last known answer, as nobody would see
+ * why. Changes nothing once another refresh has taken over the lock.
+ *
+ * @throws {CliError} If the arguments are invalid.
  */
-export async function runBackgroundRefresh(name: CacheName, token: string): Promise<void> {
-  const directory = await findLockedDir(name, token);
-  if (directory === undefined) {
+export async function runBackgroundRefresh(args: readonly string[]): Promise<void> {
+  const parsed = RefreshArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    throw new CliError(`Invalid arguments for ${REFRESH_COMMAND}: ${args.join(' ')}`);
+  }
+  const [name, key, token] = parsed.data;
+  // Not from the API's URL, which may no longer be readable: the lock must be released even then
+  const directory = join(cacheDir(), key);
+  const path = lockPath(directory, name);
+  const lock = await readLock(path);
+  if (lock?.token !== token) {
     return;
   }
 
-  const path = lockPath(directory, name);
+  const isOwner = async () => (await readLock(path))?.token === token;
   try {
-    const lock = await readLock(path);
     await writeAtomically(path, JSON.stringify({...lock, pid: process.pid}));
-    await CACHES[name].refresh(await loadApiUrl());
+    const apiUrl = await loadApiUrl();
+    if (apiCacheDir(apiUrl) === directory) {
+      await CACHES[name].refresh(apiUrl, isOwner);
+    } else {
+      // The API's URL changed, so nothing was checked. Without its lock, this refresh ends here
+      await releaseLock(path, token);
+    }
   } catch {
     // Such as when offline
   } finally {
-    await writeAtomically(checkedPath(directory, name), '').catch(() => undefined);
-    await releaseLock(path, token);
+    if (await isOwner()) {
+      await writeAtomically(checkedPath(directory, name), '').catch(() => undefined);
+      await releaseLock(path, token);
+    }
   }
 }
 
 /** Returns the directory of an API's cache. Each has its own, such as a local one next to klabs'. */
 function apiCacheDir(apiUrl: string): string {
-  return join(cacheDir(), createHash('sha256').update(apiUrl).digest('hex').slice(0, 12));
+  return join(cacheDir(), cacheKey(apiUrl));
+}
+
+function cacheKey(apiUrl: string): string {
+  return createHash('sha256').update(apiUrl).digest('hex').slice(0, 12);
 }
 
 /** Returns the path of the empty file that was modified when the last refresh ended. */
@@ -216,20 +283,6 @@ function checkedPath(directory: string, name: string): string {
 
 function lockPath(directory: string, name: string): string {
   return join(directory, `${name}.lock`);
-}
-
-/**
- * Returns the directory where a cache's lock has this token. Searches for it, as the API's URL may no
- * longer be readable, and the lock must be released even then.
- */
-async function findLockedDir(name: CacheName, token: string): Promise<string | undefined> {
-  const names = await readdir(cacheDir()).catch(() => []);
-  for (const directory of names.map(entry => join(cacheDir(), entry))) {
-    if ((await readLock(lockPath(directory, name)))?.token === token) {
-      return directory;
-    }
-  }
-  return undefined;
 }
 
 /** Creates a lock and returns its token, or undefined if another process has it. */

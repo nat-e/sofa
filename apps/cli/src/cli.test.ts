@@ -1,19 +1,12 @@
 import {once} from 'node:events';
 import {createServer, type IncomingMessage, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {API_VERSION_HEADER, type StatusResponse} from '@sofa/contract';
+import {API_VERSION_HEADER} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {STATUS} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
 import {spawnSelf} from './self-spawn.ts';
-
-const STATUS: StatusResponse = {
-  version: 'sha-1234567',
-  minCliVersion: '0.2.0',
-  database: 'ok',
-  paused: false,
-  maxLargeWorkspaces: 4,
-};
 
 describe('sofa status', () => {
   let server: Server;
@@ -78,6 +71,7 @@ describe('sofa status', () => {
     expect(spawnSelf).toHaveBeenCalledExactlyOnceWith([
       '_refresh-cache',
       'status',
+      expect.stringMatching(/^[0-9a-f]{12}$/),
       expect.any(String),
     ]);
   });
@@ -174,7 +168,9 @@ it.each([
   [['sleep'], /^Give the name of a workspace/],
   [['sleep', 'a', 'b'], /^Too many arguments: b/],
   [['sleep', 'a', '--all'], /--all/],
-  [['_refresh-cache', 'projects', 'token'], /^Unknown cache: projects/],
+  [['_refresh-cache', 'projects', '0123456789ab', 'token'], /^Invalid arguments/],
+  [['_refresh-cache', 'status', '../../secret', 'token'], /^Invalid arguments/],
+  [['_refresh-cache', 'status', '0123456789ab', 'token', 'more'], /^Invalid arguments/],
   [['rm'], /^Give the name of a workspace/],
   [['rm', 'a', 'b'], /^Too many arguments: b/],
   [['rm', 'a', '--tsv'], /--tsv/],
