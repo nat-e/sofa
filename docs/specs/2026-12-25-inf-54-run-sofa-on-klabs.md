@@ -15,7 +15,7 @@ Stand up the `nat-e/sofa` monorepo, deploy Sofa's control plane and Tailscale ga
   - `packages/contract`: shared Zod 4 schemas (`StatusResponse`, `HealthResponse`, `ErrorEnvelope`) and CLI version header/minimum-version constants.
   - `apps/api`: Node 26 control plane binding three separate HTTP listeners (`public:8080`, `private:8081`, `internal:8082`), CLI min-version middleware on `/v1/*`, `GET /v1/status`, `/healthz`, `/readyz`, Prisma 8 `Settings` table + migration pipeline, resilient DB pooling, structured JSON logs, graceful `SIGTERM`/`SIGINT` shutdown across all 3 servers and pool, and multi-stage `Dockerfile`.
   - `apps/cli`: `sofa` binary compiled via `bun build --compile`, reading `SOFA_API_URL` or `${XDG_CONFIG_HOME:-~/.config}/sofa/config.json`, implementing `sofa status [--json]`, `--version`, and `--help`.
-  - `.github/workflows/ci.yml`: Biome check, TypeScript typecheck, Vitest unit + Postgres 18 integration tests, CLI compile check, `--read-only` UID `1000` container smoke test against Postgres 18 (both `migrate` and `sofa-api`), and GHCR publish of `ghcr.io/nat-e/sofa-api` on `main`.
+  - `.github/workflows/ci.yml`: Biome check, TypeScript typecheck, Vitest unit + Postgres 18 integration tests (the Postgres of `compose.yaml`, as in development), CLI compile check, `--read-only` UID `1000` container smoke test against Postgres 18 (both `migrate` and `sofa-api`), and GHCR publish of `ghcr.io/nat-e/sofa-api` on `main`.
 - **In scope (`nat-e/klabs`):**
   - `sofa` role and database in `k8s/components/kflix-postgres/{databases.yaml,secrets/postgres-roles.yaml}`.
   - `k8s/apps/sofa.yaml` and `k8s/components/sofa/`: `Namespace/sofa` (`restricted` PodSecurity, `sync-wave: "-2"`), `Deployment/sofa-api` + 3 `ClusterIP` Services, `Deployment/sofa-gateway` (`docker.io/tailscale/tailscale:v1.106.6` in userspace mode with `TS_SERVE_CONFIG` and a `local-path` state PVC), separate `SopsSecret`s per workload, strict `CiliumNetworkPolicy` on both pods, and `kflix-placement`.
@@ -91,14 +91,16 @@ model Settings {
   paused             Boolean            @default(false)
   maxLargeWorkspaces Int                @default(4)
   updatedAt          temporal.UpdatedAt
+
+  @@check(expression: sql`id = 1`, name: "settings_single_row")
 }
 ```
 
 - **Shared connection helper (`apps/api/src/db-url.ts`):** Used by both `prisma.config.ts` and runtime `pg.Pool`. Uses `DATABASE_URL` when set (local dev & CI), otherwise constructs `postgres://<enc(PGUSER)>:<enc(PGPASSWORD)>@<PGHOST>:<PGPORT>/<enc(PGDATABASE)>` via `encodeURIComponent` so special characters in passwords never break URL parsing.
-- **Workflow:** `prisma contract emit` generates committed `contract.json` and `contract.d.ts`; `prisma migration plan --name init_settings` writes reviewable SQL under `migrations/app/` (including `CHECK (id = 1)` on `Settings`); production startup runs `prisma db migrate --no-advance-ref` inside the `migrate` initContainer. The final Docker image keeps `prisma`, `prisma.config.ts`, `src/prisma/contract.{json,d.ts}`, and `migrations/app/`.
+- **Workflow:** `prisma contract emit` generates committed `contract.json` and `contract.d.ts`; `prisma migration plan --name init_settings` writes reviewable SQL under `migrations/app/` (including the `CHECK (id = 1)` that `@@check` declares on `Settings`); production startup runs `prisma db migrate --no-advance-ref` inside the `migrate` initContainer. The final Docker image keeps `prisma`, `prisma.config.ts`, `src/prisma/contract.{json,d.ts}`, and `migrations/` (`app/` and the `snapshots/` it imports).
 - **Single-row invariant & DB resilience:**
-  - `getOrCreateSettings()` uses atomic `INSERT INTO "Settings" (id, paused, "maxLargeWorkspaces", "updatedAt") VALUES (1, false, 4, NOW()) ON CONFLICT (id) DO NOTHING` followed by `SELECT` (or Prisma 8 atomic upsert) so concurrent first requests never race.
-  - `pg.Pool` registers `pool.on("error", ...)` so single-instance Postgres restarts never crash Node with an unhandled error event, and sets bounded `connectionTimeoutMillis` (3s) and `statement_timeout` (5s).
+  - `getOrCreateSettings()` reads the row and, only when it is missing, creates it with Prisma 8's atomic upsert (`INSERT … ON CONFLICT`), so concurrent first requests never race and later ones don't write.
+  - `pg.Pool` registers `pool.on("error", ...)` so single-instance Postgres restarts never crash Node with an unhandled error event, and sets bounded `connectionTimeoutMillis` (3s) `statement_timeout` (5s) and client-side `query_timeout` (6s, for when Postgres is too stuck to apply its own).
 
 ### 2. HTTP & Shared Contract (`packages/contract`)
 
