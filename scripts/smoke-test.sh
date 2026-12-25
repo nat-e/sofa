@@ -24,6 +24,24 @@ echo
 "$sofa" status
 "$sofa" status --json | grep --quiet '"database": "ok"'
 
+project="smoke-test-$$"
+yaml="name: $project
+size: large
+repos:
+  - name: app
+    url: https://github.com/nat-e/app.git
+    defaultBranch: main
+    access: branches"
+"$sofa" project new --file - <<<"$yaml"
+"$sofa" projects | grep "^$project "
+diff <(echo "$yaml") <("$sofa" project export "$project")
+"$sofa" project export "$project" | sed 's/large/small/' | "$sofa" project edit "$project" --file -
+"$sofa" project export "$project" | grep --quiet '^size: small$'
+if "$sofa" project new --file - <<<"$yaml"; then
+  echo "The CLI must fail when the project already exists" >&2
+  exit 1
+fi
+
 docker stop "$container" >/dev/null
 if [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") != 0 ]]; then
   echo "The API did not shut down cleanly" >&2
