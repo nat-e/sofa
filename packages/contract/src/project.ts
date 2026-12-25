@@ -93,7 +93,11 @@ const OptionalToolsUrlSchema = z
 
 /** The size of a project, which sets the memory and disk of its workspaces. */
 export const ProjectSizeSchema = z.enum(['small', 'large']);
-const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
+
+/** The accesses a project's workspaces can have to a repo. */
+export const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
+/** The access to a repo: read it, push any branch but the default one, or push every branch. */
+export type RepoAccess = z.infer<typeof RepoAccessSchema>;
 
 /** The name of a project, which never changes. */
 export const ProjectNameSchema = z

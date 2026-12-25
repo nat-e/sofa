@@ -96,8 +96,9 @@ function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): void {
   setUpWorkspace(config, {paths, chezmoiRepo});
 }
 
-function repo(branch = 'sofa/fix') {
-  return {name: 'app', url: `file://${origin}`, defaultBranch: 'trunk', branch};
+function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
+  const url = `file://${origin}`;
+  return {name: 'app', url, defaultBranch: 'trunk', branch, access: 'branches'};
 }
 
 describe('repos', () => {

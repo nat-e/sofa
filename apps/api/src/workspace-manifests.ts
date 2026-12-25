@@ -219,9 +219,9 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
   const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
   const config: BootConfig = {
     // A repo added to the project since then has no branch in this workspace
-    repos: project.repos.flatMap(({name, url, defaultBranch}) => {
+    repos: project.repos.flatMap(({name, url, defaultBranch, access}) => {
       const branch = branches.get(name);
-      return branch === undefined ? [] : [{name, url, defaultBranch, branch}];
+      return branch === undefined ? [] : [{name, url, defaultBranch, branch, access}];
     }),
     setupCommand: project.setupCommand,
     devCommand: project.devCommand,
