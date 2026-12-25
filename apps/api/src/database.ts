@@ -5,7 +5,7 @@ import postgres, {
   param,
 } from '@prisma/orm-postgres/runtime';
 import {contractFromJson} from '@prisma/orm-postgres/static';
-import {Client, Pool} from 'pg';
+import {Client, Pool, type PoolClient} from 'pg';
 import {log} from './log.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import contractJson from './prisma/contract.json' with {type: 'json'};
@@ -114,6 +114,63 @@ export class Database {
   close(): Promise<void> {
     this.closePromise ??= this.pool.end();
     return this.closePromise;
+  }
+
+  /**
+   * Runs `task` while holding an advisory lock, and returns true. Returns false at once, without
+   * running it, if something else holds the lock. The lock needs no open transaction, so `task` can
+   * be slow.
+   *
+   * @throws {DatabaseUnavailableError} If Postgres does not answer.
+   */
+  async tryWithAdvisoryLock(lockKey: number, task: () => Promise<void>): Promise<boolean> {
+    // The lock belongs to a connection, which nothing else may use meanwhile
+    const client = await this.connect();
+    let isBroken = false;
+    const onError = (error: Error) => {
+      isBroken = true;
+      log.warn('Database connection lost with an advisory lock', {lockKey, error});
+    };
+    // Without a listener, Postgres closing the connection during `task` would crash Node
+    client.on('error', onError);
+
+    /** Runs a lock function, and returns its answer. */
+    const callLock = async (name: 'pg_try_advisory_lock' | 'pg_advisory_unlock') => {
+      try {
+        const {rows} = await client.query<{result: boolean}>(`SELECT ${name}($1) AS result`, [
+          lockKey,
+        ]);
+        return rows[0]?.result === true;
+      } catch (error) {
+        isBroken = true;
+        throw new DatabaseUnavailableError('Postgres is unavailable', {cause: error});
+      }
+    };
+
+    try {
+      if (!(await callLock('pg_try_advisory_lock'))) {
+        return false;
+      }
+      try {
+        await task();
+      } finally {
+        // Must not hide an error of `task`. Closing the connection releases the lock too
+        isBroken = !(await callLock('pg_advisory_unlock').catch(() => false)) || isBroken;
+      }
+      return true;
+    } finally {
+      client.release(isBroken);
+      client.off('error', onError);
+    }
+  }
+
+  /** Takes a connection out of the pool, until its `release` is called. */
+  private async connect(): Promise<PoolClient> {
+    try {
+      return await this.pool.connect();
+    } catch (error) {
+      throw new DatabaseUnavailableError('Postgres is unavailable', {cause: error});
+    }
   }
 
   /**
