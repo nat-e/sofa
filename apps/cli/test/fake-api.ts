@@ -1,0 +1,65 @@
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import type {Workspace} from '@sofa/contract';
+
+/** An answer of the API: its status and JSON. */
+export type Answer = [status: number, body: unknown];
+
+/** A control plane that answers with what a test sets. */
+export interface FakeApi {
+  url: string;
+  /** The method and path of each request so far. */
+  requests: string[];
+  /** Answers a request, given its method and path. */
+  answer: (request: string) => Answer;
+  close(): void;
+}
+
+/** Starts a control plane that knows no workspace. */
+export async function startFakeApi(): Promise<FakeApi> {
+  const server = createServer(({method, url}, response) => {
+    const request = `${method} ${url}`;
+    api.requests.push(request);
+    const [status, body] = api.answer(request);
+    response.writeHead(status).end(JSON.stringify(body));
+  });
+  const api: FakeApi = {
+    url: '',
+    requests: [],
+    answer: () => refusal(404, 'Not found'),
+    close() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+  server.listen(0, 'localhost');
+  await once(server, 'listening');
+  // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
+  const {port} = server.address() as AddressInfo;
+  api.url = `http://localhost:${port}`;
+  return api;
+}
+
+/** Returns the answer to a request that the API refuses. */
+export function refusal(status: number, message: string): Answer {
+  return [status, {error: {code: 'REFUSED', message}}];
+}
+
+/** A workspace that runs. */
+export const WORKSPACE: Workspace = {
+  id: '0197f3a0-0000-7000-8000-000000000000',
+  name: 'taxes',
+  project: 'life',
+  size: 'small',
+  kind: 'task',
+  state: 'running',
+  agentState: 'working',
+  waitingFor: null,
+  prompt: null,
+  failureReason: null,
+  branches: [{repo: 'notes', branch: 'sofa/taxes'}],
+  lastActiveAt: '2026-12-25T10:00:00.000Z',
+  createdAt: '2026-12-25T10:00:00.000Z',
+  updatedAt: '2026-12-25T10:00:00.000Z',
+};

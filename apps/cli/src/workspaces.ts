@@ -51,14 +51,18 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
  * empty. No field has control characters, which a terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
-  return workspaces
-    .toSorted((a, b) => urgency(a) - urgency(b))
+  return sortByUrgency(workspaces)
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
         .map(field => field.replaceAll(/\p{Cc}+/gu, ' '))
         .join('\t'),
     )
     .join('\n');
+}
+
+/** Returns the workspaces, the one that needs the user most first. */
+export function sortByUrgency(workspaces: readonly Workspace[]): Workspace[] {
+  return workspaces.toSorted((a, b) => urgency(a) - urgency(b));
 }
 
 /** Returns the place of a workspace among the others: that of its agent while it has a pod. */
