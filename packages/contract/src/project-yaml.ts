@@ -1,13 +1,8 @@
 import {LineCounter, parseDocument, stringify} from 'yaml';
-import {type ValidationDetail, validationDetails} from './error.ts';
-import {type ProjectConfig, ProjectConfigSchema} from './project.ts';
-
-/** The project a YAML file describes, or everything wrong with the file. */
-export type ParseProjectYamlResult =
-  {ok: true; config: ProjectConfig} | {ok: false; errors: ValidationDetail[]};
+import {type ParseProjectResult, type ProjectConfig, parseProjectConfig} from './project.ts';
 
 /** Reads and validates a project's YAML. */
-export function parseProjectYaml(source: string): ParseProjectYamlResult {
+export function parseProjectYaml(source: string): ParseProjectResult {
   const lineCounter = new LineCounter();
   const document = parseDocument(source, {
     lineCounter,
@@ -37,10 +32,7 @@ export function parseProjectYaml(source: string): ParseProjectYamlResult {
     return {ok: false, errors: [{path: '', message: error.message}]};
   }
 
-  const result = ProjectConfigSchema.safeParse(value);
-  return result.success
-    ? {ok: true, config: result.data}
-    : {ok: false, errors: validationDetails(result.error)};
+  return parseProjectConfig(value);
 }
 
 /**

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {type ValidationDetail, validationDetails} from './error.ts';
 
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DNS_LABEL_PATTERN = new RegExp(`^${DNS_LABEL}$`);
@@ -204,6 +205,18 @@ export const ProjectConfigSchema = z.strictObject({
 });
 /** A valid project, with its defaults filled in. The first repo is the start folder. */
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
+
+/** A valid project, or everything wrong with it. */
+export type ParseProjectResult =
+  {ok: true; config: ProjectConfig} | {ok: false; errors: ValidationDetail[]};
+
+/** Validates what the user wrote to describe a project. */
+export function parseProjectConfig(value: unknown): ParseProjectResult {
+  const result = ProjectConfigSchema.safeParse(value);
+  return result.success
+    ? {ok: true, config: result.data}
+    : {ok: false, errors: validationDetails(result.error)};
+}
 
 /** The body of `GET /v1/projects/:name`, and of a successful `POST` or `PUT`. */
 export const ProjectSchema = z.object({

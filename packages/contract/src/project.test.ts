@@ -1,13 +1,12 @@
 import {describe, expect, it} from 'vitest';
-import {validationDetails} from './error.ts';
-import {ProjectConfigSchema, ProjectSchema} from './project.ts';
+import {ProjectConfigSchema, ProjectSchema, parseProjectConfig} from './project.ts';
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
 /** Returns the paths of the invalid fields of a project with these fields. */
 function invalidPaths(fields: object): string[] {
-  const result = ProjectConfigSchema.safeParse({name: 'life', ...fields});
-  return result.success ? [] : validationDetails(result.error).map(({path}) => path);
+  const result = parseProjectConfig({name: 'life', ...fields});
+  return result.ok ? [] : result.errors.map(({path}) => path);
 }
 
 const repo = (fields: object = {}) => ({
@@ -256,12 +255,11 @@ describe('services', () => {
   });
 
   it('says which names variables can have', () => {
-    const result = ProjectConfigSchema.safeParse({
-      name: 'life',
-      services: [service({variables: {'A-B': ''}})],
-    });
+    const services = [service({variables: {'A-B': ''}})];
 
-    expect(result.error && validationDetails(result.error)[0]?.message).toMatch(/^A variable name/);
+    expect(parseProjectConfig({name: 'life', services})).toMatchObject({
+      errors: [{message: expect.stringMatching(/^A variable name/)}],
+    });
   });
 
   it.each([

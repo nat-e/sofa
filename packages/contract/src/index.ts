@@ -5,9 +5,9 @@ export {
   ErrorEnvelopeSchema,
   type ValidationDetail,
   ValidationDetailSchema,
-  validationDetails,
 } from './error.ts';
 export {
+  type ParseProjectResult,
   type Project,
   type ProjectConfig,
   ProjectConfigSchema,
@@ -17,10 +17,10 @@ export {
   ProjectSchema,
   type ProjectSummary,
   ProjectSummarySchema,
+  parseProjectConfig,
 } from './project.ts';
 export {
   formatProjectYaml,
-  type ParseProjectYamlResult,
   parseProjectYaml,
   renderProjectTemplate,
 } from './project-yaml.ts';
