@@ -31,14 +31,15 @@ export async function runGh({args, env, cwd, socketPath, ghPath}: GhOptions): Pr
     ghEnv = {...env, GH_TOKEN: password};
   }
 
-  const gh = spawn(ghPath, args, {env: ghEnv, cwd, stdio: 'inherit'});
+  const signals = ['SIGINT', 'SIGTERM'] as const;
   const forward = (signal: NodeJS.Signals) => {
     gh.kill(signal);
   };
-  const signals = ['SIGINT', 'SIGTERM'] as const;
+  // Before `gh` starts, as a signal would otherwise end only this process and leave `gh` behind
   for (const signal of signals) {
     process.on(signal, forward);
   }
+  const gh = spawn(ghPath, args, {env: ghEnv, cwd, stdio: 'inherit'});
   try {
     await once(gh, 'close');
     const {exitCode, signalCode} = gh;
