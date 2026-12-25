@@ -4,9 +4,12 @@ import {createServer, type Server} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promises';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
+import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {AgentMessageSchema} from './agent.ts';
 import {bridgePi} from './pi-bridge.ts';
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
@@ -27,7 +30,9 @@ class FakePi {
       events: {
         on: (channel: string, handler: (data: unknown) => void) => {
           this.events.on(channel, handler);
-          return () => this.events.off(channel, handler);
+          return () => {
+            this.events.off(channel, handler);
+          };
         },
       },
     };
@@ -63,9 +68,16 @@ beforeEach(async () => {
   states = received;
   server = createServer(socket => {
     connectionCount++;
-    socket.on('close', () => received.push('closed'));
+    socket.on('close', () => {
+      received.push('closed');
+    });
     createInterface({input: socket}).on('line', line => {
-      const {state, waitingFor} = JSON.parse(line);
+      const message = AgentMessageSchema.parse(JSON.parse(line));
+      if (message.type === 'ready') {
+        received.push('ready');
+        return;
+      }
+      const {state, waitingFor} = message;
       received.push(waitingFor === undefined ? state : `${state}: ${waitingFor}`);
     });
   });
@@ -107,7 +119,7 @@ describe('in a Pi that is not a tab', () => {
     pi.emit('ui_prompt_start', {title: 'Deploy?'});
     pi.subagent('created', 'a');
 
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await sleep(50);
     expect(connectionCount).toBe(0);
     expect(sections).toEqual({});
   });
@@ -117,7 +129,7 @@ describe('in a Pi that is not a tab', () => {
 
     pi.emit('session_start');
 
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await sleep(50);
     expect(connectionCount).toBe(0);
   });
 });
@@ -177,16 +189,16 @@ describe('in a tab', () => {
     };
     ask(' Deploy\tto\r\n\u001b[31mproduction?\0 ');
     ask('\n\t');
-    ask('a'.repeat(300));
-    ask(`${'a'.repeat(199)}😀`);
+    ask('a'.repeat(MAX_WAITING_FOR_LENGTH + 100));
+    ask(`${'a'.repeat(MAX_WAITING_FOR_LENGTH - 1)}😀`);
 
     await expect.poll(() => states).toHaveLength(8);
     const waiting = states.filter(state => state !== 'idle');
     expect(waiting).toEqual([
       'waiting: Deploy to [31mproduction?',
       'waiting',
-      `waiting: ${'a'.repeat(200)}`,
-      `waiting: ${'a'.repeat(199)}`,
+      `waiting: ${'a'.repeat(MAX_WAITING_FOR_LENGTH)}`,
+      `waiting: ${'a'.repeat(MAX_WAITING_FOR_LENGTH - 1)}`,
     ]);
     for (const state of waiting) {
       const waitingFor = state.slice('waiting: '.length) || null;
@@ -224,7 +236,7 @@ describe('in a tab', () => {
     startRun();
 
     await expect.poll(() => states).toEqual(['working', 'background', 'working']);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     expect(states).toHaveLength(3);
   });
 

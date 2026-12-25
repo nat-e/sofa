@@ -1,9 +1,10 @@
+/** @fileoverview Bundles what runs in a workspace's pod into files that need no packages. */
+
 import {build} from 'esbuild';
 
-/** Bundles what runs in a workspace's pod into files that need no packages, for `/opt/sofa`. */
 await build({
   entryPoints: {
-    boot: 'src/bin/boot.ts',
+    'boot': 'src/bin/boot.ts',
     'sofa-agent': 'src/bin/sofa-agent.ts',
     'pi-bridge/index': 'src/bin/pi-bridge.ts',
   },

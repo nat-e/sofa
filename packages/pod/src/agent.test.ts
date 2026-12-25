@@ -10,7 +10,7 @@ import type {WorkspaceReport} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
 import {Agent, createReporter} from './agent.ts';
 import {AgentConnection, sendReady} from './agent-connection.ts';
-import type {TabState} from './agent-message.ts';
+import type {TabState} from './protocol.ts';
 
 let directory: string;
 let socketPath: string;
@@ -51,14 +51,18 @@ function createAgent({heartbeatMs = 60_000} = {}): Agent {
 
 /** Opens a Pi tab with this state. */
 function openTab(state: TabState['state'], waitingFor?: string): AgentConnection {
-  const connection = new AgentConnection(socketPath, {type: 'state', state, waitingFor});
+  const connection = new AgentConnection(socketPath, {state, waitingFor});
   connections.push(connection);
   return connection;
 }
 
 async function connectRaw(): Promise<Socket> {
   const socket = createConnection(socketPath);
-  connections.push({close: () => socket.destroy()});
+  connections.push({
+    close() {
+      socket.destroy();
+    },
+  });
   await once(socket, 'connect');
   return socket;
 }
@@ -135,7 +139,7 @@ describe('once the workspace is ready', () => {
     await expect.poll(() => lastReport()?.agentState).toBe('working');
 
     for (const state of ['waiting', 'working', 'error', 'working', 'done'] as const) {
-      tab.send({type: 'state', state});
+      tab.send({state});
     }
 
     await expect.poll(reportedStates).toEqual(['idle', 'working', 'done']);
@@ -149,7 +153,7 @@ describe('once the workspace is ready', () => {
     const tab = openTab('working');
     await expect.poll(reportedStates).toEqual(['idle', 'working']);
 
-    tab.send({type: 'state', state: 'done'});
+    tab.send({state: 'done'});
     await sleep(100);
     expect(reports).toHaveLength(2);
     first.resolve();
@@ -207,7 +211,7 @@ describe('AgentConnection', () => {
     await sendReady(socketPath);
     await expect.poll(() => lastReport()?.agentState).toBe('working');
     agent.close();
-    tab.send({type: 'state', state: 'done'});
+    tab.send({state: 'done'});
 
     reports = [];
     agent = createAgent();

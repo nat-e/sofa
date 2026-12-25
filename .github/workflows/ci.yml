@@ -140,7 +140,7 @@ jobs:
           file: ${{ matrix.file }}
           platforms: linux/amd64
           push: true
-          build-args: SOFA_VERSION=${{ env.VERSION }}
+          build-args: ${{ matrix.image == 'sofa-api' && format('SOFA_VERSION={0}', env.VERSION) || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
             ${{ env.IMAGE }}:${{ env.VERSION }}

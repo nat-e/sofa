@@ -5,7 +5,7 @@ import {request} from 'node:https';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import {z} from 'zod';
-import {type PodManifest, type PvcManifest, resourceName} from './workspace-manifests.ts';
+import type {PodManifest, PvcManifest} from './workspace-manifests.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -17,26 +17,31 @@ export class ClusterRefusedError extends Error {
   override readonly name = 'ClusterRefusedError';
 }
 
+/** An error thrown when a pod has the name of another one, which may still be stopping. */
+export class PodAlreadyExistsError extends Error {
+  override readonly name = 'PodAlreadyExistsError';
+}
+
 interface DeleteOptions {
   timeoutMs?: number;
 }
 
-interface DeletePodOptions extends DeleteOptions {
-  /** Whether to free the pod's name at once, instead of letting its containers stop first. */
-  force?: boolean;
-}
-
 /**
- * The volumes and pods of workspaces in the cluster. Creating what exists and deleting what is
- * missing both succeed. Every method throws an `Error` when Kubernetes does not answer or fails.
+ * The volumes and pods of workspaces in the cluster, by name. Creating a volume that exists and
+ * deleting what is missing both succeed. Every method throws an `Error` when Kubernetes does not
+ * answer or fails.
  */
 export interface WorkspaceCluster {
   /** @throws {ClusterRefusedError} If the volume is not valid or not allowed. */
   createPvc(manifest: PvcManifest): Promise<void>;
-  deletePvc(workspaceId: string, options?: DeleteOptions): Promise<void>;
-  /** @throws {ClusterRefusedError} If the pod is not valid or not allowed. */
+  deletePvc(name: string, options?: DeleteOptions): Promise<void>;
+  /**
+   * @throws {ClusterRefusedError} If the pod is not valid or not allowed.
+   * @throws {PodAlreadyExistsError}
+   */
   createPod(manifest: PodManifest): Promise<void>;
-  deletePod(workspaceId: string, options?: DeletePodOptions): Promise<void>;
+  /** Asks the pod's containers to stop. The pod exists until they have, for up to 30 seconds. */
+  deletePod(name: string, options?: DeleteOptions): Promise<void>;
 }
 
 interface KubernetesOptions {
@@ -57,14 +62,14 @@ export function createKubernetesCluster({
 }: KubernetesOptions): WorkspaceCluster {
   let ca: string | undefined;
 
-  /** Sends a request, and throws unless it succeeds or answers `expectedStatus`. */
+  /** Sends a request and returns its status. Throws unless it succeeds or is `expectedStatus`. */
   async function send(
     method: 'POST' | 'DELETE',
     path: string,
     body: unknown,
     expectedStatus: number,
     timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<void> {
+  ): Promise<number> {
     if (!host) {
       throw new Error('Sofa does not run in Kubernetes: KUBERNETES_SERVICE_HOST is missing');
     }
@@ -78,7 +83,7 @@ export function createKubernetesCluster({
       method,
       ca,
       headers: {
-        authorization: `Bearer ${token}`,
+        'authorization': `Bearer ${token}`,
         'content-type': 'application/json',
         // Node would send the body of a DELETE without its length
         'content-length': Buffer.byteLength(payload),
@@ -96,7 +101,7 @@ export function createKubernetesCluster({
     const answer: unknown = await json(response).catch(() => undefined);
 
     if ((statusCode >= 200 && statusCode < 300) || statusCode === expectedStatus) {
-      return;
+      return statusCode;
     }
     const message = `Kubernetes refused to ${method} ${path}: ${describeFailure(statusCode, answer)}`;
     throw isPermanent(statusCode) ? new ClusterRefusedError(message) : new Error(message);
@@ -104,18 +109,20 @@ export function createKubernetesCluster({
 
   return {
     async createPvc(manifest) {
-      await send('POST', 'persistentvolumeclaims', manifest, 409);
+      await send('POST', 'persistentvolumeclaims', manifest, /* expectedStatus= */ 409);
     },
-    async deletePvc(workspaceId, {timeoutMs} = {}) {
-      const path = `persistentvolumeclaims/${resourceName(workspaceId)}`;
-      await send('DELETE', path, {}, 404, timeoutMs);
+    async deletePvc(name, {timeoutMs} = {}) {
+      const path = `persistentvolumeclaims/${name}`;
+      await send('DELETE', path, {}, /* expectedStatus= */ 404, timeoutMs);
     },
     async createPod(manifest) {
-      await send('POST', 'pods', manifest, 409);
+      const status = await send('POST', 'pods', manifest, /* expectedStatus= */ 409);
+      if (status === 409) {
+        throw new PodAlreadyExistsError(`Pod ${manifest.metadata.name} already exists`);
+      }
     },
-    async deletePod(workspaceId, {timeoutMs, force = false} = {}) {
-      const options = force ? {gracePeriodSeconds: 0} : {};
-      await send('DELETE', `pods/${resourceName(workspaceId)}`, options, 404, timeoutMs);
+    async deletePod(name, {timeoutMs} = {}) {
+      await send('DELETE', `pods/${name}`, {}, /* expectedStatus= */ 404, timeoutMs);
     },
   };
 }

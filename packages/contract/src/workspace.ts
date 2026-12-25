@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {ProjectNameSchema, ProjectSizeSchema, TextSchema} from './project.ts';
 
 /** The kinds of workspaces. */
@@ -69,7 +70,7 @@ export const WorkspaceSchema = z.object({
   waitingFor: z.string().nullable(),
   prompt: z.string().nullable(),
   failureReason: z.string().nullable(),
-  /** In the order of the project's repos. */
+  /** The branches, in the order of the project's repos. */
   branches: z.array(WorkspaceBranchSchema),
   lastActiveAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
@@ -88,7 +89,15 @@ export const WorkspaceReportSchema = z.strictObject({
   /** Whether the pod finished setting itself up. */
   ready: z.boolean().optional(),
   agentState: AgentStateSchema,
-  waitingFor: TextSchema.trim().min(1).max(200).nullable().optional(),
+  waitingFor: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_WAITING_FOR_LENGTH)
+    // Terminals show the question, and would obey its escape sequences
+    .refine(value => !/\p{Cc}/u.test(value), 'Must not contain control characters')
+    .nullable()
+    .optional(),
   /** Whether Pi is at work, which keeps the workspace active. */
   activity: z.boolean().optional(),
 });

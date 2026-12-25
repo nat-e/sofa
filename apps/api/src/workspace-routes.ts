@@ -8,7 +8,13 @@ import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
-import {findWorkspace, listWorkspaces, WorkspaceRefusedError} from './workspace-store.ts';
+import {
+  findWorkspace,
+  listWorkspaces,
+  ProjectPausedError,
+  SofaPausedError,
+  WorkspaceAlreadyExistsError,
+} from './workspace-store.ts';
 
 /** Returns the routes that list, read, create and remove workspaces. */
 export function createWorkspaceRoutes(database: Database, manager: WorkspaceManager): Hono {
@@ -32,10 +38,16 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
     try {
       workspace = await manager.create(body.value);
     } catch (error) {
-      if (!(error instanceof WorkspaceRefusedError)) {
-        throw error;
+      if (error instanceof WorkspaceAlreadyExistsError) {
+        return c.json(errorEnvelope('WORKSPACE_ALREADY_EXISTS', error.message), 409);
       }
-      return c.json(errorEnvelope(error.code, error.message), 409);
+      if (error instanceof SofaPausedError) {
+        return c.json(errorEnvelope('SOFA_PAUSED', error.message), 409);
+      }
+      if (error instanceof ProjectPausedError) {
+        return c.json(errorEnvelope('PROJECT_PAUSED', error.message), 409);
+      }
+      throw error;
     }
     if (!workspace) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);

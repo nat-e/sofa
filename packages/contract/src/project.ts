@@ -91,7 +91,7 @@ const OptionalToolsUrlSchema = z
   .nullable()
   .default(null);
 
-/** How much memory a project's workspaces get. */
+/** The size of a project, which sets the memory and disk of its workspaces. */
 export const ProjectSizeSchema = z.enum(['small', 'large']);
 const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
 
@@ -129,7 +129,7 @@ const MountConfigSchema = z.strictObject({
       isMountPath,
       'Must be an absolute path without . or .. segments, outside /proc, /sys and /dev',
     ),
-  /** Null for an empty folder that lasts as long as the pod, such as for `/run`. */
+  /** The folder in the workspace, or null for an empty one that lasts as long as the pod. */
   folder: z
     .string()
     .refine(isInnerPath, 'Must be a relative path in the workspace, without . or .. segments')

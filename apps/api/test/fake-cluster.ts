@@ -1,8 +1,7 @@
 import type {Database} from '../src/database.ts';
-import {databaseUrl} from '../src/db-url.ts';
-import type {WorkspaceCluster} from '../src/k8s.ts';
+import {PodAlreadyExistsError, type WorkspaceCluster} from '../src/k8s.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
-import {type PodManifest, type PvcManifest, resourceName} from '../src/workspace-manifests.ts';
+import type {PodManifest, PvcManifest} from '../src/workspace-manifests.ts';
 import {RUNTIME} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
@@ -23,21 +22,23 @@ export class FakeCluster implements WorkspaceCluster {
     }
   }
 
-  async deletePvc(workspaceId: string): Promise<void> {
+  async deletePvc(name: string): Promise<void> {
     await this.record('deletePvc');
-    this.pvcs.delete(resourceName(workspaceId));
+    this.pvcs.delete(name);
   }
 
   async createPod(manifest: PodManifest): Promise<void> {
     await this.record('createPod');
-    if (!this.pods.has(manifest.metadata.name)) {
-      this.pods.set(manifest.metadata.name, manifest);
+    const {name} = manifest.metadata;
+    if (this.pods.has(name)) {
+      throw new PodAlreadyExistsError(`Pod ${name} already exists`);
     }
+    this.pods.set(name, manifest);
   }
 
-  async deletePod(workspaceId: string): Promise<void> {
+  async deletePod(name: string): Promise<void> {
     await this.record('deletePod');
-    this.pods.delete(resourceName(workspaceId));
+    this.pods.delete(name);
   }
 
   private async record(method: Method): Promise<void> {
@@ -48,5 +49,5 @@ export class FakeCluster implements WorkspaceCluster {
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
 export function createTestManager(database: Database, cluster: WorkspaceCluster): WorkspaceManager {
-  return new WorkspaceManager({database, databaseUrl: databaseUrl(), cluster, runtime: RUNTIME});
+  return new WorkspaceManager({database, cluster, runtime: RUNTIME});
 }

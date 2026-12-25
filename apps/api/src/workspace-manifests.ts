@@ -1,11 +1,11 @@
 import type {BootConfig, Project, Workspace} from '@sofa/contract';
 
-/** Linux refuses a longer variable at 128 KiB. Half of it leaves room for escaping. */
+/** The most bytes of a boot config: half of what Linux allows a variable, for the escaping. */
 const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
 
 /**
- * Creates every folder it is given. The volume's group makes new folders `2775`, which s6-overlay
- * refuses for `/run`, so those outside the workspace's volume become `0755`.
+ * The script that creates every folder it is given. The volume's group makes new folders `2775`,
+ * which s6-overlay refuses for `/run`, so those outside the workspace's volume become `0755`.
  */
 const INIT_SCRIPT = `mkdir -p -- "$@"
 find /runtime -mindepth 1 -type d -exec chmod 00755 -- {} +`;
@@ -20,7 +20,7 @@ export class BootConfigTooLargeError extends Error {
   override readonly name = 'BootConfigTooLargeError';
 }
 
-/** Where and from what the workspaces' pods run. */
+/** The settings that the pods and volumes of all workspaces share. */
 export interface WorkspaceRuntime {
   /** The image of the workspace's own container. */
   image: string;

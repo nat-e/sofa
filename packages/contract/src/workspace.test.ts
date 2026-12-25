@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {
   AgentStateSchema,
   type CreateWorkspaceRequest,
@@ -102,7 +103,13 @@ describe('WorkspaceReportSchema', () => {
     {agentState: 'sleeping'},
     {agentState: 'waiting', waitingFor: ''},
     {agentState: 'waiting', waitingFor: 'a\0'},
-    {agentState: 'waiting', waitingFor: 'a'.repeat(201)},
+    {agentState: 'waiting', waitingFor: 'a\nb'},
+    {agentState: 'waiting', waitingFor: 'a\bb'},
+    // Writes to the clipboard, and changes colors
+    {agentState: 'waiting', waitingFor: '\u001b]52;c;cHduZWQ=\u0007Deploy?'},
+    {agentState: 'waiting', waitingFor: '\u001b[31mDeploy?'},
+    {agentState: 'waiting', waitingFor: '\u009b31mDeploy?'},
+    {agentState: 'waiting', waitingFor: 'a'.repeat(MAX_WAITING_FOR_LENGTH + 1)},
     {agentState: 'idle', state: 'running'},
   ])('rejects %j', report => {
     expect(WorkspaceReportSchema.safeParse(report).success).toBe(false);

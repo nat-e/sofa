@@ -43,7 +43,6 @@ function listen(listener: string, app: Hono, port: string) {
 const database = new Database(databaseUrl());
 const workspaces = new WorkspaceManager({
   database,
-  databaseUrl: databaseUrl(),
   cluster: createKubernetesCluster({
     namespace: SOFA_WORKSPACES_NAMESPACE,
     host: KUBERNETES_SERVICE_HOST,

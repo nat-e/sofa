@@ -19,7 +19,7 @@ In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces
 - `pnpm db` starts Postgres in Docker, which the tests need
 - `pnpm check` runs Biome, the type checks and Prisma's migration check. `pnpm fix` formats the code
 - `pnpm test` runs the tests. The API's use a database of their own, created for each run
-- `pnpm build` compiles the CLI to `apps/cli/dist/sofa`
+- `pnpm build` compiles the CLI to `apps/cli/dist/sofa`, and bundles `packages/pod` into `packages/pod/dist`
 - `pnpm --filter @sofa/api dev` starts the API, after `pnpm --filter @sofa/api migrate`
 - `scripts/smoke-test.sh <image>` checks an image built from `apps/api/Dockerfile`, with the compiled CLI
 - `scripts/workspace-smoke-test.sh <image>` checks an image built from `images/workspace/Dockerfile`, for `linux/amd64`

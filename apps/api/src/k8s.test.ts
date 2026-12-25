@@ -9,7 +9,12 @@ import {join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
-import {ClusterRefusedError, createKubernetesCluster, type WorkspaceCluster} from './k8s.ts';
+import {
+  ClusterRefusedError,
+  createKubernetesCluster,
+  PodAlreadyExistsError,
+  type WorkspaceCluster,
+} from './k8s.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
 
 interface RecordedRequest {
@@ -47,7 +52,9 @@ afterAll(() => {
 
 beforeEach(() => {
   requests = [];
-  answer = response => response.writeHead(201).end('{}');
+  answer = response => {
+    response.writeHead(201).end('{}');
+  };
   writeFileSync(join(directory, 'token'), 'token-1\n');
   server = createServer(
     {
@@ -86,7 +93,9 @@ async function connect(host = '127.0.0.1'): Promise<WorkspaceCluster> {
 }
 
 function answerStatus(status: number, body: unknown = {}) {
-  answer = response => response.writeHead(status).end(JSON.stringify(body));
+  answer = response => {
+    response.writeHead(status).end(JSON.stringify(body));
+  };
 }
 
 it('creates and deletes the volume and the pod in the namespace', async () => {
@@ -95,16 +104,14 @@ it('creates and deletes the volume and the pod in the namespace', async () => {
   await cluster.createPvc(PVC);
   await cluster.createPod(POD);
   answerStatus(200);
-  await cluster.deletePod(WORKSPACE.id);
-  await cluster.deletePod(WORKSPACE.id, {force: true});
-  await cluster.deletePvc(WORKSPACE.id);
+  await cluster.deletePod(NAME);
+  await cluster.deletePvc(NAME);
 
   const root = '/api/v1/namespaces/sofa-workspaces';
   expect(requests.map(({method, url, body}) => ({method, url, body: JSON.parse(body)}))).toEqual([
     {method: 'POST', url: `${root}/persistentvolumeclaims`, body: PVC},
     {method: 'POST', url: `${root}/pods`, body: JSON.parse(JSON.stringify(POD))},
     {method: 'DELETE', url: `${root}/pods/${NAME}`, body: {}},
-    {method: 'DELETE', url: `${root}/pods/${NAME}`, body: {gracePeriodSeconds: 0}},
     {method: 'DELETE', url: `${root}/persistentvolumeclaims/${NAME}`, body: {}},
   ]);
 });
@@ -130,17 +137,23 @@ it('reaches an API server on an IPv6 address', async () => {
   expect(requests).toHaveLength(1);
 });
 
-it('accepts what already exists, and what is already gone', async () => {
+it('accepts a volume that already exists, and what is already gone', async () => {
   const cluster = await connect();
 
   answerStatus(409);
   await cluster.createPvc(PVC);
-  await cluster.createPod(POD);
   answerStatus(404);
-  await cluster.deletePvc(WORKSPACE.id);
-  await cluster.deletePod(WORKSPACE.id);
+  await cluster.deletePvc(NAME);
+  await cluster.deletePod(NAME);
 
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(3);
+});
+
+it('reports a pod that already exists, as it may still be stopping', async () => {
+  const cluster = await connect();
+  answerStatus(409);
+
+  await expect(cluster.createPod(POD)).rejects.toThrow(PodAlreadyExistsError);
 });
 
 describe('when Kubernetes fails', () => {
@@ -178,14 +191,16 @@ describe('when Kubernetes fails', () => {
     const cluster = await connect();
     answer = () => undefined;
 
-    await expect(cluster.deletePod(WORKSPACE.id, {timeoutMs: 100})).rejects.toThrow(/abort/);
+    await expect(cluster.deletePod(NAME, {timeoutMs: 100})).rejects.toThrow(/abort/);
   });
 
   it('gives up on an answer that does not end', async () => {
     const cluster = await connect();
-    answer = response => response.writeHead(500).write('{');
+    answer = response => {
+      response.writeHead(500).write('{');
+    };
 
-    await expect(cluster.deletePod(WORKSPACE.id, {timeoutMs: 100})).rejects.toThrow('HTTP 500');
+    await expect(cluster.deletePod(NAME, {timeoutMs: 100})).rejects.toThrow('HTTP 500');
   });
 
   it('refuses a server that the service account does not trust', async () => {

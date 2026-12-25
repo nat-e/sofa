@@ -146,6 +146,21 @@ describe('sofa ls', () => {
     ]);
   });
 
+  it.each([
+    ['\u001b]52;c;cHduZWQ=\u0007Deploy?', ' ]52;c;cHduZWQ= Deploy?'],
+    ['\u001b[31mDeploy?\u001b[0m', ' [31mDeploy? [0m'],
+    ['\u009b31mDeploy?\b\b', ' 31mDeploy? '],
+  ])(
+    'takes the escape sequences out of the question %j with --tsv',
+    async (waitingFor, cleaned) => {
+      answer = {status: 200, body: {workspaces: [{...TAXES, waitingFor}]}};
+
+      const output = await runCli(['ls', '--tsv']);
+
+      expect(output.split('\t')[5]).toBe(cleaned);
+    },
+  );
+
   it('sorts by urgency with --tsv', async () => {
     const workspaces: Workspace[] = [
       // The agent of a workspace without a pod no longer waits

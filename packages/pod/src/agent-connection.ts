@@ -1,7 +1,6 @@
 import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
-import type {TabState} from './agent-message.ts';
-import {encodeMessage} from './protocol.ts';
+import {encodeMessage, type TabState} from './protocol.ts';
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
@@ -21,13 +20,13 @@ export class AgentConnection {
 
   constructor(socketPath: string, state: TabState) {
     this.socketPath = socketPath;
-    this.line = encodeMessage(state);
+    this.line = encodeMessage({type: 'state', ...state});
     this.connect();
   }
 
   /** Changes the tab's state. */
   send(state: TabState): void {
-    const line = encodeMessage(state);
+    const line = encodeMessage({type: 'state', ...state});
     if (line === this.line) {
       return;
     }

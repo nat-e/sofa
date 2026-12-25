@@ -198,9 +198,9 @@ describe('buildPod', () => {
     const prompt = '€'.repeat(20_000);
 
     expect(bootConfig(build({}, {prompt})).prompt).toBe(prompt);
-    expect(() => build({instructions: 'a'.repeat(10_000)}, {prompt})).toThrow(
-      BootConfigTooLargeError,
-    );
+    expect(() => {
+      build({instructions: 'a'.repeat(10_000)}, {prompt});
+    }).toThrow(BootConfigTooLargeError);
   });
 
   it('creates the folders of the volume and of the mounts first', () => {

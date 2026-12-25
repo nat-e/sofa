@@ -28,6 +28,10 @@ export function createPrivateApp({database, workspaces, version}: PrivateAppOpti
       log.warn('Not ready', {error});
       return c.json({ok: false, database: 'error'} satisfies HealthResponse, 503);
     }
+    if (!workspaces.isReady) {
+      log.warn('Not ready', {reason: 'The jobs have not started'});
+      return c.json({ok: false, database: 'ok'} satisfies HealthResponse, 503);
+    }
     return c.json({ok: true, database: 'ok'} satisfies HealthResponse);
   });
 

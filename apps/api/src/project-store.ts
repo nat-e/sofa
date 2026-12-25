@@ -1,21 +1,13 @@
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
-import type {PostgresClient, PostgresTransactionContext} from '@prisma/orm-postgres/runtime';
+import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type Project,
   type ProjectConfig,
   ProjectNameSchema,
   type ProjectSummary,
 } from '@sofa/contract';
-import type {Database} from './database.ts';
+import {type Database, RESTRICT_VIOLATION, type Transaction, UNIQUE_VIOLATION} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-
-type Transaction = PostgresTransactionContext<Contract>;
-
-/** The SQLSTATE of a row that repeats another one's unique value. */
-const UNIQUE_VIOLATION = '23505';
-
-/** The SQLSTATE of deleting a row that `ON DELETE RESTRICT` protects, as another one refers to it. */
-const RESTRICT_VIOLATION = '23001';
 
 /** An error thrown when a new project has the name of another one. */
 export class ProjectAlreadyExistsError extends Error {

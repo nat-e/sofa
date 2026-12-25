@@ -1,10 +1,11 @@
 import {readFileSync} from 'node:fs';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import type {AgentState} from '@sofa/contract';
+import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
 
-/** The most characters of a question that the control plane accepts. */
-const MAX_QUESTION_LENGTH = 200;
+/** The file with the project's instructions, which only exists when there are some. */
+export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
 
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
 const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subagents:resumed'];
@@ -31,11 +32,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
 
   /** Reports the state, or that Pi waits for the user if it asks something. */
   function report(state: AgentState): void {
-    connection?.send(
-      isPrompting
-        ? {type: 'state', state: 'waiting', waitingFor: question}
-        : {type: 'state', state},
-    );
+    connection?.send(isPrompting ? {state: 'waiting', waitingFor: question} : {state});
   }
 
   function settledState(): AgentState {
@@ -51,7 +48,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     if (ctx.mode !== 'tui' || PI_SESSION_ID) {
       return;
     }
-    connection = new AgentConnection(socketPath, {type: 'state', state: 'idle'});
+    connection = new AgentConnection(socketPath, {state: 'idle'});
     isIdle = () => ctx.isIdle();
     instructions = readOptionalFile(instructionsPath);
 
@@ -149,7 +146,7 @@ function cleanQuestion(title = ''): string | undefined {
   const line = title
     .replaceAll(/[\p{Cc}\s]+/gu, ' ')
     .trim()
-    .slice(0, MAX_QUESTION_LENGTH)
+    .slice(0, MAX_WAITING_FOR_LENGTH)
     // The first half of a character that was cut in two
     .replace(/[\uD800-\uDBFF]$/, '')
     .trimEnd();

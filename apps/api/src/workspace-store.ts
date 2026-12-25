@@ -1,6 +1,6 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
-import type {PostgresClient, PostgresTransactionContext} from '@prisma/orm-postgres/runtime';
+import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type CreateWorkspaceRequest,
   type Project,
@@ -8,37 +8,41 @@ import {
   WorkspaceNameSchema,
   type WorkspaceReport,
 } from '@sofa/contract';
-import type {Database} from './database.ts';
+import {
+  type Database,
+  FOREIGN_KEY_VIOLATION,
+  type SqlExecutor,
+  sqlExecutor,
+  type Transaction,
+  UNIQUE_VIOLATION,
+} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
 
 type Client = PostgresClient<Contract>;
-/** The Postgres transaction a change to workspaces runs in. */
-export type Transaction = PostgresTransactionContext<Contract>;
 
 /** The states of workspaces with a pod. Each takes a slot, and its pod's token is valid. */
 const ACTIVE_STATES = ['starting', 'running', 'sleeping'] as const;
-
-/** The SQLSTATE of a row that repeats another one's unique value. */
-const UNIQUE_VIOLATION = '23505';
 
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
 
-type RefusalCode = 'PROJECT_PAUSED' | 'SOFA_PAUSED' | 'WORKSPACE_ALREADY_EXISTS';
+/** An error thrown when a new workspace has the name of another one. */
+export class WorkspaceAlreadyExistsError extends Error {
+  override readonly name = 'WorkspaceAlreadyExistsError';
+}
 
-/** An error thrown when a valid workspace cannot be created now. */
-export class WorkspaceRefusedError extends Error {
-  override readonly name = 'WorkspaceRefusedError';
-  readonly code: RefusalCode;
+/** An error thrown when a workspace cannot be created, because its project is paused. */
+export class ProjectPausedError extends Error {
+  override readonly name = 'ProjectPausedError';
+}
 
-  constructor(code: RefusalCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.code = code;
-  }
+/** An error thrown when a workspace cannot be created, because Sofa is paused. */
+export class SofaPausedError extends Error {
+  override readonly name = 'SofaPausedError';
 }
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
@@ -88,7 +92,9 @@ export async function findWorkspace(
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
  *
- * @throws {WorkspaceRefusedError} If its name is taken, or Sofa or its project is paused.
+ * @throws {WorkspaceAlreadyExistsError} If its name is taken.
+ * @throws {SofaPausedError}
+ * @throws {ProjectPausedError}
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
@@ -100,10 +106,10 @@ export async function createWorkspace(
     return null;
   }
   if ((await getOrCreateSettings(database)).paused) {
-    throw new WorkspaceRefusedError('SOFA_PAUSED', 'Sofa is paused');
+    throw new SofaPausedError('Sofa is paused');
   }
   if (project.paused) {
-    throw new WorkspaceRefusedError('PROJECT_PAUSED', `Project ${projectName} is paused`);
+    throw new ProjectPausedError(`Project ${projectName} is paused`);
   }
 
   if (name !== undefined) {
@@ -115,7 +121,7 @@ export async function createWorkspace(
     try {
       return await insertWorkspace(database, project, `${derivedName}${suffix}`, prompt);
     } catch (error) {
-      if (!(error instanceof WorkspaceRefusedError) || attempt === MAX_NAME_ATTEMPTS) {
+      if (!(error instanceof WorkspaceAlreadyExistsError) || attempt === MAX_NAME_ATTEMPTS) {
         throw error;
       }
     }
@@ -133,12 +139,13 @@ function deriveName(text: string): string {
   return name || 'ws';
 }
 
+/** Stores a new workspace and returns it, or null if its project was deleted meanwhile. */
 async function insertWorkspace(
   database: Database,
   project: Project,
   name: string,
   prompt?: string,
-): Promise<Workspace> {
+): Promise<Workspace | null> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
@@ -169,11 +176,17 @@ async function insertWorkspace(
       error.sqlState === UNIQUE_VIOLATION &&
       error.constraint === 'Workspace_name_key'
     ) {
-      throw new WorkspaceRefusedError(
-        'WORKSPACE_ALREADY_EXISTS',
+      throw new WorkspaceAlreadyExistsError(
         `Workspace ${name} already exists. Removed workspaces keep their name`,
         {cause: error},
       );
+    }
+    if (
+      SqlQueryError.is(error) &&
+      error.sqlState === FOREIGN_KEY_VIOLATION &&
+      error.constraint === 'Workspace_projectId_fkey'
+    ) {
+      return null;
     }
     throw error;
   }
@@ -212,13 +225,13 @@ export async function archiveWorkspace(
 /**
  * Gives the free slots to the workspaces that have waited longest, which are then `starting`. A
  * workspace that must wait for its size or its project does not hold up the others. Calls `onStarting`
- * for each, in the transaction that changes it.
+ * for each, with the transaction that changes it.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function fillSlots(
   database: Database,
-  onStarting: (tx: Transaction, workspace: WorkspaceVersion) => Promise<void>,
+  onStarting: (transaction: SqlExecutor, workspace: WorkspaceVersion) => Promise<void>,
 ): Promise<void> {
   const {paused, maxLargeWorkspaces} = await getOrCreateSettings(database);
   if (paused) {
@@ -266,7 +279,7 @@ export async function fillSlots(
         // It may have been archived meanwhile
         if (count > 0) {
           takeSlot(projectId, project.size);
-          await onStarting(tx, starting);
+          await onStarting(sqlExecutor(tx), starting);
         }
       }
     }),
@@ -274,18 +287,18 @@ export async function fillSlots(
 }
 
 /**
- * Returns a workspace that is still `starting` in this version, and whether an earlier attempt gave
- * it a token. Returns null if its state has changed since.
+ * Returns a workspace that is still `starting` in this version, or null if its state has changed
+ * since.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findStartingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
-): Promise<{workspace: Workspace; hasToken: boolean} | null> {
+): Promise<Workspace | null> {
   return database.run(async client => {
     const row = await selectWorkspaces(client).where({id, version, state: 'starting'}).first();
-    return row && {workspace: toWorkspace(row), hasToken: row.tokenHash !== null};
+    return row && toWorkspace(row);
   });
 }
 

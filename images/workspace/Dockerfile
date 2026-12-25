@@ -8,10 +8,11 @@ FROM node AS pod
 RUN npm install --global pnpm@11.12.0
 WORKDIR /app
 # Only the manifests, so code changes don't reinstall the dependencies
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/pod/package.json packages/pod/
 RUN pnpm install --frozen-lockfile --filter @sofa/pod...
+COPY tsconfig.base.json ./
 COPY packages packages
 RUN pnpm --filter @sofa/pod build
 

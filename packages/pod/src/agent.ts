@@ -3,9 +3,19 @@ import {chmodSync, rmSync} from 'node:fs';
 import {createServer, type Socket} from 'node:net';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {isDeepStrictEqual} from 'node:util';
-import type {AgentState, WorkspaceReport} from '@sofa/contract';
-import {AgentMessageSchema, type TabState} from './agent-message.ts';
+import {type AgentState, AgentStateSchema, type WorkspaceReport} from '@sofa/contract';
+import {z} from 'zod';
+import type {AgentMessage, TabState} from './protocol.ts';
+
+/** A line that `sofa-agent` receives. */
+export const AgentMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('state'),
+    state: AgentStateSchema,
+    waitingFor: z.string().optional(),
+  }),
+  z.object({type: z.literal('ready')}),
+]) satisfies z.ZodType<AgentMessage>;
 
 /** The states of a tab, from the one that needs the user most. */
 const STATES_BY_URGENCY: readonly AgentState[] = [
@@ -17,17 +27,17 @@ const STATES_BY_URGENCY: readonly AgentState[] = [
   'idle',
 ];
 
-const IDLE: TabState = {type: 'state', state: 'idle'};
+const IDLE: TabState = {state: 'idle'};
 
 interface AgentOptions {
   socketPath: string;
   /** Sends a report to the control plane. */
   sendReport: (report: WorkspaceReport) => Promise<void>;
-  /** How long to wait after a change for others that follow it. */
+  /** The time to wait after a change for others that follow it. */
   debounceMs?: number;
-  /** How long to wait after a report before the next one, when nothing changes. */
+  /** The time to wait after a report before the next one, when nothing changes. */
   heartbeatMs?: number;
-  /** How long to wait before another try, when a report fails. */
+  /** The time to wait before another try, when a report fails. */
   retryMs?: number;
 }
 
@@ -44,11 +54,17 @@ export class Agent {
   private reported = IDLE;
   private isReady = false;
   private isClosed = false;
-  /** Ends the wait for the next report. */
+  /** The controller that ends the wait for the next report. */
   private wait = new AbortController();
 
-  constructor(options: AgentOptions) {
-    this.options = {debounceMs: 200, heartbeatMs: 60_000, retryMs: 5_000, ...options};
+  constructor({
+    socketPath,
+    sendReport,
+    debounceMs = 200,
+    heartbeatMs = 60_000,
+    retryMs = 5_000,
+  }: AgentOptions) {
+    this.options = {socketPath, sendReport, debounceMs, heartbeatMs, retryMs};
   }
 
   /** Creates the socket. Only this user can connect to it. */
@@ -98,7 +114,8 @@ export class Agent {
 
   /** Reports soon if the most urgent state is another one than reported. */
   private onChange(): void {
-    if (!isDeepStrictEqual(this.mostUrgentTab(), this.reported)) {
+    const {state, waitingFor} = this.mostUrgentTab();
+    if (state !== this.reported.state || waitingFor !== this.reported.waitingFor) {
       this.wait.abort();
     }
   }
@@ -157,7 +174,7 @@ export function createReporter(apiUrl: string, token: string): AgentOptions['sen
   return async report => {
     const response = await fetch(`${apiUrl}/internal/report`, {
       method: 'POST',
-      headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+      headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
       body: JSON.stringify(report),
       signal: AbortSignal.timeout(10_000),
     });

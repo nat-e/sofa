@@ -1,7 +1,7 @@
 import type {Workspace, WorkspaceListResponse} from '@sofa/contract';
 import {formatTable} from './table.ts';
 
-/** What a workspace needs from the user, from the most urgent. */
+/** The states of agents and workspaces, from the one that needs the user most. */
 const URGENCY = [
   'waiting',
   'failed',
@@ -48,14 +48,14 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
 /**
  * Returns a line for each workspace, the most urgent first, for other programs to read. Its fields are
  * between tabs: name, project, kind, state, agent's state, question and branch. The last two can be
- * empty.
+ * empty. No field has control characters, which a terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
   return workspaces
     .toSorted((a, b) => urgency(a) - urgency(b))
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
-        .map(field => field.replaceAll(/[\t\r\n]+/g, ' '))
+        .map(field => field.replaceAll(/\p{Cc}+/gu, ' '))
         .join('\t'),
     )
     .join('\n');

@@ -90,9 +90,10 @@ describe('with Postgres', () => {
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ok: true});
 
-    const readiness = await api.get('private', '/readyz', /* cliVersion= */ null);
-    expect(readiness.status).toBe(200);
-    expect(await readiness.json()).toEqual({ok: true, database: 'ok'});
+    // Once the jobs have started
+    await expect
+      .poll(async () => (await api?.get('private', '/readyz', /* cliVersion= */ null))?.json())
+      .toEqual({ok: true, database: 'ok'});
   });
 
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {

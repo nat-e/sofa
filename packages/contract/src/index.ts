@@ -60,7 +60,8 @@ export const HealthResponseSchema = z.discriminatedUnion('ok', [
   }),
   z.object({
     ok: z.literal(false),
-    database: z.literal('error'),
+    /** The state of the database, which is `ok` while the API still starts its jobs. */
+    database: z.enum(['ok', 'error']),
   }),
 ]);
 /** The answer to a health probe. */

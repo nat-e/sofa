@@ -2,35 +2,33 @@ import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
-import {INSTRUCTIONS_PATH} from './protocol.ts';
+import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 
 const DOTFILES_TIMEOUT_MS = 120_000;
 
-/** Starts Pi with the prompt in the file `$1`, or else in its last session if it has one. */
+/** The script that starts Pi with the prompt in the file `$1`, or else in its last session. */
 const PI_SCRIPT = 'if [ -n "$1" ]; then exec pi -- "$(cat -- "$1")"; else exec pi --continue; fi';
 
-/** Runs the command `$1`, then the command `$2` if that succeeds. Both can be empty. */
+/** The script that runs the file `$1`, then the file `$2` if that succeeds. Both can be empty. */
 const DEV_SCRIPT =
-  'if [ -n "$1" ]; then bash -c "$1" || exit; fi; if [ -n "$2" ]; then exec bash -c "$2"; fi';
+  'if [ -n "$1" ]; then bash "$1" || exit; fi; if [ -n "$2" ]; then exec bash "$2"; fi';
 
-/** Where the parts of a workspace are. */
+/** The paths of the parts of a workspace. */
 export interface WorkspacePaths {
   repos: string;
   home: string;
-  /** A file that only exists after the first start, once Pi has its prompt. */
-  startedMarker: string;
-  prompt: string;
+  /** The folder for the files that only this start needs. */
+  tmp: string;
   instructions: string;
   /** The bundled Pi extension. */
   piBridge: string;
 }
 
 /** The paths in a pod. */
-export const POD_PATHS: WorkspacePaths = {
+const POD_PATHS: WorkspacePaths = {
   repos: '/workspace/repos',
   home: '/workspace/home',
-  startedMarker: '/workspace/home/.local/state/sofa/started',
-  prompt: '/tmp/sofa-prompt.md',
+  tmp: '/tmp',
   instructions: INSTRUCTIONS_PATH,
   piBridge: '/opt/sofa/pi-bridge/index.js',
 };
@@ -66,9 +64,11 @@ export function setUpWorkspace(
     writeFileSync(paths.instructions, config.instructions);
   }
 
-  startTmux(config, paths);
-  mkdirSync(dirname(paths.startedMarker), {recursive: true});
-  writeFileSync(paths.startedMarker, '');
+  // Only exists after the first start. Pi then already has the prompt, in its last session
+  const startedMarker = join(paths.home, '.local/state/sofa/started');
+  startTmux(existsSync(startedMarker) ? {...config, prompt: null} : config, paths);
+  mkdirSync(dirname(startedMarker), {recursive: true});
+  writeFileSync(startedMarker, '');
 }
 
 /**
@@ -83,14 +83,13 @@ function checkOut({url, defaultBranch, branch}: BootConfig['repos'][number], pat
       env: {...process.env, GIT_TERMINAL_PROMPT: '0'},
     });
   };
-  const fetch = () => {
-    git('fetch', '--depth=1', '--', 'origin', `refs/heads/${defaultBranch}`);
-  };
+  const remoteBranch = `refs/heads/${defaultBranch}`;
 
   mkdirSync(path, {recursive: true});
   if (isCheckedOut(path)) {
     try {
-      fetch();
+      // Without a depth, which would cut the new commits from those the workspace has
+      git('fetch', '--', 'origin', remoteBranch);
     } catch (error) {
       console.error(`Could not update ${path}`, error);
     }
@@ -101,7 +100,7 @@ function checkOut({url, defaultBranch, branch}: BootConfig['repos'][number], pat
   rmSync(join(path, '.git'), {recursive: true, force: true});
   git('init', '--quiet');
   git('remote', 'add', '--', 'origin', url);
-  fetch();
+  git('fetch', '--depth=1', '--', 'origin', remoteBranch);
   // Forced, as a service may already have written where the repo has files
   git('checkout', '--force', '-B', branch, 'FETCH_HEAD', '--');
 }
@@ -139,13 +138,19 @@ function startTmux(
   const [startRepo] = repos;
   const folder = startRepo ? join(paths.repos, startRepo.name) : paths.home;
 
-  let promptPath = '';
-  // After a restart, Pi already has it in its last session
-  if (prompt !== null && !existsSync(paths.startedMarker)) {
-    promptPath = paths.prompt;
-    // Pi would read a prompt that starts with @ as the name of a file
-    writeFileSync(promptPath, prompt.startsWith('@') ? ` ${prompt}` : prompt);
-  }
+  /** Writes a text to a file, as tmux refuses long commands. Returns its path, or '' without a text. */
+  const writeText = (name: string, text: string | null) => {
+    if (text === null) {
+      return '';
+    }
+    const path = join(paths.tmp, name);
+    writeFileSync(path, text);
+    return path;
+  };
+  // Pi would read a prompt that starts with @ as the name of a file
+  const promptPath = writeText('sofa-prompt.md', prompt?.startsWith('@') ? ` ${prompt}` : prompt);
+  const setupPath = writeText('sofa-setup.sh', setupCommand);
+  const devPath = writeText('sofa-dev.sh', devCommand);
 
   const commands = [
     ['start-server'],
@@ -155,10 +160,10 @@ function startTmux(
       ...['bash', '-lc', PI_SCRIPT, 'pi', promptPath],
     ],
   ];
-  if (setupCommand !== null || devCommand !== null) {
+  if (setupPath || devPath) {
     commands.push([
       ...['new-window', '-d', '-t', 'main:', '-n', 'dev', '-c', folder],
-      ...['bash', '-lc', DEV_SCRIPT, 'dev', setupCommand ?? '', devCommand ?? ''],
+      ...['bash', '-lc', DEV_SCRIPT, 'dev', setupPath, devPath],
     ]);
   }
   const args = commands.flatMap((command, index) => {

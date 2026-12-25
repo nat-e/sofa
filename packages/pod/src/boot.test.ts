@@ -27,11 +27,11 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-boot-'));
   const home = join(directory, 'home');
   mkdirSync(home);
+  mkdirSync(join(directory, 'tmp'));
   paths = {
     repos: join(directory, 'repos'),
     home,
-    startedMarker: join(home, '.local/state/sofa/started'),
-    prompt: join(directory, 'prompt.md'),
+    tmp: join(directory, 'tmp'),
     instructions: join(directory, 'instructions.md'),
     piBridge: '/opt/sofa/pi-bridge/index.js',
   };
@@ -148,6 +148,19 @@ describe('repos', () => {
     expect(git(app, 'rev-parse', 'origin/trunk')).toBe(git(origin, 'rev-parse', 'HEAD'));
   });
 
+  it('keeps the history that new commits share with the workspace when the pod starts again', () => {
+    setUp({repos: [repo()]});
+    const app = join(paths.repos, 'app');
+    const start = git(app, 'rev-parse', 'HEAD');
+    commit('README', 'second');
+    commit('README', 'third');
+
+    setUp({repos: [repo()]});
+
+    expect(git(app, 'merge-base', 'HEAD', 'origin/trunk')).toBe(start);
+    expect(git(app, 'rev-list', '--count', 'HEAD..origin/trunk')).toBe('2');
+  });
+
   it('starts again without the network', () => {
     setUp({repos: [repo()]});
     rmSync(origin, {recursive: true});
@@ -215,26 +228,34 @@ describe('tmux', () => {
     expect(words[words.indexOf('-c') + 1]).toBe(paths.home);
   });
 
-  it('passes the commands to a second window as arguments', () => {
+  it('passes the commands to a second window in files', () => {
     setUp({setupCommand: `echo ${TRICKY}`, devCommand: 'pnpm dev'});
 
-    // tmux reads the escaped ; at the end as text
-    expect(scriptArguments('dev')).toEqual([`echo ${TRICKY.slice(0, -1)}\\;`, 'pnpm dev']);
+    const [setupPath = '', devPath = ''] = scriptArguments('dev');
+    expect(readFileSync(setupPath, 'utf8')).toBe(`echo ${TRICKY}`);
+    expect(readFileSync(devPath, 'utf8')).toBe('pnpm dev');
+  });
+
+  it('keeps long texts out of the command, which tmux limits to 16 KiB', () => {
+    const text = 'a'.repeat(20_000);
+    setUp({setupCommand: text, devCommand: text, prompt: text});
+
+    expect(argumentsOf('tmux').join(' ').length).toBeLessThan(2_000);
   });
 
   it.each([
-    [{setupCommand: 'make'}, ['make', '']],
-    [{devCommand: 'make'}, ['', 'make']],
-  ])('opens the window for %j', (fields, words) => {
+    [{setupCommand: 'make'}, ['sofa-setup.sh', '']],
+    [{devCommand: 'make'}, ['', 'sofa-dev.sh']],
+  ])('opens the window for %j', (fields, files) => {
     setUp(fields);
 
-    expect(scriptArguments('dev')).toEqual(words);
+    expect(scriptArguments('dev')).toEqual(files.map(file => file && join(paths.tmp, file)));
   });
 
   it('gives Pi the prompt in a file, but not again after a restart', () => {
     setUp({prompt: TRICKY});
-    expect(scriptArguments('pi')).toEqual([paths.prompt]);
-    expect(readFileSync(paths.prompt, 'utf8')).toBe(TRICKY);
+    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
+    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(TRICKY);
 
     setUp({prompt: TRICKY});
     expect(scriptArguments('pi')).toEqual(['']);
@@ -248,18 +269,20 @@ describe('tmux', () => {
 
     fakeCommand('tmux');
     setUp({prompt: 'Fix it'});
-    expect(scriptArguments('pi')).toEqual([paths.prompt]);
+    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
   });
 
   it('keeps Pi from reading a prompt as the name of a file', () => {
     setUp({prompt: '@someone asked for this'});
 
-    expect(readFileSync(paths.prompt, 'utf8')).toBe(' @someone asked for this');
+    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(
+      ' @someone asked for this',
+    );
   });
 });
 
-/** Runs the script of a window like tmux does, with a fake Pi. */
 describe('the scripts', () => {
+  // Runs the script of a window like tmux does, with a fake Pi
   function run(window: 'pi' | 'dev'): {output: string; status: number} {
     const words = argumentsOf('tmux').map(word => word.replace(/\\;$/, ';'));
     const start = words.lastIndexOf(window);

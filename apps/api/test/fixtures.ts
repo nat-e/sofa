@@ -59,6 +59,7 @@ export const WORKSPACE: Workspace = {
   ...DATES,
 };
 
+/** The settings of a cluster like klabs, without dotfiles. */
 export const RUNTIME: WorkspaceRuntime = {
   image: 'ghcr.io/nat-e/sofa-workspace:sha-1234567',
   storageClass: 'sofa-workspace',
