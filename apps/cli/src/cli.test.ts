@@ -121,6 +121,14 @@ it.each([
   [['project', 'edit'], /^Give the name/],
   [['project', 'export'], /^Give the name/],
   [['project', 'export', 'life', '--json'], /--json/],
+  [['new'], /^Give the name of a project/],
+  [['new', 'life', '--all'], /--all/],
+  [['ls', 'life'], /^Too many arguments: life/],
+  [['ls', '--name', 'life'], /--name/],
+  [['ls', '--tsv', '--json'], /^Choose --tsv or --json/],
+  [['rm'], /^Give the name of a workspace/],
+  [['rm', 'a', 'b'], /^Too many arguments: b/],
+  [['rm', 'a', '--tsv'], /--tsv/],
 ])('rejects the arguments %j before it needs a config', async (args, message) => {
   vi.stubEnv('SOFA_API_URL', '');
   vi.stubEnv('XDG_CONFIG_HOME', '/missing');

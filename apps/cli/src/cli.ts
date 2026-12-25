@@ -1,10 +1,18 @@
 import {parseArgs} from 'node:util';
 import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
-import {fetchProject, fetchProjects, fetchStatus} from './api.ts';
+import {
+  createWorkspace,
+  fetchProject,
+  fetchProjects,
+  fetchStatus,
+  fetchWorkspaces,
+  removeWorkspace,
+} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {loadApiUrl} from './config.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
+import {formatNewWorkspace, formatWorkspaces, formatWorkspacesTsv} from './workspaces.ts';
 
 const HELP = `Usage: sofa <command>
 
@@ -14,8 +22,16 @@ Commands:
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
   project export <name>                Print a project as YAML
+  new <project> [brief...]             Create a workspace, with a first message for Pi
+      [--name <name>] [--json]
+  ls [--all] [--tsv] [--json]          List the workspaces
+  rm <workspace> [--json]              Remove a workspace, with its files
 
 Options:
+      --name <name>  Name the workspace, instead of after its brief
+      --all          List the removed workspaces too
+      --json         Print JSON
+      --tsv          Print a line for each workspace with tabs between its fields, most urgent first
   -f, --file <path>  Read the project's YAML from a file, or from stdin with -
   -V, --version      Print the CLI's version
   -h, --help         Print this help
@@ -54,6 +70,41 @@ export async function runCli(
       const projects = await fetchProjects(await loadApiUrl());
       return values.json ? JSON.stringify(projects, null, 2) : formatProjects(projects);
     }
+    case 'new': {
+      allowOptions(values, 'name', 'json');
+      const [name, ...brief] = rest;
+      const project = requireName(name, 'project');
+      const workspace = await createWorkspace(await loadApiUrl(), {
+        project,
+        name: values.name,
+        prompt: brief.join(' ').trim() || undefined,
+      });
+      return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
+    }
+    case 'ls': {
+      allowOptions(values, 'all', 'tsv', 'json');
+      rejectArguments(rest);
+      if (values.tsv && values.json) {
+        throw new CliError('Choose --tsv or --json. See sofa --help');
+      }
+      const workspaces = await fetchWorkspaces(await loadApiUrl(), {
+        includeArchived: values.all ?? false,
+      });
+      if (values.json) {
+        return JSON.stringify(workspaces, null, 2);
+      }
+      return values.tsv ? formatWorkspacesTsv(workspaces) : formatWorkspaces(workspaces);
+    }
+    case 'rm': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const workspace = await removeWorkspace(await loadApiUrl(), required);
+      return values.json
+        ? JSON.stringify(workspace, null, 2)
+        : `Removed workspace ${workspace.name}`;
+    }
     case 'project':
       return runProjectCommand(rest, values, terminal);
     case undefined:
@@ -79,13 +130,13 @@ async function runProjectCommand(
       return newProject(await loadApiUrl(), {name, file}, terminal);
     case 'edit': {
       allowOptions(options, 'file');
-      const project = requireName(name);
+      const project = requireName(name, 'project');
       rejectArguments(rest);
       return editProject(await loadApiUrl(), {name: project, file}, terminal);
     }
     case 'export': {
       allowOptions(options);
-      const project = requireName(name);
+      const project = requireName(name, 'project');
       rejectArguments(rest);
       return formatProjectYaml(await fetchProject(await loadApiUrl(), project));
     }
@@ -114,9 +165,9 @@ function rejectArguments(rest: string[]): void {
   }
 }
 
-function requireName(name?: string): string {
+function requireName(name: string | undefined, resource: 'project' | 'workspace'): string {
   if (!name) {
-    throw new CliError('Give the name of a project. See sofa --help');
+    throw new CliError(`Give the name of a ${resource}. See sofa --help`);
   }
   return name;
 }
@@ -127,9 +178,12 @@ function parseCliArgs(args: string[]) {
       args,
       allowPositionals: true,
       options: {
+        all: {type: 'boolean'},
         file: {type: 'string', short: 'f'},
         help: {type: 'boolean', short: 'h'},
         json: {type: 'boolean'},
+        name: {type: 'string'},
+        tsv: {type: 'boolean'},
         version: {type: 'boolean', short: 'V'},
       },
     });
