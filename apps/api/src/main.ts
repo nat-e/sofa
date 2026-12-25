@@ -8,7 +8,9 @@ import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
+import {Reconciler} from './reconciler.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
+import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 
 const {
   PUBLIC_PORT = '8080',
@@ -25,6 +27,7 @@ const {
   SOFA_LARGE_PVC_SIZE = '25Gi',
   SOFA_API_INTERNAL_URL = 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   SOFA_CHEZMOI_REPO,
+  SOFA_RECONCILE_INTERVAL_MS = '30000',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -35,6 +38,15 @@ function parsePort(value: string): number {
   return port;
 }
 
+function parseInterval(value: string): number {
+  const interval = Number(value);
+  // Node would run a longer timer at once
+  if (!/^\d+$/.test(value) || interval < 1 || interval > 2 ** 31 - 1) {
+    throw new Error(`Invalid SOFA_RECONCILE_INTERVAL_MS "${value}": it must be in milliseconds`);
+  }
+  return interval;
+}
+
 function listen(listener: string, app: Hono, port: string) {
   return serve({fetch: app.fetch, hostname: '0.0.0.0', port: parsePort(port)}, address => {
     log.info('Listening', {listener, port: address.port});
@@ -43,13 +55,18 @@ function listen(listener: string, app: Hono, port: string) {
 
 const github = createGitHubApp(process.env);
 const database = new Database(databaseUrl());
+const cluster = createKubernetesCluster({
+  namespace: SOFA_WORKSPACES_NAMESPACE,
+  host: KUBERNETES_SERVICE_HOST,
+  port: KUBERNETES_SERVICE_PORT,
+});
+const onWorkspaceFailed: OnWorkspaceFailed = event => {
+  github?.clearWorkspace(event.workspaceId);
+  logWorkspaceFailure(event);
+};
 const workspaces = new WorkspaceManager({
   database,
-  cluster: createKubernetesCluster({
-    namespace: SOFA_WORKSPACES_NAMESPACE,
-    host: KUBERNETES_SERVICE_HOST,
-    port: KUBERNETES_SERVICE_PORT,
-  }),
+  cluster,
   runtime: {
     image: SOFA_WORKSPACE_IMAGE,
     storageClass: SOFA_STORAGE_CLASS,
@@ -61,6 +78,14 @@ const workspaces = new WorkspaceManager({
   onWorkspaceRevoked(workspaceId) {
     github?.clearWorkspace(workspaceId);
   },
+  onWorkspaceFailed,
+});
+const reconciler = new Reconciler({
+  database,
+  cluster,
+  onWorkspaceFailed,
+  onSlotsFreed: () => workspaces.requestSchedule(),
+  intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
@@ -71,7 +96,7 @@ const servers = [
 let isShuttingDown = false;
 
 /**
- * Lets running requests, then running jobs finish, and closes the database. Node then exits by itself. Does
+ * Lets running requests, then the reconciler and running jobs finish, and closes the database. Node then exits by itself. Does
  * nothing when a shutdown is already running, as when both signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
@@ -91,6 +116,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   );
   try {
     await Promise.all(closed);
+    await reconciler.stop();
     await workspaces.stop();
     await database.close();
   } catch (error) {
@@ -99,14 +125,20 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   }
 }
 
-workspaces.start().catch((error: Error) => {
-  // Stopping also ends a start that still waits for Postgres
-  if (!isShuttingDown) {
-    log.error('Could not start the jobs', {error});
-    process.exitCode = 1;
-    process.kill(process.pid, 'SIGTERM');
-  }
-});
+workspaces
+  .start()
+  .then(() => {
+    // Needs the jobs, to give the slots it frees to queued workspaces
+    reconciler.start();
+  })
+  .catch((error: Error) => {
+    // Stopping also ends a start that still waits for Postgres
+    if (!isShuttingDown) {
+      log.error('Could not start the jobs', {error});
+      process.exitCode = 1;
+      process.kill(process.pid, 'SIGTERM');
+    }
+  });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

@@ -190,6 +190,16 @@ it('refuses to start with a GitHub App that is not complete', () => {
   expect(stderr).not.toContain('secret-key');
 });
 
+it.each(['30s', '0', '-1', '2147483648'])('refuses to start with the interval "%s"', interval => {
+  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, SOFA_RECONCILE_INTERVAL_MS: interval},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain(`Invalid SOFA_RECONCILE_INTERVAL_MS "${interval}"`);
+});
+
 it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"', port => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {...process.env, PUBLIC_PORT: port},

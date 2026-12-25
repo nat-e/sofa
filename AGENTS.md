@@ -10,7 +10,7 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 
 They only share code through `packages/contract`.
 
-In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. `github.ts` decides which repos a workspace gets a GitHub token for. Never log a workspace's token or its pod, a GitHub token or the GitHub App's key, and never write a GitHub token to a file in a pod.
+In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. `Reconciler` compares the workspaces with the cluster every 30 seconds: it fails those whose pod crashed, and deletes the pods and volumes that none needs. Only `markWorkspaceFailed` makes a workspace `failed`, and only removing one deletes its volume. `github.ts` decides which repos a workspace gets a GitHub token for. Never log a workspace's token or its pod, a GitHub token or the GitHub App's key, and never write a GitHub token to a file in a pod.
 
 ## Commands
 

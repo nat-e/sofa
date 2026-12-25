@@ -284,8 +284,10 @@ it.each([
 describe('the end of a workspace', () => {
   it('is announced once when it is removed, and its token stops working', async () => {
     const revoked: string[] = [];
-    const manager = createTestManager(database, new FakeCluster(), id => {
-      revoked.push(id);
+    const manager = createTestManager(database, new FakeCluster(), {
+      onWorkspaceRevoked: id => {
+        revoked.push(id);
+      },
     });
     const {rows} = await sql.query('SELECT id, name FROM "Workspace"');
 
@@ -304,8 +306,10 @@ describe('the end of a workspace', () => {
         throw new ClusterRefusedError('Refused');
       }
     };
-    const manager = createTestManager(database, cluster, id => {
-      revoked.push(id);
+    const manager = createTestManager(database, cluster, {
+      onWorkspaceRevoked: id => {
+        revoked.push(id);
+      },
     });
     onTestFinished(() => manager.stop());
     await manager.start();

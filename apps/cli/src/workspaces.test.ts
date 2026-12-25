@@ -153,6 +153,29 @@ describe('sofa ls', () => {
     expect(requests).toEqual([{method: 'GET', url: '/v1/workspaces', body: ''}]);
   });
 
+  it('adds the reasons of failures to the table, but not to --tsv', async () => {
+    const failed: Workspace = {
+      ...TAXES,
+      state: 'failed',
+      agentState: 'idle',
+      waitingFor: null,
+      failureReason: 'Pod evicted:\n\u001b[31mlow on memory',
+    };
+    answer = {status: 200, body: {workspaces: [FIX, failed]}};
+
+    expect(await runCli(['ls'])).toMatchInlineSnapshot(`
+      "NAME       PROJECT     KIND  STATE    AGENT    BRANCH          REASON
+      fix-login  watch_club  task  running  working  sofa/fix-login  -
+      taxes      life        task  failed   idle     -               Pod evicted: [31mlow on memory"
+    `);
+    const lines = (await runCli(['ls', '--tsv'])).split('\n').map(line => line.split('\t'));
+    expect(lines).toEqual([
+      ['taxes', 'life', 'task', 'failed', 'idle', '', ''],
+      ['fix-login', 'watch_club', 'task', 'running', 'working', '', 'sofa/fix-login'],
+    ]);
+    expect(JSON.parse(await runCli(['ls', '--json']))).toEqual(answer.body);
+  });
+
   it('asks for the removed workspaces with --all', async () => {
     await runCli(['ls', '--all']);
 
@@ -394,6 +417,48 @@ describe('sofa sleep', () => {
     await expect(runCli(['sleep', '..'])).rejects.toThrow('Invalid name');
     await expect(runCli(['sleep', '.'])).rejects.toThrow('Invalid name');
   });
+});
+
+describe('sofa retry', () => {
+  beforeEach(() => {
+    answer = {status: 200, body: {...FIX, state: 'queued'}};
+  });
+
+  it('retries the workspace, in the cache too', async () => {
+    await warmCache({...FIX, state: 'failed'});
+    answer = {status: 200, body: {...FIX, state: 'queued'}};
+
+    expect(await runCli(['retry', 'fix-login'])).toBe(
+      'Retrying workspace fix-login (state: queued)',
+    );
+    expect(requests).toEqual([{method: 'POST', url: '/v1/workspaces/fix-login/retry', body: ''}]);
+    expect(await cachedStates()).toEqual([['fix-login', 'queued']]);
+  });
+
+  it('prints JSON with --json', async () => {
+    expect(JSON.parse(await runCli(['retry', 'fix-login', '--json']))).toEqual(answer.body);
+  });
+
+  it('encodes the name', async () => {
+    await runCli(['retry', '../a?b']);
+
+    expect(requests[0]?.url).toBe('/v1/workspaces/..%2Fa%3Fb/retry');
+  });
+
+  it('prints why the API refuses', async () => {
+    const message = 'Workspace fix-login has not failed';
+    answer = {status: 409, body: {error: {code: 'WORKSPACE_NOT_FAILED', message}}};
+
+    await expect(runCli(['retry', 'fix-login'])).rejects.toThrow(message);
+  });
+
+  it.each([[[]], [['fix-login', 'taxes']], [['fix-login', '--all']]])(
+    'refuses the arguments %j',
+    async args => {
+      await expect(runCli(['retry', ...args])).rejects.toThrow('See sofa --help');
+      expect(requests).toEqual([]);
+    },
+  );
 });
 
 describe('sofa rm', () => {
