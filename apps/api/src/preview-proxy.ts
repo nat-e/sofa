@@ -95,8 +95,9 @@ class Refusal extends Error {
   }
 }
 
-// The same for every reason, so that nobody can tell which addresses almost exist
+// The same whatever is missing, so that nobody can tell which addresses almost exist
 const notFound = () => new Refusal(404, 'Not found');
+
 const badRequest = () => new Refusal(400, 'Bad request');
 const notRunning = () => new Refusal(503, 'This workspace is not running');
 const unavailable = () => new Refusal(503, 'This preview is unavailable, try again soon');
@@ -712,7 +713,7 @@ function framingHeaders({headers}: IncomingMessage): OutgoingHttpHeaders {
 }
 
 /** Returns the headers and body of a refusal, as a page for browsers or else as text. */
-function renderRefusal({status, message}: Refusal, isHtml: boolean) {
+function renderRefusal({message}: Refusal, isHtml: boolean) {
   const body = isHtml
     ? `<!doctype html><meta name="viewport" content="width=device-width"><title>${message}</title><p>${message}</p>\n`
     : `${message}\n`;
