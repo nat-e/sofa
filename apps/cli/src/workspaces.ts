@@ -1,4 +1,10 @@
-import type {AgentState, Workspace, WorkspaceListResponse, WorkspaceState} from '@sofa/contract';
+import type {
+  AgentState,
+  Workspace,
+  WorkspaceListResponse,
+  WorkspaceState,
+  WorkspaceUrlsResponse,
+} from '@sofa/contract';
 import {formatTable} from './table.ts';
 
 /** The place of a running workspace among the others by its agent's state, 0 if it needs the user. */
@@ -91,6 +97,17 @@ export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string
         .join('\t'),
     )
     .join('\n');
+}
+
+/** Returns a table of the URLs of a workspace's previews. */
+export function formatWorkspaceUrls({name: workspace, previews}: WorkspaceUrlsResponse): string {
+  if (previews.length === 0) {
+    return `Workspace ${workspace} has no previews.`;
+  }
+  return formatTable([
+    ['NAME', 'PORT', 'URL'],
+    ...previews.map(({name, port, url}) => [name, `${port}`, url]),
+  ]);
 }
 
 /**

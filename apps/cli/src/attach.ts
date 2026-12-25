@@ -1,18 +1,14 @@
 import {type ChildProcess, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {text} from 'node:stream/consumers';
 import {WorkspaceRefSchema} from '@sofa/contract';
-import {fetchWorkspace, fetchWorkspaces} from './api.ts';
+import {fetchWorkspace} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {pickWorkspace} from './pick-workspace.ts';
 import {buildSelfSpawnArgs} from './self-spawn.ts';
-import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
-import {sortByUrgency, unattachableReason} from './workspaces.ts';
-
-/** The exit codes of fzf when nothing matches, and when the user leaves. */
-const FZF_CANCEL_CODES: readonly unknown[] = [1, 130];
+import {unattachableReason} from './workspaces.ts';
 
 interface AttachOptions {
   /** The workspace's name or ID. The user picks one when missing. */
@@ -30,7 +26,7 @@ export async function attachWorkspace(
   {workspace: given, useSsh}: AttachOptions,
   terminal: Terminal,
 ): Promise<void> {
-  const nameOrId = given ?? (await pickWorkspace(terminal));
+  const nameOrId = given ?? (await pickWorkspace(await loadApiUrl(), terminal));
   if (nameOrId === null) {
     return;
   }
@@ -63,50 +59,6 @@ export async function attachWorkspace(
   const connect = buildSelfSpawnArgs(['_connect', ...(useSsh ? ['--ssh'] : []), name]);
   await createSession(session, [process.execPath, ...connect]);
   await attachSession(session);
-}
-
-/** Lets the user pick a workspace with fzf, and returns its name, or null if they leave. */
-async function pickWorkspace(terminal: Terminal): Promise<string | null> {
-  const {workspaces} = await fetchWorkspaces(await loadApiUrl(), {includeArchived: false});
-  if (workspaces.length === 0) {
-    throw new CliError('No workspaces.');
-  }
-  if (!terminal.isInteractive) {
-    throw new CliError('Workspace name required.');
-  }
-
-  const table = formatTable([
-    ['NAME', 'PROJECT', 'STATE', 'AGENT', 'BRANCH'],
-    ...sortByUrgency(workspaces).map(({name, project, state, agentState, branches}) => [
-      name,
-      project,
-      state,
-      agentState,
-      branches[0]?.branch ?? '-',
-    ]),
-  ]);
-  const fzf = spawn('fzf', ['--header-lines=1', '--layout=reverse', '--prompt=Workspace: '], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
-  // It can exit without reading everything
-  fzf.stdin.on('error', () => undefined);
-  fzf.stdin.end(table);
-  let code: unknown;
-  let choice: string;
-  try {
-    [code, choice] = await Promise.all([exitCode(fzf), text(fzf.stdout)]);
-  } catch {
-    throw new CliError('Workspace name required.');
-  }
-
-  if (FZF_CANCEL_CODES.includes(code)) {
-    return null;
-  }
-  const [name] = choice.split(' ');
-  if (code !== 0 || !name) {
-    throw new CliError('fzf failed. Give the name of a workspace');
-  }
-  return name.trim();
 }
 
 /** Returns the name of the local session of a workspace. One for each transport can exist. */
