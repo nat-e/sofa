@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
-# control plane. Checks that it becomes ready, with a repo, Pi and the project's commands in tmux, and
-# that a restart keeps its files.
+# control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
+# project's commands in tmux, and that a restart keeps its files.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -51,8 +51,27 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
-    response.end("{}");
+    if (!request.url.endsWith("/chat/completions")) {
+      response.end("{}");
+      return;
+    }
+    const chunk = (delta, finish_reason) =>
+      `data: ${JSON.stringify({id: "1", object: "chat.completion.chunk", created: 1, model: "fake",
+        choices: [{index: 0, delta, finish_reason}]})}\n\n`;
+    response.writeHead(200, {"content-type": "text/event-stream"});
+    response.write(chunk({role: "assistant", content: "Hello from the model"}, null));
+    response.end(`${chunk({}, "stop")}data: [DONE]\n\n`);
   }).listen(8082);' >/dev/null
+
+models='{"providers": {"fake": {
+  "baseUrl": "http://'"$name"'-api:8082/v1", "api": "openai-completions", "apiKey": "none",
+  "models": [{"id": "fake"}]
+}}}'
+docker run --rm --volume "$name:/workspace" --entrypoint bash "$image" -c '
+  mkdir -p /workspace/home/.pi/agent && cd /workspace/home/.pi/agent
+  echo "$1" >models.json
+  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json' \
+  bash "$models"
 
 boot_config='{
   "repos": [{
@@ -80,8 +99,11 @@ eventually pane_contains dev "dev server"
 pane_contains dev "token: []"
 [[ $(in_workspace cat /tmp/setup) == "set up" ]]
 
-# Pi loads the extension, which connects to sofa-agent
-eventually pane_contains pi 'Say "hi"; $(touch /tmp/pwned)'
+# Pi gets the exact prompt and the instructions, and its extension reports through sofa-agent
+eventually pane_contains pi "Hello from the model"
+reported 'Say \"hi\"; $(touch /tmp/pwned)'
+reported 'Be brief.'
+eventually reported '"agentState":"done"'
 if in_workspace test -e /tmp/pwned; then
   echo "A shell ran the prompt" >&2
   exit 1
