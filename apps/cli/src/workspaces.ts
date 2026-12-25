@@ -1,21 +1,24 @@
-import type {Workspace, WorkspaceListResponse} from '@sofa/contract';
+import type {AgentState, Workspace, WorkspaceListResponse, WorkspaceState} from '@sofa/contract';
 import {formatTable} from './table.ts';
 
-/** The states of agents and workspaces, from the one that needs the user most. */
-const URGENCY = [
-  'waiting',
-  'failed',
-  'error',
-  'proposed',
-  'done',
-  'working',
-  'background',
-  'idle',
+/** The states of the agent of a running workspace, from the one that needs the user most. */
+const AGENT_URGENCY: ReadonlyArray<readonly AgentState[]> = [
+  ['waiting', 'error'],
+  ['done'],
+  ['working'],
+  ['background'],
+  ['idle'],
+];
+
+/** The states of the workspaces that come after the running ones, in order. */
+const INACTIVE_STATES: readonly WorkspaceState[] = [
   'starting',
   'queued',
+  'sleeping',
   'asleep',
+  'proposed',
   'archived',
-] as const;
+];
 
 /** Returns a workspace that was just created. */
 export function formatNewWorkspace({name, state, project, branches}: Workspace): string {
@@ -46,13 +49,16 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
 }
 
 /**
- * Returns a line for each workspace, the most urgent first, for other programs to read. Its fields are
- * between tabs: name, project, kind, state, agent's state, question and branch. The last two can be
+ * Returns a line for each workspace, for other programs to read. The most urgent are first, and the
+ * last active first among equals. The fields are between tabs: name, project, kind, state, agent's state, question and branch. The last two can be
  * empty. No field has control characters, which a terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
   return workspaces
-    .toSorted((a, b) => urgency(a) - urgency(b))
+    .toSorted(
+      (a, b) =>
+        urgency(a) - urgency(b) || Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
+    )
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
         .map(field => field.replaceAll(/\p{Cc}+/gu, ' '))
@@ -61,7 +67,14 @@ export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string
     .join('\n');
 }
 
-/** Returns the place of a workspace among the others: that of its agent while it has a pod. */
+/** Returns the place of a workspace among the others, 0 for those that need the user. */
 function urgency({state, agentState}: Workspace): number {
-  return URGENCY.indexOf(state === 'running' || state === 'sleeping' ? agentState : state);
+  if (state === 'failed') {
+    return 0;
+  }
+  if (state === 'running') {
+    return AGENT_URGENCY.findIndex(states => states.includes(agentState));
+  }
+  // The agent of a workspace that does not run has nothing to say
+  return AGENT_URGENCY.length + INACTIVE_STATES.indexOf(state);
 }
