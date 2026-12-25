@@ -1,0 +1,22 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build", "transit"],
+      "outputs": ["dist/**"]
+    },
+    "check": {
+      "dependsOn": ["transit"],
+      "env": ["DATABASE_URL"]
+    },
+    "test": {
+      "dependsOn": ["transit"],
+      "env": ["DATABASE_URL"]
+    },
+    "transit": {
+      "description": "Runs nothing: makes the tasks above miss the cache when a workspace package they import changes",
+      "dependsOn": ["^transit"]
+    }
+  }
+}
