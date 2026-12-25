@@ -282,7 +282,9 @@ describe('sofa ls', () => {
     routes = {};
     answer = {status: 200, body: {workspaces: [TAXES]}};
     const {promise: stalled, resolve: unstall} = Promise.withResolvers<void>();
-    onTestFinished(() => unstall());
+    onTestFinished(() => {
+      unstall();
+    });
     beforeAnswer = () => stalled;
 
     // Ends once every process that shares its stdout has closed it
