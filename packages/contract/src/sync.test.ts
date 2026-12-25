@@ -1,0 +1,78 @@
+import {describe, expect, it} from 'vitest';
+import {
+  type PodCommandResult,
+  PodCommandResultSchema,
+  PodCommandSchema,
+  type WorkspaceSyncResponse,
+  WorkspaceSyncResponseSchema,
+} from './sync.ts';
+
+const ID = '0197f3a0-0000-7000-8000-000000000000';
+const PI_TABS = {reloaded: 1, deferred: 0, timedOut: 2};
+const RESULT: PodCommandResult = {
+  ok: true,
+  chezmoi: 'applied',
+  tmux: 'reloaded',
+  tmuxError: null,
+  piTabs: PI_TABS,
+};
+
+describe('WorkspaceSyncResponseSchema', () => {
+  const response: WorkspaceSyncResponse = {
+    workspaceId: ID,
+    name: 'fix-login',
+    chezmoi: 'applied',
+    tmux: 'error',
+    tmuxError: 'unknown command',
+    piTabs: PI_TABS,
+  };
+
+  it('accepts an outcome, and ignores the fields a newer API adds', () => {
+    expect(WorkspaceSyncResponseSchema.parse({...response, addedLater: 1})).toEqual(response);
+  });
+
+  it.each([
+    {workspaceId: 'fix-login'},
+    {name: '\u001b[31m'},
+    {chezmoi: 'error'},
+    {tmuxError: undefined},
+    {piTabs: {...PI_TABS, reloaded: -1}},
+    {piTabs: {...PI_TABS, deferred: 0.5}},
+  ])('rejects %j', fields => {
+    expect(WorkspaceSyncResponseSchema.safeParse({...response, ...fields}).success).toBe(false);
+  });
+});
+
+describe('PodCommandSchema', () => {
+  it('accepts a sync', () => {
+    expect(PodCommandSchema.parse({id: ID, type: 'sync'})).toEqual({id: ID, type: 'sync'});
+  });
+
+  it.each([{}, {id: ID}, {id: '1', type: 'sync'}, {id: ID, type: 'exec'}])(
+    'rejects %j',
+    command => {
+      expect(PodCommandSchema.safeParse(command).success).toBe(false);
+    },
+  );
+});
+
+describe('PodCommandResultSchema', () => {
+  it.each<PodCommandResult>([
+    RESULT,
+    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(500)},
+    {ok: false, error: 'a'.repeat(500)},
+  ])('accepts %j', result => {
+    expect(PodCommandResultSchema.parse(result)).toEqual(result);
+  });
+
+  it.each([
+    {...RESULT, ok: undefined},
+    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(501)},
+    {...RESULT, piTabs: undefined},
+    {ok: false},
+    {ok: false, error: ' '},
+    {ok: false, error: 'a'.repeat(501)},
+  ])('rejects %j', result => {
+    expect(PodCommandResultSchema.safeParse(result).success).toBe(false);
+  });
+});

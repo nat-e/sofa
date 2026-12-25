@@ -35,6 +35,14 @@ export {
   renderProjectTemplate,
 } from './project-yaml.ts';
 export {
+  type PodCommand,
+  type PodCommandResult,
+  PodCommandResultSchema,
+  PodCommandSchema,
+  type WorkspaceSyncResponse,
+  WorkspaceSyncResponseSchema,
+} from './sync.ts';
+export {
   type AgentState,
   AgentStateSchema,
   type CreateWorkspaceRequest,
