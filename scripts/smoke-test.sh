@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Runs the API's image like klabs does, with a read-only filesystem and an unprivileged user: migrates
+# the database of compose.yaml, starts the API, and checks it with the compiled CLI.
+# Usage: scripts/smoke-test.sh <image>
+set -euo pipefail
+
+image=$1
+sofa="$(dirname "$0")/../apps/cli/dist/sofa"
+container="sofa-smoke-test-$$"
+options=(
+  --network host --read-only --tmpfs /tmp --user 1000:1000
+  --env PGHOST=localhost --env PGPORT=5454 --env PGDATABASE=sofa
+  --env PGUSER=postgres --env PGPASSWORD=postgres
+)
+export SOFA_API_URL=http://localhost:8081
+
+docker run --rm "${options[@]}" "$image" prisma db migrate --no-advance-ref
+
+docker run --detach --name "$container" "${options[@]}" "$image" >/dev/null
+trap 'docker logs "$container"; docker rm --force "$container" >/dev/null' EXIT
+curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors "$SOFA_API_URL/readyz"
+echo
+
+"$sofa" status
+"$sofa" status --json | grep --quiet '"database": "ok"'
+
+docker stop "$container" >/dev/null
+if [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") != 0 ]]; then
+  echo "The API did not shut down cleanly" >&2
+  exit 1
+fi
+if "$sofa" status; then
+  echo "The CLI must fail when the API is unreachable" >&2
+  exit 1
+fi

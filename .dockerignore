@@ -1,0 +1,9 @@
+# Only what apps/api/Dockerfile copies
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/api
+!packages/contract
+**/node_modules
+**/*.test.ts
