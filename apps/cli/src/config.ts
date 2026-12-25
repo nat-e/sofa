@@ -129,6 +129,11 @@ function findApiUrl(env: NodeJS.ProcessEnv, filePath: string, content: unknown):
   return normalizeApiUrl(config.data.apiUrl, filePath);
 }
 
+/** Returns the directory of the files that can be deleted at any time. */
+export function cacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'sofa');
+}
+
 function configPath(env: NodeJS.ProcessEnv): string {
   return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'sofa', 'config.json');
 }

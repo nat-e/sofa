@@ -6,6 +6,7 @@ import {fetchWorkspace, fetchWorkspaces} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {buildSelfSpawnArgs} from './self-spawn.ts';
 import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 import {sortByUrgency, unattachableReason} from './workspaces.ts';
@@ -59,7 +60,8 @@ export async function attachWorkspace(
   if (await enterExistingSession(session)) {
     return;
   }
-  await createSession(session, [...selfCommand(), '_connect', ...(useSsh ? ['--ssh'] : []), name]);
+  const connect = buildSelfSpawnArgs(['_connect', ...(useSsh ? ['--ssh'] : []), name]);
+  await createSession(session, [process.execPath, ...connect]);
   await attachSession(session);
 }
 
@@ -179,13 +181,4 @@ async function runTmux(args: string[]): Promise<void> {
 async function exitCode(process: ChildProcess): Promise<unknown> {
   const [code]: unknown[] = await once(process, 'exit');
   return code;
-}
-
-/** Returns the words of the command that runs this CLI again. */
-function selfCommand(): string[] {
-  const [, script = ''] = process.argv;
-  // The binary that Bun compiles has its script inside, in a folder that only it sees
-  return script.startsWith('/$bunfs/')
-    ? [process.execPath]
-    : [process.execPath, ...process.execArgv, script];
 }

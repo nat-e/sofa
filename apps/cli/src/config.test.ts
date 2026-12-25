@@ -1,9 +1,9 @@
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {CliError} from './cli-error.ts';
-import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
+import {cacheDir, configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 
 let configHome: string;
 
@@ -56,6 +56,14 @@ it.each(['invalid', '{}', '{"apiUrl": 1}'])('rejects the config file %s', async 
   await expect(loadApiUrl({XDG_CONFIG_HOME: configHome})).rejects.toThrow(
     /config\.json is invalid/,
   );
+});
+
+it.each([
+  [{XDG_CACHE_HOME: '/cache'}, '/cache/sofa'],
+  [{XDG_CACHE_HOME: ''}, join(homedir(), '.cache', 'sofa')],
+  [{}, join(homedir(), '.cache', 'sofa')],
+])('keeps the cache of %j in %s', (env, expected) => {
+  expect(cacheDir(env)).toBe(expected);
 });
 
 it('returns the variables that change the config', () => {
