@@ -1,4 +1,5 @@
-import {serve} from '@hono/node-server';
+import {createServer, type Server} from 'node:http';
+import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
@@ -10,6 +11,7 @@ import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
+import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -59,9 +61,23 @@ function parseInterval(value: string): number {
   return interval;
 }
 
-function listen(listener: string, app: Hono, port: string) {
-  return serve({fetch: app.fetch, hostname: '0.0.0.0', port: parsePort(port)}, address => {
-    log.info('Listening', {listener, port: address.port});
+function listen(listener: string, server: Server, port: string): void {
+  server.listen(parsePort(port), '0.0.0.0', () => {
+    const address = server.address();
+    log.info('Listening', {listener, port: typeof address === 'object' ? address?.port : address});
+  });
+}
+
+/** Returns a server that waits for running requests when it closes, however long they take. */
+function createAppServer(app: Hono): Server {
+  return createServer(getRequestListener(app.fetch));
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise(resolve => {
+    server.close(() => {
+      resolve();
+    });
   });
 }
 
@@ -73,8 +89,21 @@ const cluster = createKubernetesCluster({
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const publicServer = createPublicServer({
+  database,
+  cluster,
+  previewDomain,
+  fallbackApp: createApp('public'),
+});
+
+/** Forgets what a workspace that lost its pod may no longer use. */
+function revokeWorkspace(workspaceId: string): void {
+  github?.clearWorkspace(workspaceId);
+  publicServer.revokeWorkspace(workspaceId);
+}
+
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
-  github?.clearWorkspace(event.workspaceId);
+  revokeWorkspace(event.workspaceId);
   logWorkspaceFailure(event);
 };
 const workspaces = new WorkspaceManager({
@@ -90,9 +119,7 @@ const workspaces = new WorkspaceManager({
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
     previewDomain,
   },
-  onWorkspaceRevoked(workspaceId) {
-    github?.clearWorkspace(workspaceId);
-  },
+  onWorkspaceRevoked: revokeWorkspace,
   onWorkspaceFailed,
 });
 const reconciler = new Reconciler({
@@ -102,15 +129,13 @@ const reconciler = new Reconciler({
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
 });
-const servers = [
-  listen('public', createApp('public'), PUBLIC_PORT),
-  listen(
-    'private',
-    createPrivateApp({database, workspaces, previewDomain, version: SOFA_VERSION}),
-    PRIVATE_PORT,
-  ),
-  listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
-];
+const privateServer = createAppServer(
+  createPrivateApp({database, workspaces, previewDomain, version: SOFA_VERSION}),
+);
+const internalServer = createAppServer(createInternalApp({database, github}));
+listen('public', publicServer.server, PUBLIC_PORT);
+listen('private', privateServer, PRIVATE_PORT);
+listen('internal', internalServer, INTERNAL_PORT);
 
 let isShuttingDown = false;
 
@@ -125,16 +150,12 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
-  const closed = servers.map(
-    server =>
-      new Promise<void>(resolve => {
-        server.close(() => {
-          resolve();
-        });
-      }),
-  );
   try {
-    await Promise.all(closed);
+    await Promise.all([
+      publicServer.close(),
+      closeServer(privateServer),
+      closeServer(internalServer),
+    ]);
     await reconciler.stop();
     await workspaces.stop();
     await database.close();

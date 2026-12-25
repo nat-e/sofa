@@ -53,9 +53,9 @@ export function buildPreviewUrls(
     .map(({name, port}) => ({name, port, url: `https://${name}-${previewToken}.${previewDomain}`}));
 }
 
-/** Returns a `Host` header in lowercase, without its port and then a trailing dot. */
-export function normalizeHost(hostHeader: string): string {
-  return hostHeader.replace(/:\d*$/, '').replace(/\.$/, '').toLowerCase();
+/** Returns whether a `Host` header is this domain or anything under it. */
+export function isUnderDomain(hostHeader: string, domain: string): boolean {
+  return `.${normalizeHost(hostHeader)}`.endsWith(`.${domain}`);
 }
 
 /** Returns the parts of the host of a preview under this domain, or null for any other host. */
@@ -68,4 +68,9 @@ export function parsePreviewHost(hostHeader: string, previewDomain: string): Pre
   const [, previewName, previewToken] =
     PREVIEW_LABEL_PATTERN.exec(canonicalHost.slice(0, -suffix.length)) ?? [];
   return previewName && previewToken ? {previewName, previewToken, canonicalHost} : null;
+}
+
+/** Returns a `Host` header in lowercase, without its port and then a trailing dot. */
+function normalizeHost(hostHeader: string): string {
+  return hostHeader.replace(/:\d*$/, '').replace(/\.$/, '').toLowerCase();
 }
