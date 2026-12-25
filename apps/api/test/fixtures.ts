@@ -1,0 +1,68 @@
+import {type Project, ProjectConfigSchema, type Workspace} from '@sofa/contract';
+import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
+
+const DATES = {createdAt: '2026-12-25T10:00:00.000Z', updatedAt: '2026-12-25T10:00:00.000Z'};
+
+/** A stored project with every kind of mount, and two repos. */
+export const PROJECT: Project = {
+  ...ProjectConfigSchema.parse({
+    name: 'watch_club',
+    size: 'large',
+    setupCommand: './setup.sh',
+    devCommand: 'pnpm dev',
+    instructions: 'Be brief.\n',
+    secretName: 'sofa-project-watch-club',
+    repos: [
+      {name: 'watch_club', url: 'https://github.com/nat-e/watch_club.git', defaultBranch: 'rust'},
+      {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
+    ],
+    services: [
+      {
+        name: 'db',
+        image: 'postgres:18.3-trixie',
+        variables: {POSTGRES_PASSWORD: 'postgres'},
+        mounts: [
+          {path: '/var/lib/postgresql/18/docker', folder: 'services/db'},
+          {path: '/var/run/postgresql'},
+        ],
+      },
+      {
+        name: 'radarr',
+        image: 'lscr.io/linuxserver/radarr:6.2.1',
+        mounts: [{path: '/media', folder: 'repos/watch_club/tmp/catalog'}, {path: '/run'}],
+      },
+    ],
+  }),
+  id: '0197f3a0-0000-7000-8000-000000000001',
+  preparedAt: null,
+  prepareError: null,
+  ...DATES,
+};
+
+/** A workspace of `PROJECT` that is starting. */
+export const WORKSPACE: Workspace = {
+  id: '0197f3a0-0000-7000-8000-000000000002',
+  name: 'fix-login',
+  project: 'watch_club',
+  size: 'large',
+  kind: 'task',
+  state: 'starting',
+  agentState: 'idle',
+  waitingFor: null,
+  prompt: 'Fix the login',
+  failureReason: null,
+  branches: [
+    {repo: 'watch_club', branch: 'sofa/fix-login'},
+    {repo: 'docs', branch: 'main'},
+  ],
+  lastActiveAt: DATES.createdAt,
+  ...DATES,
+};
+
+export const RUNTIME: WorkspaceRuntime = {
+  image: 'ghcr.io/nat-e/sofa-workspace:sha-1234567',
+  storageClass: 'sofa-workspace',
+  priorityClass: 'sofa-workspace',
+  volumeSizes: {small: '5Gi', large: '25Gi'},
+  internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
+};
