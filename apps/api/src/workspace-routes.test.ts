@@ -468,6 +468,7 @@ describe('starting', () => {
 
   it.each([
     ['another attempt', 2, 'createPod'],
+    ['another attempt', 2, 'getPod'],
     ['a later start', 5, 'getPod'],
   ])(
     'keeps the pod that %s, of version %i, creates before `%s`',

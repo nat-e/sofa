@@ -126,7 +126,9 @@ export async function runCli(
       const [name, ...others] = rest;
       const required = requireName(name, 'workspace');
       rejectArguments(others);
-      const workspace = await retryWorkspace(await loadApiUrl(), required);
+      const apiUrl = await loadApiUrl();
+      const workspace = await retryWorkspace(apiUrl, required);
+      await workspacesCache.upsert(apiUrl, workspace);
       return values.json
         ? JSON.stringify(workspace, null, 2)
         : `Retrying workspace ${workspace.name} (state: ${workspace.state})`;

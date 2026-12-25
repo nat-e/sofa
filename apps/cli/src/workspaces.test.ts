@@ -424,11 +424,15 @@ describe('sofa retry', () => {
     answer = {status: 200, body: {...FIX, state: 'queued'}};
   });
 
-  it('retries the workspace', async () => {
+  it('retries the workspace, in the cache too', async () => {
+    await warmCache({...FIX, state: 'failed'});
+    answer = {status: 200, body: {...FIX, state: 'queued'}};
+
     expect(await runCli(['retry', 'fix-login'])).toBe(
       'Retrying workspace fix-login (state: queued)',
     );
     expect(requests).toEqual([{method: 'POST', url: '/v1/workspaces/fix-login/retry', body: ''}]);
+    expect(await cachedStates()).toEqual([['fix-login', 'queued']]);
   });
 
   it('prints JSON with --json', async () => {

@@ -252,23 +252,22 @@ export class WorkspaceManager {
       await this.cluster.createPod(pod);
     } catch (error) {
       if (error instanceof PodAlreadyExistsError) {
-        // This attempt may be so late that another one replaced it, whose pod must stay
+        const existing = await this.cluster.getPod(pod.metadata.name);
+        // This attempt may be so late that another one replaced it, whose pod must stay. That one
+        // changed the token before it created its pod, so check the token after reading the pod
         const current = await authenticateWorkspace(this.database, token);
         if (current?.state !== 'starting' || current.version !== version.version) {
           return;
         }
         // A later attempt succeeds once the old pod has stopped: two must never share a volume
-        await this.deleteOldPod(pod.metadata.name, version.version);
+        if (
+          existing &&
+          (existing.startVersion === null || existing.startVersion <= version.version)
+        ) {
+          await this.cluster.deletePod(pod.metadata.name, {uid: existing.uid});
+        }
       }
       throw error;
-    }
-  }
-
-  /** Deletes the pod with this name, unless it was created for a later version of its workspace. */
-  private async deleteOldPod(name: string, version: number): Promise<void> {
-    const existing = await this.cluster.getPod(name);
-    if (existing && (existing.startVersion === null || existing.startVersion <= version)) {
-      await this.cluster.deletePod(name, {uid: existing.uid});
     }
   }
 
