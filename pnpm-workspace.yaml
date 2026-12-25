@@ -11,6 +11,8 @@ catalog:
 allowBuilds:
   # Its install script only checks the binary its optional dependency already installed
   esbuild: false
+  # Its install script only warns about versions, and Pi is only there for its types
+  protobufjs: false
 
 peerDependencyRules:
   allowedVersions:
