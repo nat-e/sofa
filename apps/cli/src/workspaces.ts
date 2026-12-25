@@ -10,14 +10,13 @@ const AGENT_URGENCY: ReadonlyArray<readonly AgentState[]> = [
   ['idle'],
 ];
 
-/** The states of the workspaces that come after the running ones, in order. */
+/** The states of the workspaces that come after the running ones, in order. Others are last. */
 const INACTIVE_STATES: readonly WorkspaceState[] = [
   'starting',
   'queued',
   'sleeping',
   'asleep',
   'proposed',
-  'archived',
 ];
 
 /** Returns a workspace that was just created. */
@@ -50,14 +49,14 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
 
 /**
  * Returns a line for each workspace, for other programs to read. The most urgent are first, and the
- * last active first among equals. The fields are between tabs: name, project, kind, state, agent's state, question and branch. The last two can be
- * empty. No field has control characters, which a terminal could obey.
+ * last active first among equals. The fields are between tabs: name, project, kind, state, agent's
+ * state, question and branch. The last two can be empty. No field has control characters, which a
+ * terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
   return workspaces
     .toSorted(
-      (a, b) =>
-        urgency(a) - urgency(b) || Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
+      (a, b) => urgency(a) - urgency(b) || Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
     )
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
@@ -76,5 +75,6 @@ function urgency({state, agentState}: Workspace): number {
     return AGENT_URGENCY.findIndex(states => states.includes(agentState));
   }
   // The agent of a workspace that does not run has nothing to say
-  return AGENT_URGENCY.length + INACTIVE_STATES.indexOf(state);
+  const index = INACTIVE_STATES.indexOf(state);
+  return AGENT_URGENCY.length + (index === -1 ? INACTIVE_STATES.length : index);
 }

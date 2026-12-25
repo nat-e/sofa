@@ -2,11 +2,14 @@ import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
+import {join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {promisify} from 'node:util';
 import type {Workspace} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {workspacesCache} from './cache.ts';
 import {runCli} from './cli.ts';
+import {spawnSelf} from './self-spawn.ts';
 
 const FIX: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000000',
@@ -29,6 +32,7 @@ const FIX: Workspace = {
 };
 const TAXES: Workspace = {
   ...FIX,
+  id: '0197f3a0-0000-7000-8000-000000000001',
   name: 'taxes',
   project: 'life',
   size: 'small',
@@ -38,27 +42,60 @@ const TAXES: Workspace = {
 };
 
 let server: Server;
+let apiUrl: string;
 let requests: Array<{method?: string; url?: string; body: string}>;
 let answer: {status: number; body: unknown};
+/** The answers of some requests, such as `GET /v1/workspaces`, instead of `answer`. */
+let routes: {[route: string]: typeof answer};
+/** Runs before the server answers. */
+let beforeAnswer: () => Promise<void>;
 
 beforeEach(async () => {
   requests = [];
+  routes = {};
+  beforeAnswer = () => Promise.resolve();
   server = createServer(async (request, response) => {
     const {method, url} = request;
     requests.push({method, url, body: await text(request)});
-    response.writeHead(answer.status).end(JSON.stringify(answer.body));
+    await beforeAnswer();
+    const {status, body} = routes[`${method} ${url}`] ?? answer;
+    response.writeHead(status).end(JSON.stringify(body));
   });
   server.listen(0, 'localhost');
   await once(server, 'listening');
   // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
   const {port} = server.address() as AddressInfo;
-  vi.stubEnv('SOFA_API_URL', `http://localhost:${port}`);
+  apiUrl = `http://localhost:${port}`;
+  vi.stubEnv('SOFA_API_URL', apiUrl);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   server.close();
 });
+
+/** Makes `sofa ls` cache these workspaces. */
+async function warmCache(...workspaces: Workspace[]): Promise<void> {
+  routes['GET /v1/workspaces'] = {status: 200, body: {workspaces}};
+  await runCli(['ls']);
+  requests = [];
+}
+
+async function cachedStates(): Promise<Array<[string, string]> | undefined> {
+  const cached = await workspacesCache.read(apiUrl);
+  return cached?.workspaces.map(({name, state}) => [name, state]);
+}
+
+/** Runs the CLI in its own process, and returns what it prints. */
+async function runProcess(...args: string[]): Promise<string> {
+  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.2.0'`;
+  const main = join(import.meta.dirname, 'main.ts');
+  const {stdout} = await promisify(execFile)(process.execPath, [
+    ...['--import', version, main],
+    ...args,
+  ]);
+  return stdout;
+}
 
 describe('sofa new', () => {
   beforeEach(() => {
@@ -100,6 +137,17 @@ describe('sofa new', () => {
     expect(JSON.parse(output)).toEqual(answer.body);
   });
 
+  it('adds the workspace to the cache', async () => {
+    await warmCache(TAXES);
+
+    await runCli(['new', 'watch_club']);
+
+    expect(await cachedStates()).toEqual([
+      ['fix-login', 'queued'],
+      ['taxes', 'running'],
+    ]);
+  });
+
   it('prints why the API refuses', async () => {
     answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
 
@@ -138,7 +186,7 @@ describe('sofa ls', () => {
   });
 
   it('prints one line for each workspace with --tsv, whatever its question has', async () => {
-    const output = await runCli(['ls', '--tsv']);
+    const output = await runCli(['ls', '--tsv', '--live']);
 
     expect(output.split('\n').map(line => line.split('\t'))).toEqual([
       ['taxes', 'life', 'task', 'running', 'waiting', 'Which year? This one?', ''],
@@ -155,45 +203,207 @@ describe('sofa ls', () => {
     async (waitingFor, cleaned) => {
       answer = {status: 200, body: {workspaces: [{...TAXES, waitingFor}]}};
 
-      const output = await runCli(['ls', '--tsv']);
+      const output = await runCli(['ls', '--tsv', '--live']);
 
       expect(output.split('\t')[5]).toBe(cleaned);
     },
   );
 
-  it('sorts by urgency with --tsv', async () => {
+  it('sorts by urgency with --tsv, then by last activity', async () => {
+    /** Returns two workspaces with these fields, the least recently active first. */
+    function pair(name: string, fields: Partial<Workspace>): Workspace[] {
+      return [
+        {...FIX, ...fields, name: `${name}-old`, lastActiveAt: '2026-12-25T10:00:00Z'},
+        {...FIX, ...fields, name: `${name}-new`, lastActiveAt: '2026-12-25T10:00:00.500Z'},
+      ];
+    }
     const workspaces: Workspace[] = [
-      // The agent of a workspace without a pod no longer waits
-      {...FIX, name: 'archived', state: 'archived', agentState: 'waiting'},
-      {...FIX, name: 'queued', state: 'queued', agentState: 'idle'},
-      {...FIX, name: 'starting', state: 'starting', agentState: 'idle'},
-      ...(['idle', 'background', 'working', 'done', 'error', 'waiting'] as const).map(
-        (agentState): Workspace => ({...FIX, name: agentState, agentState}),
-      ),
-      {...FIX, name: 'failed', state: 'failed', agentState: 'working'},
-      {...FIX, name: 'idle-2', agentState: 'idle'},
+      ...pair('archived', {state: 'archived'}),
+      ...pair('proposed', {state: 'proposed'}),
+      // The agent of a workspace that does not run no longer waits
+      ...pair('asleep', {state: 'asleep', agentState: 'waiting'}),
+      ...pair('sleeping', {state: 'sleeping', agentState: 'done'}),
+      ...pair('queued', {state: 'queued'}),
+      ...pair('starting', {state: 'starting'}),
+      ...pair('idle', {agentState: 'idle'}),
+      ...pair('background', {agentState: 'background'}),
+      ...pair('working', {agentState: 'working'}),
+      ...pair('done', {agentState: 'done'}),
+      {...FIX, name: 'error', agentState: 'error', lastActiveAt: '2026-12-25T10:00:01Z'},
+      {...FIX, name: 'failed', state: 'failed', lastActiveAt: '2026-12-25T10:00:03Z'},
+      {...FIX, name: 'waiting', agentState: 'waiting', lastActiveAt: '2026-12-25T10:00:02Z'},
     ];
     answer = {status: 200, body: {workspaces}};
 
-    const output = await runCli(['ls', '--tsv']);
+    const output = await runCli(['ls', '--tsv', '--all']);
 
+    const pairs = [
+      ...['done', 'working', 'background', 'idle'],
+      ...['starting', 'queued', 'sleeping', 'asleep', 'proposed', 'archived'],
+    ];
     expect(output.split('\n').map(line => line.split('\t')[0])).toEqual([
-      ...['waiting', 'failed', 'error', 'done', 'working', 'background', 'idle', 'idle-2'],
-      ...['starting', 'queued', 'archived'],
+      ...['failed', 'waiting', 'error'],
+      ...pairs.flatMap(name => [`${name}-new`, `${name}-old`]),
     ]);
   });
 
-  it('prints nothing with --tsv when there are none', async () => {
+  it('prints the cached workspaces with --tsv, and refreshes them in the background', async () => {
+    await warmCache(FIX);
+    // Offline
+    answer = {status: 503, body: {}};
+
+    expect(await runCli(['ls', '--tsv'])).toMatch(/^fix-login\t/);
+
+    expect(requests).toEqual([]);
+    expect(spawnSelf).toHaveBeenCalledExactlyOnceWith([
+      '_refresh-cache',
+      'workspaces',
+      expect.any(String),
+    ]);
+  });
+
+  it('prints nothing with --tsv until the cache has workspaces', async () => {
+    expect(await runCli(['ls', '--tsv'])).toBe('');
+    expect(requests).toEqual([]);
+
+    const [args = []] = vi.mocked(spawnSelf).mock.calls[0] ?? [];
+    expect(await runCli([...args])).toBe('');
+
+    expect((await runCli(['ls', '--tsv'])).split('\n')).toHaveLength(2);
+  });
+
+  it.each([
+    ['--live', '/v1/workspaces', ['taxes']],
+    ['--all', '/v1/workspaces?includeArchived=true', ['fix-login']],
+  ])('asks the API with --tsv %s', async (option, url, cachedNames) => {
+    await warmCache(FIX);
+    routes[`GET ${url}`] = {status: 200, body: {workspaces: [TAXES]}};
+
+    expect(await runCli(['ls', '--tsv', option])).toMatch(/^taxes\t/);
+
+    expect(requests.map(request => request.url)).toEqual([url]);
+    // The removed workspaces never enter the cache
+    expect((await cachedStates())?.map(([name]) => name)).toEqual(cachedNames);
+  });
+
+  it('writes nothing to stdout with --tsv when there are none', async () => {
     answer = {status: 200, body: {workspaces: []}};
 
-    expect(await runCli(['ls', '--tsv'])).toBe('');
+    expect(await runProcess('ls', '--tsv', '--live')).toBe('');
+  });
 
-    const program = `globalThis.SOFA_CLI_VERSION = '0.2.0'; await import('./src/main.ts');`;
-    const {stdout} = await promisify(execFile)(process.execPath, [
-      ...['--input-type=module', '--eval', program, '--'],
-      ...['', 'ls', '--tsv'],
+  it('does not wait for the process that refreshes the cache', async () => {
+    await warmCache(FIX);
+    routes = {};
+    answer = {status: 200, body: {workspaces: [TAXES]}};
+    const {promise: stalled, resolve: unstall} = Promise.withResolvers<void>();
+    beforeAnswer = () => stalled;
+
+    // Ends once every process that shares its stdout has closed it
+    expect(await runProcess('ls', '--tsv')).toMatch(/^fix-login\t/);
+
+    // The refresh still waits for the API
+    await vi.waitFor(() => expect(requests).toHaveLength(1), 4_000);
+    expect(await cachedStates()).toEqual([['fix-login', 'running']]);
+    unstall();
+    await vi.waitFor(
+      async () => expect(await cachedStates()).toEqual([['taxes', 'running']]),
+      4_000,
+    );
+    expect(spawnSelf).not.toHaveBeenCalled();
+  });
+});
+
+describe('sofa sleep', () => {
+  const SLEEP = 'POST /v1/workspaces/fix-login/sleep';
+  const GET = 'GET /v1/workspaces/fix-login';
+  const NOT_FOUND = {
+    status: 404,
+    body: {error: {code: 'NOT_FOUND', message: 'Workspace fix-login not found'}},
+  };
+
+  beforeEach(() => {
+    answer = {status: 500, body: {}};
+    routes[SLEEP] = {status: 200, body: {...FIX, state: 'sleeping'}};
+  });
+
+  /** Returns the requests the server got, such as `GET /v1/workspaces`. */
+  function requestedRoutes(): string[] {
+    return requests.map(({method, url}) => `${method} ${url}`);
+  }
+
+  it('puts the workspace to sleep, in the cache too', async () => {
+    await warmCache(TAXES, FIX);
+
+    expect(await runCli(['sleep', 'fix-login'])).toBe('Sleeping workspace fix-login');
+
+    expect(requestedRoutes()).toEqual([SLEEP]);
+    expect(await cachedStates()).toEqual([
+      ['taxes', 'running'],
+      ['fix-login', 'sleeping'],
     ]);
-    expect(stdout).toBe('');
+  });
+
+  it('prints JSON with --json', async () => {
+    expect(JSON.parse(await runCli(['sleep', 'fix-login', '--json']))).toEqual({
+      ...FIX,
+      state: 'sleeping',
+    });
+  });
+
+  it.each([405, 501])('says when the API answers %i, as it cannot do it yet', async status => {
+    routes[SLEEP] = {status, body: {}};
+
+    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(
+      'Sleep is not supported by this Sofa server yet',
+    );
+    expect(requestedRoutes()).toEqual([SLEEP]);
+  });
+
+  it.each([
+    [
+      'the workspace exists',
+      {status: 200, body: FIX},
+      'Sleep is not supported by this Sofa server yet',
+    ],
+    ['the workspace is missing', NOT_FOUND, 'Workspace fix-login not found'],
+    ['the API fails', {status: 503, body: {}}, 'HTTP 503'],
+  ])('explains a 404 when %s', async (_reason, get, message) => {
+    routes[SLEEP] = NOT_FOUND;
+    routes[GET] = get;
+
+    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(message);
+    expect(requestedRoutes()).toEqual([SLEEP, GET]);
+  });
+
+  it('explains a 404 when the API can no longer be reached', async () => {
+    routes[SLEEP] = NOT_FOUND;
+    beforeAnswer = () => {
+      if (requests.length === 2) {
+        server.closeAllConnections();
+      }
+      return Promise.resolve();
+    };
+
+    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow('Cannot reach');
+  });
+
+  it('leaves the cache as it was when the API refuses', async () => {
+    await warmCache(FIX);
+    routes[SLEEP] = {status: 409, body: {error: {code: 'BUSY', message: 'Not now'}}};
+
+    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow('Not now');
+
+    expect(requestedRoutes()).toEqual([SLEEP]);
+    expect(await cachedStates()).toEqual([['fix-login', 'running']]);
+  });
+
+  it('encodes the name, so it cannot request another path', async () => {
+    await expect(runCli(['sleep', '../a?b'])).rejects.toThrow('HTTP 500');
+    expect(requestedRoutes()).toEqual(['POST /v1/workspaces/..%2Fa%3Fb/sleep']);
+
+    await expect(runCli(['sleep', '..'])).rejects.toThrow('Invalid name');
+    await expect(runCli(['sleep', '.'])).rejects.toThrow('Invalid name');
   });
 });
 
@@ -209,6 +419,14 @@ describe('sofa rm', () => {
 
   it('prints JSON with --json', async () => {
     expect(JSON.parse(await runCli(['rm', 'fix-login', '--json']))).toEqual(answer.body);
+  });
+
+  it('takes the workspace out of the cache by its ID, whatever the user typed', async () => {
+    await warmCache(FIX, TAXES);
+
+    await runCli(['rm', FIX.id]);
+
+    expect(await cachedStates()).toEqual([['taxes', 'running']]);
   });
 
   it('encodes the name, so it cannot request another path', async () => {

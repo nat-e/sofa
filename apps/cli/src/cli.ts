@@ -4,10 +4,19 @@ import {
   createWorkspace,
   fetchProject,
   fetchProjects,
-  fetchStatus,
   fetchWorkspaces,
   removeWorkspace,
+  sleepWorkspace,
 } from './api.ts';
+import {
+  isCacheName,
+  REFRESH_COMMAND,
+  removeCachedWorkspace,
+  runBackgroundRefresh,
+  statusCache,
+  upsertCachedWorkspace,
+  workspacesCache,
+} from './cache.ts';
 import {CliError} from './cli-error.ts';
 import {loadApiUrl} from './config.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
@@ -17,14 +26,16 @@ import {formatNewWorkspace, formatWorkspaces, formatWorkspacesTsv} from './works
 const HELP = `Usage: sofa <command>
 
 Commands:
-  status [--json]                      Show the control plane's status
+  status [--live] [--json]             Show the control plane's status
   projects [--json]                    List the projects
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
   project export <name>                Print a project as YAML
   new <project> [brief...]             Create a workspace, with a first message for Pi
       [--name <name>] [--json]
-  ls [--all] [--tsv] [--json]          List the workspaces
+  ls [--all] [--live]                  List the workspaces
+      [--tsv | --json]
+  sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   rm <workspace> [--json]              Remove a workspace, with its files
 
 Options:
@@ -32,9 +43,12 @@ Options:
       --all          List the removed workspaces too
       --json         Print JSON
       --tsv          Print a line for each workspace with tabs between its fields, most urgent first
+      --live         Wait for the API, instead of printing its last known answer
   -f, --file <path>  Read the project's YAML from a file, or from stdin with -
   -V, --version      Print the CLI's version
   -h, --help         Print this help
+
+"status" and "ls --tsv" print the last known answer at once, and refresh it in the background.
 
 The editor is $VISUAL, $EDITOR or vi. The API's URL comes from SOFA_API_URL, or from "apiUrl" in
 ~/.config/sofa/config.json.`;
@@ -59,9 +73,18 @@ export async function runCli(
   const [command, ...rest] = positionals;
   switch (command) {
     case 'status': {
-      allowOptions(values, 'json');
+      allowOptions(values, 'json', 'live');
       rejectArguments(rest);
-      const status = await fetchStatus(await loadApiUrl());
+      const apiUrl = await loadApiUrl();
+      const cached = values.live ? undefined : await statusCache.read(apiUrl);
+      if (cached) {
+        await statusCache.refreshInBackground(apiUrl);
+        const {status, fetchedAt} = cached;
+        return values.json
+          ? JSON.stringify({...status, cached: true, fetchedAt}, null, 2)
+          : `${formatStatus(status)}\nCached:                ${fetchedAt}`;
+      }
+      const {status} = await statusCache.fetch(apiUrl);
       return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
     }
     case 'projects': {
@@ -74,22 +97,31 @@ export async function runCli(
       allowOptions(values, 'name', 'json');
       const [name, ...brief] = rest;
       const project = requireName(name, 'project');
-      const workspace = await createWorkspace(await loadApiUrl(), {
+      const apiUrl = await loadApiUrl();
+      const workspace = await createWorkspace(apiUrl, {
         project,
         name: values.name,
         prompt: brief.join(' ').trim() || undefined,
       });
+      await upsertCachedWorkspace(apiUrl, workspace);
       return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
     }
     case 'ls': {
-      allowOptions(values, 'all', 'tsv', 'json');
+      allowOptions(values, 'all', 'json', 'live', 'tsv');
       rejectArguments(rest);
       if (values.tsv && values.json) {
         throw new CliError('Choose --tsv or --json. See sofa --help');
       }
-      const workspaces = await fetchWorkspaces(await loadApiUrl(), {
-        includeArchived: values.all ?? false,
-      });
+      const apiUrl = await loadApiUrl();
+      // The cache does not have the removed workspaces
+      if (values.tsv && !values.all && !values.live) {
+        await workspacesCache.refreshInBackground(apiUrl);
+        const cached = await workspacesCache.read(apiUrl);
+        return cached ? formatWorkspacesTsv(cached) : '';
+      }
+      const workspaces = values.all
+        ? await fetchWorkspaces(apiUrl, {includeArchived: true})
+        : await workspacesCache.fetch(apiUrl);
       if (values.json) {
         return JSON.stringify(workspaces, null, 2);
       }
@@ -100,10 +132,34 @@ export async function runCli(
       const [name, ...others] = rest;
       const required = requireName(name, 'workspace');
       rejectArguments(others);
-      const workspace = await removeWorkspace(await loadApiUrl(), required);
+      const apiUrl = await loadApiUrl();
+      const workspace = await removeWorkspace(apiUrl, required);
+      await removeCachedWorkspace(apiUrl, workspace.id);
       return values.json
         ? JSON.stringify(workspace, null, 2)
         : `Removed workspace ${workspace.name}`;
+    }
+    case 'sleep': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await sleepWorkspace(apiUrl, required);
+      await upsertCachedWorkspace(apiUrl, workspace);
+      return values.json
+        ? JSON.stringify(workspace, null, 2)
+        : `Sleeping workspace ${workspace.name}`;
+    }
+    case REFRESH_COMMAND: {
+      allowOptions(values);
+      const [name = '', token = '', ...others] = rest;
+      rejectArguments(others);
+      if (!isCacheName(name)) {
+        throw new CliError(`Unknown cache: ${name}`);
+      }
+      await runBackgroundRefresh(name, token);
+      return '';
     }
     case 'project':
       return runProjectCommand(rest, values, terminal);
@@ -182,6 +238,7 @@ function parseCliArgs(args: string[]) {
         file: {type: 'string', short: 'f'},
         help: {type: 'boolean', short: 'h'},
         json: {type: 'boolean'},
+        live: {type: 'boolean'},
         name: {type: 'string'},
         tsv: {type: 'boolean'},
         version: {type: 'boolean', short: 'V'},

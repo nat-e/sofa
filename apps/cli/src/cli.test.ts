@@ -5,6 +5,7 @@ import {API_VERSION_HEADER, type StatusResponse} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
+import {spawnSelf} from './self-spawn.ts';
 
 const STATUS: StatusResponse = {
   version: 'sha-1234567',
@@ -57,6 +58,45 @@ describe('sofa status', () => {
     expect(JSON.parse(await runCli(['status', '--json']))).toEqual(STATUS);
   });
 
+  it('prints the last known status at once, and refreshes it in the background', async () => {
+    answer = {status: 200, body: JSON.stringify(STATUS)};
+    const live = await runCli(['status']);
+    expect(spawnSelf).not.toHaveBeenCalled();
+    // Offline
+    answer = {status: 503, body: ''};
+
+    const output = await runCli(['status']);
+    expect(output).toMatch(/\nCached: {16}\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    expect(output.replace(/\nCached: .*/, '')).toBe(live);
+    expect(JSON.parse(await runCli(['status', '--json']))).toEqual({
+      ...STATUS,
+      cached: true,
+      fetchedAt: expect.any(String),
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(spawnSelf).toHaveBeenCalledExactlyOnceWith([
+      '_refresh-cache',
+      'status',
+      expect.any(String),
+    ]);
+  });
+
+  it('waits for the API with --live, and keeps the last known status if it fails', async () => {
+    answer = {status: 200, body: JSON.stringify(STATUS)};
+    await runCli(['status']);
+    answer = {status: 200, body: JSON.stringify({...STATUS, paused: true})};
+    expect(JSON.parse(await runCli(['status', '--live', '--json']))).toEqual({
+      ...STATUS,
+      paused: true,
+    });
+
+    answer = {status: 503, body: ''};
+    await expect(runCli(['status', '--live'])).rejects.toThrow('HTTP 503');
+
+    expect(await runCli(['status'])).toMatch(/Paused: +yes/);
+  });
+
   it('asks to upgrade when the API requires a newer CLI', async () => {
     const error = {
       code: 'CLI_UPGRADE_REQUIRED',
@@ -100,7 +140,10 @@ it.each(['--version', '-V'])('prints the version with %s', async option => {
 });
 
 it.each(['--help', '-h'])('prints the help with %s', async option => {
-  expect(await runCli([option])).toContain('Usage: sofa');
+  const help = await runCli([option]);
+
+  expect(help).toContain('Usage: sofa');
+  expect(help).not.toContain('_refresh-cache');
 });
 
 it.each([
@@ -126,6 +169,12 @@ it.each([
   [['ls', 'life'], /^Too many arguments: life/],
   [['ls', '--name', 'life'], /--name/],
   [['ls', '--tsv', '--json'], /^Choose --tsv or --json/],
+  [['ls', '--tsv', '--json', '--live'], /^Choose --tsv or --json/],
+  [['new', 'life', '--live'], /--live/],
+  [['sleep'], /^Give the name of a workspace/],
+  [['sleep', 'a', 'b'], /^Too many arguments: b/],
+  [['sleep', 'a', '--all'], /--all/],
+  [['_refresh-cache', 'projects', 'token'], /^Unknown cache: projects/],
   [['rm'], /^Give the name of a workspace/],
   [['rm', 'a', 'b'], /^Too many arguments: b/],
   [['rm', 'a', '--tsv'], /--tsv/],
