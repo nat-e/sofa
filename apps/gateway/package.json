@@ -1,0 +1,20 @@
+{
+  "name": "@sofa/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/sofa-gateway-helper src/main.ts",
+    "check": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sofa/contract": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

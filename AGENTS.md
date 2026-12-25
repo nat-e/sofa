@@ -5,12 +5,16 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 - `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`
 - `apps/cli`: the `sofa` command, compiled into a binary with Bun
+- `apps/gateway`: `sofa-gateway-helper`, which decides what an SSH connection to the gateway can do, and finds the workspace it wants. Compiled with Bun, as it ends before the session starts
+- `images/gateway`: the SSH and mosh server on the tailnet, with the scripts around `sofa-gateway-helper`. `sshd_config` is the source of klabs' copy
 - `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener, and `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does
 - `images/workspace`: the image of a workspace's pod. Pi is its last layer
 
 They only share code through `packages/contract`.
 
 In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. Never log a workspace's token or its pod.
+
+`sofa attach` goes from a local tmux session, over mosh or SSH, to the gateway, which connects to the pod's own SSH server and its tmux session `main`. The gateway asks `GET /v1/workspaces/:idOrName/connect` for the pod's address and host key, as it has no access to Kubernetes.
 
 ## Commands
 
@@ -19,10 +23,11 @@ In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces
 - `pnpm db` starts Postgres in Docker, which the tests need
 - `pnpm check` runs Biome, the type checks and Prisma's migration check. `pnpm fix` formats the code
 - `pnpm test` runs the tests. The API's use a database of their own, created for each run
-- `pnpm build` compiles the CLI to `apps/cli/dist/sofa`, and bundles `packages/pod` into `packages/pod/dist`
+- `pnpm build` compiles the CLI to `apps/cli/dist/sofa` and the gateway's helper to `apps/gateway/dist`, and bundles `packages/pod` into `packages/pod/dist`
 - `pnpm --filter @sofa/api dev` starts the API, after `pnpm --filter @sofa/api migrate`
 - `scripts/smoke-test.sh <image>` checks an image built from `apps/api/Dockerfile`, with the compiled CLI
 - `scripts/workspace-smoke-test.sh <image>` checks an image built from `images/workspace/Dockerfile`, for `linux/amd64`
+- `scripts/gateway-smoke-test.sh <image>` checks an image built from `images/gateway/Dockerfile`
 
 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm --filter @sofa/api contract && git diff --exit-code` before each push.
 

@@ -98,9 +98,34 @@ jobs:
 
       - run: scripts/workspace-smoke-test.sh sofa-workspace:ci
 
+  gateway-image:
+    name: Gateway image smoke test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/gateway/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: sofa-gateway:ci
+          cache-from: type=gha,scope=gateway
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=gateway' || '' }}
+
+      - run: scripts/gateway-smoke-test.sh sofa-gateway:ci
+
   publish:
     name: Publish the ${{ matrix.image }} image
-    needs: [checks, image, workspace-image]
+    needs: [checks, image, workspace-image, gateway-image]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -115,6 +140,9 @@ jobs:
           - image: sofa-workspace
             file: images/workspace/Dockerfile
             cache: type=gha,scope=workspace
+          - image: sofa-gateway
+            file: images/gateway/Dockerfile
+            cache: type=gha,scope=gateway
     env:
       IMAGE: ghcr.io/nat-e/${{ matrix.image }}
     steps:

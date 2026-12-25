@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs for every SSH connection, as sshd's ForceCommand. Connects to the workspace that
+# sofa-gateway-helper finds in the client's command, and refuses anything else.
+set -euf
+
+known_hosts=$(mktemp /tmp/sofa-kh.XXXXXX)
+if ! target=$(/usr/local/bin/sofa-gateway-helper "$known_hosts"); then
+  rm -f "$known_hosts"
+  exit 1
+fi
+# The mode, the pod's address and its port
+# shellcheck disable=SC2086 # split on purpose
+set -- $target
+
+case $1 in
+  ssh)
+    exec /usr/local/bin/sofa-attach "$known_hosts" "$2" "$3"
+    ;;
+  mosh)
+    exec /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 \
+      -- /usr/local/bin/sofa-attach "$known_hosts" "$2" "$3"
+    ;;
+esac

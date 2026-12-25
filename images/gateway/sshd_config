@@ -1,0 +1,31 @@
+# The gateway's SSH server. Not in the image: klabs mounts its copy at /etc/sofa-ssh/config, next to
+# authorized_keys. Each needs a subPath, as StrictModes refuses keys in the folder of a ConfigMap,
+# which everyone can write to. scripts/gateway-smoke-test.sh runs with this copy.
+
+Port 2222
+# Tailscale runs in the same pod, and all clients come from it
+ListenAddress 127.0.0.1
+PerSourcePenalties no
+PidFile none
+UsePAM no
+UseDNS no
+
+HostKey /run/ssh/ssh_host_ed25519_key
+PermitRootLogin no
+AllowUsers sofa
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthorizedKeysFile /etc/sofa-ssh/config/authorized_keys
+StrictModes yes
+LoginGraceTime 30
+MaxAuthTries 3
+ClientAliveInterval 60
+ClientAliveCountMax 3
+
+DisableForwarding yes
+PermitTunnel no
+PermitUserRC no
+PermitUserEnvironment no
+# The image's entrypoint sets SOFA_API_PRIVATE_URL with SetEnv, which would replace one here
+ForceCommand /usr/local/bin/sofa-gateway-dispatch
