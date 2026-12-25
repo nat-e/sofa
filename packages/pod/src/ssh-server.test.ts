@@ -150,13 +150,13 @@ it('tells when sshd ends', async () => {
 
 it('stops an sshd that never accepts connections', async () => {
   const pidPath = join(directory, 'pid');
-  // Not with fakeSshd, as Node may start too slowly to write the file in time
+  // Not with fakeSshd, as Node starts slower: this must write the file before the start times out
   writeFileSync(sshdPath, `#!/bin/sh\necho $$ >'${pidPath}'\nexec sleep 60\n`);
   chmodSync(sshdPath, 0o755);
 
   const options = {workspaceName: 'fix-login', gatewayPublicKey: GATEWAY_KEY};
   await expect(
-    startSshServer({...options, directory, sshdPath, port, startTimeoutMs: 1_000}),
+    startSshServer({...options, directory, sshdPath, port, startTimeoutMs: 3_000}),
   ).rejects.toThrow('sshd did not start');
 
   const pid = Number(readFileSync(pidPath, 'utf8'));
