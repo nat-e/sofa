@@ -1,7 +1,8 @@
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
-import {Database, DatabaseUnavailableError, type Settings} from './database.ts';
+import {Database, DatabaseUnavailableError} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {getOrCreateSettings, type Settings} from './settings-store.ts';
 
 const DEFAULT_SETTINGS: Settings = {paused: false, maxLargeWorkspaces: 4};
 
@@ -26,30 +27,8 @@ afterEach(async () => {
   await sql.end();
 });
 
-it('creates one row of settings when first calls are concurrent', async () => {
-  const calls = Array.from({length: 20}, () => database.getOrCreateSettings());
-
-  expect(await Promise.all(calls)).toEqual(calls.map(() => DEFAULT_SETTINGS));
-  const {rows} = await sql.query('SELECT id FROM "Settings"');
-  expect(rows).toEqual([{id: 1}]);
-});
-
-it('returns the stored settings without changing them', async () => {
-  await sql.query(
-    'INSERT INTO "Settings" (paused, "maxLargeWorkspaces", "updatedAt") VALUES (true, 2, NOW())',
-  );
-
-  expect(await database.getOrCreateSettings()).toEqual({paused: true, maxLargeWorkspaces: 2});
-});
-
-it('refuses a second row of settings', async () => {
-  await expect(
-    sql.query('INSERT INTO "Settings" (id, "updatedAt") VALUES (2, NOW())'),
-  ).rejects.toThrow('settings_single_row');
-});
-
 it('reconnects after Postgres closes its connections', async () => {
-  await database.getOrCreateSettings();
+  await getOrCreateSettings(database);
 
   await sql.query(
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
@@ -57,7 +36,7 @@ it('reconnects after Postgres closes its connections', async () => {
   );
 
   await expect
-    .poll(() => database.getOrCreateSettings().catch(() => null))
+    .poll(() => getOrCreateSettings(database).catch(() => null))
     .toEqual(DEFAULT_SETTINGS);
 });
 
@@ -71,22 +50,22 @@ describe('when a query waits for a lock', () => {
     const impatient = databaseWithTimeouts({statement_timeout: '200', query_timeout: '5000'});
     onTestFinished(() => impatient.close());
 
-    await expect(impatient.getOrCreateSettings()).rejects.toThrow(DatabaseUnavailableError);
+    await expect(getOrCreateSettings(impatient)).rejects.toThrow(DatabaseUnavailableError);
 
     await sql.query('ROLLBACK');
-    expect(await impatient.getOrCreateSettings()).toEqual(DEFAULT_SETTINGS);
+    expect(await getOrCreateSettings(impatient)).toEqual(DEFAULT_SETTINGS);
   });
 
   it('reports its own timeout, and does not reuse the stuck connection', async () => {
     const impatient = databaseWithTimeouts({statement_timeout: '0', query_timeout: '500'});
     onTestFinished(() => impatient.close());
 
-    await expect(impatient.getOrCreateSettings()).rejects.toThrow(DatabaseUnavailableError);
+    await expect(getOrCreateSettings(impatient)).rejects.toThrow(DatabaseUnavailableError);
 
     // The lock still blocks the first connection
     await impatient.ping();
     await sql.query('ROLLBACK');
-    expect(await impatient.getOrCreateSettings()).toEqual(DEFAULT_SETTINGS);
+    expect(await getOrCreateSettings(impatient)).toEqual(DEFAULT_SETTINGS);
   });
 });
 
@@ -97,7 +76,7 @@ it('does not report a missing table as an unreachable Postgres', async () => {
   const unmigrated = new Database(url.href);
   onTestFinished(() => unmigrated.close());
 
-  await expect(unmigrated.getOrCreateSettings()).rejects.toMatchObject({sqlState: '42P01'});
+  await expect(getOrCreateSettings(unmigrated)).rejects.toMatchObject({sqlState: '42P01'});
 });
 
 it('closes once', async () => {
@@ -110,5 +89,5 @@ it('reports an unreachable Postgres', async () => {
   const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
 
   await expect(unreachable.ping()).rejects.toThrow(DatabaseUnavailableError);
-  await expect(unreachable.getOrCreateSettings()).rejects.toThrow(DatabaseUnavailableError);
+  await expect(getOrCreateSettings(unreachable)).rejects.toThrow(DatabaseUnavailableError);
 });

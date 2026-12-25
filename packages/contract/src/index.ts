@@ -1,5 +1,30 @@
 import {z} from 'zod';
 
+export {
+  type ErrorEnvelope,
+  ErrorEnvelopeSchema,
+  type ValidationDetail,
+  ValidationDetailSchema,
+} from './error.ts';
+export {
+  type ParseProjectResult,
+  type Project,
+  type ProjectConfig,
+  ProjectConfigSchema,
+  type ProjectListResponse,
+  ProjectListResponseSchema,
+  ProjectNameSchema,
+  ProjectSchema,
+  type ProjectSummary,
+  ProjectSummarySchema,
+  parseProjectConfig,
+} from './project.ts';
+export {
+  formatProjectYaml,
+  parseProjectYaml,
+  renderProjectTemplate,
+} from './project-yaml.ts';
+
 /** The request header that carries the CLI's version. */
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
@@ -30,14 +55,3 @@ export const StatusResponseSchema = z.object({
 });
 /** The control plane's version, settings and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;
-
-/** The body of every error response. `code` is any string, so older CLIs accept new codes. */
-export const ErrorEnvelopeSchema = z.object({
-  error: z.object({
-    code: z.string(),
-    message: z.string(),
-    minVersion: z.string().optional(),
-  }),
-});
-/** The error a failed request answers with. */
-export type ErrorEnvelope = z.infer<typeof ErrorEnvelopeSchema>;

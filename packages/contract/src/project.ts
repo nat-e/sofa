@@ -1,0 +1,281 @@
+import {z} from 'zod';
+import {type ValidationDetail, validationDetails} from './error.ts';
+
+const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const DNS_LABEL_PATTERN = new RegExp(`^${DNS_LABEL}$`);
+const DNS_SUBDOMAIN_PATTERN = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})*$`);
+
+const HOST_LABEL = '[a-zA-Z0-9]+(?:-+[a-zA-Z0-9]+)*';
+// Without a dot, a port or `localhost`, the first segment belongs to the image's path
+const REGISTRY = `(?:${HOST_LABEL}(?:\\.${HOST_LABEL})+(?::\\d+)?|${HOST_LABEL}:\\d+|localhost)`;
+const IMAGE_PATH_SEGMENT = '[a-z0-9]+(?:[._-][a-z0-9]+)*';
+const IMAGE_PATTERN = new RegExp(
+  `^(?:${REGISTRY}/)?${IMAGE_PATH_SEGMENT}(?:/${IMAGE_PATH_SEGMENT})*` +
+    '(?::(?<tag>[A-Za-z0-9_][A-Za-z0-9._-]{0,127}))?(?<digest>@sha256:[a-f0-9]{64})?$',
+);
+
+/** The parts of a branch's name that `git check-ref-format` refuses. */
+const INVALID_BRANCH_PATTERN =
+  /[\p{Cc} ~^:?*[\\]|\.\.|\/\/|@\{|^[-/]|[/.]$|^@$|(?:^|\/)\.|\.lock(?:\/|$)/u;
+
+function isPinnedImage(image: string): boolean {
+  const groups = IMAGE_PATTERN.exec(image)?.groups;
+  if (!groups) {
+    return false;
+  }
+  const {tag, digest} = groups;
+  return tag?.toLowerCase() !== 'latest' && (tag !== undefined || digest !== undefined);
+}
+
+/** Returns the URL if it is an `https://` one without credentials, or else null. */
+function parsePublicHttpsUrl(value: string): URL | null {
+  // The parser would silently drop or replace whitespace, control characters and backslashes
+  if (!/^https:\/\/[^\s\p{Cc}\\]+$/u.test(value)) {
+    return null;
+  }
+  const url = URL.parse(value);
+  return url && !url.username && !url.password ? url : null;
+}
+
+function isRepoUrl(value: string): boolean {
+  const url = parsePublicHttpsUrl(value);
+  return url !== null && /[^/]/.test(url.pathname) && !value.includes('#');
+}
+
+/** Returns whether a path without a leading slash stays inside the folder it starts from. */
+function isInnerPath(path: string): boolean {
+  return (
+    !/[\p{Cc}\\]/u.test(path) &&
+    path.split('/').every(segment => !['', '.', '..'].includes(segment))
+  );
+}
+
+function isMountPath(path: string): boolean {
+  return (
+    path.startsWith('/') && isInnerPath(path.slice(1)) && !/^\/(?:proc|sys|dev)(?:\/|$)/.test(path)
+  );
+}
+
+/** Returns a check that reports each item of a list whose `field` repeats an earlier item's. */
+function uniqueBy<Field extends string>(field: Field) {
+  return (items: Array<Record<Field, unknown>>, context: z.RefinementCtx): void => {
+    const seen = new Set<unknown>();
+    for (const [index, item] of items.entries()) {
+      const value = item[field];
+      if (seen.has(value)) {
+        context.addIssue({
+          code: 'custom',
+          path: [index, field],
+          message: `Duplicate ${field} "${value}"`,
+        });
+      }
+      seen.add(value);
+    }
+  };
+}
+
+// Postgres cannot store NUL characters
+const TextSchema = z.string().refine(value => !value.includes('\0'), 'Must not contain NUL');
+
+/** A text field that is null when missing. */
+const OptionalTextSchema = TextSchema.refine(value => value.trim() !== '', 'Must not be blank')
+  .nullable()
+  .default(null);
+
+const OptionalToolsUrlSchema = z
+  .string()
+  .refine(
+    value => parsePublicHttpsUrl(value) !== null,
+    'Must be an https:// URL without credentials',
+  )
+  .nullable()
+  .default(null);
+
+const ProjectSizeSchema = z.enum(['small', 'large']);
+const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
+
+/** The name of a project, which never changes. */
+export const ProjectNameSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/,
+    'Must be 1 to 63 lowercase letters, digits, - or _, and start and end with a letter or digit',
+  );
+
+const RepoConfigSchema = z.strictObject({
+  name: z
+    .string()
+    .regex(
+      /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/,
+      'Must be a folder name of 1 to 63 letters, digits, ., - or _, and start with a letter or digit',
+    ),
+  url: z
+    .string()
+    .refine(isRepoUrl, "Must be a repo's https:// URL, without credentials or #fragment"),
+  defaultBranch: z
+    .string()
+    .min(1, 'Must not be empty')
+    .max(255, 'Must be at most 255 characters')
+    .refine(value => !INVALID_BRANCH_PATTERN.test(value), 'Must be a valid Git branch name')
+    .default('main'),
+  access: RepoAccessSchema.default('branches'),
+});
+
+const MountConfigSchema = z.strictObject({
+  path: z
+    .string()
+    .refine(
+      isMountPath,
+      'Must be an absolute path without . or .. segments, outside /proc, /sys and /dev',
+    ),
+  folder: z
+    .string()
+    .refine(isInnerPath, 'Must be a relative path in the workspace, without . or .. segments'),
+});
+
+const ServiceConfigSchema = z.strictObject({
+  name: z
+    .string()
+    .regex(
+      DNS_LABEL_PATTERN,
+      'Must be 1 to 63 lowercase letters, digits or -, and start and end with a letter or digit',
+    )
+    .refine(
+      name => name !== 'workspace' && !/^(?:sofa|init)-/.test(name),
+      'Must not be "workspace", or start with "sofa-" or "init-", which Sofa uses',
+    ),
+  image: z
+    .string()
+    .refine(
+      isPinnedImage,
+      'Must be an image pinned to a tag other than latest, such as postgres:18.3, or to a @sha256: digest',
+    ),
+  variables: z
+    .record(
+      z
+        .string()
+        .regex(
+          /^[A-Za-z_][A-Za-z0-9_]*$/,
+          'A variable name must only have letters, digits and _, and not start with a digit',
+        ),
+      TextSchema,
+    )
+    .default({}),
+  mounts: z.array(MountConfigSchema).superRefine(uniqueBy('path')).default([]),
+});
+
+const PreviewConfigSchema = z.strictObject({
+  // Leaves room for "-" and a 32-character token in a DNS label
+  name: z
+    .string()
+    .regex(
+      /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/,
+      'Must be 1 to 30 lowercase letters, digits or -, start with a letter and not end with -',
+    ),
+  port: z.int().min(1).max(65_535),
+});
+
+/**
+ * The description of a project that the user writes, in YAML or JSON. Refuses unknown fields, to
+ * catch typos.
+ */
+export const ProjectConfigSchema = z.strictObject({
+  name: ProjectNameSchema,
+  size: ProjectSizeSchema.default('small'),
+  setupCommand: OptionalTextSchema,
+  devCommand: OptionalTextSchema,
+  instructions: OptionalTextSchema,
+  secretName: z
+    .string()
+    .max(253, 'Must be at most 253 characters')
+    .regex(DNS_SUBDOMAIN_PATTERN, "Must be a Kubernetes secret's name, such as sofa-project-life")
+    .nullable()
+    .default(null),
+  readToolsUrl: OptionalToolsUrlSchema,
+  writeToolsUrl: OptionalToolsUrlSchema,
+  maxWorkspaces: z.int32().min(1).nullable().default(null),
+  paused: z.boolean().default(false),
+  repos: z.array(RepoConfigSchema).superRefine(uniqueBy('name')).default([]),
+  services: z.array(ServiceConfigSchema).superRefine(uniqueBy('name')).default([]),
+  previews: z
+    .array(PreviewConfigSchema)
+    .superRefine(uniqueBy('name'))
+    .superRefine(uniqueBy('port'))
+    .default([]),
+});
+/** A valid project, with its defaults filled in. The first repo is the start folder. */
+export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
+
+/** A valid project, or everything wrong with it. */
+export type ParseProjectResult =
+  {ok: true; config: ProjectConfig} | {ok: false; errors: ValidationDetail[]};
+
+/** Validates what the user wrote to describe a project. */
+export function parseProjectConfig(value: unknown): ParseProjectResult {
+  const result = ProjectConfigSchema.safeParse(value);
+  return result.success
+    ? {ok: true, config: result.data}
+    : {ok: false, errors: validationDetails(result.error)};
+}
+
+/** The body of `GET /v1/projects/:name`, and of a successful `POST` or `PUT`. */
+export const ProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size: ProjectSizeSchema,
+  setupCommand: z.string().nullable(),
+  devCommand: z.string().nullable(),
+  instructions: z.string().nullable(),
+  secretName: z.string().nullable(),
+  readToolsUrl: z.string().nullable(),
+  writeToolsUrl: z.string().nullable(),
+  maxWorkspaces: z.number().nullable(),
+  paused: z.boolean(),
+  repos: z.array(
+    z.object({
+      name: z.string(),
+      url: z.string(),
+      defaultBranch: z.string(),
+      access: RepoAccessSchema,
+    }),
+  ),
+  services: z.array(
+    z.object({
+      name: z.string(),
+      image: z.string(),
+      variables: z.record(z.string(), z.string()),
+      mounts: z.array(z.object({path: z.string(), folder: z.string()})),
+    }),
+  ),
+  previews: z.array(z.object({name: z.string(), port: z.number()})),
+  preparedAt: z.iso.datetime().nullable(),
+  prepareError: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+/** A stored project: its config, and what the control plane keeps about it. */
+export type Project = z.infer<typeof ProjectSchema>;
+
+/** A project in the body of `GET /v1/projects`. */
+export const ProjectSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size: ProjectSizeSchema,
+  paused: z.boolean(),
+  repoCount: z.number(),
+  serviceCount: z.number(),
+  previewCount: z.number(),
+  preparedAt: z.iso.datetime().nullable(),
+  prepareError: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+/** A stored project, with counts instead of its repos, services and previews. */
+export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
+
+/** The body of `GET /v1/projects`. */
+export const ProjectListResponseSchema = z.object({
+  projects: z.array(ProjectSummarySchema),
+});
+/** The projects, ordered by name. */
+export type ProjectListResponse = z.infer<typeof ProjectListResponseSchema>;

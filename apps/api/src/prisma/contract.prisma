@@ -14,3 +14,116 @@ model Settings {
 
   @@check(expression: sql`id = 1`, name: "settings_single_row")
 }
+
+/// How much memory a project's workspaces get: 1 GB or 8 GB, services included.
+enum ProjectSize {
+  @@type("pg/text@1")
+  small
+  large
+}
+
+/// What a workspace can do in a repo: read it, push branches, or also commit to the default branch.
+enum RepoAccess {
+  @@type("pg/text@1")
+  read
+  branches
+  direct
+}
+
+/// What workspaces start from.
+model Project {
+  id            Uuid               @id @onCreate(uuid(7))
+  name          String             @unique
+  size          ProjectSize        @default(small)
+  setupCommand  String?
+  devCommand    String?
+  instructions  String?
+  /// The name of a Kubernetes secret, never its value.
+  secretName    String?
+  readToolsUrl  String?
+  writeToolsUrl String?
+  /// No limit of its own when null.
+  maxWorkspaces Int?
+  /// When its files were last prepared for new workspaces.
+  preparedAt    DateTime?
+  prepareError  String?
+  paused        Boolean            @default(false)
+  createdAt     temporal.CreatedAt
+  updatedAt     temporal.UpdatedAt
+
+  repos    Repo[]
+  services Service[]
+  previews Preview[]
+
+  @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
+}
+
+/// A Git repo a project's workspaces clone.
+model Repo {
+  id            Uuid       @id @onCreate(uuid(7))
+  projectId     Uuid
+  project       Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name          String
+  url           String
+  defaultBranch String     @default("main")
+  access        RepoAccess @default(branches)
+  /// Starts at 0, the repo workspaces start in.
+  position      Int
+
+  @@unique([projectId, name])
+  @@unique([projectId, position])
+  @@index([projectId])
+  @@check(expression: sql`position >= 0`, name: "repo_position_non_negative")
+}
+
+/// A container that runs next to a project's workspaces.
+model Service {
+  id        Uuid              @id @onCreate(uuid(7))
+  projectId Uuid
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  image     String
+  variables ServiceVariable[]
+  mounts    ServiceMount[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+/// An environment variable of a service. Not for secrets.
+model ServiceVariable {
+  id        Uuid    @id @onCreate(uuid(7))
+  serviceId Uuid
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  name      String
+  value     String
+
+  @@unique([serviceId, name])
+  @@index([serviceId])
+}
+
+/// A folder of the workspace that a service sees at a path.
+model ServiceMount {
+  id        Uuid    @id @onCreate(uuid(7))
+  serviceId Uuid
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  path      String
+  folder    String
+
+  @@unique([serviceId, path])
+  @@index([serviceId])
+}
+
+/// A port of a project's workspaces to open in a browser.
+model Preview {
+  id        Uuid    @id @onCreate(uuid(7))
+  projectId Uuid
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  port      Int
+
+  @@unique([projectId, name])
+  @@unique([projectId, port])
+  @@index([projectId])
+  @@check(expression: sql`port BETWEEN 1 AND 65535`, name: "preview_port_range")
+}

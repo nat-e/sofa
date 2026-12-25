@@ -1,5 +1,5 @@
 import {SqlConnectionError, SqlQueryError} from '@prisma/orm-family-sql/errors';
-import postgres from '@prisma/orm-postgres/runtime';
+import postgres, {type PostgresClient} from '@prisma/orm-postgres/runtime';
 import {contractFromJson} from '@prisma/orm-postgres/static';
 import {Client, Pool} from 'pg';
 import {log} from './log.ts';
@@ -10,12 +10,6 @@ const CONTRACT = contractFromJson<Contract>(contractJson);
 
 /** The SQLSTATE of a statement Postgres canceled, as `statement_timeout` does. */
 const QUERY_CANCELED = '57014';
-
-/** The control plane's settings. */
-export interface Settings {
-  paused: boolean;
-  maxLargeWorkspaces: number;
-}
 
 /** An error thrown when Postgres cannot be reached, or does not answer in time. */
 export class DatabaseUnavailableError extends Error {
@@ -47,7 +41,7 @@ class DisconnectingClient extends Client {
 /** The control plane's Postgres. Connects on first use, and again after Postgres restarts. */
 export class Database {
   private readonly pool: Pool;
-  private readonly client;
+  private readonly client: PostgresClient<Contract>;
   private closePromise?: Promise<void>;
 
   constructor(url: string) {
@@ -87,21 +81,8 @@ export class Database {
    * @throws {DatabaseUnavailableError}
    */
   async ping(): Promise<void> {
-    const plan = this.client.raw.sql`SELECT 1`.affectedCount().build();
-    await this.run(() => this.client.runtime().execute(plan));
-  }
-
-  /**
-   * Returns the settings, created with their defaults on first use.
-   *
-   * @throws {DatabaseUnavailableError}
-   */
-  async getOrCreateSettings(): Promise<Settings> {
-    const settings = this.client.orm.public.Settings.select('paused', 'maxLargeWorkspaces');
-    // The upsert is atomic, so concurrent first calls all get the same row. It also writes when the
-    // row exists, hence the read before it
-    return this.run(
-      async () => (await settings.first()) ?? (await settings.upsert({create: {}, update: {}})),
+    await this.run(client =>
+      client.runtime().execute(client.raw.sql`SELECT 1`.affectedCount().build()),
     );
   }
 
@@ -111,10 +92,14 @@ export class Database {
     return this.closePromise;
   }
 
-  /** Runs queries, and reports a Postgres that does not answer as a `DatabaseUnavailableError`. */
-  private async run<T>(queries: () => Promise<T>): Promise<T> {
+  /**
+   * Runs queries with the Prisma client, and returns their result.
+   *
+   * @throws {DatabaseUnavailableError} If Postgres does not answer.
+   */
+  async run<T>(queries: (client: PostgresClient<Contract>) => Promise<T>): Promise<T> {
     try {
-      return await queries();
+      return await queries(this.client);
     } catch (error) {
       if (
         SqlConnectionError.is(error) ||

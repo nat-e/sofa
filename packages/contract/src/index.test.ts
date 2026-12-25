@@ -43,4 +43,11 @@ describe('ErrorEnvelopeSchema', () => {
 
     expect(ErrorEnvelopeSchema.parse(envelope)).toEqual(envelope);
   });
+
+  it('keeps the details of invalid fields', () => {
+    const details = [{path: 'repos.0.name', message: 'Duplicate name "app"'}];
+    const envelope = {error: {code: 'VALIDATION_ERROR', message: 'Invalid project', details}};
+
+    expect(ErrorEnvelopeSchema.parse(envelope)).toEqual(envelope);
+  });
 });

@@ -321,7 +321,7 @@ JSON. `/v1` changes only add fields: the CLI ignores those it doesn't know, and 
 
 | Port | Routes |
 | --- | --- |
-| **Private**, through the gateway | `projects`, `projects/:id/prepare`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers/:id/login`, `settings` |
+| **Private**, through the gateway | `projects`, `projects/:name/prepare`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers/:id/login`, `settings` |
 | **Internal**, workspace pods with their own token | `report`, `messages`, `provider-tokens`, `git-credential`, `mcp` |
 | **Public** | `POST /webhooks/metorial` on `sofa.k-labs.io`, and previews on `<preview-domain>` |
 

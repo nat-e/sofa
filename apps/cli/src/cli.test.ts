@@ -2,7 +2,7 @@ import {once} from 'node:events';
 import {createServer, type IncomingMessage, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {API_VERSION_HEADER, type StatusResponse} from '@sofa/contract';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
 
@@ -112,4 +112,21 @@ it.each([
 
   await expect(run).rejects.toThrow(CliError);
   await expect(run).rejects.toThrow(message);
+});
+
+it.each([
+  [['status', 'now'], /^Too many arguments: now/],
+  [['projects', 'life', 'work'], /^Too many arguments: life work/],
+  [['project', 'new', 'life', 'work'], /^Too many arguments: work/],
+  [['project', 'edit'], /^Give the name/],
+  [['project', 'export'], /^Give the name/],
+  [['project', 'export', 'life', '--json'], /--json/],
+])('rejects the arguments %j before it needs a config', async (args, message) => {
+  vi.stubEnv('SOFA_API_URL', '');
+  vi.stubEnv('XDG_CONFIG_HOME', '/missing');
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+
+  await expect(runCli(args)).rejects.toThrow(message);
 });
