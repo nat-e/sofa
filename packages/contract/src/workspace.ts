@@ -84,6 +84,28 @@ export const WorkspaceListResponseSchema = z.object({workspaces: z.array(Workspa
 /** The workspaces, newest first. */
 export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
 
+/** An Ed25519 public key as OpenSSH writes it, without a comment. */
+export const SshEd25519PublicKeySchema = z
+  .string()
+  // The first characters encode the type of the key and its length
+  .regex(
+    /^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA[A-Za-z0-9+/]{44}$/,
+    'Must be an OpenSSH Ed25519 public key without a comment',
+  );
+
+/** The body of `GET /v1/workspaces/:idOrName/connect`. */
+export const WorkspaceConnectResponseSchema = z.object({
+  workspaceId: z.uuid(),
+  name: WorkspaceNameSchema,
+  state: z.literal('running'),
+  podIp: z.union([z.ipv4(), z.ipv6()]),
+  sshPort: z.number().int().min(1).max(65_535),
+  /** The only host key to accept from the pod. */
+  sshHostPublicKey: SshEd25519PublicKeySchema,
+});
+/** The address and host key of a running workspace's SSH server, which only the gateway reaches. */
+export type WorkspaceConnectResponse = z.infer<typeof WorkspaceConnectResponseSchema>;
+
 /** The body of `POST /internal/report`, which a workspace's pod sends. */
 export const WorkspaceReportSchema = z.strictObject({
   /** Whether the pod finished setting itself up. */
@@ -100,6 +122,8 @@ export const WorkspaceReportSchema = z.strictObject({
     .optional(),
   /** Whether Pi is at work, which keeps the workspace active. */
   activity: z.boolean().optional(),
+  /** The host key of the pod's SSH server, new each time the pod starts. */
+  sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
 });
 /** The state of a workspace, as its pod reports it. */
 export type WorkspaceReport = z.infer<typeof WorkspaceReportSchema>;

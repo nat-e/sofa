@@ -4,13 +4,19 @@ import {
   AgentStateSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  SshEd25519PublicKeySchema,
   type Workspace,
+  type WorkspaceConnectResponse,
+  WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
   WorkspaceNameSchema,
   WorkspaceReportSchema,
   WorkspaceSchema,
   WorkspaceStateSchema,
 } from './workspace.ts';
+
+const PUBLIC_KEY =
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+';
 
 describe('WorkspaceNameSchema', () => {
   it.each(['a', '1', 'fix-login', 'a--b', 'a'.repeat(30)])('accepts %s', name => {
@@ -92,7 +98,13 @@ describe('WorkspaceReportSchema', () => {
   });
 
   it('accepts every field', () => {
-    const report = {ready: true, agentState: 'waiting', waitingFor: 'Deploy?', activity: false};
+    const report = {
+      ready: true,
+      agentState: 'waiting',
+      waitingFor: 'Deploy?',
+      activity: false,
+      sshHostPublicKey: PUBLIC_KEY,
+    };
 
     expect(WorkspaceReportSchema.parse(report)).toEqual(report);
     expect(WorkspaceReportSchema.parse({...report, waitingFor: null}).waitingFor).toBeNull();
@@ -111,7 +123,59 @@ describe('WorkspaceReportSchema', () => {
     {agentState: 'waiting', waitingFor: '\u009b31mDeploy?'},
     {agentState: 'waiting', waitingFor: 'a'.repeat(MAX_WAITING_FOR_LENGTH + 1)},
     {agentState: 'idle', state: 'running'},
+    {agentState: 'idle', sshHostPublicKey: null},
+    {agentState: 'idle', sshHostPublicKey: `${PUBLIC_KEY} root@pod`},
   ])('rejects %j', report => {
     expect(WorkspaceReportSchema.safeParse(report).success).toBe(false);
+  });
+});
+
+describe('SshEd25519PublicKeySchema', () => {
+  it('accepts a key', () => {
+    expect(SshEd25519PublicKeySchema.parse(PUBLIC_KEY)).toBe(PUBLIC_KEY);
+  });
+
+  it.each([
+    '',
+    PUBLIC_KEY.slice(0, -1),
+    `${PUBLIC_KEY}A`,
+    `${PUBLIC_KEY}\n`,
+    ` ${PUBLIC_KEY}`,
+    `${PUBLIC_KEY} sofa@gateway`,
+    `${PUBLIC_KEY}\n${PUBLIC_KEY}`,
+    `command="id" ${PUBLIC_KEY}`,
+    PUBLIC_KEY.replace('ssh-ed25519', 'ssh-rsa'),
+    PUBLIC_KEY.replace('+', '='),
+  ])('rejects %j', key => {
+    expect(SshEd25519PublicKeySchema.safeParse(key).success).toBe(false);
+  });
+});
+
+describe('WorkspaceConnectResponseSchema', () => {
+  const target: WorkspaceConnectResponse = {
+    workspaceId: '0197f3a0-0000-7000-8000-000000000000',
+    name: 'taxes',
+    state: 'running',
+    podIp: '10.42.0.17',
+    sshPort: 2222,
+    sshHostPublicKey: PUBLIC_KEY,
+  };
+
+  it.each(['10.42.0.17', 'fd00::17'])('accepts the address %s', podIp => {
+    expect(WorkspaceConnectResponseSchema.parse({...target, podIp})).toEqual({...target, podIp});
+  });
+
+  it.each([
+    {podIp: 'pod.example'},
+    {podIp: '10.42.0.17 -oProxyCommand=id'},
+    {podIp: null},
+    {sshPort: 0},
+    {sshPort: 65_536},
+    {sshHostPublicKey: 'ssh-ed25519 AAAA'},
+    {state: 'starting'},
+    {name: '-a'},
+    {workspaceId: 'taxes'},
+  ])('rejects %j', fields => {
+    expect(WorkspaceConnectResponseSchema.safeParse({...target, ...fields}).success).toBe(false);
   });
 });
