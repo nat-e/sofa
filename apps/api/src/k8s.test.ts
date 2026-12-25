@@ -8,8 +8,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {containerStatus} from '../test/fake-cluster.ts';
 import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {
+  type ClusterPod,
+  type ClusterPvc,
   ClusterRefusedError,
   createKubernetesCluster,
   PodAlreadyExistsError,
@@ -24,14 +27,14 @@ interface RecordedRequest {
   body: string;
 }
 
-const POD = buildPod(WORKSPACE, PROJECT, 'secret-token', RUNTIME);
+const POD = buildPod(WORKSPACE, PROJECT, {version: 2, token: 'secret-token'}, RUNTIME);
 const PVC = buildPvc(WORKSPACE, RUNTIME);
 const NAME = `ws-${WORKSPACE.id}`;
 
 let directory: string;
 let server: Server;
 let requests: RecordedRequest[];
-let answer: (response: ServerResponse) => void;
+let answer: (response: ServerResponse, url: string) => void;
 
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-k8s-'));
@@ -69,7 +72,7 @@ beforeEach(() => {
         authorization: headers.authorization,
         body: await text(request),
       });
-      answer(response);
+      answer(response, url ?? '');
     },
   );
 });
@@ -154,6 +157,196 @@ it('reports a pod that already exists, as it may still be stopping', async () =>
   answerStatus(409);
 
   await expect(cluster.createPod(POD)).rejects.toThrow(PodAlreadyExistsError);
+});
+
+describe('deleting only the resource with a uid', () => {
+  it('sends the uid as a precondition', async () => {
+    const cluster = await connect();
+    answerStatus(200);
+
+    await cluster.deletePod(NAME, {uid: 'uid-1'});
+    await cluster.deletePvc(NAME, {uid: 'uid-2'});
+
+    expect(requests.map(({body}) => JSON.parse(body))).toEqual([
+      {preconditions: {uid: 'uid-1'}},
+      {preconditions: {uid: 'uid-2'}},
+    ]);
+  });
+
+  it.each([404, 409])('accepts that it is gone or replaced, with %i', async status => {
+    const cluster = await connect();
+    answerStatus(status);
+
+    await cluster.deletePod(NAME, {uid: 'uid-1'});
+    await cluster.deletePvc(NAME, {uid: 'uid-1'});
+
+    expect(requests).toHaveLength(2);
+  });
+
+  it('reports a conflict without a uid', async () => {
+    const cluster = await connect();
+    answerStatus(409);
+
+    await expect(cluster.deletePod(NAME)).rejects.toThrow('HTTP 409');
+  });
+});
+
+describe('reading', () => {
+  const metadata = {
+    uid: 'uid-1',
+    name: NAME,
+    labels: POD.metadata.labels,
+    creationTimestamp: '2026-12-25T10:00:00Z',
+  };
+  const resource: ClusterPvc = {
+    uid: 'uid-1',
+    name: NAME,
+    workspaceId: WORKSPACE.id,
+    createdAt: new Date('2026-12-25T10:00:00Z'),
+    deletionTimestamp: null,
+  };
+  const emptyPod: ClusterPod = {
+    ...resource,
+    startVersion: 2,
+    phase: 'Pending',
+    podIp: null,
+    reason: null,
+    message: null,
+    initContainers: [],
+    containers: [],
+  };
+
+  it('returns a pod with the state of its containers', async () => {
+    const cluster = await connect();
+    answerStatus(200, {
+      metadata: {...metadata, deletionTimestamp: '2026-12-25T11:00:00Z'},
+      status: {
+        phase: 'Running',
+        podIP: '10.0.0.7',
+        reason: 'Evicted',
+        message: 'Low on memory',
+        initContainerStatuses: [
+          {
+            name: 'init-workspace',
+            restartCount: 0,
+            state: {terminated: {reason: 'Completed', exitCode: 0}},
+            lastState: {},
+          },
+        ],
+        containerStatuses: [
+          {
+            name: 'workspace',
+            restartCount: 1,
+            state: {waiting: {reason: 'CrashLoopBackOff', message: 'back-off 10s'}},
+            lastState: {terminated: {exitCode: 137, reason: 'OOMKilled'}},
+          },
+          {name: 'db', restartCount: 0, state: {running: {startedAt: '2026-12-25T10:00:05Z'}}},
+        ],
+      },
+    });
+
+    expect(await cluster.getPod(NAME)).toEqual({
+      ...emptyPod,
+      deletionTimestamp: new Date('2026-12-25T11:00:00Z'),
+      phase: 'Running',
+      podIp: '10.0.0.7',
+      reason: 'Evicted',
+      message: 'Low on memory',
+      initContainers: [
+        containerStatus('init-workspace', {terminatedReason: 'Completed', terminatedExitCode: 0}),
+      ],
+      containers: [
+        containerStatus('workspace', {
+          restartCount: 1,
+          waitingReason: 'CrashLoopBackOff',
+          waitingMessage: 'back-off 10s',
+          lastTerminatedReason: 'OOMKilled',
+          lastTerminatedExitCode: 137,
+        }),
+        containerStatus('db'),
+      ],
+    });
+    expect(requests).toMatchObject([
+      {method: 'GET', url: `/api/v1/namespaces/sofa-workspaces/pods/${NAME}`, body: ''},
+    ]);
+  });
+
+  it('returns null for a pod that is missing', async () => {
+    const cluster = await connect();
+    answerStatus(404);
+
+    expect(await cluster.getPod(NAME)).toBeNull();
+  });
+
+  it.each([undefined, '', 'v2', '-1'])('has no start version when the label is %j', async label => {
+    const cluster = await connect();
+    const labels = {...metadata.labels, 'sofa.k-labs.io/start-version': label};
+    answerStatus(200, {metadata: {...metadata, labels}, status: {phase: 'Pending'}});
+
+    expect(await cluster.getPod(NAME)).toEqual({...emptyPod, startVersion: null});
+  });
+
+  it('lists every page, and only what belongs to a workspace', async () => {
+    const cluster = await connect();
+    const {'sofa.k-labs.io/workspace-id': _id, ...otherLabels} = metadata.labels;
+    const status = {phase: 'Pending'};
+    answer = (response, url) => {
+      const token = new URL(url, 'https://localhost').searchParams.get('continue');
+      const page = token
+        ? {metadata: {}, items: [{metadata: {...metadata, uid: 'uid-2'}, status}]}
+        : {
+            metadata: {continue: 'a+b/c=&d'},
+            items: [
+              {metadata: metadata, status},
+              {metadata: {...metadata, name: 'prepared-watch-club'}, status},
+              {metadata: {...metadata, labels: otherLabels}, status},
+            ],
+          };
+      response.writeHead(200).end(JSON.stringify(page));
+    };
+
+    expect(await cluster.listPods()).toEqual([emptyPod, {...emptyPod, uid: 'uid-2'}]);
+    expect(await cluster.listPvcs()).toEqual([resource, {...resource, uid: 'uid-2'}]);
+
+    const queries = requests.map(({url = ''}) => {
+      const {pathname, searchParams} = new URL(url, 'https://localhost');
+      return [pathname.split('/').at(-1), Object.fromEntries(searchParams)];
+    });
+    const query = {
+      labelSelector: 'app.kubernetes.io/managed-by=sofa,sofa.k-labs.io/workspace-id',
+      limit: '500',
+    };
+    expect(queries).toEqual([
+      ['pods', query],
+      ['pods', {...query, continue: 'a+b/c=&d'}],
+      ['persistentvolumeclaims', query],
+      ['persistentvolumeclaims', {...query, continue: 'a+b/c=&d'}],
+    ]);
+  });
+
+  it('fails when a page is missing, rather than return the others', async () => {
+    const cluster = await connect();
+    answer = (response, url) => {
+      const page = {metadata: {continue: 'next'}, items: []};
+      response.writeHead(url.includes('continue') ? 410 : 200).end(JSON.stringify(page));
+    };
+
+    await expect(cluster.listPods()).rejects.toThrow('HTTP 410');
+    await expect(cluster.listPvcs()).rejects.toThrow('HTTP 410');
+  });
+
+  it.each(['', '{', '{}', '{"metadata": {}, "items": [{}]}'])(
+    'fails on the unexpected list %j',
+    async list => {
+      const cluster = await connect();
+      answer = response => {
+        response.writeHead(200).end(list);
+      };
+
+      await expect(cluster.listPods()).rejects.toThrow();
+      await expect(cluster.listPvcs()).rejects.toThrow();
+    },
+  );
 });
 
 describe('when Kubernetes fails', () => {

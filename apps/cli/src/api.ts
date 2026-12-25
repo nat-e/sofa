@@ -105,6 +105,15 @@ export function createWorkspace(
 }
 
 /**
+ * Queues the failed workspace with this name or ID again, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function retryWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/retry`);
+}
+
+/**
  * Removes the workspace with this name or ID, and returns it.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.

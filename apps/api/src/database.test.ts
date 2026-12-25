@@ -1,10 +1,11 @@
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Database, DatabaseUnavailableError} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {getOrCreateSettings, type Settings} from './settings-store.ts';
 
 const DEFAULT_SETTINGS: Settings = {paused: false, maxLargeWorkspaces: 4};
+const LOCK_KEY = 1234;
 
 let database: Database;
 let sql: Client;
@@ -66,6 +67,87 @@ describe('when a query waits for a lock', () => {
     await impatient.ping();
     await sql.query('ROLLBACK');
     expect(await getOrCreateSettings(impatient)).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
+describe('tryWithAdvisoryLock', () => {
+  /** Returns how many connections hold the lock. */
+  async function countLocks(): Promise<number | null> {
+    const {rowCount} = await sql.query(
+      `SELECT FROM pg_locks JOIN pg_database ON pg_database.oid = pg_locks.database
+       WHERE locktype = 'advisory' AND objid = $1 AND granted AND datname = current_database()`,
+      [LOCK_KEY],
+    );
+    return rowCount;
+  }
+
+  /** Closes the connection that holds the lock, as a restart of Postgres does. */
+  async function terminateHolder(): Promise<void> {
+    await sql.query(
+      `SELECT pg_terminate_backend(pid) FROM pg_locks
+       WHERE locktype = 'advisory' AND objid = $1 AND granted`,
+      [LOCK_KEY],
+    );
+  }
+
+  it('runs one of several concurrent tasks, on the same pool and on others', async () => {
+    const other = new Database(databaseUrl());
+    onTestFinished(() => other.close());
+    const finished = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const holding = database.tryWithAdvisoryLock(LOCK_KEY, () => {
+      started.resolve();
+      return finished.promise;
+    });
+    await started.promise;
+    const refused = vi.fn(async () => undefined);
+
+    expect(await database.tryWithAdvisoryLock(LOCK_KEY, refused)).toBe(false);
+    expect(await other.tryWithAdvisoryLock(LOCK_KEY, refused)).toBe(false);
+
+    expect(refused).not.toHaveBeenCalled();
+    expect(await countLocks()).toBe(1);
+    // Another lock is free
+    expect(await database.tryWithAdvisoryLock(LOCK_KEY + 1, async () => undefined)).toBe(true);
+    finished.resolve();
+    expect(await holding).toBe(true);
+    expect(await countLocks()).toBe(0);
+    expect(await other.tryWithAdvisoryLock(LOCK_KEY, async () => undefined)).toBe(true);
+  });
+
+  it('releases the lock and the connection when the task fails', async () => {
+    // More times than the pool has connections
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await expect(
+        database.tryWithAdvisoryLock(LOCK_KEY, async () => {
+          throw new Error('Task failed');
+        }),
+      ).rejects.toThrow('Task failed');
+    }
+
+    expect(await countLocks()).toBe(0);
+    await database.ping();
+  });
+
+  it('survives the loss of the connection during the task', async () => {
+    expect(
+      await database.tryWithAdvisoryLock(LOCK_KEY, async () => {
+        await terminateHolder();
+        await expect.poll(countLocks).toBe(0);
+      }),
+    ).toBe(true);
+
+    expect(await database.tryWithAdvisoryLock(LOCK_KEY, async () => undefined)).toBe(true);
+  });
+
+  it('reports an unreachable Postgres', async () => {
+    const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
+    const task = vi.fn(async () => undefined);
+
+    await expect(unreachable.tryWithAdvisoryLock(LOCK_KEY, task)).rejects.toThrow(
+      DatabaseUnavailableError,
+    );
+    expect(task).not.toHaveBeenCalled();
   });
 });
 

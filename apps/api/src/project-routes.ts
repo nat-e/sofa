@@ -1,6 +1,6 @@
-import {type Project, ProjectConfigSchema, type ProjectListResponse} from '@sofa/contract';
+import {ProjectConfigSchema, type ProjectListResponse} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
-import {errorEnvelope} from './app.ts';
+import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {
   createProject,
@@ -17,6 +17,15 @@ import {invalidBody, readBody} from './request-body.ts';
 export function createProjectRoutes(database: Database): Hono {
   const app = new Hono();
 
+  app.onError((error, c) => {
+    const code = refusalCode(error);
+    if (!code) {
+      // The app that has these routes answers
+      throw error;
+    }
+    return c.json(errorEnvelope(code, error.message), 409);
+  });
+
   app.get('/', async c => {
     const projects: ProjectListResponse = {projects: await listProjects(database)};
     return c.json(projects);
@@ -28,15 +37,7 @@ export function createProjectRoutes(database: Database): Hono {
       return invalidBody(c, 'Invalid project', body.errors);
     }
 
-    let project: Project;
-    try {
-      project = await createProject(database, body.value);
-    } catch (error) {
-      if (!(error instanceof ProjectAlreadyExistsError)) {
-        throw error;
-      }
-      return c.json(errorEnvelope('PROJECT_ALREADY_EXISTS', error.message), 409);
-    }
+    const project = await createProject(database, body.value);
     return c.json(project, 201, {Location: `/v1/projects/${project.name}`});
   });
 
@@ -64,19 +65,22 @@ export function createProjectRoutes(database: Database): Hono {
 
   app.delete('/:name', async c => {
     const name = c.req.param('name');
-    let isDeleted: boolean;
-    try {
-      isDeleted = await deleteProject(database, name);
-    } catch (error) {
-      if (!(error instanceof ProjectHasWorkspacesError)) {
-        throw error;
-      }
-      return c.json(errorEnvelope('PROJECT_HAS_WORKSPACES', error.message), 409);
-    }
+    const isDeleted = await deleteProject(database, name);
     return isDeleted ? c.body(null, 204) : projectNotFound(c, name);
   });
 
   return app;
+}
+
+/** Returns the code of an error that refuses a request, or null for a failure of the API. */
+function refusalCode(error: Error): ApiErrorCode | null {
+  if (error instanceof ProjectAlreadyExistsError) {
+    return 'PROJECT_ALREADY_EXISTS';
+  }
+  if (error instanceof ProjectHasWorkspacesError) {
+    return 'PROJECT_HAS_WORKSPACES';
+  }
+  return null;
 }
 
 function projectNotFound(c: Context, name: string) {
