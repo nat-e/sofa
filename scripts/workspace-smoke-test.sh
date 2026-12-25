@@ -36,12 +36,13 @@ eventually() {
 in_workspace() {
   docker exec "$name" "$@"
 }
-# Whether the control plane got a report that contains the text
+# Whether the control plane got a report that contains the text. Not with a pipe, here and below: grep
+# stops at the first match, and pipefail would then fail for the command before it
 reported() {
-  docker logs "$name-api" | grep --fixed-strings --quiet -- "$1"
+  grep --fixed-strings --quiet -- "$1" <<<"$(docker logs "$name-api")"
 }
 pane_contains() {
-  in_workspace tmux capture-pane -p -t "main:$1" | grep --fixed-strings --quiet -- "$2"
+  grep --fixed-strings --quiet -- "$2" <<<"$(in_workspace tmux capture-pane -p -t "main:$1")"
 }
 
 docker network create "$name" >/dev/null
