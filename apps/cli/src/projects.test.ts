@@ -1,0 +1,416 @@
+import {once} from 'node:events';
+import {mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {createServer, type Server} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {json} from 'node:stream/consumers';
+import {type Project, ProjectConfigSchema, type ProjectSummary} from '@sofa/contract';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {runCli} from './cli.ts';
+import {CliError} from './cli-error.ts';
+import type {Terminal} from './terminal.ts';
+
+const DATES = {
+  preparedAt: null,
+  prepareError: null,
+  createdAt: '2026-12-25T10:00:00.000Z',
+  updatedAt: '2026-12-25T10:00:00.000Z',
+};
+const LIFE_YAML = 'name: life\nsize: small\ninstructions: |\n  Be brief.\n';
+const LIFE: Project = {
+  ...ProjectConfigSchema.parse({name: 'life', instructions: 'Be brief.\n'}),
+  id: '0197f3a0-0000-7000-8000-000000000000',
+  ...DATES,
+};
+
+/** What the editor does when it opens a file. */
+interface Edit {
+  /** Replaces the file's content. */
+  write?: string;
+  /** Replaces the first text with the second. */
+  replace?: [string, string];
+  exitCode?: number;
+}
+
+interface Answer {
+  status: number;
+  /** Sent as JSON. The connection is closed instead when missing. */
+  body?: unknown;
+}
+
+let directory: string;
+let server: Server;
+let apiUrl: string;
+let requests: {method?: string; url?: string; body?: unknown}[];
+/** The answers to the next requests. */
+let answers: Answer[];
+let questions: string[];
+let terminal: Terminal;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'sofa-test-'));
+  // Where the CLI writes its temporary files
+  await mkdir(join(directory, 'tmp'));
+  vi.stubEnv('TMPDIR', join(directory, 'tmp'));
+
+  requests = [];
+  answers = [];
+  server = createServer(async (request, response) => {
+    const body = request.method === 'GET' ? undefined : await json(request);
+    requests.push({method: request.method, url: request.url, body});
+    const answer = answers.shift();
+    if (answer?.body === undefined) {
+      request.socket.destroy();
+      return;
+    }
+    response.writeHead(answer.status).end(JSON.stringify(answer.body));
+  });
+  server.listen(0, 'localhost');
+  await once(server, 'listening');
+  // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
+  const {port} = server.address() as AddressInfo;
+  apiUrl = `http://localhost:${port}`;
+  vi.stubEnv('SOFA_API_URL', apiUrl);
+
+  questions = [];
+  terminal = {
+    isInteractive: true,
+    readInput: () => Promise.reject(new Error('Nothing to read')),
+    confirm(question) {
+      questions.push(question);
+      return Promise.resolve(true);
+    },
+  };
+});
+
+afterEach(async () => {
+  expect(await readdir(join(directory, 'tmp'))).toEqual([]);
+  vi.unstubAllEnvs();
+  server.close();
+  await rm(directory, {recursive: true});
+});
+
+/** Sets $VISUAL to an editor that does one edit each time it opens, and keeps what it opened. */
+async function useEditor(...edits: Edit[]): Promise<void> {
+  const script = join(directory, 'my editor.mjs');
+  await writeFile(
+    script,
+    `import {appendFileSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+    const [, , log, path] = process.argv;
+    const content = readFileSync(path, 'utf8');
+    appendFileSync(log, JSON.stringify({content, mode: statSync(path).mode & 0o777}) + '\\n');
+    const count = readFileSync(log, 'utf8').trimEnd().split('\\n').length;
+    const {write, replace, exitCode = 0} = ${JSON.stringify(edits)}[count - 1];
+    writeFileSync(path, replace ? content.replace(...replace) : (write ?? content));
+    process.exit(exitCode);`,
+  );
+  vi.stubEnv('VISUAL', `"${process.execPath}" "${script}" '${join(directory, 'log')}'`);
+}
+
+/** Returns what the editor opened, each time. */
+async function opened(): Promise<string[]> {
+  const log = await readFile(join(directory, 'log'), 'utf8');
+  return log
+    .trimEnd()
+    .split('\n')
+    .map(line => {
+      const {content, mode} = JSON.parse(line);
+      expect(mode).toBe(0o600);
+      return content;
+    });
+}
+
+async function writeYaml(yaml: string): Promise<string> {
+  const path = join(directory, 'project.yaml');
+  await writeFile(path, yaml);
+  return path;
+}
+
+const VALIDATION_ERROR = {
+  error: {
+    code: 'VALIDATION_ERROR',
+    message: 'Invalid project',
+    details: [{path: 'repos.0.name', message: 'Too rude'}],
+  },
+};
+const CONFLICT = {error: {code: 'PROJECT_ALREADY_EXISTS', message: 'Project life already exists'}};
+const UNAVAILABLE = {error: {code: 'DATABASE_UNAVAILABLE', message: 'The database is unavailable'}};
+
+describe('sofa projects', () => {
+  const summary: ProjectSummary = {
+    id: LIFE.id,
+    name: 'life',
+    size: 'small',
+    paused: false,
+    repoCount: 0,
+    serviceCount: 0,
+    previewCount: 0,
+    ...DATES,
+  };
+  const projects = [
+    summary,
+    {...summary, name: 'watch_club', size: 'large', paused: true, repoCount: 1, serviceCount: 12},
+  ];
+
+  it('prints a table', async () => {
+    answers = [{status: 200, body: {projects}}];
+
+    expect(await runCli(['projects'])).toMatchInlineSnapshot(`
+      "NAME        SIZE   REPOS  SERVICES  PREVIEWS  PAUSED
+      life        small  0      0         0         no
+      watch_club  large  1      12        0         yes"
+    `);
+    expect(requests).toEqual([{method: 'GET', url: '/v1/projects'}]);
+  });
+
+  it('says when there are none', async () => {
+    answers = [{status: 200, body: {projects: []}}];
+
+    expect(await runCli(['projects'])).toBe('No projects yet.');
+  });
+
+  it('prints JSON with --json', async () => {
+    answers = [{status: 200, body: {projects}}];
+
+    expect(JSON.parse(await runCli(['projects', '--json']))).toEqual({projects});
+  });
+});
+
+describe('sofa project export', () => {
+  it('prints YAML that ends with one newline', async () => {
+    answers = [{status: 200, body: LIFE}];
+
+    expect(await runCli(['project', 'export', 'life'])).toBe(LIFE_YAML);
+    expect(requests).toEqual([{method: 'GET', url: '/v1/projects/life'}]);
+  });
+
+  it('encodes the name, so it cannot request another path', async () => {
+    answers = [{status: 404, body: {error: {code: 'NOT_FOUND', message: 'Not here'}}}];
+
+    await expect(runCli(['project', 'export', '../status?a#b'])).rejects.toThrow('Not here');
+    expect(requests[0]?.url).toBe('/v1/projects/..%2Fstatus%3Fa%23b');
+  });
+
+  it.each(['.', '..'])('refuses the name %s', async name => {
+    await expect(runCli(['project', 'export', name])).rejects.toThrow('Invalid project name');
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('sofa project new', () => {
+  it('creates what the user writes in the editor', async () => {
+    await useEditor({replace: ['size: small', 'size: large']});
+    answers = [{status: 201, body: {...LIFE, name: 'work'}}];
+
+    expect(await runCli(['project', 'new', 'work'], terminal)).toBe('Created project work');
+    expect((await opened())[0]).toContain('\nname: work\n');
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        url: '/v1/projects',
+        body: ProjectConfigSchema.parse({name: 'work', size: 'large'}),
+      },
+    ]);
+  });
+
+  it.each<Edit>([{}, {write: ''}, {write: ' \n'}])(
+    'creates nothing when the editor does %j',
+    async edit => {
+      await useEditor(edit);
+
+      expect(await runCli(['project', 'new'], terminal)).toBe('Aborted; no project created.');
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it('opens the editor again with the same text after each error', async () => {
+    const invalid = LIFE_YAML.replace('size', 'sise');
+    await useEditor({write: invalid}, {replace: ['\nsise', '\nsize']}, {}, {}, {});
+    answers = [
+      {status: 409, body: CONFLICT},
+      {status: 503, body: UNAVAILABLE},
+      {status: 0},
+      {status: 201, body: LIFE},
+    ];
+
+    expect(await runCli(['project', 'new'], terminal)).toBe('Created project life');
+
+    const [, ...reopened] = await opened();
+    expect(reopened).toEqual([
+      `# ! Invalid project:\n# !   sise: Unknown field\n${invalid}`,
+      `# ! ${apiUrl} refused the request: Project life already exists\n${LIFE_YAML}`,
+      `# ! ${apiUrl} refused the request: The database is unavailable\n${LIFE_YAML}`,
+      `# ! Cannot reach ${apiUrl}/v1/projects. Check that Tailscale is connected\n${LIFE_YAML}`,
+    ]);
+    expect(questions).toHaveLength(4);
+    expect(questions[0]).toBe('Invalid project:\n  sise: Unknown field\nEdit again?');
+  });
+
+  it('fails when the user does not want to fix an error', async () => {
+    await useEditor({write: 'name: Life'});
+    terminal = {...terminal, confirm: () => Promise.resolve(false)};
+
+    const run = runCli(['project', 'new'], terminal);
+
+    await expect(run).rejects.toThrow(CliError);
+    await expect(run).rejects.toThrow('Your changes were not saved');
+  });
+
+  it('refuses an invalid name before opening the editor', async () => {
+    await expect(runCli(['project', 'new', 'My Life'], terminal)).rejects.toThrow(
+      /^Invalid project name: Must be/,
+    );
+  });
+});
+
+describe('sofa project edit', () => {
+  it('saves what the user changes', async () => {
+    await useEditor({replace: ['Be brief.', 'Be nice.']});
+    answers = [
+      {status: 200, body: LIFE},
+      {status: 200, body: LIFE},
+    ];
+
+    expect(await runCli(['project', 'edit', 'life'], terminal)).toBe('Updated project life');
+    expect(await opened()).toEqual([LIFE_YAML]);
+    expect(requests).toEqual([
+      {method: 'GET', url: '/v1/projects/life'},
+      {
+        method: 'PUT',
+        url: '/v1/projects/life',
+        body: ProjectConfigSchema.parse({name: 'life', instructions: 'Be nice.\n'}),
+      },
+    ]);
+  });
+
+  it('sends nothing when nothing changed', async () => {
+    await useEditor({});
+    answers = [{status: 200, body: LIFE}];
+
+    expect(await runCli(['project', 'edit', 'life'], terminal)).toBe('No changes made.');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends nothing when the user undoes a refused change', async () => {
+    await useEditor({replace: ['small', 'large']}, {replace: ['large', 'small']});
+    answers = [
+      {status: 200, body: LIFE},
+      {status: 400, body: VALIDATION_ERROR},
+    ];
+
+    expect(await runCli(['project', 'edit', 'life'], terminal)).toBe('No changes made.');
+    expect((await opened())[1]).toContain('# !   repos.0.name: Too rude\nname: life\n');
+    expect(requests).toHaveLength(2);
+  });
+
+  it('fails when the editor does', async () => {
+    await useEditor({replace: ['small', 'large'], exitCode: 1});
+    answers = [{status: 200, body: LIFE}];
+
+    const run = runCli(['project', 'edit', 'life'], terminal);
+
+    await expect(run).rejects.toThrow(CliError);
+    await expect(run).rejects.toThrow('Nothing was saved');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('suggests setting $EDITOR when it does not exist', async () => {
+    vi.stubEnv('VISUAL', '');
+    vi.stubEnv('EDITOR', 'missing-editor --wait');
+    answers = [{status: 200, body: LIFE}];
+
+    await expect(runCli(['project', 'edit', 'life'], terminal)).rejects.toThrow(
+      'Cannot start the editor "missing-editor". Set $VISUAL or $EDITOR',
+    );
+  });
+});
+
+describe('--file', () => {
+  beforeEach(() => {
+    terminal = {...terminal, isInteractive: false};
+  });
+
+  it.each([
+    ['new', 'POST', '/v1/projects', 'Created project life'],
+    ['edit', 'PUT', '/v1/projects/life', 'Updated project life'],
+  ])('is used by %s', async (action, method, url, output) => {
+    const path = await writeYaml(LIFE_YAML);
+    answers = [{status: 200, body: LIFE}];
+
+    expect(await runCli(['project', action, 'life', '--file', path], terminal)).toBe(output);
+    const body = ProjectConfigSchema.parse({name: 'life', instructions: 'Be brief.\n'});
+    expect(requests).toEqual([{method, url, body}]);
+  });
+
+  it('reads stdin with -', async () => {
+    terminal = {...terminal, readInput: () => Promise.resolve(LIFE_YAML)};
+    answers = [{status: 201, body: LIFE}];
+
+    expect(await runCli(['project', 'new', '-f', '-'], terminal)).toBe('Created project life');
+  });
+
+  it('can have no name when the command has one', async () => {
+    const path = await writeYaml('size: large');
+    answers = [{status: 201, body: LIFE}];
+
+    await runCli(['project', 'new', 'life', '--file', path], terminal);
+
+    expect(requests[0]?.body).toMatchObject({name: 'life', size: 'large'});
+  });
+
+  it.each(['new', 'edit'])('must have the same name as %s', async action => {
+    const path = await writeYaml(LIFE_YAML);
+
+    await expect(runCli(['project', action, 'work', '--file', path], terminal)).rejects.toThrow(
+      'The file describes the project life, not work',
+    );
+    expect(requests).toEqual([]);
+  });
+
+  it('prints the invalid fields', async () => {
+    const path = await writeYaml('name: life\npreviews: [{name: web, port: 0}]\nrepo: []');
+
+    await expect(runCli(['project', 'new', '--file', path], terminal)).rejects.toThrow(
+      /^Invalid project:\n {2}previews\.0\.port: .+\n {2}repo: Unknown field$/,
+    );
+  });
+
+  it('prints the invalid fields the API reports, without trying again', async () => {
+    const path = await writeYaml(LIFE_YAML);
+    answers = [{status: 400, body: VALIDATION_ERROR}];
+
+    await expect(runCli(['project', 'edit', 'life', '--file', path], terminal)).rejects.toThrow(
+      'Invalid project\n  repos.0.name: Too rude',
+    );
+    expect(requests).toHaveLength(1);
+    expect(questions).toEqual([]);
+  });
+
+  it('must exist', async () => {
+    const run = runCli(['project', 'new', '--file', '/missing.yaml'], terminal);
+
+    await expect(run).rejects.toThrow('Cannot read /missing.yaml');
+  });
+
+  it.each([
+    ['project', 'new'],
+    ['project', 'edit', 'life'],
+  ])('is suggested to %s %s without a terminal', async (...args) => {
+    await expect(runCli(args, terminal)).rejects.toThrow(/--file/);
+    expect(requests).toEqual([]);
+  });
+});
+
+it.each([
+  [['project'], /^Unknown command: project\./],
+  [['project', 'rm', 'life'], /^Unknown command: project rm/],
+  [['project', 'edit'], /^Give the name/],
+  [['project', 'export', 'life', 'work'], /^Too many arguments: work/],
+  [['project', 'export', 'life', '--json'], /--json/],
+  [['project', 'export', 'life', '--file', 'a'], /--file/],
+  [['projects', '--file', 'a'], /--file/],
+])('rejects the arguments %j', async (args, message) => {
+  await expect(runCli(args, terminal)).rejects.toThrow(message);
+  expect(requests).toEqual([]);
+});
