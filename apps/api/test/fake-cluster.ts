@@ -1,5 +1,5 @@
 import type {Database} from '../src/database.ts';
-import {PodAlreadyExistsError, type WorkspaceCluster} from '../src/k8s.ts';
+import {type ClusterPod, PodAlreadyExistsError, type WorkspaceCluster} from '../src/k8s.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import type {PodManifest, PvcManifest} from '../src/workspace-manifests.ts';
 import {RUNTIME} from './fixtures.ts';
@@ -10,6 +10,13 @@ type Method = keyof WorkspaceCluster;
 export class FakeCluster implements WorkspaceCluster {
   readonly pods = new Map<string, PodManifest>();
   readonly pvcs = new Map<string, PvcManifest>();
+  /** The status of every pod. */
+  podStatus: ClusterPod = {
+    phase: 'Running',
+    podIp: '10.42.0.17',
+    deletionTimestamp: null,
+    workspaceRunning: true,
+  };
   /** The calls so far, in order. */
   readonly calls: Method[] = [];
   /** Runs before a method does its work, and makes it fail by throwing. */
@@ -39,6 +46,11 @@ export class FakeCluster implements WorkspaceCluster {
   async deletePod(name: string): Promise<void> {
     await this.record('deletePod');
     this.pods.delete(name);
+  }
+
+  async getPod(name: string): Promise<ClusterPod | null> {
+    await this.record('getPod');
+    return this.pods.has(name) ? this.podStatus : null;
   }
 
   private async record(method: Method): Promise<void> {

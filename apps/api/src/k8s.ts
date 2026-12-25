@@ -5,7 +5,7 @@ import {request} from 'node:https';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import {z} from 'zod';
-import type {PodManifest, PvcManifest} from './workspace-manifests.ts';
+import {type PodManifest, type PvcManifest, WORKSPACE_CONTAINER} from './workspace-manifests.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -22,8 +22,19 @@ export class PodAlreadyExistsError extends Error {
   override readonly name = 'PodAlreadyExistsError';
 }
 
-interface DeleteOptions {
+interface RequestOptions {
   timeoutMs?: number;
+}
+
+/** The status of a workspace's pod. */
+export interface ClusterPod {
+  /** The phase Kubernetes gives it, such as `Pending` or `Running`. */
+  phase: string;
+  podIp: string | null;
+  /** The time by which Kubernetes deletes it, once it was asked to. */
+  deletionTimestamp: string | null;
+  /** Whether the workspace's own container runs, whatever its services do. */
+  workspaceRunning: boolean;
 }
 
 /**
@@ -34,14 +45,16 @@ interface DeleteOptions {
 export interface WorkspaceCluster {
   /** @throws {ClusterRefusedError} If the volume is not valid or not allowed. */
   createPvc(manifest: PvcManifest): Promise<void>;
-  deletePvc(name: string, options?: DeleteOptions): Promise<void>;
+  deletePvc(name: string, options?: RequestOptions): Promise<void>;
   /**
    * @throws {ClusterRefusedError} If the pod is not valid or not allowed.
    * @throws {PodAlreadyExistsError}
    */
   createPod(manifest: PodManifest): Promise<void>;
   /** Asks the pod's containers to stop. The pod exists until they have, for up to 30 seconds. */
-  deletePod(name: string, options?: DeleteOptions): Promise<void>;
+  deletePod(name: string, options?: RequestOptions): Promise<void>;
+  /** Returns the status of a pod, or null if there is none with this name. */
+  getPod(name: string, options?: RequestOptions): Promise<ClusterPod | null>;
 }
 
 interface KubernetesOptions {
@@ -62,14 +75,14 @@ export function createKubernetesCluster({
 }: KubernetesOptions): WorkspaceCluster {
   let ca: string | undefined;
 
-  /** Sends a request and returns its status. Throws unless it succeeds or is `expectedStatus`. */
+  /** Sends a request and returns the answer. Throws unless it succeeds or is `expectedStatus`. */
   async function send(
-    method: 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body: unknown,
     expectedStatus: number,
     timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<number> {
+  ): Promise<{status: number; answer: unknown}> {
     if (!host) {
       throw new Error('Sofa does not run in Kubernetes: KUBERNETES_SERVICE_HOST is missing');
     }
@@ -77,7 +90,7 @@ export function createKubernetesCluster({
     // Kubernetes replaces the token before it expires
     const token = readFileSync(join(serviceAccountPath, 'token'), 'utf8').trim();
 
-    const payload = JSON.stringify(body);
+    const payload = body === undefined ? '' : JSON.stringify(body);
     const url = `https://${host.includes(':') ? `[${host}]` : host}:${port}/api/v1/namespaces/${namespace}/${path}`;
     const outgoing = request(url, {
       method,
@@ -101,7 +114,7 @@ export function createKubernetesCluster({
     const answer: unknown = await json(response).catch(() => undefined);
 
     if ((statusCode >= 200 && statusCode < 300) || statusCode === expectedStatus) {
-      return statusCode;
+      return {status: statusCode, answer};
     }
     const message = `Kubernetes refused to ${method} ${path}: ${describeFailure(statusCode, answer)}`;
     throw isPermanent(statusCode) ? new ClusterRefusedError(message) : new Error(message);
@@ -116,7 +129,7 @@ export function createKubernetesCluster({
       await send('DELETE', path, {}, /* expectedStatus= */ 404, timeoutMs);
     },
     async createPod(manifest) {
-      const status = await send('POST', 'pods', manifest, /* expectedStatus= */ 409);
+      const {status} = await send('POST', 'pods', manifest, /* expectedStatus= */ 409);
       if (status === 409) {
         throw new PodAlreadyExistsError(`Pod ${manifest.metadata.name} already exists`);
       }
@@ -124,12 +137,45 @@ export function createKubernetesCluster({
     async deletePod(name, {timeoutMs} = {}) {
       await send('DELETE', `pods/${name}`, {}, /* expectedStatus= */ 404, timeoutMs);
     },
+    async getPod(name, {timeoutMs} = {}) {
+      const path = `pods/${name}`;
+      const {status, answer} = await send(
+        'GET',
+        path,
+        /* body= */ undefined,
+        /* expectedStatus= */ 404,
+        timeoutMs,
+      );
+      return status === 404 ? null : toClusterPod(PodSchema.parse(answer));
+    },
   };
 }
 
 /** Returns whether the same request would fail again: not after a timeout, conflict or overload. */
 function isPermanent(status: number): boolean {
   return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
+}
+
+/** The fields of a pod that `ClusterPod` needs. Kubernetes leaves out those without a value. */
+const PodSchema = z.object({
+  metadata: z.object({deletionTimestamp: z.string().optional()}),
+  status: z.object({
+    phase: z.string(),
+    podIP: z.string().optional(),
+    containerStatuses: z
+      .array(z.object({name: z.string(), state: z.object({running: z.unknown().optional()})}))
+      .default([]),
+  }),
+});
+
+function toClusterPod({metadata, status}: z.infer<typeof PodSchema>): ClusterPod {
+  const workspace = status.containerStatuses.find(({name}) => name === WORKSPACE_CONTAINER);
+  return {
+    phase: status.phase,
+    podIp: status.podIP ?? null,
+    deletionTimestamp: metadata.deletionTimestamp ?? null,
+    workspaceRunning: workspace?.state.running !== undefined,
+  };
 }
 
 const StatusSchema = z.object({message: z.string()});

@@ -88,6 +88,36 @@ export async function findWorkspace(
   });
 }
 
+/** The part of a workspace that decides whether, and with which host key, to connect to it. */
+export interface WorkspaceSshHost {
+  id: string;
+  name: string;
+  state: Workspace['state'];
+  /** The host key its pod reported, or null if it has not. */
+  sshHostPublicKey: string | null;
+}
+
+/**
+ * Returns the SSH host key of the workspace with this ID or name, or null if there is no such
+ * workspace.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findSshHost(
+  database: Database,
+  idOrName: string,
+): Promise<WorkspaceSshHost | null> {
+  const key = workspaceKey(idOrName);
+  if (!key) {
+    return null;
+  }
+  return database.run(client =>
+    client.orm.public.Workspace.where(key)
+      .select('id', 'name', 'state', 'sshHostPublicKey')
+      .first(),
+  );
+}
+
 /**
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
@@ -193,7 +223,7 @@ async function insertWorkspace(
 }
 
 /**
- * Archives a workspace, which revokes its token. Returns the workspace and whether this call archived
+ * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this call archived
  * it, or null if there is none with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
@@ -214,6 +244,7 @@ export async function archiveWorkspace(
         .updateFirst((workspace, {fns}) => ({
           state: 'archived',
           tokenHash: null,
+          sshHostPublicKey: null,
           version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
         }));
       const row = await selectWorkspaces(tx).where(key).first();
@@ -316,6 +347,8 @@ export async function issueToken(
   const count = await database.run(client =>
     client.orm.public.Workspace.where({id, version, state: 'starting'}).updateAndCount({
       tokenHash: hashToken(token),
+      // Of the pod of an earlier attempt
+      sshHostPublicKey: null,
     }),
   );
   return count > 0 ? token : null;
@@ -337,6 +370,7 @@ export async function failStartingWorkspace(
       state: 'failed',
       failureReason,
       tokenHash: null,
+      sshHostPublicKey: null,
       version: version + 1,
     }),
   );
@@ -380,7 +414,13 @@ export async function authenticateWorkspace(
 export function recordReport(
   database: Database,
   {id, version, state, tokenHash}: AuthenticatedWorkspace,
-  {ready = false, agentState, waitingFor = null, activity = false}: WorkspaceReport,
+  {
+    ready = false,
+    agentState,
+    waitingFor = null,
+    activity = false,
+    sshHostPublicKey,
+  }: WorkspaceReport,
 ): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
@@ -395,6 +435,7 @@ export function recordReport(
         agentState,
         waitingFor: agentState === 'waiting' ? waitingFor : null,
         ...(isActive ? {lastActiveAt: new Date()} : {}),
+        ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
       });
       if (ready && state === 'starting') {
         await workspaces

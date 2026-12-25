@@ -165,26 +165,28 @@ enum AgentState {
 
 /// A remote working environment of a project: a pod with its volume.
 model Workspace {
-  id            Uuid               @id @onCreate(uuid(7))
-  projectId     Uuid
-  project       Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  name          String             @unique
-  kind          WorkspaceKind      @default(task)
-  state         WorkspaceState     @default(queued)
-  agentState    AgentState         @default(idle)
+  id               Uuid               @id @onCreate(uuid(7))
+  projectId        Uuid
+  project          Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  name             String             @unique
+  kind             WorkspaceKind      @default(task)
+  state            WorkspaceState     @default(queued)
+  agentState       AgentState         @default(idle)
   /// The title of Pi's question, while it is waiting.
-  waitingFor    String?
+  waitingFor       String?
   /// The first message to Pi.
-  prompt        String?
+  prompt           String?
   /// Goes up with every change of state, so that a change based on an older one fails.
-  version       Int                @default(1)
+  version          Int                @default(1)
   /// The SHA-256 of the token its pod authenticates with. Null when it has no pod.
-  tokenHash     String?            @unique
-  previewToken  String             @unique
-  failureReason String?
-  lastActiveAt  DateTime
-  createdAt     temporal.CreatedAt
-  updatedAt     temporal.UpdatedAt
+  tokenHash        String?            @unique
+  /// The host key of its pod's SSH server, new each time the pod starts. Null when it has no pod.
+  sshHostPublicKey String?
+  previewToken     String             @unique
+  failureReason    String?
+  lastActiveAt     DateTime
+  createdAt        temporal.CreatedAt
+  updatedAt        temporal.UpdatedAt
 
   branches WorkspaceBranch[]
 

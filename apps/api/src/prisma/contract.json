@@ -951,6 +951,13 @@
                   "kind": "scalar"
                 }
               },
+              "sshHostPublicKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "state": {
                 "nullable": false,
                 "type": {
@@ -1060,6 +1067,9 @@
                 },
                 "prompt": {
                   "column": "prompt"
+                },
+                "sshHostPublicKey": {
+                  "column": "sshHostPublicKey"
                 },
                 "state": {
                   "column": "state"
@@ -1845,6 +1855,11 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "sshHostPublicKey": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "state": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -2077,7 +2092,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "2d1c0aff555b3bd68bd817b5e2bebfdadcdf4a4f962dc3eb39656f2c6379ab28"
+    "storageHash": "a66e7e62c64be5570e95eece9d7ac9f29b6c7b1e8ca627f894967987071acdce"
   },
   "execution": {
     "executionHash": "3e200742630ed3c0f30a4f37ce0e08c4d5b42adb44b7a492887fa961cae8896e",

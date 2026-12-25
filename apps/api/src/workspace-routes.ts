@@ -7,7 +7,11 @@ import {type Context, Hono} from 'hono';
 import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
+import {
+  type WorkspaceManager,
+  WorkspaceNotRunningError,
+  WorkspaceUnreachableError,
+} from './workspace-manager.ts';
 import {
   findWorkspace,
   listWorkspaces,
@@ -16,7 +20,7 @@ import {
   WorkspaceAlreadyExistsError,
 } from './workspace-store.ts';
 
-/** Returns the routes that list, read, create and remove workspaces. */
+/** Returns the routes that list, read, create, connect to and remove workspaces. */
 export function createWorkspaceRoutes(database: Database, manager: WorkspaceManager): Hono {
   const app = new Hono();
 
@@ -59,6 +63,22 @@ export function createWorkspaceRoutes(database: Database, manager: WorkspaceMana
     const idOrName = c.req.param('idOrName');
     const workspace = await findWorkspace(database, idOrName);
     return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.get('/:idOrName/connect', async c => {
+    const idOrName = c.req.param('idOrName');
+    try {
+      const target = await manager.connect(idOrName);
+      return target ? c.json(target) : workspaceNotFound(c, idOrName);
+    } catch (error) {
+      if (error instanceof WorkspaceNotRunningError) {
+        return c.json(errorEnvelope('WORKSPACE_NOT_RUNNING', error.message), 409);
+      }
+      if (error instanceof WorkspaceUnreachableError) {
+        return c.json(errorEnvelope('WORKSPACE_UNREACHABLE', error.message), 503);
+      }
+      throw error;
+    }
   });
 
   app.delete('/:idOrName', async c => {

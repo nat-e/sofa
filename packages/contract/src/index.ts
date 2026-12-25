@@ -32,6 +32,7 @@ export {
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
   SshEd25519PublicKeySchema,
+  WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceBranch,
   WorkspaceBranchSchema,

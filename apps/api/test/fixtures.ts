@@ -59,6 +59,10 @@ export const WORKSPACE: Workspace = {
   ...DATES,
 };
 
+/** An SSH public key. */
+export const PUBLIC_KEY =
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+';
+
 /** The settings of a cluster like klabs, without dotfiles. */
 export const RUNTIME: WorkspaceRuntime = {
   image: 'ghcr.io/nat-e/sofa-workspace:sha-1234567',

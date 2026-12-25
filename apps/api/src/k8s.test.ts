@@ -156,6 +156,84 @@ it('reports a pod that already exists, as it may still be stopping', async () =>
   await expect(cluster.createPod(POD)).rejects.toThrow(PodAlreadyExistsError);
 });
 
+describe('getPod', () => {
+  const status = {
+    phase: 'Running',
+    podIP: '10.42.0.17',
+    containerStatuses: [
+      {name: 'db', state: {waiting: {reason: 'CrashLoopBackOff'}}},
+      {name: 'workspace', state: {running: {startedAt: '2026-12-25T10:00:00Z'}}},
+    ],
+  };
+  const running = {
+    phase: 'Running',
+    podIp: '10.42.0.17',
+    deletionTimestamp: null,
+    workspaceRunning: true,
+  };
+
+  it('returns the status of the pod', async () => {
+    const cluster = await connect();
+    answerStatus(200, {metadata: {name: NAME}, status});
+
+    expect(await cluster.getPod(NAME)).toEqual(running);
+    expect(requests).toEqual([
+      {
+        method: 'GET',
+        url: `/api/v1/namespaces/sofa-workspaces/pods/${NAME}`,
+        authorization: 'Bearer token-1',
+        body: '',
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      'is being deleted',
+      {metadata: {deletionTimestamp: '2026-12-25T10:00:00Z'}, status},
+      {...running, deletionTimestamp: '2026-12-25T10:00:00Z'},
+    ],
+    [
+      'has no node yet',
+      {metadata: {}, status: {phase: 'Pending'}},
+      {phase: 'Pending', podIp: null, deletionTimestamp: null, workspaceRunning: false},
+    ],
+    [
+      'has a workspace that crashed',
+      {
+        metadata: {},
+        status: {
+          ...status,
+          containerStatuses: [
+            {name: 'db', state: {running: {}}},
+            {name: 'workspace', state: {terminated: {reason: 'OOMKilled'}}},
+          ],
+        },
+      },
+      {...running, workspaceRunning: false},
+    ],
+  ])('describes a pod that %s', async (_name, answered, expected) => {
+    const cluster = await connect();
+    answerStatus(200, answered);
+
+    expect(await cluster.getPod(NAME)).toEqual(expected);
+  });
+
+  it('returns null when there is no pod', async () => {
+    const cluster = await connect();
+    answerStatus(404);
+
+    expect(await cluster.getPod(NAME)).toBeNull();
+  });
+
+  it('fails when Kubernetes does', async () => {
+    const cluster = await connect();
+    answerStatus(500);
+
+    await expect(cluster.getPod(NAME)).rejects.toThrow('HTTP 500');
+  });
+});
+
 describe('when Kubernetes fails', () => {
   it.each([403, 404, 422])('reports the refusal %i, with its message', async status => {
     const cluster = await connect();

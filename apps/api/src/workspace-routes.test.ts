@@ -3,6 +3,7 @@ import {
   MIN_CLI_VERSION,
   ProjectConfigSchema,
   type Workspace,
+  WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
 } from '@sofa/contract';
@@ -10,7 +11,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -286,6 +287,7 @@ describe('GET /v1/workspaces', () => {
 
     expect(Object.keys(workspace)).not.toContain('tokenHash');
     expect(Object.keys(workspace)).not.toContain('previewToken');
+    expect(Object.keys(workspace)).not.toContain('sshHostPublicKey');
   });
 });
 
@@ -561,6 +563,139 @@ describe('starting', () => {
   });
 });
 
+describe('GET /v1/workspaces/:idOrName/connect', () => {
+  const connect = (idOrName: string) => request('GET', `/v1/workspaces/${idOrName}/connect`);
+  const storedKeys = async () => {
+    const {rows} = await sql.query('SELECT "sshHostPublicKey" FROM "Workspace"');
+    return rows.map(({sshHostPublicKey}) => sshHostPublicKey);
+  };
+
+  let id: string;
+  let token: string;
+
+  beforeEach(async () => {
+    await manager.start();
+    ({id} = await create({project: 'life', name: 'taxes'}));
+    token = await waitForToken('taxes');
+    await waitForJobs('workspace.start');
+  });
+
+  async function becomeReady(): Promise<void> {
+    const body = {ready: true, agentState: 'idle', sshHostPublicKey: PUBLIC_KEY};
+    expect((await report(token, body)).status).toBe(200);
+  }
+
+  it('returns the address and host key of the pod, by name or ID', async () => {
+    await becomeReady();
+
+    for (const idOrName of ['taxes', id]) {
+      const response = await connect(idOrName);
+
+      expect(response.status).toBe(200);
+      const target = await response.json();
+      expect(target).toEqual({
+        workspaceId: id,
+        name: 'taxes',
+        state: 'running',
+        podIp: '10.42.0.17',
+        sshPort: 2222,
+        sshHostPublicKey: PUBLIC_KEY,
+      });
+      expect(WorkspaceConnectResponseSchema.parse(target)).toEqual(target);
+    }
+  });
+
+  it('refuses a workspace that is not running', async () => {
+    const response = await connect('taxes');
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(
+      refusal('WORKSPACE_NOT_RUNNING', 'Workspace taxes is starting'),
+    );
+  });
+
+  it.each([
+    ['is pending', {phase: 'Pending'}],
+    ['is being deleted', {deletionTimestamp: '2026-12-25T10:00:00Z'}],
+    ['has no address', {podIp: null}],
+    ['has a workspace that crashed', {workspaceRunning: false}],
+  ])('cannot reach a pod that %s', async (_name, status) => {
+    await becomeReady();
+    cluster.podStatus = {...cluster.podStatus, ...status};
+
+    const response = await connect('taxes');
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual(refusal('WORKSPACE_UNREACHABLE'));
+  });
+
+  it('cannot reach a pod that is gone, or that Kubernetes says nothing about', async () => {
+    await becomeReady();
+    cluster.before = method => {
+      if (method === 'getPod') {
+        throw new Error('No answer');
+      }
+    };
+    expect((await connect('taxes')).status).toBe(503);
+
+    cluster.before = () => undefined;
+    cluster.pods.clear();
+    expect((await connect('taxes')).status).toBe(503);
+  });
+
+  it('cannot reach a pod that did not report its host key', async () => {
+    await report(token, {ready: true, agentState: 'idle'});
+
+    expect((await read('taxes')).state).toBe('running');
+    expect((await connect('taxes')).status).toBe(503);
+  });
+
+  it('answers with 404 when the workspace does not exist', async () => {
+    const response = await connect('missing');
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(refusal('NOT_FOUND', 'Workspace missing not found'));
+  });
+
+  it('keeps the host key until the pod reports another one', async () => {
+    await becomeReady();
+    await report(token, {agentState: 'working'});
+    expect(await storedKeys()).toEqual([PUBLIC_KEY]);
+
+    const restarted = PUBLIC_KEY.replace(/.$/, 'A');
+    await report(token, {agentState: 'working', sshHostPublicKey: restarted});
+    expect(await storedKeys()).toEqual([restarted]);
+  });
+
+  it('forgets the host key when the workspace is removed', async () => {
+    await becomeReady();
+
+    await remove('taxes');
+
+    expect(await storedKeys()).toEqual([null]);
+    expect((await connect('taxes')).status).toBe(409);
+  });
+
+  it('forgets the host key when the workspace fails', async () => {
+    await report(token, {agentState: 'idle', sshHostPublicKey: PUBLIC_KEY});
+    expect(await storedKeys()).toEqual([PUBLIC_KEY]);
+
+    await hurry('workspace.start-timeout');
+    await waitForState('taxes', 'failed');
+
+    expect(await storedKeys()).toEqual([null]);
+  });
+
+  it('forgets the host key of an earlier attempt to start', async () => {
+    await report(token, {agentState: 'idle', sshHostPublicKey: PUBLIC_KEY});
+    const {rows} = await sql.query('SELECT id, version FROM "Workspace"');
+
+    await issueToken(database, rows[0]);
+
+    expect(await storedKeys()).toEqual([null]);
+  });
+});
+
 describe('DELETE /v1/workspaces/:idOrName', () => {
   it('revokes the token, and deletes the pod and the volume', async () => {
     await manager.start();
@@ -775,13 +910,16 @@ describe('POST /internal/report', () => {
     expect((await report(rows[0].tokenHash)).status).toBe(401);
   });
 
-  it.each(['{', {}, {agentState: 'idle', state: 'archived'}])(
-    'refuses the report %j',
-    async body => {
-      const response = await report(token, body);
+  it.each([
+    '{',
+    {},
+    {agentState: 'idle', state: 'archived'},
+    {agentState: 'idle', sshHostPublicKey: 'ssh-ed25519 AAAA'},
+    {agentState: 'idle', sshHostPublicKey: `${PUBLIC_KEY}\n${PUBLIC_KEY}`},
+  ])('refuses the report %j', async body => {
+    const response = await report(token, body);
 
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject(refusal('VALIDATION_ERROR'));
-    },
-  );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject(refusal('VALIDATION_ERROR'));
+  });
 });

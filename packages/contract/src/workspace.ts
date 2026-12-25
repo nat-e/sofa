@@ -84,6 +84,9 @@ export const WorkspaceListResponseSchema = z.object({workspaces: z.array(Workspa
 /** The workspaces, newest first. */
 export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
 
+/** The port of the SSH server in a workspace's pod. */
+export const WORKSPACE_SSH_PORT = 2222;
+
 /** An Ed25519 public key as OpenSSH writes it, without a comment. */
 export const SshEd25519PublicKeySchema = z
   .string()

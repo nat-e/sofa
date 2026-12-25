@@ -1,4 +1,9 @@
-import type {CreateWorkspaceRequest, Workspace} from '@sofa/contract';
+import {
+  type CreateWorkspaceRequest,
+  WORKSPACE_SSH_PORT,
+  type Workspace,
+  type WorkspaceConnectResponse,
+} from '@sofa/contract';
 import {type JobWithMetadata, PgBoss, type SendOptions} from 'pg-boss';
 import type {Database} from './database.ts';
 import {ClusterRefusedError, PodAlreadyExistsError, type WorkspaceCluster} from './k8s.ts';
@@ -16,6 +21,7 @@ import {
   createWorkspace,
   failStartingWorkspace,
   fillSlots,
+  findSshHost,
   findStartingWorkspace,
   findWorkspace,
   issueToken,
@@ -33,13 +39,23 @@ const CLEANUP_QUEUE = 'workspace.cleanup';
 
 const START_TIMEOUT_MINUTES = 5;
 
-/** The time a request waits for Kubernetes before it leaves the deletion to `CLEANUP_QUEUE`. */
-const INLINE_DELETE_TIMEOUT_MS = 2_000;
+/** The time a request waits for Kubernetes. A deletion that takes longer is left to `CLEANUP_QUEUE`. */
+const INLINE_TIMEOUT_MS = 2_000;
 
 /** The time running jobs get to finish: less than the 30 seconds Kubernetes gives the API to stop. */
 const STOP_TIMEOUT_MS = 20_000;
 
 const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
+
+/** An error thrown when a workspace has no pod to connect to in its state. */
+export class WorkspaceNotRunningError extends Error {
+  override readonly name = 'WorkspaceNotRunningError';
+}
+
+/** An error thrown when the pod of a running workspace does not accept connections now. */
+export class WorkspaceUnreachableError extends Error {
+  override readonly name = 'WorkspaceUnreachableError';
+}
 
 interface CleanupJob {
   workspaceId: string;
@@ -172,6 +188,46 @@ export class WorkspaceManager {
     return result?.workspace ?? null;
   }
 
+  /**
+   * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
+   * with this ID or name.
+   *
+   * @throws {WorkspaceNotRunningError}
+   * @throws {WorkspaceUnreachableError}
+   * @throws {DatabaseUnavailableError}
+   */
+  async connect(idOrName: string): Promise<WorkspaceConnectResponse | null> {
+    const host = await findSshHost(this.database, idOrName);
+    if (!host) {
+      return null;
+    }
+    const {id, name, state, sshHostPublicKey} = host;
+    if (state !== 'running') {
+      throw new WorkspaceNotRunningError(`Workspace ${name} is ${state}`);
+    }
+
+    const podIp = await this.reachablePodIp(id);
+    if (podIp === null || sshHostPublicKey === null) {
+      throw new WorkspaceUnreachableError(`Workspace ${name} does not accept connections now`);
+    }
+    return {workspaceId: id, name, state, podIp, sshPort: WORKSPACE_SSH_PORT, sshHostPublicKey};
+  }
+
+  /** Returns the address of a workspace's pod, or null unless its own container is known to run. */
+  private async reachablePodIp(workspaceId: string): Promise<string | null> {
+    try {
+      const pod = await this.cluster.getPod(resourceName(workspaceId), {
+        timeoutMs: INLINE_TIMEOUT_MS,
+      });
+      return pod?.phase === 'Running' && !pod.deletionTimestamp && pod.workspaceRunning
+        ? pod.podIp
+        : null;
+    } catch (error) {
+      log.warn('Could not read a pod', {workspaceId, error});
+      return null;
+    }
+  }
+
   /** Makes a job look for free slots. Never fails, as another job looks for them within a minute. */
   private async requestSchedule(): Promise<void> {
     try {
@@ -264,7 +320,7 @@ export class WorkspaceManager {
   /** Deletes the pod and volume of a workspace now, or in a job if Kubernetes does not answer. */
   private async deleteSoon(workspaceId: string): Promise<void> {
     try {
-      await this.deleteResources(workspaceId, INLINE_DELETE_TIMEOUT_MS);
+      await this.deleteResources(workspaceId, INLINE_TIMEOUT_MS);
     } catch (error) {
       log.warn('Workspace not deleted yet', {workspaceId, error});
       const job: CleanupJob = {workspaceId};

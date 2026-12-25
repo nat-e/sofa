@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'2d1c0aff555b3bd68bd817b5e2bebfdadcdf4a4f962dc3eb39656f2c6379ab28'>;
+  StorageHashBase<'a66e7e62c64be5570e95eece9d7ac9f29b6c7b1e8ca627f894967987071acdce'>;
 export type ExecutionHash =
   ExecutionHashBase<'3e200742630ed3c0f30a4f37ce0e08c4d5b42adb44b7a492887fa961cae8896e'>;
 export type ProfileHash =
@@ -495,6 +495,7 @@ export namespace Models {
     previewToken: FieldOutputTypes['public']['Workspace']['previewToken'];
     projectId: FieldOutputTypes['public']['Workspace']['projectId'];
     prompt: FieldOutputTypes['public']['Workspace']['prompt'];
+    sshHostPublicKey: FieldOutputTypes['public']['Workspace']['sshHostPublicKey'];
     state: FieldOutputTypes['public']['Workspace']['state'];
     tokenHash: FieldOutputTypes['public']['Workspace']['tokenHash'];
     updatedAt: FieldOutputTypes['public']['Workspace']['updatedAt'];
@@ -1059,6 +1060,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly prompt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sshHostPublicKey: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -1745,6 +1752,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly sshHostPublicKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly state: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1809,6 +1820,7 @@ type ContractBase = Omit<
                 readonly previewToken: { readonly column: 'previewToken' };
                 readonly projectId: { readonly column: 'projectId' };
                 readonly prompt: { readonly column: 'prompt' };
+                readonly sshHostPublicKey: { readonly column: 'sshHostPublicKey' };
                 readonly state: { readonly column: 'state' };
                 readonly tokenHash: { readonly column: 'tokenHash' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
