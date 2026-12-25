@@ -1,18 +1,30 @@
-import type {ErrorEnvelope} from '@sofa/contract';
+import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
 
 type ApiErrorCode =
-  'CLI_UPGRADE_REQUIRED' | 'DATABASE_UNAVAILABLE' | 'INTERNAL_ERROR' | 'NOT_FOUND';
+  | 'CLI_UPGRADE_REQUIRED'
+  | 'DATABASE_UNAVAILABLE'
+  | 'INTERNAL_ERROR'
+  | 'NOT_FOUND'
+  | 'PROJECT_ALREADY_EXISTS'
+  | 'VALIDATION_ERROR';
+
+interface ErrorFields {
+  /** The oldest CLI version that would be accepted. */
+  minVersion?: string;
+  /** The invalid fields of the request. */
+  details?: ValidationDetail[];
+}
 
 /** Returns the body of an error response. */
 export function errorEnvelope(
   code: ApiErrorCode,
   message: string,
-  details: {minVersion?: string} = {},
+  fields: ErrorFields = {},
 ): ErrorEnvelope {
-  return {error: {code, message, ...details}};
+  return {error: {code, message, ...fields}};
 }
 
 interface AppOptions {

@@ -4,6 +4,7 @@ import {createApp} from './app.ts';
 import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import {log} from './log.ts';
+import {createProjectRoutes} from './project-routes.ts';
 
 /** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
 export function createPrivateApp(database: Database, version: string): Hono {
@@ -33,6 +34,7 @@ export function createPrivateApp(database: Database, version: string): Hono {
     };
     return c.json(status);
   });
+  app.route('/v1/projects', createProjectRoutes(database));
 
   return app;
 }

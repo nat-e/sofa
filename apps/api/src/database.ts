@@ -1,5 +1,5 @@
 import {SqlConnectionError, SqlQueryError} from '@prisma/orm-family-sql/errors';
-import postgres from '@prisma/orm-postgres/runtime';
+import postgres, {type PostgresClient} from '@prisma/orm-postgres/runtime';
 import {contractFromJson} from '@prisma/orm-postgres/static';
 import {Client, Pool} from 'pg';
 import {log} from './log.ts';
@@ -47,7 +47,7 @@ class DisconnectingClient extends Client {
 /** The control plane's Postgres. Connects on first use, and again after Postgres restarts. */
 export class Database {
   private readonly pool: Pool;
-  private readonly client;
+  private readonly client: PostgresClient<Contract>;
   private closePromise?: Promise<void>;
 
   constructor(url: string) {
@@ -111,10 +111,14 @@ export class Database {
     return this.closePromise;
   }
 
-  /** Runs queries, and reports a Postgres that does not answer as a `DatabaseUnavailableError`. */
-  private async run<T>(queries: () => Promise<T>): Promise<T> {
+  /**
+   * Runs queries with the Prisma client, and returns their result.
+   *
+   * @throws {DatabaseUnavailableError} If Postgres does not answer.
+   */
+  async run<T>(queries: (client: PostgresClient<Contract>) => Promise<T>): Promise<T> {
     try {
-      return await queries();
+      return await queries(this.client);
     } catch (error) {
       if (
         SqlConnectionError.is(error) ||

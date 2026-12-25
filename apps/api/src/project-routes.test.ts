@@ -1,0 +1,291 @@
+import {
+  API_VERSION_HEADER,
+  type Project,
+  type ProjectConfig,
+  ProjectConfigSchema,
+  ProjectSchema,
+} from '@sofa/contract';
+import type {Hono} from 'hono';
+import {Client} from 'pg';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {createApp} from './app.ts';
+import {Database} from './database.ts';
+import {databaseUrl} from './db-url.ts';
+import {createPrivateApp} from './private-app.ts';
+import {createProject, replaceProject} from './project-store.ts';
+
+const WATCH_CLUB: ProjectConfig = {
+  name: 'watch_club',
+  size: 'large',
+  setupCommand: './scripts/sofa-setup.sh',
+  devCommand: 'process-compose up',
+  instructions: 'Two\nlines\n',
+  secretName: 'sofa-project-watch-club',
+  readToolsUrl: 'https://metorial.example/read',
+  writeToolsUrl: 'https://metorial.example/write',
+  maxWorkspaces: 3,
+  paused: true,
+  // Not in the order of their names, as their own order matters
+  repos: [
+    {name: 'watch_club', url: 'https://github.com/a/b', defaultBranch: 'trunk', access: 'direct'},
+    {name: 'docs', url: 'https://github.com/a/docs', defaultBranch: 'main', access: 'read'},
+  ],
+  services: [
+    {
+      name: 'db',
+      image: 'postgres:18.3-trixie',
+      variables: {A_FIRST: '', POSTGRES_HOST_AUTH_METHOD: 'trust'},
+      mounts: [
+        {path: '/config', folder: 'services/config'},
+        {path: '/var/lib/postgresql/18/docker', folder: 'services/db'},
+      ],
+    },
+    {name: 'radarr', image: 'lscr.io/linuxserver/radarr:6.2.1', variables: {}, mounts: []},
+  ],
+  previews: [
+    {name: 'api', port: 8080},
+    {name: 'web', port: 5173},
+  ],
+};
+const LIFE = ProjectConfigSchema.parse({name: 'life'});
+
+let database: Database;
+let sql: Client;
+let app: Hono;
+
+beforeEach(async () => {
+  database = new Database(databaseUrl());
+  sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  app = createPrivateApp(database, 'dev');
+});
+
+afterEach(async () => {
+  await database.close();
+  await sql.end();
+});
+
+/** Sends a request as the CLI. A `body` that is not text is sent as JSON. */
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  return app.request(path, {
+    method,
+    headers: {[API_VERSION_HEADER]: '0.1.0'},
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+/** Stores a project and returns it. */
+async function store(config: ProjectConfig): Promise<Project> {
+  const response = await request('POST', '/v1/projects', config);
+  expect(response.status).toBe(201);
+  return ProjectSchema.parse(await response.json());
+}
+
+async function read(name: string): Promise<unknown> {
+  return (await request('GET', `/v1/projects/${name}`)).json();
+}
+
+function validationError(...details: {path: string; message: unknown}[]) {
+  return {error: {code: 'VALIDATION_ERROR', message: 'Invalid project', details}};
+}
+
+describe('POST /v1/projects', () => {
+  it.each([WATCH_CLUB, LIFE])('stores the project $name', async config => {
+    const response = await request('POST', '/v1/projects', config);
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get('Location')).toBe(`/v1/projects/${config.name}`);
+    const project = await response.json();
+    expect(project).toEqual({
+      ...config,
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      preparedAt: null,
+      prepareError: null,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(ProjectSchema.parse(project)).toEqual(project);
+    expect(await read(config.name)).toEqual(project);
+  });
+
+  it('fills in the defaults', async () => {
+    const response = await request('POST', '/v1/projects', {name: 'life'});
+
+    expect(await response.json()).toMatchObject(LIFE);
+  });
+
+  it('refuses a name that is taken, even by a concurrent request', async () => {
+    const responses = await Promise.all(
+      Array.from({length: 5}, () => request('POST', '/v1/projects', WATCH_CLUB)),
+    );
+
+    expect(responses.map(({status}) => status).toSorted()).toEqual([201, 409, 409, 409, 409]);
+    const conflict = responses.find(({status}) => status === 409);
+    expect(await conflict?.json()).toEqual({
+      error: {code: 'PROJECT_ALREADY_EXISTS', message: 'Project watch_club already exists'},
+    });
+  });
+
+  it('does not report other duplicates as a taken name', async () => {
+    const [repo] = WATCH_CLUB.repos;
+    const config = {...LIFE, repos: [repo, repo].filter(item => item !== undefined)};
+
+    await expect(createProject(database, config)).rejects.toMatchObject({sqlState: '23505'});
+    expect((await request('GET', '/v1/projects/life')).status).toBe(404);
+  });
+});
+
+describe('GET /v1/projects', () => {
+  it('lists projects by name', async () => {
+    const watchClub = await store(WATCH_CLUB);
+    const life = await store(LIFE);
+
+    const response = await request('GET', '/v1/projects');
+
+    expect(response.status).toBe(200);
+    const summary = ({id, name, size, paused, createdAt, updatedAt}: Project) => ({
+      id,
+      name,
+      size,
+      paused,
+      preparedAt: null,
+      prepareError: null,
+      createdAt,
+      updatedAt,
+    });
+    expect(await response.json()).toEqual({
+      projects: [
+        {...summary(life), repoCount: 0, serviceCount: 0, previewCount: 0},
+        {...summary(watchClub), repoCount: 2, serviceCount: 2, previewCount: 2},
+      ],
+    });
+  });
+
+  it('returns an empty list without projects', async () => {
+    expect(await (await request('GET', '/v1/projects')).json()).toEqual({projects: []});
+  });
+});
+
+describe('PUT /v1/projects/:name', () => {
+  it('replaces the config, and keeps the rest', async () => {
+    const {id, createdAt, updatedAt} = await store(WATCH_CLUB);
+    const other = await store({...WATCH_CLUB, name: 'other'});
+    await sql.query(
+      `UPDATE "Project" SET "preparedAt" = '2026-01-01T00:00:00Z', "prepareError" = 'Failed'
+       WHERE name = 'watch_club'`,
+    );
+    const config: ProjectConfig = {
+      ...LIFE,
+      name: 'watch_club',
+      repos: WATCH_CLUB.repos.toReversed(),
+      services: [{name: 'db', image: 'postgres:19', variables: {NEW: '1'}, mounts: []}],
+    };
+
+    const response = await request('PUT', '/v1/projects/watch_club', config);
+
+    expect(response.status).toBe(200);
+    const project = ProjectSchema.parse(await response.json());
+    expect(project).toEqual({
+      ...config,
+      id,
+      preparedAt: '2026-01-01T00:00:00.000Z',
+      prepareError: 'Failed',
+      createdAt,
+      updatedAt: expect.any(String),
+    });
+    expect(Date.parse(project.updatedAt)).toBeGreaterThan(Date.parse(updatedAt));
+    expect(await read('watch_club')).toEqual(project);
+    expect(await read('other')).toEqual(other);
+  });
+
+  it('changes nothing when it fails after deleting the old children', async () => {
+    const project = await store(WATCH_CLUB);
+    // Skips validation, so that Postgres refuses the last insert
+    const config: ProjectConfig = {
+      ...LIFE,
+      name: 'watch_club',
+      previews: [
+        {name: 'web', port: 1},
+        {name: 'api', port: 0},
+      ],
+    };
+
+    await expect(replaceProject(database, config)).rejects.toThrow('preview_port_range');
+
+    expect(await read('watch_club')).toEqual(project);
+  });
+
+  it('applies concurrent replacements one after the other', async () => {
+    await store(WATCH_CLUB);
+
+    const responses = await Promise.all(
+      Array.from({length: 5}, () => request('PUT', '/v1/projects/watch_club', WATCH_CLUB)),
+    );
+
+    expect(responses.map(({status}) => status)).toEqual([200, 200, 200, 200, 200]);
+    expect(await read('watch_club')).toMatchObject(WATCH_CLUB);
+  });
+
+  it('refuses to change the name', async () => {
+    const project = await store(LIFE);
+
+    const response = await request('PUT', '/v1/projects/life', {...LIFE, name: 'work'});
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(
+      validationError({path: 'name', message: 'Project name cannot be changed'}),
+    );
+    expect(await read('life')).toEqual(project);
+  });
+});
+
+it.each(['GET', 'PUT'])('answers %s of a missing project with 404', async method => {
+  const body = method === 'PUT' ? LIFE : undefined;
+
+  const response = await request(method, '/v1/projects/life', body);
+
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({
+    error: {code: 'NOT_FOUND', message: 'Project life not found'},
+  });
+});
+
+describe.each([
+  ['POST', '/v1/projects'],
+  ['PUT', '/v1/projects/life'],
+])('%s %s', (method, path) => {
+  it.each(['{"name": ', ''])('refuses the malformed JSON "%s"', async body => {
+    const response = await request(method, path, body);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(validationError({path: '', message: 'Malformed JSON'}));
+  });
+
+  it('reports every invalid field', async () => {
+    const response = await request(method, path, {
+      name: 'life',
+      servcies: [],
+      previews: [{name: 'web', port: 0}],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(
+      validationError(
+        {path: 'previews.0.port', message: expect.any(String)},
+        {path: 'servcies', message: 'Unknown field'},
+      ),
+    );
+  });
+});
+
+it('requires a recent CLI', async () => {
+  expect((await app.request('/v1/projects')).status).toBe(426);
+});
+
+it.each(['public', 'internal'])('is not served on the %s listener', async listener => {
+  const headers = {[API_VERSION_HEADER]: '0.1.0'};
+
+  for (const path of ['/v1/projects', '/v1/projects/life']) {
+    expect((await createApp(listener).request(path, {headers})).status).toBe(404);
+  }
+});

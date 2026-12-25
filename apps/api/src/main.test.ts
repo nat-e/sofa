@@ -115,7 +115,7 @@ describe('with Postgres', () => {
     api = await startApi();
 
     for (const listener of ['public', 'internal'] as const) {
-      for (const path of ['/', '/healthz', '/readyz', '/v1/status']) {
+      for (const path of ['/', '/healthz', '/readyz', '/v1/status', '/v1/projects']) {
         const response = await api.get(listener, path);
         expect(response.status).toBe(404);
         expect(await response.json()).toEqual({error: {code: 'NOT_FOUND', message: 'Not found'}});
