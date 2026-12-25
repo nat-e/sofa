@@ -6,6 +6,7 @@ import {
   fetchProjects,
   fetchWorkspaces,
   removeWorkspace,
+  retryWorkspace,
   sleepWorkspace,
 } from './api.ts';
 import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} from './cache.ts';
@@ -28,6 +29,7 @@ Commands:
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
+  retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
 
 Options:
@@ -118,6 +120,16 @@ export async function runCli(
         return JSON.stringify(workspaces, null, 2);
       }
       return values.tsv ? formatWorkspacesTsv(workspaces) : formatWorkspaces(workspaces);
+    }
+    case 'retry': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const workspace = await retryWorkspace(await loadApiUrl(), required);
+      return values.json
+        ? JSON.stringify(workspace, null, 2)
+        : `Retrying workspace ${workspace.name} (state: ${workspace.state})`;
     }
     case 'rm': {
       allowOptions(values, 'json');

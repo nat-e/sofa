@@ -33,20 +33,22 @@ export function formatNewWorkspace({name, state, project, branches}: Workspace):
   ].join('\n');
 }
 
-/** Returns a table of workspaces. */
+/** Returns a table of workspaces, with the reasons of failures if there are any. */
 export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
   if (workspaces.length === 0) {
     return 'No workspaces.';
   }
+  const hasReasons = workspaces.some(({failureReason}) => failureReason !== null);
   return formatTable([
-    ['NAME', 'PROJECT', 'KIND', 'STATE', 'AGENT', 'BRANCH'],
-    ...workspaces.map(({name, project, kind, state, agentState, branches}) => [
+    ['NAME', 'PROJECT', 'KIND', 'STATE', 'AGENT', 'BRANCH', ...(hasReasons ? ['REASON'] : [])],
+    ...workspaces.map(({name, project, kind, state, agentState, branches, failureReason}) => [
       name,
       project,
       kind,
       state,
       agentState,
       branches[0]?.branch ?? '-',
+      ...(hasReasons ? [stripControls(failureReason ?? '-')] : []),
     ]),
   ]);
 }
@@ -64,7 +66,7 @@ export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string
     )
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
-        .map(field => field.replaceAll(/\p{Cc}+/gu, ' '))
+        .map(field => stripControls(field))
         .join('\t'),
     )
     .join('\n');
@@ -81,4 +83,9 @@ function urgency({state, agentState}: Workspace): number {
   // The agent of a workspace that does not run has nothing to say
   const index = INACTIVE_STATES.indexOf(state);
   return INACTIVE_URGENCY + (index === -1 ? INACTIVE_STATES.length : index);
+}
+
+/** Replaces control characters, which could break a line or command the terminal, with spaces. */
+function stripControls(text: string): string {
+  return text.replaceAll(/\p{Cc}+/gu, ' ');
 }
