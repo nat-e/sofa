@@ -5,12 +5,12 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 - `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, and the YAML format of projects. Imports nothing from Node, HTTP or Prisma
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`
 - `apps/cli`: the `sofa` command, compiled into a binary with Bun
-- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener, and `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does
+- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up, `sofa-agent` reports to the API's internal listener and gets Git credentials from it, `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does, and `sofa-git-credential` and `sofa-gh` ask it for the credentials of `git` and `gh`
 - `images/workspace`: the image of a workspace's pod. Pi is its last layer
 
 They only share code through `packages/contract`.
 
-In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. Never log a workspace's token or its pod.
+In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. `github.ts` decides which repos a workspace gets a GitHub token for. Never log a workspace's token or its pod, a GitHub token or the GitHub App's key, and never write a GitHub token to a file in a pod.
 
 ## Commands
 
