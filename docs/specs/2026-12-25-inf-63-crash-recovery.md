@@ -155,7 +155,7 @@ export interface WorkspaceFailedEvent {
 export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> | void;
 ```
 
-- **`markWorkspaceFailed(deps, { workspace: { id, version }, expectedState, failureReason })`:**
+- **`markWorkspaceFailed(database, { id, version, state }, failureReason, onWorkspaceFailed)`** (`apps/api/src/workspace-store.ts`)**:**
   1. Sanitizes `failureReason` to a single line (collapsing `\r`/`\n`/`\t` to spaces, trimming, capping at `500` chars).
   2. Atomically executes `UPDATE "Workspace" SET state = 'failed', "failureReason" = $1, "tokenHash" = NULL, "sshHostPublicKey" = NULL, "agentState" = 'idle', "waitingFor" = NULL, version = version + 1 WHERE id = $2 AND state = $3 AND version = $4` and fetches `workspaceName` + `projectName` for the event (narrow caller signature; `sshHostPublicKey = NULL` applied once INF-58 adds the column).
   3. Returns `false` if 0 rows matched (concurrent `DELETE`, `retry`, or reconcile already transitioned it — preventing duplicate alerts).
@@ -182,7 +182,7 @@ export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> |
 
 | Priority | Condition | States | `failureReason` |
 | --- | --- | --- | --- |
-| 0 | `state === "starting" && pod.deletionTimestamp != null` | `starting` | `null` *(stale pod terminating during retry; never re-fail)* |
+| 0 | `state === "starting" && pod.deletionTimestamp != null` | `starting` | `null` *(stale pod terminating during retry; only the start timeout below can fail it)* |
 | 1 | Any init, `workspace`, or service container has `terminatedReason === "OOMKilled"` or `lastTerminatedReason === "OOMKilled"` | `starting`, `running` | `"Out of memory (container: <name>)"` |
 | 2 | `pod.phase === "Failed"` | `starting`, `running` | If `reason === "Evicted"`: `"Pod evicted: <message>"` (or `"Pod evicted"`); else `"Pod failed (<reason ?? "Failed">)"` + optional `": <message>"` |
 | 3 | `pod.phase === "Succeeded"` | `starting`, `running` | `"Pod exited unexpectedly"` |
@@ -196,7 +196,7 @@ export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> |
 **Missing-pod & single 300 s start-timeout checks:**
 - `running`, no matching Pod, and `workspace.updatedAt < listStartedAt - 5_000`: fail with `"Pod disappeared"`.
 - `starting`, no matching Pod, and `now - workspace.updatedAt > 180_000` (180 s > `pg-boss` `expireInSeconds: 60` + `superviseIntervalSeconds: 60` + retry backoff, avoiding false failures during legitimate crash-retry): fail with `"Workspace pod was not created"`.
-- `starting`, matching Pod exists, and **`now - pod.createdAt > 300_000`** (uses immutable K8s `pod.createdAt`, not mutable `workspace.updatedAt`; replaces INF-57's separate `workspace.start-timeout` queue): fail with `"Workspace did not become ready within 5 minutes"`.
+- `starting`, matching Pod exists, and **`now - pod.createdAt > 300_000`** (uses immutable K8s `pod.createdAt`, not mutable `workspace.updatedAt`; replaces INF-57's separate `workspace.start-timeout` queue): fail with `"Workspace did not become ready within 5 minutes"`. For a Pod that is terminating, count from `pod.deletionTimestamp` instead, so that one that never stops does not hold its slot forever.
 
 **Cluster resource ownership matrix:**
 
@@ -238,13 +238,13 @@ sequenceDiagram
 - **`POST /v1/workspaces/:idOrName/retry` (private `:8081`, behind CLI version gate):**
   - Adds `'WORKSPACE_NOT_FAILED'` to `apps/api`'s `ApiErrorCode` union.
   - Resolves workspace by UUID or `name` (`404 NOT_FOUND` if missing).
-  - Rejects with `409 SOFA_PAUSED` or `409 PROJECT_PAUSED` if paused.
+  - Rejects with `409 WORKSPACE_NOT_FAILED` if not `failed`, then with `409 SOFA_PAUSED` or `409 PROJECT_PAUSED` if paused.
   - Atomically updates `WHERE id = $1 AND state = 'failed' AND version = $2` -> `state = 'queued'`, `failureReason = null`, `agentState = 'idle'`, `waitingFor = null`, `tokenHash = null`, `sshHostPublicKey = null`, `lastActiveAt = now()`, `version = version + 1`. Returns `409 WORKSPACE_NOT_FAILED` if not `failed`.
   - Also update `POST /internal/report` to refresh `lastActiveAt = now()` on `starting -> running` so retried workspaces never appear stale to Phase 2 idle sleep.
   - Sends `workspace.schedule` and returns `200` `Workspace`.
 - **Queue crash-safety refinements (3 queues total: `workspace.schedule`, `workspace.start`, `workspace.cleanup`):**
   - Retire `workspace.start-timeout` (reconciler owns the 300 s `starting` timeout via immutable `pod.createdAt`).
-  - `workspace.start`: use `<id>:<version>` as `singletonKey`, so that a job of the failed start that still waits to retry does not hold back the retried one; configure `expireInSeconds: 60`, `retryLimit: 4`, `retryDelay: 5`, `retryBackoff: true` (~75 s total retry window, safely outlasting K8s's 30 s pod termination grace period), and `boss.work(..., { includeMetadata: true })` so retry exhaustion (`job.retryCount >= job.retryLimit`) is detected accurately. If `createPod` throws `PodAlreadyExistsError`, call `deletePod(id)` and rethrow for backoff retry. On terminal failure (non-retryable or retries exhausted), call `markWorkspaceFailed()`, delete **only** the Pod (never the PVC), and send `workspace.schedule`.
+  - `workspace.start`: use `<id>:<version>` as `singletonKey`, so that a job of the failed start that still waits to retry does not hold back the retried one; configure `expireInSeconds: 60`, `retryLimit: 4`, `retryDelay: 5`, `retryBackoff: true` (~75 s total retry window, safely outlasting K8s's 30 s pod termination grace period), and `boss.work(..., { includeMetadata: true })` so retry exhaustion (`job.retryCount >= job.retryLimit`) is detected accurately. If `createPod` throws `PodAlreadyExistsError`, stop if this attempt's token is no longer that of the `starting` version; otherwise read the pod, delete it with its `uid` unless its `startVersion` is later, and rethrow for backoff retry. On terminal failure (non-retryable or retries exhausted), call `markWorkspaceFailed()`, delete **only** the Pod (never the PVC), and send `workspace.schedule`.
   - `workspace.cleanup`: re-read current DB state before deleting anything — delete the Pod only if absent or `state NOT IN ('starting', 'running', 'sleeping')`, and delete the PVC only if absent or `state IN ('archived', 'proposed')`.
 - **CLI (`apps/cli`):**
   - `sofa retry <workspace> [--json]`: calls `POST /v1/workspaces/${encodeURIComponent(workspace)}/retry`, prints `"Retrying workspace <name> (state: queued)"` (or raw JSON with `--json`).
@@ -262,7 +262,7 @@ sequenceDiagram
 
 **Assumed defaults:**
 - **Reconcile interval:** `30 s` (`SOFA_RECONCILE_INTERVAL_MS`).
-- **Grace windows:** `5 s` `running` recency guard, `180 s` `starting` missing-pod grace, `300 s` `starting` pod timeout (`pod.createdAt`), `60 s` unknown-resource orphan age, `60 s` `workspace.start` `expireInSeconds`, and `retryLimit: 4` / `retryDelay: 5` / `retryBackoff: true`.
+- **Grace windows:** `5 s` `running` recency guard, `180 s` `starting` missing-pod grace, `300 s` `starting` pod timeout (`pod.deletionTimestamp ?? pod.createdAt`), `60 s` unknown-resource orphan age, `60 s` `workspace.start` `expireInSeconds`, and `retryLimit: 4` / `retryDelay: 5` / `retryBackoff: true`.
 - **`POST /v1/workspaces/:idOrName/retry` respects `Settings.paused` and `Project.paused`:** Returns `409` when paused, matching `POST /v1/workspaces`.
 
 ## Acceptance Criteria (Test Gate)

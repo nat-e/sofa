@@ -1,6 +1,6 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
-import type {PostgresClient} from '@prisma/orm-postgres/runtime';
+import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
   type CreateWorkspaceRequest,
   type Project,
@@ -10,6 +10,7 @@ import {
   type WorkspaceState,
 } from '@sofa/contract';
 import {
+  ADVISORY_LOCKS,
   type Database,
   FOREIGN_KEY_VIOLATION,
   type SqlExecutor,
@@ -17,6 +18,7 @@ import {
   type Transaction,
   UNIQUE_VIOLATION,
 } from './database.ts';
+import {log} from './log.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
@@ -26,13 +28,19 @@ type Client = PostgresClient<Contract>;
 /** The states of workspaces with a pod. Each takes a slot, and its pod's token is valid. */
 const ACTIVE_STATES = ['starting', 'running', 'sleeping'] as const;
 
+type ActiveState = (typeof ACTIVE_STATES)[number];
+
+/** The changes of version between the start that creates a pod and each state that keeps it. */
+const VERSIONS_SINCE_START: Record<ActiveState, number> = {starting: 0, running: 1, sleeping: 2};
+
 /** The fields that describe the agent of a workspace whose pod is gone, and its access to the API. */
-export const STOPPED_AGENT = {agentState: 'idle', waitingFor: null, tokenHash: null} as const;
+const STOPPED_AGENT = {agentState: 'idle', waitingFor: null, tokenHash: null} as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
+const MAX_FAILURE_REASON_LENGTH = 500;
 
 /** An error thrown when a new workspace has the name of another one. */
 export class WorkspaceAlreadyExistsError extends Error {
@@ -63,13 +71,29 @@ export interface WorkspaceVersion {
 /** A workspace in one of its versions, with what the cluster should have for it. */
 export interface WorkspaceSnapshot extends WorkspaceVersion {
   state: WorkspaceState;
-  /** When anything about it last changed, not only its version. */
+  /** The time of the last change to anything about it, not only its version. */
   updatedAt: Date;
 }
 
 /** Returns whether a workspace keeps its pod in this state, which is undefined if it is missing. */
 export function keepsPod(state: WorkspaceState | undefined): boolean {
   return ACTIVE_STATES.some(active => active === state);
+}
+
+/**
+ * Returns whether a pod created for `startVersion` is the one a workspace needs now. One of an
+ * earlier start is not, even if the workspace has another pod to come. One that does not say its
+ * start, with null, is.
+ */
+export function isPodOfWorkspace(
+  workspace: WorkspaceSnapshot | undefined,
+  startVersion: number | null,
+): boolean {
+  const state = ACTIVE_STATES.find(active => active === workspace?.state);
+  if (!workspace || !state) {
+    return false;
+  }
+  return startVersion === null || startVersion === workspace.version - VERSIONS_SINCE_START[state];
 }
 
 /** Returns whether a workspace keeps its volume in this state, which is undefined if it is missing. */
@@ -247,29 +271,120 @@ export async function retryWorkspace(
   idOrName: string,
 ): Promise<Workspace | null> {
   const workspace = await findWorkspace(database, idOrName);
-  const project = workspace && (await findProject(database, workspace.project));
+  if (!workspace) {
+    return null;
+  }
+  const {id, name, state} = workspace;
+  // Comes before the pauses, which do not matter to a workspace that cannot be retried
+  if (state !== 'failed') {
+    throw new WorkspaceNotFailedError(`Workspace ${name} has not failed`);
+  }
+  const project = await findProject(database, workspace.project);
   if (!project) {
     return null;
   }
   await checkNotPaused(database, project);
 
-  const {id, name} = workspace;
-  const isRetried = await database.run(async client => {
-    const retried = await client.orm.public.Workspace.where({id, state: 'failed'})
-      .select('id')
-      .updateFirst(({version}, {fns}) => ({
-        ...STOPPED_AGENT,
-        state: 'queued',
-        failureReason: null,
-        lastActiveAt: new Date(),
-        version: fns.raw`${version} + 1`.returns('pg/int4@1'),
-      }));
-    return retried !== null;
-  });
-  if (!isRetried) {
+  const retried = await database.run(client =>
+    client.transaction(async tx => {
+      const updated = await tx.orm.public.Workspace.where({id, state: 'failed'})
+        .select('id')
+        .updateFirst(({version}, {fns}) => ({
+          ...STOPPED_AGENT,
+          state: 'queued',
+          failureReason: null,
+          lastActiveAt: new Date(),
+          version: fns.raw`${version} + 1`.returns('pg/int4@1'),
+        }));
+      const row = updated && (await selectWorkspaces(tx).where({id}).first());
+      return row && toWorkspace(row);
+    }),
+  );
+  // It may have been retried or archived meanwhile
+  if (!retried) {
     throw new WorkspaceNotFailedError(`Workspace ${name} has not failed`);
   }
-  return findWorkspace(database, id);
+  return retried;
+}
+
+/** A workspace that can fail, in the version and state it was seen in. */
+export interface FailableWorkspace extends WorkspaceVersion {
+  state: 'starting' | 'running';
+}
+
+/** The failure of a workspace that was `starting` or `running`. */
+export interface WorkspaceFailedEvent {
+  workspaceId: string;
+  workspaceName: string;
+  projectName: string;
+  failureReason: string;
+  occurredAt: Date;
+}
+
+/** A listener that alerts the user to a failure. Called once for each. */
+export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> | void;
+
+/**
+ * Marks a workspace as failed, which frees its slot and revokes its token, and tells
+ * `onWorkspaceFailed`. Its volume stays, for a retry. Returns false, and does nothing, if its state
+ * or version has changed. An error of `onWorkspaceFailed` is only logged.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function markWorkspaceFailed(
+  database: Database,
+  {id, version, state}: FailableWorkspace,
+  failureReason: string,
+  onWorkspaceFailed: OnWorkspaceFailed,
+): Promise<boolean> {
+  const reason = toSingleLine(failureReason);
+  const failed = await database.run(client =>
+    client.transaction(async tx => {
+      const count = await tx.orm.public.Workspace.where({id, version, state}).updateAndCount({
+        ...STOPPED_AGENT,
+        state: 'failed',
+        failureReason: reason,
+        version: version + 1,
+      });
+      return count > 0
+        ? tx.orm.public.Workspace.where({id}).select('name').include('project').first()
+        : null;
+    }),
+  );
+  if (!failed) {
+    return false;
+  }
+
+  try {
+    await onWorkspaceFailed({
+      workspaceId: id,
+      workspaceName: failed.name,
+      projectName: failed.project.name,
+      failureReason: reason,
+      occurredAt: new Date(),
+    });
+  } catch (error) {
+    log.error('Workspace failure not announced', {workspaceId: id, error});
+  }
+  return true;
+}
+
+/** Logs the failure of a workspace. */
+export function logWorkspaceFailure({
+  workspaceId,
+  workspaceName,
+  projectName,
+  failureReason,
+}: WorkspaceFailedEvent): void {
+  log.error('Workspace failed', {workspaceId, workspaceName, projectName, failureReason});
+}
+
+/** Returns a reason that fits a line of a terminal, which control characters could command. */
+function toSingleLine(reason: string): string {
+  return reason
+    .replaceAll(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .slice(0, MAX_FAILURE_REASON_LENGTH);
 }
 
 /**
@@ -320,8 +435,11 @@ export async function fillSlots(
 
   await database.run(client =>
     client.transaction(async tx => {
-      // Held until the end of the transaction. Any number works, if nothing else locks it
-      await tx.execute(tx.raw.sql`SELECT pg_advisory_xact_lock(57)`.affectedCount().build());
+      // Held until the end of the transaction
+      const lockKey = param(ADVISORY_LOCKS.fillSlots, {codecId: 'pg/int4@1'});
+      await tx.execute(
+        tx.raw.sql`SELECT pg_advisory_xact_lock(${lockKey})`.affectedCount().build(),
+      );
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
         .select('projectId')
@@ -403,7 +521,7 @@ export async function issueToken(
 
 /** A workspace whose pod proved who it is with its token. */
 export interface AuthenticatedWorkspace extends WorkspaceVersion {
-  state: (typeof ACTIVE_STATES)[number];
+  state: ActiveState;
   tokenHash: string;
 }
 

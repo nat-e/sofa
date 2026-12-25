@@ -24,6 +24,9 @@ export const FOREIGN_KEY_VIOLATION = '23503';
 /** The SQLSTATE of deleting a row that `ON DELETE RESTRICT` protects, as another one refers to it. */
 export const RESTRICT_VIOLATION = '23001';
 
+/** The keys of the advisory locks, which all tasks of the database share. */
+export const ADVISORY_LOCKS = {fillSlots: 57, reconcile: 63} as const;
+
 /** A Prisma transaction. */
 export type Transaction = PostgresTransactionContext<Contract>;
 

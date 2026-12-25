@@ -40,13 +40,13 @@ export interface DeleteResourceOptions {
 }
 
 /** A pod or volume claim of a workspace, as it is in the cluster. */
-interface ClusterResource {
+export interface ClusterResource {
   /** The ID that Kubernetes gave it, which no other resource ever has. */
   uid: string;
   name: string;
   workspaceId: string;
   createdAt: Date;
-  /** When Kubernetes was asked to delete it, or null. */
+  /** The time at which Kubernetes was asked to delete it, or null. */
   deletionTimestamp: Date | null;
 }
 
@@ -112,7 +112,7 @@ interface KubernetesOptions {
 }
 
 interface SendOptions {
-  /** What to send as JSON. */
+  /** The value to send as JSON. */
   body?: unknown;
   /** The statuses that are not failures, besides the successful ones. */
   expectedStatuses?: number[];

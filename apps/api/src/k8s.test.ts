@@ -11,6 +11,8 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from '
 import {containerStatus} from '../test/fake-cluster.ts';
 import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {
+  type ClusterPod,
+  type ClusterPvc,
   ClusterRefusedError,
   createKubernetesCluster,
   PodAlreadyExistsError,
@@ -190,21 +192,21 @@ describe('deleting only the resource with a uid', () => {
 });
 
 describe('reading', () => {
-  const METADATA = {
+  const metadata = {
     uid: 'uid-1',
     name: NAME,
     labels: POD.metadata.labels,
     creationTimestamp: '2026-12-25T10:00:00Z',
   };
-  const RESOURCE = {
+  const resource: ClusterPvc = {
     uid: 'uid-1',
     name: NAME,
     workspaceId: WORKSPACE.id,
     createdAt: new Date('2026-12-25T10:00:00Z'),
     deletionTimestamp: null,
   };
-  const EMPTY_POD = {
-    ...RESOURCE,
+  const emptyPod: ClusterPod = {
+    ...resource,
     startVersion: 2,
     phase: 'Pending',
     podIp: null,
@@ -217,7 +219,7 @@ describe('reading', () => {
   it('returns a pod with the state of its containers', async () => {
     const cluster = await connect();
     answerStatus(200, {
-      metadata: {...METADATA, deletionTimestamp: '2026-12-25T11:00:00Z'},
+      metadata: {...metadata, deletionTimestamp: '2026-12-25T11:00:00Z'},
       status: {
         phase: 'Running',
         podIP: '10.0.0.7',
@@ -244,7 +246,7 @@ describe('reading', () => {
     });
 
     expect(await cluster.getPod(NAME)).toEqual({
-      ...EMPTY_POD,
+      ...emptyPod,
       deletionTimestamp: new Date('2026-12-25T11:00:00Z'),
       phase: 'Running',
       podIp: '10.0.0.7',
@@ -278,33 +280,33 @@ describe('reading', () => {
 
   it.each([undefined, '', 'v2', '-1'])('has no start version when the label is %j', async label => {
     const cluster = await connect();
-    const labels = {...METADATA.labels, 'sofa.k-labs.io/start-version': label};
-    answerStatus(200, {metadata: {...METADATA, labels}, status: {phase: 'Pending'}});
+    const labels = {...metadata.labels, 'sofa.k-labs.io/start-version': label};
+    answerStatus(200, {metadata: {...metadata, labels}, status: {phase: 'Pending'}});
 
-    expect(await cluster.getPod(NAME)).toEqual({...EMPTY_POD, startVersion: null});
+    expect(await cluster.getPod(NAME)).toEqual({...emptyPod, startVersion: null});
   });
 
   it('lists every page, and only what belongs to a workspace', async () => {
     const cluster = await connect();
-    const {'sofa.k-labs.io/workspace-id': _id, ...otherLabels} = METADATA.labels;
+    const {'sofa.k-labs.io/workspace-id': _id, ...otherLabels} = metadata.labels;
     const status = {phase: 'Pending'};
     answer = (response, url) => {
       const token = new URL(url, 'https://localhost').searchParams.get('continue');
       const page = token
-        ? {metadata: {}, items: [{metadata: {...METADATA, uid: 'uid-2'}, status}]}
+        ? {metadata: {}, items: [{metadata: {...metadata, uid: 'uid-2'}, status}]}
         : {
             metadata: {continue: 'a+b/c=&d'},
             items: [
-              {metadata: METADATA, status},
-              {metadata: {...METADATA, name: 'prepared-watch-club'}, status},
-              {metadata: {...METADATA, labels: otherLabels}, status},
+              {metadata: metadata, status},
+              {metadata: {...metadata, name: 'prepared-watch-club'}, status},
+              {metadata: {...metadata, labels: otherLabels}, status},
             ],
           };
       response.writeHead(200).end(JSON.stringify(page));
     };
 
-    expect(await cluster.listPods()).toEqual([EMPTY_POD, {...EMPTY_POD, uid: 'uid-2'}]);
-    expect(await cluster.listPvcs()).toEqual([RESOURCE, {...RESOURCE, uid: 'uid-2'}]);
+    expect(await cluster.listPods()).toEqual([emptyPod, {...emptyPod, uid: 'uid-2'}]);
+    expect(await cluster.listPvcs()).toEqual([resource, {...resource, uid: 'uid-2'}]);
 
     const queries = requests.map(({url = ''}) => {
       const {pathname, searchParams} = new URL(url, 'https://localhost');

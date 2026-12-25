@@ -9,10 +9,14 @@ import {createInternalApp} from './internal-app.ts';
 import type {ClusterContainerStatus, ClusterPod, ClusterPvc} from './k8s.ts';
 import {createProject} from './project-store.ts';
 import {classifyPodFailure, Reconciler} from './reconciler.ts';
-import type {OnWorkspaceFailed} from './workspace-failure.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
-import {createWorkspace, findWorkspace, retryWorkspace} from './workspace-store.ts';
+import {
+  createWorkspace,
+  findWorkspace,
+  type OnWorkspaceFailed,
+  retryWorkspace,
+} from './workspace-store.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -101,10 +105,7 @@ async function stateOf(id: string): Promise<WorkspaceState | undefined> {
 }
 
 /** Returns the containers of a pod that all run, except for these changes to one of them. */
-function withContainer(
-  name: string,
-  changes: Partial<ClusterContainerStatus>,
-): Pick<ClusterPod, 'containers' | 'initContainers'> {
+function withContainer(name: string, changes: Partial<ClusterContainerStatus>) {
   const status = (container: string) =>
     containerStatus(container, container === name ? changes : {});
   return {
@@ -138,8 +139,8 @@ const POD: ClusterPod = {
 };
 
 describe('classifyPodFailure', () => {
-  const BOTH = ['starting', 'running'] as const;
-  const TERMINATING = {deletionTimestamp: new Date()};
+  const states = ['starting', 'running'] as const;
+  const terminating = {deletionTimestamp: new Date()};
 
   it.each<[string, Partial<ClusterPod>, string]>([
     [
@@ -220,7 +221,7 @@ describe('classifyPodFailure', () => {
       'Workspace container exited (unknown, exit code unknown)',
     ],
   ])('fails in both states when %s', (_name, changes, reason) => {
-    for (const state of BOTH) {
+    for (const state of states) {
       expect(classifyPodFailure({...POD, ...changes}, state)).toBe(reason);
     }
   });
@@ -241,13 +242,13 @@ describe('classifyPodFailure', () => {
   });
 
   it('fails a running workspace whose pod is being deleted, and never a start', () => {
-    expect(classifyPodFailure({...POD, ...TERMINATING}, 'running')).toBe('Pod was deleted');
+    expect(classifyPodFailure({...POD, ...terminating}, 'running')).toBe('Pod was deleted');
     for (const changes of [
       {},
       withContainer('workspace', OOM_KILLED),
       {phase: 'Failed'} as const,
     ]) {
-      const pod = {...POD, ...changes, ...TERMINATING};
+      const pod = {...POD, ...changes, ...terminating};
       expect(classifyPodFailure(pod, 'starting')).toBeNull();
     }
   });
@@ -267,7 +268,7 @@ describe('classifyPodFailure', () => {
       }),
     ],
   ])('does not fail when %s', (_name, changes) => {
-    for (const state of BOTH) {
+    for (const state of states) {
       expect(classifyPodFailure({...POD, ...changes}, state)).toBeNull();
     }
   });
@@ -475,6 +476,24 @@ describe('a retried workspace', () => {
 
       expect(await stateOf(id)).toBe('starting');
       expect(cluster.deletions).toEqual([]);
+    },
+  );
+
+  it.each([
+    [290 * SECOND, 'starting', null],
+    [310 * SECOND, 'failed', 'Workspace did not become ready within 5 minutes'],
+  ])(
+    'whose old pod has been stopping for %i ms is %s',
+    async (stoppingMs, state, failureReason) => {
+      const id = await addWorkspace('taxes', 'starting', {
+        createdAt: ago(60 * MINUTE),
+        deletionTimestamp: ago(stoppingMs),
+      });
+
+      await reconciler.reconcileOnce();
+
+      expect(await findWorkspace(database, id)).toMatchObject({state, failureReason});
+      expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
     },
   );
 
@@ -696,6 +715,18 @@ describe('passes', () => {
     await new Promise(resolve => {
       setTimeout(resolve, 50);
     });
+    expect(countPasses()).toBe(1);
+  });
+
+  it('do not start again with a second `start`', async () => {
+    await addWorkspace('taxes', 'running', {phase: 'Failed'});
+    reconciler.start();
+    await expect.poll(() => onSlotsFreed.mock.calls.length).toBe(1);
+    await database.ping();
+
+    reconciler.start();
+    await reconciler.stop();
+
     expect(countPasses()).toBe(1);
   });
 

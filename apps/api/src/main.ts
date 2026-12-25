@@ -8,8 +8,8 @@ import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
-import {logWorkspaceFailure} from './workspace-failure.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
+import {logWorkspaceFailure} from './workspace-store.ts';
 
 const {
   PUBLIC_PORT = '8080',

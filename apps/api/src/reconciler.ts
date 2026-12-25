@@ -1,41 +1,33 @@
-import type {WorkspaceState} from '@sofa/contract';
-import type {Database} from './database.ts';
+import {ADVISORY_LOCKS, type Database} from './database.ts';
 import type {
   ClusterContainerStatus,
   ClusterPod,
-  ClusterPvc,
+  ClusterResource,
   DeleteResourceOptions,
   WorkspaceCluster,
 } from './k8s.ts';
 import {log} from './log.ts';
-import {markWorkspaceFailed, type OnWorkspaceFailed} from './workspace-failure.ts';
+import {INIT_CONTAINER_NAME, WORKSPACE_CONTAINER_NAME} from './workspace-manifests.ts';
 import {
-  keepsPod,
+  type FailableWorkspace,
+  isPodOfWorkspace,
   keepsVolume,
   listWorkspaceVersions,
+  markWorkspaceFailed,
+  type OnWorkspaceFailed,
   type WorkspaceSnapshot,
 } from './workspace-store.ts';
-
-/** The advisory lock of a pass, so that two APIs never run one at the same time. */
-const RECONCILE_LOCK_KEY = 63;
 
 /** The time a `running` workspace can seem to lack a pod, as it changed after the pods were listed. */
 const RUNNING_GRACE_MS = 5_000;
 /** The time a start can take to create a pod: more than its job needs to survive a crash. */
 const POD_CREATION_TIMEOUT_MS = 180_000;
-/** The time a pod can take to become ready. */
+/** The time a pod can take to become ready, or to stop before a start replaces it. */
 const READY_TIMEOUT_MS = 300_000;
 /** The age from which a resource without a workspace is deleted. */
 const UNKNOWN_RESOURCE_GRACE_MS = 60_000;
 /** The time a deletion can take. The next pass repeats one that failed. */
 const DELETE_TIMEOUT_MS = 2_000;
-
-/** The changes of version between the start that creates a pod and each state that keeps it. */
-const VERSIONS_SINCE_START = new Map<WorkspaceState, number>([
-  ['starting', 0],
-  ['running', 1],
-  ['sleeping', 2],
-]);
 
 /**
  * The reasons for which a container cannot start without a change to its project. `ErrImagePull` is
@@ -49,26 +41,27 @@ const START_FAILURES = new Set([
   'RunContainerError',
 ]);
 
-type StateWithFailures = 'starting' | 'running';
+type FailableState = FailableWorkspace['state'];
 
 interface ReconcilerOptions {
   database: Database;
   cluster: WorkspaceCluster;
-  /** Called for each workspace that a pass finds failed. */
+  /** The listener for each workspace that a pass finds failed. */
   onWorkspaceFailed: OnWorkspaceFailed;
-  /** Called after a pass that freed slots. */
+  /** The listener for each pass that freed slots. */
   onSlotsFreed: () => Promise<void>;
   /** The time between the end of a pass and the next one. */
   intervalMs: number;
 }
 
 /**
- * Compares the workspaces with their pods and volumes in the cluster, now and then. Fails the
+ * A loop that compares the workspaces with their pods and volumes in the cluster. It fails the
  * workspaces whose pod crashed, disappeared or is not ready in time, and deletes the pods and volumes
  * that no workspace needs.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
+  private isStarted = false;
   private isStopped = false;
   private timer?: NodeJS.Timeout;
   private currentPass = Promise.resolve();
@@ -77,11 +70,20 @@ export class Reconciler {
     this.options = options;
   }
 
-  /** Starts a first pass, and repeats it until `stop` is called, even if that was before. */
+  /**
+   * Starts a first pass, and repeats it until `stop` is called. Does nothing if either was called
+   * before.
+   */
   start(): void {
-    if (this.isStopped) {
+    if (this.isStarted || this.isStopped) {
       return;
     }
+    this.isStarted = true;
+    this.runPass();
+  }
+
+  /** Runs a pass in the background, then plans the next one. */
+  private runPass(): void {
     this.currentPass = this.reconcileOnce()
       .catch((error: Error) => {
         log.error('Could not compare the workspaces with the cluster', {error});
@@ -89,7 +91,7 @@ export class Reconciler {
       .then(() => {
         if (!this.isStopped) {
           this.timer = setTimeout(() => {
-            this.start();
+            this.runPass();
           }, this.options.intervalMs);
         }
       });
@@ -107,7 +109,9 @@ export class Reconciler {
    * all the pods and volumes.
    */
   async reconcileOnce(): Promise<void> {
-    await this.options.database.tryWithAdvisoryLock(RECONCILE_LOCK_KEY, () => this.reconcile());
+    await this.options.database.tryWithAdvisoryLock(ADVISORY_LOCKS.reconcile, () =>
+      this.reconcile(),
+    );
   }
 
   private async reconcile(): Promise<void> {
@@ -120,14 +124,16 @@ export class Reconciler {
     const workspaces = new Map(
       (await listWorkspaceVersions(database)).map(workspace => [workspace.id, workspace]),
     );
-    const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterPvc) =>
+    const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterResource) =>
       !workspaces.has(workspaceId) && listedAt - createdAt.getTime() < UNKNOWN_RESOURCE_GRACE_MS;
 
     const hasFailures = await this.failWorkspaces(workspaces, pods, listedAt);
 
     await this.deleteOrphans(
       pods.filter(
-        pod => !isPodOf(workspaces.get(pod.workspaceId), pod) && !isUnknownAndRecent(pod),
+        pod =>
+          !isPodOfWorkspace(workspaces.get(pod.workspaceId), pod.startVersion) &&
+          !isUnknownAndRecent(pod),
       ),
       (name, options) => cluster.deletePod(name, options),
     );
@@ -153,7 +159,7 @@ export class Reconciler {
     let hasFailures = false;
 
     for (const workspace of workspaces.values()) {
-      const {state} = workspace;
+      const {id, version, state} = workspace;
       if (this.isStopped) {
         break;
       }
@@ -161,8 +167,8 @@ export class Reconciler {
         continue;
       }
 
-      const namesake = podsByWorkspace.get(workspace.id);
-      const pod = namesake && isPodOf(workspace, namesake) ? namesake : null;
+      const namesake = podsByWorkspace.get(id);
+      const pod = namesake && isPodOfWorkspace(workspace, namesake.startVersion) ? namesake : null;
       const failureReason = pod
         ? findPodFailure(pod, state, listedAt)
         : findMissingPodFailure(state, listedAt - workspace.updatedAt.getTime());
@@ -170,11 +176,12 @@ export class Reconciler {
         continue;
       }
 
-      const isFailed = await markWorkspaceFailed(this.options, {
-        workspace,
-        expectedState: state,
+      const isFailed = await markWorkspaceFailed(
+        this.options.database,
+        {id, version, state},
         failureReason,
-      });
+        this.options.onWorkspaceFailed,
+      );
       hasFailures ||= isFailed;
       if (isFailed && pod) {
         await this.deleteResource(pod, (name, options) =>
@@ -185,7 +192,10 @@ export class Reconciler {
     return hasFailures;
   }
 
-  private async deleteOrphans(resources: ClusterPvc[], deleteByName: DeleteByName): Promise<void> {
+  private async deleteOrphans(
+    resources: ClusterResource[],
+    deleteByName: DeleteByName,
+  ): Promise<void> {
     for (const resource of resources) {
       if (this.isStopped) {
         return;
@@ -198,7 +208,10 @@ export class Reconciler {
   }
 
   /** Deletes this very resource, never one that replaced it. Only logs a failure. */
-  private async deleteResource({name, uid}: ClusterPvc, deleteByName: DeleteByName): Promise<void> {
+  private async deleteResource(
+    {name, uid}: ClusterResource,
+    deleteByName: DeleteByName,
+  ): Promise<void> {
     try {
       await deleteByName(name, {uid, timeoutMs: DELETE_TIMEOUT_MS});
     } catch (error) {
@@ -209,20 +222,8 @@ export class Reconciler {
 
 type DeleteByName = (name: string, options: DeleteResourceOptions) => Promise<void>;
 
-/**
- * Returns whether a pod is the one a workspace needs now. One of an earlier start is not, even if the
- * workspace has another pod to come. One that does not say its start is.
- */
-function isPodOf(workspace: WorkspaceSnapshot | undefined, {startVersion}: ClusterPod): boolean {
-  if (!workspace || !keepsPod(workspace.state)) {
-    return false;
-  }
-  const versionsSinceStart = VERSIONS_SINCE_START.get(workspace.state) ?? 0;
-  return startVersion === null || startVersion === workspace.version - versionsSinceStart;
-}
-
 /** Returns why a workspace without a pod failed, or null if its pod can still appear. */
-function findMissingPodFailure(state: StateWithFailures, unchangedMs: number): string | null {
+function findMissingPodFailure(state: FailableState, unchangedMs: number): string | null {
   if (state === 'running') {
     return unchangedMs > RUNNING_GRACE_MS ? 'Pod disappeared' : null;
   }
@@ -230,15 +231,10 @@ function findMissingPodFailure(state: StateWithFailures, unchangedMs: number): s
 }
 
 /** Returns why a workspace with this pod failed, or null if it runs or can still become ready. */
-function findPodFailure(
-  pod: ClusterPod,
-  state: StateWithFailures,
-  listedAt: number,
-): string | null {
-  const isLate =
-    state === 'starting' &&
-    pod.deletionTimestamp === null &&
-    listedAt - pod.createdAt.getTime() > READY_TIMEOUT_MS;
+function findPodFailure(pod: ClusterPod, state: FailableState, listedAt: number): string | null {
+  // A start waits for an old pod to stop, however long that one ran
+  const waitingSince = pod.deletionTimestamp ?? pod.createdAt;
+  const isLate = state === 'starting' && listedAt - waitingSince.getTime() > READY_TIMEOUT_MS;
   return (
     classifyPodFailure(pod, state) ??
     (isLate ? 'Workspace did not become ready within 5 minutes' : null)
@@ -250,15 +246,15 @@ function findPodFailure(
  * crash without failing the workspace, as Kubernetes restarts it, unless it ran out of the memory
  * that it shares with the others.
  */
-export function classifyPodFailure(pod: ClusterPod, state: StateWithFailures): string | null {
+export function classifyPodFailure(pod: ClusterPod, state: FailableState): string | null {
   // A start stopped it, and creates another one once it is gone
   if (state === 'starting' && pod.deletionTimestamp !== null) {
     return null;
   }
 
   const containers = [...pod.initContainers, ...pod.containers];
-  const init = pod.initContainers.find(({name}) => name === 'init-workspace');
-  const main = pod.containers.find(({name}) => name === 'workspace');
+  const init = pod.initContainers.find(({name}) => name === INIT_CONTAINER_NAME);
+  const main = pod.containers.find(({name}) => name === WORKSPACE_CONTAINER_NAME);
 
   const outOfMemory = containers.find(
     ({terminatedReason, lastTerminatedReason}) =>
@@ -292,7 +288,7 @@ export function classifyPodFailure(pod: ClusterPod, state: StateWithFailures): s
   // An exit code of 0 is the success of the init container
   const initExitCode = init && (init.terminatedExitCode || init.lastTerminatedExitCode);
   if (initExitCode) {
-    return `Container init-workspace failed (exit code ${initExitCode})`;
+    return `Container ${INIT_CONTAINER_NAME} failed (exit code ${initExitCode})`;
   }
   if (main && hasExited(main)) {
     const reason = main.terminatedReason ?? main.lastTerminatedReason ?? 'unknown';

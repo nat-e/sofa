@@ -3,11 +3,11 @@ import {
   type ClusterContainerStatus,
   type ClusterPod,
   type ClusterPvc,
+  type ClusterResource,
   type DeleteResourceOptions,
   PodAlreadyExistsError,
   type WorkspaceCluster,
 } from '../src/k8s.ts';
-import type {OnWorkspaceFailed} from '../src/workspace-failure.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -15,6 +15,7 @@ import {
   START_VERSION_LABEL,
   WORKSPACE_ID_LABEL,
 } from '../src/workspace-manifests.ts';
+import type {OnWorkspaceFailed} from '../src/workspace-store.ts';
 import {RUNTIME} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
@@ -55,9 +56,10 @@ export class FakeCluster implements WorkspaceCluster {
   /** Adds a pod, which runs except for `changes`, whether or not its workspace exists. */
   addPod(manifest: PodManifest, changes: Partial<ClusterPod> = {}): ClusterPod {
     const {name, labels} = manifest.metadata;
+    const startVersion = Number(labels[START_VERSION_LABEL]);
     const pod: ClusterPod = {
       ...this.newResource(name, labels),
-      startVersion: Number(labels[START_VERSION_LABEL]),
+      startVersion: Number.isNaN(startVersion) ? null : startVersion,
       phase: 'Running',
       podIp: '10.0.0.1',
       reason: null,
@@ -145,7 +147,7 @@ export class FakeCluster implements WorkspaceCluster {
     return [...this.pvcStates.values()];
   }
 
-  private newResource(name: string, labels: Record<string, string>): ClusterPvc {
+  private newResource(name: string, labels: Record<string, string>): ClusterResource {
     this.uidCount++;
     return {
       uid: `uid-${this.uidCount}`,

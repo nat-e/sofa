@@ -4,7 +4,6 @@ import type {Database} from './database.ts';
 import {ClusterRefusedError, PodAlreadyExistsError, type WorkspaceCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {findProject} from './project-store.ts';
-import {markWorkspaceFailed, type OnWorkspaceFailed} from './workspace-failure.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -14,6 +13,7 @@ import {
 } from './workspace-manifests.ts';
 import {
   archiveWorkspace,
+  authenticateWorkspace,
   createWorkspace,
   fillSlots,
   findStartingWorkspace,
@@ -21,6 +21,8 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
+  markWorkspaceFailed,
+  type OnWorkspaceFailed,
   retryWorkspace,
   type WorkspaceVersion,
 } from './workspace-store.ts';
@@ -48,13 +50,13 @@ interface WorkspaceManagerOptions {
   database: Database;
   cluster: WorkspaceCluster;
   runtime: WorkspaceRuntime;
-  /** Called for each workspace that cannot start. */
+  /** The listener for each workspace that cannot start. */
   onWorkspaceFailed: OnWorkspaceFailed;
 }
 
 /**
- * Creates, starts, retries and removes workspaces. Slow or repeatable work runs in jobs, which survive a
- * restart of the API.
+ * The manager that creates, starts, retries and removes workspaces. Slow or repeatable work runs in
+ * jobs, which survive a restart of the API.
  */
 export class WorkspaceManager {
   private readonly database: Database;
@@ -221,12 +223,10 @@ export class WorkspaceManager {
       }
       log.warn('Workspace could not start', {workspaceId: version.id, error});
       const isFailed = await markWorkspaceFailed(
-        {database: this.database, onWorkspaceFailed: this.onWorkspaceFailed},
-        {
-          workspace: version,
-          expectedState: 'starting',
-          failureReason: error.message,
-        },
+        this.database,
+        {...version, state: 'starting'},
+        error.message,
+        this.onWorkspaceFailed,
       );
       if (isFailed) {
         await this.requestSchedule();
@@ -252,10 +252,23 @@ export class WorkspaceManager {
       await this.cluster.createPod(pod);
     } catch (error) {
       if (error instanceof PodAlreadyExistsError) {
+        // This attempt may be so late that another one replaced it, whose pod must stay
+        const current = await authenticateWorkspace(this.database, token);
+        if (current?.state !== 'starting' || current.version !== version.version) {
+          return;
+        }
         // A later attempt succeeds once the old pod has stopped: two must never share a volume
-        await this.cluster.deletePod(pod.metadata.name);
+        await this.deleteOldPod(pod.metadata.name, version.version);
       }
       throw error;
+    }
+  }
+
+  /** Deletes the pod with this name, unless it was created for a later version of its workspace. */
+  private async deleteOldPod(name: string, version: number): Promise<void> {
+    const existing = await this.cluster.getPod(name);
+    if (existing && (existing.startVersion === null || existing.startVersion <= version)) {
+      await this.cluster.deletePod(name, {uid: existing.uid});
     }
   }
 

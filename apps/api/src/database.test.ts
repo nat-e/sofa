@@ -5,6 +5,7 @@ import {databaseUrl} from './db-url.ts';
 import {getOrCreateSettings, type Settings} from './settings-store.ts';
 
 const DEFAULT_SETTINGS: Settings = {paused: false, maxLargeWorkspaces: 4};
+const LOCK_KEY = 1234;
 
 let database: Database;
 let sql: Client;
@@ -70,8 +71,6 @@ describe('when a query waits for a lock', () => {
 });
 
 describe('tryWithAdvisoryLock', () => {
-  const LOCK_KEY = 1234;
-
   /** Returns how many connections hold the lock. */
   async function countLocks(): Promise<number | null> {
     const {rowCount} = await sql.query(

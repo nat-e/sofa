@@ -17,6 +17,11 @@ export const WORKSPACE_ID_LABEL = 'sofa.k-labs.io/workspace-id';
 /** The label with the version of the workspace that a pod was created for. */
 export const START_VERSION_LABEL = 'sofa.k-labs.io/start-version';
 
+/** The name of the container that prepares a pod's volumes. */
+export const INIT_CONTAINER_NAME = 'init-workspace';
+/** The name of the container that Pi runs in. */
+export const WORKSPACE_CONTAINER_NAME = 'workspace';
+
 const CONTAINER_SECURITY = {
   allowPrivilegeEscalation: false,
   capabilities: {drop: ['ALL']},
@@ -119,13 +124,13 @@ export function buildPod(
   );
 
   const initContainer: Container = {
-    name: 'init-workspace',
+    name: INIT_CONTAINER_NAME,
     image: runtime.image,
     command: [
       '/bin/sh',
       '-ec',
       INIT_SCRIPT,
-      'init-workspace',
+      INIT_CONTAINER_NAME,
       '/workspace/home',
       '/workspace/repos',
       ...folders,
@@ -138,7 +143,7 @@ export function buildPod(
   };
 
   const workspaceContainer: Container = {
-    name: 'workspace',
+    name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
     env: buildEnv({
       HOME: '/workspace/home',

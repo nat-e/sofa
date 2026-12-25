@@ -15,7 +15,7 @@ import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
-import {ClusterRefusedError} from './k8s.ts';
+import {type ClusterPod, ClusterRefusedError} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
@@ -458,13 +458,56 @@ describe('starting', () => {
     expect(cluster.calls).toEqual([
       ...['createPvc', 'createPod'],
       // The old pod has to stop before another attempt creates the new one
-      ...['createPvc', 'createPod', 'deletePod'],
+      ...['createPvc', 'createPod', 'getPod', 'deletePod'],
       ...['createPvc', 'createPod'],
     ]);
     expect((await report('stale')).status).toBe(401);
     expect((await report(podToken(id), {ready: true, agentState: 'idle'})).status).toBe(200);
     expect((await read('taxes')).state).toBe('running');
   });
+
+  it.each([
+    ['another attempt', 2, 'createPod'],
+    ['a later start', 5, 'getPod'],
+  ])(
+    'keeps the pod that %s, of version %i, creates before `%s`',
+    async (_name, version, moment) => {
+      let id = '';
+      let newerPod: ClusterPod | undefined;
+      const addPod = (start: {version: number; token: string}) =>
+        cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
+      cluster.before = async method => {
+        if (newerPod) {
+          return;
+        }
+        if (method === 'createPod') {
+          [{id}] = (await sql.query('SELECT id FROM "Workspace"')).rows;
+          addPod({version: 2, token: 'old'});
+        }
+        if (method === moment) {
+          await sql.query(`UPDATE "Workspace" SET version = $1, "tokenHash" = 'newer'`, [version]);
+          newerPod = addPod({version, token: 'newer'});
+        }
+      };
+      await manager.start();
+      await create({project: 'life', name: 'taxes'});
+
+      await expect.poll(() => newerPod).toBeDefined();
+      await expect
+        .poll(async () => {
+          await hurry('workspace.start');
+          const {rowCount} = await sql.query(
+            `SELECT FROM pgboss.job WHERE name = 'workspace.start' AND state = 'completed'`,
+          );
+          return rowCount;
+        })
+        .toBe(1);
+
+      expect(await cluster.getPod(`ws-${id}`)).toBe(newerPod);
+      expect(cluster.deletions).toEqual([]);
+      expect((await read('taxes')).state).toBe('starting');
+    },
+  );
 
   it('retries for longer than an old pod can take to stop', async () => {
     cluster.before = method => {
@@ -669,6 +712,17 @@ describe('POST /v1/workspaces/:idOrName/retry', () => {
       expect((await read('taxes')).state).toBe(state);
     },
   );
+
+  it('says that a running workspace has not failed, even in a paused project', async () => {
+    await create({project: 'life', name: 'taxes'});
+    await sql.query(`UPDATE "Workspace" SET state = 'running'`);
+    await replaceProject(database, {...LIFE, paused: true});
+
+    const response = await request('POST', '/v1/workspaces/taxes/retry');
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(refusal('WORKSPACE_NOT_FAILED'));
+  });
 
   it.each([
     ['SOFA_PAUSED', 'UPDATE "Settings" SET paused = true'],

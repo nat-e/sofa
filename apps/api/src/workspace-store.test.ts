@@ -3,21 +3,22 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject} from './project-store.ts';
-import {markWorkspaceFailed, type OnWorkspaceFailed} from './workspace-failure.ts';
 import {
   authenticateWorkspace,
   createWorkspace,
+  type FailableWorkspace,
   fillSlots,
   findWorkspace,
   issueToken,
+  markWorkspaceFailed,
+  type OnWorkspaceFailed,
   recordReport,
-  type WorkspaceVersion,
 } from './workspace-store.ts';
 
 let database: Database;
 let onWorkspaceFailed: ReturnType<typeof vi.fn<OnWorkspaceFailed>>;
-/** The version in which the workspace `taxes` is `starting`. */
-let starting: WorkspaceVersion;
+/** The workspace `taxes`, in the version in which it is `starting`. */
+let starting: FailableWorkspace;
 let token: string;
 
 beforeEach(async () => {
@@ -26,7 +27,7 @@ beforeEach(async () => {
   await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
   await createWorkspace(database, {project: 'life', name: 'taxes'});
   await fillSlots(database, async (_transaction, workspace) => {
-    starting = workspace;
+    starting = {...workspace, state: 'starting'};
   });
   token = (await issueToken(database, starting)) ?? '';
 });
@@ -36,7 +37,7 @@ afterEach(async () => {
 });
 
 /** Reports as the pod of the workspace, which is then `running`. */
-async function run(): Promise<WorkspaceVersion> {
+async function run(): Promise<FailableWorkspace> {
   const workspace = await authenticateWorkspace(database, token);
   if (!workspace) {
     throw new Error('The token does not work');
@@ -46,15 +47,17 @@ async function run(): Promise<WorkspaceVersion> {
     agentState: 'waiting',
     waitingFor: 'Which year?',
   });
-  return {id: starting.id, version: starting.version + 1};
+  return {id: starting.id, version: starting.version + 1, state: 'running'};
 }
 
 it('fails a running workspace, resets its agent and revokes its token', async () => {
   const workspace = await run();
 
   const isFailed = await markWorkspaceFailed(
-    {database, onWorkspaceFailed},
-    {workspace, expectedState: 'running', failureReason: 'Out of memory'},
+    database,
+    workspace,
+    'Out of memory',
+    onWorkspaceFailed,
   );
 
   expect(isFailed).toBe(true);
@@ -79,14 +82,10 @@ it('fails a running workspace, resets its agent and revokes its token', async ()
 });
 
 it('fails a workspace once, however many notice', async () => {
-  const failure = {
-    workspace: starting,
-    expectedState: 'starting',
-    failureReason: 'Pod disappeared',
-  } as const;
-
   const results = await Promise.all(
-    Array.from({length: 5}, () => markWorkspaceFailed({database, onWorkspaceFailed}, failure)),
+    Array.from({length: 5}, () =>
+      markWorkspaceFailed(database, starting, 'Pod disappeared', onWorkspaceFailed),
+    ),
   );
 
   expect(results.filter(isFailed => isFailed)).toHaveLength(1);
@@ -95,15 +94,16 @@ it('fails a workspace once, however many notice', async () => {
 
 it('leaves a workspace that has changed since alone', async () => {
   const running = await run();
-  const dependencies = {database, onWorkspaceFailed};
-  const failureReason = 'Too late';
+  const outdated: FailableWorkspace[] = [
+    starting,
+    {...starting, state: 'running'},
+    {...running, state: 'starting'},
+  ];
 
-  for (const failure of [
-    {workspace: starting, expectedState: 'starting', failureReason},
-    {workspace: starting, expectedState: 'running', failureReason},
-    {workspace: running, expectedState: 'starting', failureReason},
-  ] as const) {
-    expect(await markWorkspaceFailed(dependencies, failure)).toBe(false);
+  for (const workspace of outdated) {
+    expect(await markWorkspaceFailed(database, workspace, 'Too late', onWorkspaceFailed)).toBe(
+      false,
+    );
   }
 
   expect(await findWorkspace(database, 'taxes')).toMatchObject({
@@ -116,10 +116,7 @@ it('leaves a workspace that has changed since alone', async () => {
 it('keeps the reason to a short line without control characters', async () => {
   const failureReason = ` Pod\r\n\tevicted:\u0000\u001b[31m ${'x'.repeat(600)}`;
 
-  await markWorkspaceFailed(
-    {database, onWorkspaceFailed},
-    {workspace: starting, expectedState: 'starting', failureReason},
-  );
+  await markWorkspaceFailed(database, starting, failureReason, onWorkspaceFailed);
 
   const reason = (await findWorkspace(database, 'taxes'))?.failureReason;
   expect(reason).toBe(`Pod evicted: [31m ${'x'.repeat(600)}`.slice(0, 500));
@@ -131,10 +128,7 @@ it.each([
   },
   () => Promise.reject(new Error('No network')),
 ])('fails the workspace although the alert fails', async alert => {
-  const isFailed = await markWorkspaceFailed(
-    {database, onWorkspaceFailed: alert},
-    {workspace: starting, expectedState: 'starting', failureReason: 'Pod disappeared'},
-  );
+  const isFailed = await markWorkspaceFailed(database, starting, 'Pod disappeared', alert);
 
   expect(isFailed).toBe(true);
   expect((await findWorkspace(database, 'taxes'))?.state).toBe('failed');
