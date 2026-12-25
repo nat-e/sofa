@@ -60,6 +60,13 @@ export interface WorkspaceVersion {
   version: number;
 }
 
+/** A workspace in one of its versions, with what the cluster should have for it. */
+export interface WorkspaceSnapshot extends WorkspaceVersion {
+  state: WorkspaceState;
+  /** When anything about it last changed, not only its version. */
+  updatedAt: Date;
+}
+
 /** Returns whether a workspace keeps its pod in this state, which is undefined if it is missing. */
 export function keepsPod(state: WorkspaceState | undefined): boolean {
   return ACTIVE_STATES.some(active => active === state);
@@ -86,6 +93,17 @@ export function listWorkspaces(
       .all();
     return rows.map(row => toWorkspace(row));
   });
+}
+
+/**
+ * Returns the versions of all workspaces, archived ones included.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export function listWorkspaceVersions(database: Database): Promise<WorkspaceSnapshot[]> {
+  return database.run(async client =>
+    client.orm.public.Workspace.select('id', 'version', 'state', 'updatedAt').all(),
+  );
 }
 
 /**
