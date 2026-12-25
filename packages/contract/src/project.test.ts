@@ -1,20 +1,21 @@
 import {describe, expect, it} from 'vitest';
-import {ProjectConfigSchema, ProjectSchema, parseProjectConfig} from './project.ts';
+import {type Project, ProjectConfigSchema, ProjectSchema, parseProjectConfig} from './project.ts';
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
 /** Returns the paths of the invalid fields of a project with these fields. */
-function invalidPaths(fields: object): string[] {
+function invalidPaths(fields: Record<string, unknown>): string[] {
   const result = parseProjectConfig({name: 'life', ...fields});
   return result.ok ? [] : result.errors.map(({path}) => path);
 }
 
-const repo = (fields: object = {}) => ({
-  name: 'app',
-  url: 'https://github.com/nat-e/app.git',
-  ...fields,
-});
-const service = (fields: object = {}) => ({name: 'db', image: 'postgres:18.3', ...fields});
+function repo(fields: Record<string, unknown> = {}) {
+  return {name: 'app', url: 'https://github.com/nat-e/app.git', ...fields};
+}
+
+function service(fields: Record<string, unknown> = {}) {
+  return {name: 'db', image: 'postgres:18.3', ...fields};
+}
 
 it('fills in the defaults of a project with only a name', () => {
   expect(ProjectConfigSchema.parse({name: 'life'})).toEqual({
@@ -369,7 +370,7 @@ it('reports the path of every duplicate', () => {
 });
 
 it('drops unknown fields from responses, so older CLIs accept newer ones', () => {
-  const project = {
+  const project: Project = {
     ...ProjectConfigSchema.parse({name: 'life', repos: [repo()]}),
     id: '0197f3a0-0000-7000-8000-000000000000',
     preparedAt: null,

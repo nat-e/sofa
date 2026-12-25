@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import {type Project, ProjectConfigSchema, type ProjectSummary} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {z} from 'zod';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
 import type {Terminal} from './terminal.ts';
@@ -24,25 +25,34 @@ const LIFE: Project = {
   ...DATES,
 };
 
-/** What the editor does when it opens a file. */
+/** The change the editor makes when it opens a file. */
 interface Edit {
-  /** Replaces the file's content. */
+  /** The file's new content. */
   write?: string;
-  /** Replaces the first text with the second. */
+  /** The text to replace, and its replacement. */
   replace?: [string, string];
   exitCode?: number;
 }
 
 interface Answer {
   status: number;
-  /** Sent as JSON. The connection is closed instead when missing. */
+  /** The JSON to send. The connection is closed instead when missing. */
   body?: unknown;
 }
+
+interface RecordedRequest {
+  method?: string;
+  url?: string;
+  body?: unknown;
+}
+
+/** A line of the editor's log: the file as it opened it. */
+const OpenedFileSchema = z.object({content: z.string(), mode: z.literal(0o600)});
 
 let directory: string;
 let server: Server;
 let apiUrl: string;
-let requests: {method?: string; url?: string; body?: unknown}[];
+let requests: RecordedRequest[];
 /** The answers to the next requests. */
 let answers: Answer[];
 let questions: string[];
@@ -50,7 +60,7 @@ let terminal: Terminal;
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'sofa-test-'));
-  // Where the CLI writes its temporary files
+  // The CLI writes its temporary files there
   await mkdir(join(directory, 'tmp'));
   vi.stubEnv('TMPDIR', join(directory, 'tmp'));
 
@@ -114,11 +124,7 @@ async function opened(): Promise<string[]> {
   return log
     .trimEnd()
     .split('\n')
-    .map(line => {
-      const {content, mode} = JSON.parse(line);
-      expect(mode).toBe(0o600);
-      return content;
-    });
+    .map(line => OpenedFileSchema.parse(JSON.parse(line)).content);
 }
 
 async function writeYaml(yaml: string): Promise<string> {

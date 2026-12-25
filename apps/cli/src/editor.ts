@@ -1,4 +1,4 @@
-import {spawn} from 'node:child_process';
+import {type ChildProcess, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {readFile, writeFile} from 'node:fs/promises';
@@ -9,7 +9,7 @@ import type {Terminal} from './terminal.ts';
 
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
-/** Matches the lines at the top of the file that show why the last save failed. */
+/** The lines at the top of the file that show why the last save failed. */
 const ERROR_BANNER = /^(?:# ![^\n]*(?:\n|$))+/;
 
 /**
@@ -24,14 +24,10 @@ export async function editYaml<T>(
   save: (yaml: string) => Promise<T>,
   terminal: Terminal,
 ): Promise<T | null> {
-  const [command = 'vi', ...args] = editorCommand();
-
-  return withTemporaryFile(async path => {
+  return withEditor(async edit => {
     let content = original;
     for (;;) {
-      await writeFile(path, content, {mode: 0o600});
-      await runEditor(command, [...args, path]);
-      const yaml = (await readFile(path, 'utf8')).replace(ERROR_BANNER, '');
+      const yaml = (await edit(content)).replace(ERROR_BANNER, '');
       if (yaml === original) {
         return null;
       }
@@ -51,35 +47,59 @@ export async function editYaml<T>(
   });
 }
 
-/** Passes `use` the path of a file only this user can read, and deletes it however `use` ends. */
-async function withTemporaryFile<T>(use: (path: string) => Promise<T>): Promise<T> {
+/**
+ * Passes `use` a function that opens text in the user's editor and returns the edited text. The text
+ * is in a file only this user can read, deleted however `use` ends, even by a signal.
+ */
+async function withEditor<T>(
+  use: (edit: (content: string) => Promise<string>) => Promise<T>,
+): Promise<T> {
+  const [command = 'vi', ...args] = editorCommand();
   const directory = mkdtempSync(join(tmpdir(), 'sofa-'));
-  const deleteDirectory = () => {
-    rmSync(directory, {recursive: true, force: true});
-  };
-  const onSignal = (signal: NodeJS.Signals) => {
-    deleteDirectory();
-    // Now that `once` removed this listener, the signal ends the process
-    process.kill(process.pid, signal);
-  };
-  for (const signal of SIGNALS) {
-    process.once(signal, onSignal);
-  }
+  const path = join(directory, 'project.yaml');
+  let editor: ChildProcess | undefined;
 
-  try {
-    return await use(join(directory, 'project.yaml'));
-  } finally {
+  const cleanUp = () => {
     for (const signal of SIGNALS) {
       process.off(signal, onSignal);
     }
-    deleteDirectory();
+    rmSync(directory, {recursive: true, force: true});
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    // Ctrl+C also reaches the editor, which decides what it does
+    if (editor && signal === 'SIGINT') {
+      return;
+    }
+    editor?.kill(signal);
+    cleanUp();
+    // Without a listener, the signal ends the process
+    process.kill(process.pid, signal);
+  };
+  for (const signal of SIGNALS) {
+    process.on(signal, onSignal);
+  }
+
+  try {
+    return await use(async content => {
+      await writeFile(path, content, {mode: 0o600});
+      editor = spawn(command, [...args, path], {stdio: 'inherit'});
+      try {
+        await waitForEditor(editor, command);
+      } finally {
+        editor = undefined;
+      }
+      return readFile(path, 'utf8');
+    });
+  } finally {
+    cleanUp();
   }
 }
 
-async function runEditor(command: string, args: string[]): Promise<void> {
+/** Waits until the editor exits, and throws a `CliError` unless it succeeded. */
+async function waitForEditor(editor: ChildProcess, command: string): Promise<void> {
   let code: unknown;
   try {
-    [code] = await once(spawn(command, args, {stdio: 'inherit'}), 'exit');
+    [code] = await once(editor, 'exit');
   } catch (error) {
     throw new CliError(`Cannot start the editor "${command}". Set $VISUAL or $EDITOR to another`, {
       cause: error,

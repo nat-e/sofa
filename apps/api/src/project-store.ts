@@ -9,6 +9,11 @@ type Transaction = PostgresTransactionContext<Contract>;
 /** The SQLSTATE of a row that repeats another one's unique value. */
 const UNIQUE_VIOLATION = '23505';
 
+/** An error thrown when a new project has the name of another one. */
+export class ProjectAlreadyExistsError extends Error {
+  override readonly name = 'ProjectAlreadyExistsError';
+}
+
 /**
  * Returns all projects, ordered by name.
  *
@@ -52,14 +57,12 @@ export function findProject(database: Database, name: string): Promise<Project |
 }
 
 /**
- * Stores a new project and returns it, or returns null if its name is taken.
+ * Stores a new project and returns it.
  *
+ * @throws {ProjectAlreadyExistsError} If its name is taken.
  * @throws {DatabaseUnavailableError}
  */
-export async function createProject(
-  database: Database,
-  config: ProjectConfig,
-): Promise<Project | null> {
+export async function createProject(database: Database, config: ProjectConfig): Promise<Project> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
@@ -68,7 +71,11 @@ export async function createProject(
           ...editableColumns(config),
         });
         await insertChildren(tx, id, config);
-        return readProject(tx, config.name);
+        const project = await readProject(tx, config.name);
+        if (!project) {
+          throw new Error(`Project ${config.name} is missing after its creation`);
+        }
+        return project;
       }),
     );
   } catch (error) {
@@ -77,7 +84,7 @@ export async function createProject(
       error.sqlState === UNIQUE_VIOLATION &&
       error.constraint === 'Project_name_key'
     ) {
-      return null;
+      throw new ProjectAlreadyExistsError(`Project ${config.name} already exists`, {cause: error});
     }
     throw error;
   }

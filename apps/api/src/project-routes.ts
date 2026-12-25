@@ -1,13 +1,21 @@
 import {
   type ParseProjectResult,
+  type Project,
   type ProjectListResponse,
+  ProjectNameSchema,
   parseProjectConfig,
   type ValidationDetail,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
-import {createProject, findProject, listProjects, replaceProject} from './project-store.ts';
+import {
+  createProject,
+  findProject,
+  listProjects,
+  ProjectAlreadyExistsError,
+  replaceProject,
+} from './project-store.ts';
 
 /** Returns the routes that list, read, create and replace projects. */
 export function createProjectRoutes(database: Database): Hono {
@@ -24,16 +32,25 @@ export function createProjectRoutes(database: Database): Hono {
       return invalidProject(c, body.errors);
     }
 
-    const project = await createProject(database, body.config);
-    if (!project) {
-      const message = `Project ${body.config.name} already exists`;
-      return c.json(errorEnvelope('PROJECT_ALREADY_EXISTS', message), 409);
+    let project: Project;
+    try {
+      project = await createProject(database, body.config);
+    } catch (error) {
+      if (!(error instanceof ProjectAlreadyExistsError)) {
+        throw error;
+      }
+      return c.json(errorEnvelope('PROJECT_ALREADY_EXISTS', error.message), 409);
     }
     return c.json(project, 201, {Location: `/v1/projects/${project.name}`});
   });
 
   app.get('/:name', async c => {
     const name = c.req.param('name');
+    // No project has an invalid name, and Postgres refuses some, such as those with NUL
+    if (!ProjectNameSchema.safeParse(name).success) {
+      return projectNotFound(c, name);
+    }
+
     const project = await findProject(database, name);
     return project ? c.json(project) : projectNotFound(c, name);
   });

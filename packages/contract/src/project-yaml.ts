@@ -1,4 +1,4 @@
-import {LineCounter, parseDocument, stringify} from 'yaml';
+import {Document, LineCounter, parseDocument, Scalar, stringify, visit} from 'yaml';
 import {type ParseProjectResult, type ProjectConfig, parseProjectConfig} from './project.ts';
 
 /** Reads and validates a project's YAML. `defaultName` names the project when the file does not. */
@@ -43,7 +43,7 @@ export function parseProjectYaml(source: string, defaultName?: string): ParsePro
  * the fields that only a stored `Project` has.
  */
 export function formatProjectYaml(config: ProjectConfig): string {
-  // `stringify` leaves out undefined fields
+  // `Document` leaves out undefined fields
   const fields = {
     name: config.name,
     size: config.size,
@@ -73,12 +73,23 @@ export function formatProjectYaml(config: ProjectConfig): string {
     ),
     previews: undefinedIfEmpty(config.previews.map(({name, port}) => ({name, port}))),
   };
-  const options = {aliasDuplicateObjects: false, lineWidth: 0};
-  const yaml = stringify(fields, options);
-  // Quote text instead of writing it as a block when the block would end the file with empty lines, or
-  // would start with one: `yaml` misreads a block of only whitespace
-  const hasUnsafeBlock = /\|[+-]?\d?\n\s*\n|\n\n$/.test(yaml);
-  return hasUnsafeBlock ? stringify(fields, {...options, blockQuote: false}) : yaml;
+  const document = new Document(fields, {aliasDuplicateObjects: false});
+  visit(document, {
+    Scalar(_key, node) {
+      if (typeof node.value === 'string' && isUnsafeAsBlock(node.value)) {
+        node.type = Scalar.QUOTE_DOUBLE;
+      }
+    },
+  });
+  return document.toString({lineWidth: 0});
+}
+
+/**
+ * Returns whether text must be quoted instead of written as a block: `yaml` misreads a block of only
+ * whitespace, and empty lines at the end of a block could end the file.
+ */
+function isUnsafeAsBlock(text: string): boolean {
+  return text.includes('\n') && (text.trim() === '' || text.endsWith('\n\n'));
 }
 
 function undefinedIfEmpty<T>(items: T[]): T[] | undefined {

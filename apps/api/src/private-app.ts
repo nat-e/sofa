@@ -5,6 +5,7 @@ import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
+import {getOrCreateSettings} from './settings-store.ts';
 
 /** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
 export function createPrivateApp(database: Database, version: string): Hono {
@@ -24,7 +25,7 @@ export function createPrivateApp(database: Database, version: string): Hono {
   app.use('/v1/*', requireSupportedCli);
 
   app.get('/v1/status', async c => {
-    const {paused, maxLargeWorkspaces} = await database.getOrCreateSettings();
+    const {paused, maxLargeWorkspaces} = await getOrCreateSettings(database);
     const status: StatusResponse = {
       version,
       minCliVersion: MIN_CLI_VERSION,

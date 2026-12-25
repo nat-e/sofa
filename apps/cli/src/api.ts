@@ -14,30 +14,47 @@ import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
-// Each function below throws a `CliError` if the API is unreachable, refuses the request or answers
-// something else
-
-/** Returns the control plane's status. */
+/**
+ * Returns the control plane's status.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
 export function fetchStatus(apiUrl: string): Promise<StatusResponse> {
   return request(StatusResponseSchema, 'GET', `${apiUrl}/v1/status`);
 }
 
-/** Returns all projects. */
+/**
+ * Returns all projects.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
 export function fetchProjects(apiUrl: string): Promise<ProjectListResponse> {
   return request(ProjectListResponseSchema, 'GET', `${apiUrl}/v1/projects`);
 }
 
-/** Returns the project called `name`. */
+/**
+ * Returns the project called `name`.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
 export function fetchProject(apiUrl: string, name: string): Promise<Project> {
   return request(ProjectSchema, 'GET', projectUrl(apiUrl, name));
 }
 
-/** Creates a project. */
+/**
+ * Creates a project.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
 export function createProject(apiUrl: string, config: ProjectConfig): Promise<Project> {
   return request(ProjectSchema, 'POST', `${apiUrl}/v1/projects`, config);
 }
 
-/** Replaces the config of the project called `name`. */
+/**
+ * Replaces the config of the project called `name`.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
 export function replaceProject(
   apiUrl: string,
   name: string,

@@ -11,12 +11,6 @@ const CONTRACT = contractFromJson<Contract>(contractJson);
 /** The SQLSTATE of a statement Postgres canceled, as `statement_timeout` does. */
 const QUERY_CANCELED = '57014';
 
-/** The control plane's settings. */
-export interface Settings {
-  paused: boolean;
-  maxLargeWorkspaces: number;
-}
-
 /** An error thrown when Postgres cannot be reached, or does not answer in time. */
 export class DatabaseUnavailableError extends Error {
   override readonly name = 'DatabaseUnavailableError';
@@ -87,21 +81,8 @@ export class Database {
    * @throws {DatabaseUnavailableError}
    */
   async ping(): Promise<void> {
-    const plan = this.client.raw.sql`SELECT 1`.affectedCount().build();
-    await this.run(() => this.client.runtime().execute(plan));
-  }
-
-  /**
-   * Returns the settings, created with their defaults on first use.
-   *
-   * @throws {DatabaseUnavailableError}
-   */
-  async getOrCreateSettings(): Promise<Settings> {
-    const settings = this.client.orm.public.Settings.select('paused', 'maxLargeWorkspaces');
-    // The upsert is atomic, so concurrent first calls all get the same row. It also writes when the
-    // row exists, hence the read before it
-    return this.run(
-      async () => (await settings.first()) ?? (await settings.upsert({create: {}, update: {}})),
+    await this.run(client =>
+      client.runtime().execute(client.raw.sql`SELECT 1`.affectedCount().build()),
     );
   }
 

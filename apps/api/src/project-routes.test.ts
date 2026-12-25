@@ -85,7 +85,7 @@ async function read(name: string): Promise<unknown> {
   return (await request('GET', `/v1/projects/${name}`)).json();
 }
 
-function validationError(...details: {path: string; message: unknown}[]) {
+function validationError(...details: Array<{path: string; message: unknown}>) {
   return {error: {code: 'VALIDATION_ERROR', message: 'Invalid project', details}};
 }
 
@@ -248,6 +248,13 @@ it.each(['GET', 'PUT'])('answers %s of a missing project with 404', async method
   expect(await response.json()).toEqual({
     error: {code: 'NOT_FOUND', message: 'Project life not found'},
   });
+});
+
+it.each(['foo%00bar', 'Life'])('answers GET of the invalid name %s with 404', async name => {
+  const response = await request('GET', `/v1/projects/${name}`);
+
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({error: {code: 'NOT_FOUND'}});
 });
 
 describe.each([

@@ -1,7 +1,7 @@
 import {createInterface} from 'node:readline';
 import {text} from 'node:stream/consumers';
 
-/** What commands need from the terminal, besides their output. */
+/** The parts of the terminal that commands need, besides their output. */
 export interface Terminal {
   /** Whether the user can use an editor and answer questions. */
   readonly isInteractive: boolean;

@@ -40,48 +40,81 @@ export async function runCli(
     return SOFA_CLI_VERSION;
   }
 
-  // Only the `project` commands have a second word, and take a name
-  const isProject = positionals[0] === 'project';
-  const command = (isProject ? positionals.slice(0, 2) : positionals).join(' ');
-  const [name, ...extra] = isProject ? positionals.slice(2) : [];
-  if (extra.length > 0) {
-    throw new CliError(`Too many arguments: ${extra.join(' ')}. See sofa --help`);
-  }
-
-  const {json, file} = values;
+  const [command, ...rest] = positionals;
   switch (command) {
     case 'status': {
-      rejectOption('--file', file);
+      allowOptions(values, 'json');
+      rejectArguments(rest);
       const status = await fetchStatus(await loadApiUrl());
-      return json ? JSON.stringify(status, null, 2) : formatStatus(status);
+      return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
     }
     case 'projects': {
-      rejectOption('--file', file);
+      allowOptions(values, 'json');
+      rejectArguments(rest);
       const projects = await fetchProjects(await loadApiUrl());
-      return json ? JSON.stringify(projects, null, 2) : formatProjects(projects);
+      return values.json ? JSON.stringify(projects, null, 2) : formatProjects(projects);
     }
-    case 'project new':
-      rejectOption('--json', json);
-      return newProject(await loadApiUrl(), {name, file}, terminal);
-    case 'project edit':
-      rejectOption('--json', json);
-      return editProject(await loadApiUrl(), {name: requireName(name), file}, terminal);
-    case 'project export':
-      rejectOption('--json', json);
-      rejectOption('--file', file);
-      return formatProjectYaml(await fetchProject(await loadApiUrl(), requireName(name)));
+    case 'project':
+      return runProjectCommand(rest, values, terminal);
+    case undefined:
+      throw new CliError(HELP);
     default:
-      throw new CliError(command ? `Unknown command: ${command}. See sofa --help` : HELP);
+      throw unknownCommand(command);
   }
 }
 
-function rejectOption(option: string, value: unknown): void {
-  if (value !== undefined) {
-    throw new CliError(`This command does not take ${option}. See sofa --help`);
+type CliOptions = ReturnType<typeof parseCliArgs>['values'];
+
+/** Runs the `sofa project` command that `positionals` describes, and returns what to print. */
+async function runProjectCommand(
+  [action, name, ...rest]: string[],
+  options: CliOptions,
+  terminal: Terminal,
+): Promise<string> {
+  const {file} = options;
+  switch (action) {
+    case 'new':
+      allowOptions(options, 'file');
+      rejectArguments(rest);
+      return newProject(await loadApiUrl(), {name, file}, terminal);
+    case 'edit': {
+      allowOptions(options, 'file');
+      const project = requireName(name);
+      rejectArguments(rest);
+      return editProject(await loadApiUrl(), {name: project, file}, terminal);
+    }
+    case 'export': {
+      allowOptions(options);
+      const project = requireName(name);
+      rejectArguments(rest);
+      return formatProjectYaml(await fetchProject(await loadApiUrl(), project));
+    }
+    default:
+      throw unknownCommand(action ? `project ${action}` : 'project');
   }
 }
 
-function requireName(name: string | undefined): string {
+function unknownCommand(command: string): CliError {
+  return new CliError(`Unknown command: ${command}. See sofa --help`);
+}
+
+/** Throws a `CliError` if the user gave an option the command does not take. */
+function allowOptions(options: CliOptions, ...allowed: Array<keyof CliOptions>): void {
+  const allowedNames = new Set<string>(allowed);
+  const refused = Object.keys(options).find(option => !allowedNames.has(option));
+  if (refused !== undefined) {
+    throw new CliError(`This command does not take --${refused}. See sofa --help`);
+  }
+}
+
+/** Throws a `CliError` if arguments are left after those the command takes. */
+function rejectArguments(rest: string[]): void {
+  if (rest.length > 0) {
+    throw new CliError(`Too many arguments: ${rest.join(' ')}. See sofa --help`);
+  }
+}
+
+function requireName(name?: string): string {
   if (!name) {
     throw new CliError('Give the name of a project. See sofa --help');
   }

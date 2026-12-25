@@ -49,6 +49,10 @@ interface NewProjectOptions {
   file?: string;
 }
 
+interface EditProjectOptions extends NewProjectOptions {
+  name: string;
+}
+
 /**
  * Creates a project from a file, or from what the user writes in an editor. Returns what to print.
  *
@@ -89,7 +93,7 @@ export async function newProject(
  */
 export async function editProject(
   apiUrl: string,
-  {name, file}: {name: string; file?: string},
+  {name, file}: EditProjectOptions,
   terminal: Terminal,
 ): Promise<string> {
   const replace = async (config: ProjectConfig) => {

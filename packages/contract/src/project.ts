@@ -14,7 +14,7 @@ const IMAGE_PATTERN = new RegExp(
     '(?::(?<tag>[A-Za-z0-9_][A-Za-z0-9._-]{0,127}))?(?<digest>@sha256:[a-f0-9]{64})?$',
 );
 
-/** Matches what `git check-ref-format` refuses in a branch's name. */
+/** The parts of a branch's name that `git check-ref-format` refuses. */
 const INVALID_BRANCH_PATTERN =
   /[\p{Cc} ~^:?*[\\]|\.\.|\/\/|@\{|^[-/]|[/.]$|^@$|(?:^|\/)\.|\.lock(?:\/|$)/u;
 
@@ -58,7 +58,7 @@ function isMountPath(path: string): boolean {
 
 /** Returns a check that reports each item of a list whose `field` repeats an earlier item's. */
 function uniqueBy<Field extends string>(field: Field) {
-  return (items: Record<Field, unknown>[], context: z.RefinementCtx): void => {
+  return (items: Array<Record<Field, unknown>>, context: z.RefinementCtx): void => {
     const seen = new Set<unknown>();
     for (const [index, item] of items.entries()) {
       const value = item[field];
@@ -176,8 +176,8 @@ const PreviewConfigSchema = z.strictObject({
 });
 
 /**
- * What the user writes to describe a project, in YAML or JSON. Refuses unknown fields, to catch
- * typos.
+ * The description of a project that the user writes, in YAML or JSON. Refuses unknown fields, to
+ * catch typos.
  */
 export const ProjectConfigSchema = z.strictObject({
   name: ProjectNameSchema,

@@ -90,6 +90,35 @@ describe('round trip', () => {
       expect(yaml).toMatch(/[^\n]\n$/);
     }
   });
+
+  it('only quotes the text that a block could not keep', () => {
+    const config: ProjectConfig = {
+      ...parse('name: life'),
+      instructions: 'Write YAML like this:\n\ntext: |\n\n  Hello\n\nBe brief.\n',
+      services: [{name: 'a', image: 'a:1', variables: {BLANK: ' \n', PADDED: 'a\n\n'}, mounts: []}],
+    };
+
+    const yaml = formatProjectYaml(config);
+
+    expect(yaml).toBe(`name: life
+size: small
+instructions: |
+  Write YAML like this:
+
+  text: |
+
+    Hello
+
+  Be brief.
+services:
+  - name: a
+    image: a:1
+    variables:
+      BLANK: "\\ \\n"
+      PADDED: "a\\n\\n"
+`);
+    expect(parse(yaml)).toEqual(config);
+  });
 });
 
 it('leaves out what only a stored project has', () => {
