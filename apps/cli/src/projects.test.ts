@@ -91,6 +91,8 @@ beforeEach(async () => {
       questions.push(question);
       return Promise.resolve(true);
     },
+    notify: () => undefined,
+    promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
   };
 });
 

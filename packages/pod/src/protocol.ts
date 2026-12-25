@@ -10,13 +10,19 @@ export interface TabState {
   waitingFor?: string;
 }
 
+/** The end of a workspace's setup. */
+export interface Readiness {
+  /** The host key of the workspace's SSH server, if it has one. */
+  sshHostPublicKey?: string;
+}
+
 /**
  * A message to `sofa-agent`: the state of a Pi tab, that the workspace is set up, or a request for a
  * Git credential. Only the last one has an answer, a `GitCredentialReply`.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
-  | {type: 'ready'}
+  | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest);
 
 /** A failed request, with the control plane's error or one of `sofa-agent`'s own. */

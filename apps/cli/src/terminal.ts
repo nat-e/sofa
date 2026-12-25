@@ -1,5 +1,10 @@
+import {closeSync, openSync, readSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {text} from 'node:stream/consumers';
+
+const ENTER_KEYS = ['\r', '\n'];
+/** The keys that leave: q, Ctrl+C and Ctrl+D. */
+const LEAVE_KEYS = ['q', 'Q', '\u0003', '\u0004'];
 
 /** The parts of the terminal that commands need, besides their output. */
 export interface Terminal {
@@ -9,6 +14,13 @@ export interface Terminal {
   readInput(): Promise<string>;
   /** Asks a question whose default answer is yes. Leaving, such as with Ctrl+C, means no. */
   confirm(question: string): Promise<boolean>;
+  /** Shows a message while the command runs. */
+  notify(message: string): void;
+  /**
+   * Shows a message, and waits for the user to choose between an action, such as "reconnect", and
+   * closing. Returns whether they chose the action, with Enter. Without one, all keys only close.
+   */
+  promptContinue(message: string, retryAction?: string): Promise<boolean>;
 }
 
 /** The terminal that runs this process. */
@@ -32,4 +44,49 @@ export const processTerminal: Terminal = {
       });
     });
   },
+
+  notify(message) {
+    process.stderr.write(`${message}\n`);
+  },
+
+  promptContinue(message, retryAction) {
+    const hint =
+      retryAction === undefined
+        ? 'Press Enter to close.'
+        : `Press Enter to ${retryAction}, or q to close.`;
+    processTerminal.notify(`${message}. ${hint}`);
+    const isEnter = readEnterKey();
+    return Promise.resolve(isEnter && retryAction !== undefined);
+  },
 };
+
+/**
+ * Waits for a key that enters or leaves, and returns whether it enters. Blocks this process: Bun hangs
+ * when `process.stdin` is read again after another program had the terminal.
+ */
+function readEnterKey(): boolean {
+  if (!process.stdin.isTTY) {
+    return false;
+  }
+  let terminal: number;
+  try {
+    terminal = openSync('/dev/tty', 'r');
+  } catch {
+    return false;
+  }
+  // Raw, so that a key counts at once, and so does Ctrl+C
+  process.stdin.setRawMode(true);
+  try {
+    const key = Buffer.alloc(1);
+    while (readSync(terminal, key) > 0) {
+      const isEnter = ENTER_KEYS.includes(key.toString());
+      if (isEnter || LEAVE_KEYS.includes(key.toString())) {
+        return isEnter;
+      }
+    }
+    return false;
+  } finally {
+    process.stdin.setRawMode(false);
+    closeSync(terminal);
+  }
+}

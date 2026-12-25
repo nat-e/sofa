@@ -209,3 +209,16 @@ it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"'
   expect(status).toBe(1);
   expect(stderr).toContain(`Invalid port "${port}"`);
 });
+
+it.each(['', 'ssh-ed25519 AAAA', 'ssh-rsa AAAAB3NzaC1yc2E='])(
+  'refuses to start with the gateway key "%s"',
+  key => {
+    const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+      env: {...process.env, SOFA_GATEWAY_SSH_PUBLIC_KEY: key},
+      encoding: 'utf8',
+    });
+
+    expect(status).toBe(1);
+    expect(stderr).toContain('Invalid SOFA_GATEWAY_SSH_PUBLIC_KEY');
+  },
+);

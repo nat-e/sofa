@@ -19,7 +19,9 @@ export type ApiErrorCode =
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
   | 'WORKSPACE_ALREADY_EXISTS'
-  | 'WORKSPACE_NOT_FAILED';
+  | 'WORKSPACE_NOT_FAILED'
+  | 'WORKSPACE_NOT_RUNNING'
+  | 'WORKSPACE_UNREACHABLE';
 
 interface ErrorFields {
   /** The oldest CLI version that would be accepted. */

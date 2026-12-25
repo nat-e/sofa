@@ -6,8 +6,9 @@ import {
   type Project,
   type RepoAccess,
   type Workspace,
+  WorkspaceIdSchema,
   type WorkspaceKind,
-  WorkspaceNameSchema,
+  WorkspaceRefSchema,
   type WorkspaceReport,
   type WorkspaceState,
 } from '@sofa/contract';
@@ -35,10 +36,13 @@ type ActiveState = (typeof ACTIVE_STATES)[number];
 /** The changes of version between the start that creates a pod and each state that keeps it. */
 const VERSIONS_SINCE_START: Record<ActiveState, number> = {starting: 0, running: 1, sleeping: 2};
 
-/** The fields that describe the agent of a workspace whose pod is gone, and its access to the API. */
-const STOPPED_AGENT = {agentState: 'idle', waitingFor: null, tokenHash: null} as const;
-
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The fields that describe a workspace's agent, access to the API and SSH server without a pod. */
+const STOPPED_AGENT = {
+  agentState: 'idle',
+  waitingFor: null,
+  tokenHash: null,
+  sshHostPublicKey: null,
+} as const;
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
@@ -149,6 +153,36 @@ export async function findWorkspace(
     const row = await selectWorkspaces(client).where(key).first();
     return row && toWorkspace(row);
   });
+}
+
+/** The part of a workspace that decides whether, and with which host key, to connect to it. */
+interface WorkspaceSshHost {
+  id: string;
+  name: string;
+  state: Workspace['state'];
+  /** The host key its pod reported, or null if it has not. */
+  sshHostPublicKey: string | null;
+}
+
+/**
+ * Returns the SSH host key of the workspace with this ID or name, or null if there is no such
+ * workspace.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findSshHost(
+  database: Database,
+  idOrName: string,
+): Promise<WorkspaceSshHost | null> {
+  const key = workspaceKey(idOrName);
+  if (!key) {
+    return null;
+  }
+  return database.run(client =>
+    client.orm.public.Workspace.where(key)
+      .select('id', 'name', 'state', 'sshHostPublicKey')
+      .first(),
+  );
 }
 
 /**
@@ -327,7 +361,7 @@ export interface WorkspaceFailedEvent {
 export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> | void;
 
 /**
- * Marks a workspace as failed, which frees its slot and revokes its token, and tells
+ * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells
  * `onWorkspaceFailed`. Its volume stays, for a retry. Returns false, and does nothing, if its state
  * or version has changed. An error of `onWorkspaceFailed` is only logged.
  *
@@ -390,8 +424,8 @@ function toSingleLine(reason: string): string {
 }
 
 /**
- * Archives a workspace, which revokes its token. Returns the workspace and whether this call archived
- * it, or null if there is none with this ID or name.
+ * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this
+ * call archived it, or null if there is none with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -411,6 +445,7 @@ export async function archiveWorkspace(
         .updateFirst((workspace, {fns}) => ({
           state: 'archived',
           tokenHash: null,
+          sshHostPublicKey: null,
           version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
         }));
       const row = await selectWorkspaces(tx).where(key).first();
@@ -516,6 +551,8 @@ export async function issueToken(
   const count = await database.run(client =>
     client.orm.public.Workspace.where({id, version, state: 'starting'}).updateAndCount({
       tokenHash: hashToken(token),
+      // Of the pod of an earlier attempt
+      sshHostPublicKey: null,
     }),
   );
   return count > 0 ? token : null;
@@ -573,7 +610,13 @@ export async function authenticateWorkspace(
 export function recordReport(
   database: Database,
   {id, version, state, tokenHash}: AuthenticatedWorkspace,
-  {ready = false, agentState, waitingFor = null, activity = false}: WorkspaceReport,
+  {
+    ready = false,
+    agentState,
+    waitingFor = null,
+    activity = false,
+    sshHostPublicKey,
+  }: WorkspaceReport,
 ): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
@@ -588,6 +631,7 @@ export function recordReport(
         agentState,
         waitingFor: agentState === 'waiting' ? waitingFor : null,
         ...(isActive ? {lastActiveAt: new Date()} : {}),
+        ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
       });
       if (ready && state === 'starting') {
         await workspaces
@@ -605,11 +649,11 @@ function hashToken(token: string): string {
 
 /** Returns the filter that finds a workspace by its ID or name, or null if it can be neither. */
 function workspaceKey(idOrName: string): {id: string} | {name: string} | null {
-  if (UUID_PATTERN.test(idOrName)) {
-    return {id: idOrName};
-  }
   // No workspace has an invalid name, and Postgres refuses some, such as those with NUL
-  return WorkspaceNameSchema.safeParse(idOrName).success ? {name: idOrName} : null;
+  if (!WorkspaceRefSchema.safeParse(idOrName).success) {
+    return null;
+  }
+  return WorkspaceIdSchema.safeParse(idOrName).success ? {id: idOrName} : {name: idOrName};
 }
 
 /** Returns the query of workspaces with everything `toWorkspace` needs. */

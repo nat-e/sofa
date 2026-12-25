@@ -11,6 +11,7 @@ import {
   GitCredentialRequestSchema,
   type GitCredentialResponse,
   GitCredentialResponseSchema,
+  SshEd25519PublicKeySchema,
   type WorkspaceReport,
 } from '@sofa/contract';
 import {z} from 'zod';
@@ -19,6 +20,7 @@ import {
   type AgentMessage,
   encodeMessage,
   type GitCredentialReply,
+  type Readiness,
   type TabState,
 } from './protocol.ts';
 
@@ -42,7 +44,10 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     state: AgentStateSchema,
     waitingFor: z.string().optional(),
   }),
-  z.object({type: z.literal('ready')}),
+  z.object({
+    type: z.literal('ready'),
+    sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
+  }),
   z.object({type: z.literal('git-credential'), ...GitCredentialRequestSchema.shape}),
 ]) satisfies z.ZodType<AgentMessage>;
 
@@ -165,7 +170,7 @@ export class Agent {
       void this.answerGitCredential(socket, {host, path});
     } else if (!this.isReady) {
       this.isReady = true;
-      void this.reportForever();
+      void this.reportForever(message);
     }
   }
 
@@ -199,7 +204,7 @@ export class Agent {
   }
 
   /** Reports one state after the other, so that an older one never arrives last. */
-  private async reportForever(): Promise<void> {
+  private async reportForever({sshHostPublicKey}: Readiness): Promise<void> {
     const {sendReport, debounceMs, heartbeatMs, retryMs} = this.options;
     while (!this.isClosed) {
       this.wait = new AbortController();
@@ -213,6 +218,7 @@ export class Agent {
           agentState: state,
           waitingFor: waitingFor ?? null,
           activity: state === 'working' || state === 'background',
+          sshHostPublicKey,
         });
       } catch (error) {
         console.error('Could not report', error);

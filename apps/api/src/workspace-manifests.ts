@@ -1,4 +1,4 @@
-import type {BootConfig, Project, Workspace} from '@sofa/contract';
+import {type BootConfig, type Project, WORKSPACE_SSH_PORT, type Workspace} from '@sofa/contract';
 
 /** The most bytes of a boot config: half of what Linux allows a variable, for the escaping. */
 const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
@@ -44,6 +44,8 @@ export interface WorkspaceRuntime {
   internalApiUrl: string;
   /** The public dotfiles repo to apply, for chezmoi. */
   chezmoiRepo?: string;
+  /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
+  gatewaySshPublicKey?: string;
 }
 
 interface EnvironmentVariable {
@@ -63,6 +65,7 @@ interface Container {
   command?: string[];
   env?: EnvironmentVariable[];
   envFrom?: Array<{secretRef: {name: string}}>;
+  ports?: Array<{name: string; containerPort: number}>;
   volumeMounts: VolumeMount[];
   securityContext: typeof CONTAINER_SECURITY;
 }
@@ -157,7 +160,11 @@ export function buildPod(
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
       ...(runtime.chezmoiRepo ? {SOFA_CHEZMOI_REPO: runtime.chezmoiRepo} : {}),
+      ...(runtime.gatewaySshPublicKey
+        ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
+        : {}),
     }),
+    ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
     ...(project.secretName ? {envFrom: [{secretRef: {name: project.secretName}}]} : {}),
     volumeMounts: [
       {name: 'workspace', mountPath: '/workspace'},

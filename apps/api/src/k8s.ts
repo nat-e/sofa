@@ -32,9 +32,12 @@ export class PodAlreadyExistsError extends Error {
   override readonly name = 'PodAlreadyExistsError';
 }
 
-/** The options of a deletion. */
-export interface DeleteResourceOptions {
+interface RequestOptions {
   timeoutMs?: number;
+}
+
+/** The options of a deletion. */
+export interface DeleteResourceOptions extends RequestOptions {
   /** The only resource to delete. One that has replaced it under the same name stays. */
   uid?: string;
 }
@@ -95,7 +98,7 @@ export interface WorkspaceCluster {
   /** Asks the pod's containers to stop. The pod exists until they have, for up to 30 seconds. */
   deletePod(name: string, options?: DeleteResourceOptions): Promise<void>;
   /** Returns the pod, or null if there is none. */
-  getPod(name: string): Promise<ClusterPod | null>;
+  getPod(name: string, options?: RequestOptions): Promise<ClusterPod | null>;
   /** Returns the pods of all workspaces, and nothing else that is in the namespace. */
   listPods(): Promise<ClusterPod[]>;
   /** Returns the volume claims of all workspaces, and nothing else that is in the namespace. */
@@ -111,12 +114,11 @@ interface KubernetesOptions {
   serviceAccountPath?: string;
 }
 
-interface SendOptions {
+interface SendOptions extends RequestOptions {
   /** The value to send as JSON. */
   body?: unknown;
   /** The statuses that are not failures, besides the successful ones. */
   expectedStatuses?: number[];
-  timeoutMs?: number;
 }
 
 /** Returns the workspaces' part of the Kubernetes cluster this process runs in. */
@@ -232,8 +234,11 @@ export function createKubernetesCluster({
     async deletePod(name, options) {
       await deleteResource(`pods/${name}`, options);
     },
-    async getPod(name) {
-      const {status, answer} = await send('GET', `pods/${name}`, {expectedStatuses: [404]});
+    async getPod(name, {timeoutMs} = {}) {
+      const {status, answer} = await send('GET', `pods/${name}`, {
+        expectedStatuses: [404],
+        timeoutMs,
+      });
       return status === 404 ? null : PodSchema.parse(answer);
     },
     listPods() {

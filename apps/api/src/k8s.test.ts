@@ -385,6 +385,7 @@ describe('when Kubernetes fails', () => {
     answer = () => undefined;
 
     await expect(cluster.deletePod(NAME, {timeoutMs: 100})).rejects.toThrow(/abort/);
+    await expect(cluster.getPod(NAME, {timeoutMs: 100})).rejects.toThrow(/abort/);
   });
 
   it('gives up on an answer that does not end', async () => {

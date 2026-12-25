@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {type BootConfig, BootConfigSchema, type Project, type Workspace} from '@sofa/contract';
 import {describe, expect, it} from 'vitest';
-import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {BootConfigTooLargeError, buildPod, buildPvc} from './workspace-manifests.ts';
 
 const START = {version: 2, token: 'token'};
@@ -183,6 +183,18 @@ describe('buildPod', () => {
     const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
 
     expect(workspaceEnv(spec).SOFA_CHEZMOI_REPO).toBe('https://github.com/nat-e/dotfiles.git');
+  });
+
+  it('opens the port of SSH, and passes the key of the gateway when there is one', () => {
+    const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
+    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
+    const [workspace, ...services] = spec.containers;
+
+    expect(workspace?.ports).toEqual([{name: 'ssh', containerPort: 2222}]);
+    expect(workspaceEnv(spec).SOFA_GATEWAY_SSH_PUBLIC_KEY).toBe(PUBLIC_KEY);
+    for (const service of services) {
+      expect(service).not.toHaveProperty('ports');
+    }
   });
 
   it('keeps texts as they are, whatever Kubernetes could expand in them', () => {

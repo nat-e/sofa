@@ -1,0 +1,8 @@
+#!/bin/sh
+# Connects to a pod: sofa-attach <known_hosts file, which it deletes> <address> <port>
+trap 'rm -f "$1"' EXIT HUP INT TERM
+/usr/bin/ssh -tt -F /dev/null \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$1" -o GlobalKnownHostsFile=/dev/null \
+  -o IdentitiesOnly=yes -o IdentityFile=/run/ssh/gateway_ed25519 -o BatchMode=yes \
+  -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=5 \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o LogLevel=ERROR -p "$3" -- "sofa@$2"

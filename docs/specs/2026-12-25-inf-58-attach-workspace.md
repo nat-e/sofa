@@ -81,7 +81,7 @@ Add one nullable column to `Workspace` in `apps/api/src/prisma/contract.prisma` 
 sshHostPublicKey String?
 ```
 
-- Cleared (`sshHostPublicKey = null`) in every path that clears `tokenHash` or resets a workspace: `DELETE /v1/workspaces/:idOrName`, `workspace.start` retry/failure, `workspace.start-timeout`, INF-63 `markWorkspaceFailed()` & `POST /v1/workspaces/:idOrName/retry`, and Phase 2 sleep.
+- Cleared (`sshHostPublicKey = null`) in every path that clears `tokenHash` or resets a workspace: `DELETE /v1/workspaces/:idOrName`, `workspace.start` retry/failure, INF-63 `markWorkspaceFailed()` & `POST /v1/workspaces/:idOrName/retry`, and Phase 2 sleep.
 - **`packages/contract` (strictly additive — `MIN_CLI_VERSION` stays `"0.2.0"`):**
   - `SshEd25519PublicKeySchema`: `z.string().regex(/^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA[A-Za-z0-9+/]{44}$/)` (exact 68-char OpenSSH Ed25519 wire format, no comments or whitespace).
   - `WorkspaceReportSchema`: add `sshHostPublicKey: SshEd25519PublicKeySchema.optional()`.
@@ -99,7 +99,7 @@ sshHostPublicKey String?
 
 ### 2. Control Plane (`apps/api`)
 
-- **`WorkspaceCluster` (`apps/api/src/k8s.ts`):** add `getPod(name: string): Promise<{ phase: string; podIp: string | null; deletionTimestamp: string | null; workspaceRunning: boolean } | null>` (`404` -> `null`; uses existing `get` RBAC on `pods` in `sofa-workspaces`, aligned with INF-63).
+- **`WorkspaceCluster` (`apps/api/src/k8s.ts`):** use INF-63's `getPod(name)`, with a `timeoutMs` option (`404` -> `null`; uses existing `get` RBAC on `pods` in `sofa-workspaces`). `WorkspaceManager` computes `workspaceRunning` from the pod's `containers`: the `workspace` one neither waits nor has terminated.
 - **`buildWorkspacePod`:** add `SOFA_GATEWAY_SSH_PUBLIC_KEY` env var (from `sofa-api` env, validated with `SshEd25519PublicKeySchema` at API startup when set) and `ports: [{ name: "ssh", containerPort: 2222 }]` on the `workspace` container.
 - **`POST /internal/report` (`:8082`):** persist `report.sshHostPublicKey` onto `Workspace.sshHostPublicKey` whenever present (atomically with `starting -> running`).
 - **`GET /v1/workspaces/:idOrName/connect` (`:8081`, behind CLI version gate):**
@@ -125,7 +125,7 @@ sequenceDiagram
   SSHD->>SSHD: ForceCommand: single sofa-gateway-helper (parse + resolve BEFORE mosh)
   SSHD->>API: GET /v1/workspaces/<name>/connect
   API-->>SSHD: { podIp, sshPort: 2222, sshHostPublicKey } (fails non-zero if unreachable)
-  SSHD->>SSHD: write pinned known_hosts (0600) in /tmp; exec mosh-server -> sofa-attach
+  SSHD->>SSHD: write pinned known_hosts (0600) in /tmp; run mosh-server -> sofa-attach
   SSHD-->>MAC: MOSH CONNECT <port> <key> (bootstrap SSH closes)
   MAC->>TS: UDP 100.x.y.z:<port> (mosh-client)
   TS->>SSHD: loopback UDP 127.0.0.1:<port> -> mosh-server
@@ -135,26 +135,26 @@ sequenceDiagram
 
 - **Hardened non-root `sshd_config` (`ConfigMap/sofa-gateway-ssh`, `defaultMode: 0444`):**
   - `Port 2222`, `ListenAddress 127.0.0.1`, `PidFile none`, `UsePAM no`, `UseDNS no`, `PerSourcePenalties no` (Tailscale userspace netstack proxies all clients from `127.0.0.1`).
-  - `HostKey /run/ssh/ssh_host_ed25519_key`, `PermitRootLogin no`, `AllowUsers sofa`, `AuthenticationMethods publickey`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthorizedKeysFile /etc/sofa-ssh/config/authorized_keys` (**directly on the root-owned read-only ConfigMap**, so `StrictModes yes` passes without hitting `emptyDir`'s `2775` mode), `StrictModes yes`.
+  - `HostKey /run/ssh/ssh_host_ed25519_key`, `PermitRootLogin no`, `AllowUsers sofa`, `AuthenticationMethods publickey`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthorizedKeysFile /etc/sofa-ssh/config/authorized_keys` (**from the root-owned read-only ConfigMap, mounted with `subPath`**: kubelet creates a ConfigMap's folder as `0777`, which `StrictModes yes` refuses, while the parents of a `subPath` file are the image's `0755` folders), `StrictModes yes`.
   - `DisableForwarding yes`, `PermitTunnel no`, `PermitUserRC no`, `PermitUserEnvironment no`, `LoginGraceTime 30`, `MaxAuthTries 3`, `ClientAliveInterval 60`, `ClientAliveCountMax 3`.
   - `ForceCommand /usr/local/bin/sofa-gateway-dispatch` (no SFTP subsystem, no shell).
-  - Entrypoint (`tini -- /usr/local/bin/sofa-gateway-entrypoint`) copies **only** the two private keys from `/etc/sofa-ssh/secrets/` (mounted `0440`) into RAM-backed `/run/ssh` under `umask 077` (`0600` owned `1000:1000`), then `exec /usr/sbin/sshd -D -e -f /etc/sofa-ssh/config/sshd_config`.
+  - Entrypoint (`tini -- /usr/local/bin/sofa-gateway-entrypoint`) copies **only** the two private keys from `/etc/sofa-ssh/secrets/` (mounted `0440`) into RAM-backed `/run/ssh` under `umask 077` (`0600` owned `1000:1000`), then `exec /usr/sbin/sshd -D -e -f /etc/sofa-ssh/config/sshd_config -o "SetEnv=SOFA_API_PRIVATE_URL=$SOFA_API_PRIVATE_URL"`, as sshd does not pass its own environment to `ForceCommand`. `images/gateway/sshd_config` is the source of the ConfigMap's copy.
 - **Single-spawn `ForceCommand` (`apps/gateway` -> `sofa-gateway-helper`):**
   - Compiled via `bun build --compile` to `/usr/local/bin/sofa-gateway-helper`. Invoked **once** per connection by `sofa-gateway-dispatch`:
     1. Reads `SSH_ORIGINAL_COMMAND` (rejects empty or `> 1024` bytes), tokenizes single-quoted/plain tokens without a shell, and accepts **only**:
        - `attach <workspace>`
        - `mosh-server new [validated flags: -c <digits>, -s, -i <ip>, -p <port[:port]>, zero or more -l <LOCALE_KEY=VAL> from the 15 POSIX locale names] -- attach <workspace>`
        - Rejects extra args, unknown flags, metacharacters, or invalid `<workspace>` (must match `WorkspaceNameSchema` or UUID) with exit `1`.
-    2. Immediately calls `GET ${SOFA_API_PRIVATE_URL}/v1/workspaces/${encodeURIComponent(workspace)}/connect` with `x-sofa-cli-version`, validates response with `WorkspaceConnectResponseSchema`, writes `[<podIp>]:<sshPort> <sshHostPublicKey>\n` (`0600`) to `<knownHostsPath>`, and prints `<mode>\t<podIp>\t<sshPort>` (failing non-zero **before** `mosh-server` starts if the workspace is unreachable or not running!).
+    2. Immediately calls `GET ${SOFA_API_PRIVATE_URL}/v1/workspaces/${encodeURIComponent(workspace)}/connect` with `x-sofa-cli-version`, validates response with `WorkspaceConnectResponseSchema`, writes `[<podIp>]:<sshPort> <sshHostPublicKey>\n` to a new `/tmp/sofa-kh.*` file (`0600`, `wx`), and prints `<mode>\t<podIp>\t<sshPort>\t<knownHostsPath>` (failing, without leaving a file, non-zero **before** `mosh-server` starts if the workspace is unreachable or not running!).
   - Thin POSIX `sh` shims:
-    - `sofa-gateway-dispatch`: creates `kh=$(mktemp /tmp/sofa-kh.XXXXXX)`, runs `sofa-gateway-helper "$kh"`; on failure removes `"$kh"` and exits non-zero; for `mosh`, `exec /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 -- /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`; for `ssh`, `exec /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`. (Server-side `mosh-server` flags are hardcoded, never taken from client input.)
-    - `sofa-attach`: 6-line `sh` script (`trap 'rm -f "$1"' EXIT INT TERM`, then `/usr/bin/ssh -tt -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$1" -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o IdentityFile=/run/ssh/gateway_ed25519 -o BatchMode=yes -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=5 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o LogLevel=ERROR -p "$3" -- "sofa@$2"`). Zero resident Bun memory during attached sessions!
+    - `sofa-gateway-dispatch`: runs `sofa-gateway-helper`, whose output has the path `$kh`, and removes `"$kh"` if it fails afterwards; for `mosh`, `MOSH_SERVER_NETWORK_TMOUT=604800 /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 -- /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`; for `ssh`, `exec /usr/local/bin/sofa-attach "$kh" "$ip" "$port"`. (Server-side `mosh-server` flags are hardcoded, never taken from client input.)
+    - `sofa-attach`: 6-line `sh` script (`trap 'rm -f "$1"' EXIT HUP INT TERM`, then `/usr/bin/ssh -tt -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$1" -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o IdentityFile=/run/ssh/gateway_ed25519 -o BatchMode=yes -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=5 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o LogLevel=ERROR -p "$3" -- "sofa@$2"`). Zero resident Bun memory during attached sessions!
 - **`images/gateway/Dockerfile`:** `debian:trixie-slim`, UID/GID `1000` user `sofa` with login shell **`/bin/sh`** (required by OpenSSH `ForceCommand`; unlocked `*` in `/etc/shadow`, `LANG=C.UTF-8`), `mkdir -p /run/sshd && chmod 0755 /run/sshd`, `openssh-server`, `openssh-client`, `mosh`, `tini`, `/usr/local/bin/{sofa-gateway-helper,sofa-gateway-dispatch,sofa-attach,sofa-gateway-entrypoint}`. Published by `.github/workflows/ci.yml` to private `ghcr.io/nat-e/sofa-gateway:sha-<short>` and `:main`.
 
 ### 4. Workspace Pod SSH & Terminal Image (`packages/pod`, `images/workspace`)
 
 - **`images/workspace/Dockerfile` updates (over INF-57):**
-  - Add `openssh-server`, `zsh`, `ncurses-term`, and `tmux` runtime libs (`libpng16-16t64`, `libevent-2.1-7t64`, `libutf8proc3`). Set `sofa`'s `/etc/passwd` home to `/workspace/home`, login shell to `/usr/bin/zsh`, and unlock account (`*` in `/etc/shadow`).
+  - Add `openssh-server`, `zsh`, `ncurses-term`, and `tmux` runtime libs (`libpng16-16t64`, `libevent-core-2.1-7t64`, `libutf8proc3`). Set `sofa`'s `/etc/passwd` home to `/workspace/home`, login shell to `/usr/bin/zsh`, and unlock account (`*` in `/etc/shadow`).
   - Bake `/run/sshd` (`root:root`, `0755`) and `/var/lib/sofa-sshd` (`1000:1000`, `0700`; parents `/`, `/var`, `/var/lib` are `root:root 0755`, satisfying OpenSSH `StrictModes yes` cleanly!).
   - Remove Debian's stock `tmux` package (so `/usr/local/bin/tmux` is the only `tmux` on `PATH`), build `tmux` in a builder stage from upstream `tmux/tmux` pinned to commit `ce276a1d26271725d8164967cccba4ed11fe2bec` with `./configure --prefix=/usr/local --enable-images --enable-utf8proc --disable-debug`, assert `grep -q -- '-DHAVE_LIBPNG=1' Makefile`, and copy `/usr/local/bin/tmux` into the final image.
 - **`packages/pod` (`boot.ts` & `sofa-agent`):**
@@ -168,15 +168,16 @@ sequenceDiagram
   2. Local wrapper session name: `☁ <name>` (default mosh) or `☁ <name> (ssh)` (`--ssh`). If a local tmux session with exact name `=<session>` already exists, switch/attach immediately (`tmux switch-client -t "=<session>"` if `$TMUX` is set, else `tmux attach-session -t "=<session>"`) before calling the API so re-entering a live wrapper works even while offline.
   3. Otherwise verify target exists via `GET /v1/workspaces/<workspace>` (fail fast on `404`/`archived`/`failed`).
   4. Invoke self (`[process.execPath, ...selfArgs, "_connect", ...(ssh ? ["--ssh"] : []), name]` — handling both compiled Bun binary and dev `node`/`tsx` argv cleanly) inside **one atomic chained tmux command**:
-     `tmux new-session -d -s <session> -- <cmd...> \; set -t "=<session>" status off \; set -t "=<session>" prefix None \; set -t "=<session>" key-table sofa-remote \; set -t "=<session>" mouse off`
+     `tmux new-session -d -s <session> -- <cmd...> \; set -t "=<session>:" status off \; set -t "=<session>:" prefix None \; set -t "=<session>:" key-table sofa-remote \; set -t "=<session>:" mouse off` (`set` needs the `:`, or it looks for a window; `-e` passes on the config variables that are set)
      then switch/attach to `=<session>`. (If `tmux` is not installed, run `_connect` directly in the foreground.)
 - **`sofa _connect [--ssh] <name>` (internal wrapper loop):**
   1. Poll `GET /v1/workspaces/<name>` until `state === 'running'`:
      - `queued` / `starting`: print `"Waiting for <name> (<state>)..."`, poll every 1 s up to 5 min.
      - `asleep` / `sleeping`: attempt `POST /v1/workspaces/<name>/wake` (Phase 2 hook; if `404`/`501`, display clear message and wait for Enter/`q` to close), then wait until `running`.
-     - `failed` / `archived`: display reason and wait for Enter/`q` before exiting `1` (so the tmux wrapper never vanishes before the user reads it).
+     - `failed` / `archived` / `proposed`: display reason and wait for Enter/`q` before exiting `1` (so the tmux wrapper never vanishes before the user reads it).
   2. Spawn foreground transport (`stdio: "inherit"`):
-     - Default (**mosh**): `mosh -4 --port=60000:61000 --ssh="ssh -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i '<quoted-id>']" -- <user>@<host> attach <name>`
+     - Default (**mosh**): `mosh -4 --port=60000:61000 --ssh="ssh -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i \"<escaped-id>\"]" -- <user>@<host> attach <name>`
+     - Both use `-6` instead of `-4` when the host is an IPv6 address.
      - **`--ssh`**: `ssh -4 -tt -p <port> -o StrictHostKeyChecking=accept-new -o ForwardAgent=no -o ClearAllForwardings=yes [-i <id>] -- <user>@<host> attach <name>`
   3. When transport exits, check **`GET /v1/workspaces/<name>/connect`** (3 s timeout — because `mosh-client` exits `0` even on pod crash/OOM/gateway rollout!):
      - Transport exited `0` **and** `/connect` returns `200` -> intentional detach (`Alt+x`), exit `0` cleanly (destroying wrapper session; `detach-on-destroy off` + `client-session-changed` hook returns client cleanly to previous local session).
@@ -191,7 +192,7 @@ sequenceDiagram
 | Repo & Path | Exact Change |
 | --- | --- |
 | `klabs/k8s/components/sofa/secrets/sofa-gateway-ssh.yaml` | New `SopsSecret` (`sync-wave: "-1"`) -> `Secret/sofa-gateway-ssh` holding `ssh-host-ed25519-key` and `gateway-client-ed25519-key`. |
-| `klabs/k8s/components/sofa/deployment_gateway.yaml` & `renovate.json` | Add `imagePullSecrets: [{ name: ghcr-pull }]`, `ConfigMap/sofa-gateway-ssh` (`sshd_config`, `authorized_keys`, `defaultMode: 0444`), dedicated `emptyDir`s (`medium: Memory`, `16Mi` each) at `/run/ssh` and `/tmp` (separate from `tailscale`'s `/tmp`), and container `ssh` (`ghcr.io/nat-e/sofa-gateway:sha-<short>@sha256:<digest>`, `restricted` securityContext, `SOFA_API_PRIVATE_URL=http://sofa-api-private.sofa.svc.cluster.local:8081`, `requests: 25m / 32Mi`, `limits: 256Mi`). Exclude `ghcr.io/nat-e/sofa-gateway` in `klabs/renovate.json`. Never mount `ts-oauth-secret` in `ssh` or SSH keys in `tailscale`. |
+| `klabs/k8s/components/sofa/deployment_gateway.yaml` & `renovate.json` | Add `imagePullSecrets: [{ name: ghcr-pull }]`, `ConfigMap/sofa-gateway-ssh` (`sshd_config`, `authorized_keys`, `defaultMode: 0444`, each mounted with `subPath` in `/etc/sofa-ssh/config`), dedicated `emptyDir`s (`medium: Memory`, `16Mi` each) at `/run/ssh` and `/tmp` (separate from `tailscale`'s `/tmp`), and container `ssh` (`ghcr.io/nat-e/sofa-gateway:sha-<short>@sha256:<digest>`, `restricted` securityContext, `SOFA_API_PRIVATE_URL=http://sofa-api-private.sofa.svc.cluster.local:8081`, `requests: 25m / 32Mi`, `limits: 256Mi`). Exclude `ghcr.io/nat-e/sofa-gateway` in `klabs/renovate.json`. Never mount `ts-oauth-secret` in `ssh` or SSH keys in `tailscale`. |
 | `klabs/k8s/components/sofa/deployment_api.yaml` | Add `SOFA_GATEWAY_SSH_PUBLIC_KEY` env var (public key matching `gateway-client-ed25519-key`). |
 | `klabs/k8s/components/sofa/network_policy.yaml` | In `CiliumNetworkPolicy/sofa-gateway`, add egress rule: `k8s:io.kubernetes.pod.namespace: sofa-workspaces` + `app.kubernetes.io/managed-by: sofa` + `matchExpressions: [{ key: sofa.k-labs.io/workspace-id, operator: Exists }]` -> TCP `2222` (excludes future Phase 2 `prepare` jobs). |
 | `klabs/k8s/components/sofa-workspaces/network_policy.yaml` | In `CiliumNetworkPolicy/sofa-workspaces`, replace `ingress: [{}]` with ingress from `k8s:io.kubernetes.pod.namespace: sofa` + `app.kubernetes.io/name: sofa-gateway` -> TCP `2222`. |

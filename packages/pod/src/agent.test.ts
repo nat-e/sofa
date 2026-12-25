@@ -111,6 +111,21 @@ it('reports nothing before the workspace is ready', async () => {
     .toEqual([{ready: true, agentState: 'working', waitingFor: null, activity: true}]);
 });
 
+it('repeats the host key of the SSH server in each report', async () => {
+  const sshHostPublicKey =
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+';
+
+  await sendReady(socketPath, {sshHostPublicKey});
+  await expect.poll(reportedStates).toEqual(['idle']);
+  openTab('working');
+  await expect.poll(reportedStates).toEqual(['idle', 'working']);
+
+  expect(reports.map(report => report.sshHostPublicKey)).toEqual([
+    sshHostPublicKey,
+    sshHostPublicKey,
+  ]);
+});
+
 describe('once the workspace is ready', () => {
   beforeEach(async () => {
     await sendReady(socketPath);

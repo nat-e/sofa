@@ -1,4 +1,5 @@
 import {serve} from '@hono/node-server';
+import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
@@ -27,6 +28,7 @@ const {
   SOFA_LARGE_PVC_SIZE = '25Gi',
   SOFA_API_INTERNAL_URL = 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   SOFA_CHEZMOI_REPO,
+  SOFA_GATEWAY_SSH_PUBLIC_KEY,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
 } = process.env;
 
@@ -36,6 +38,14 @@ function parsePort(value: string): number {
     throw new Error(`Invalid port "${value}": it must be an integer from 0 to 65535`);
   }
   return port;
+}
+
+function parseSshPublicKey(value?: string): string | undefined {
+  const {data, error} = SshEd25519PublicKeySchema.optional().safeParse(value);
+  if (error) {
+    throw new Error(`Invalid SOFA_GATEWAY_SSH_PUBLIC_KEY: ${error.issues[0]?.message}`);
+  }
+  return data;
 }
 
 function parseInterval(value: string): number {
@@ -74,6 +84,7 @@ const workspaces = new WorkspaceManager({
     volumeSizes: {small: SOFA_SMALL_PVC_SIZE, large: SOFA_LARGE_PVC_SIZE},
     internalApiUrl: SOFA_API_INTERNAL_URL,
     chezmoiRepo: SOFA_CHEZMOI_REPO,
+    gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
   },
   onWorkspaceRevoked(workspaceId) {
     github?.clearWorkspace(workspaceId);

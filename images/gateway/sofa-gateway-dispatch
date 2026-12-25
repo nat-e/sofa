@@ -1,0 +1,28 @@
+#!/bin/sh
+# Runs for every SSH connection, as sshd's ForceCommand. Connects to the workspace that
+# sofa-gateway-helper finds in the client's command, and refuses anything else.
+set -euf
+
+target=$(/usr/local/bin/sofa-gateway-helper)
+# The mode, the pod's address, its port, and the known_hosts file, which sofa-attach deletes
+# shellcheck disable=SC2086 # split on purpose
+set -- $target
+trap 'rm -f "$4"' EXIT HUP INT TERM
+
+case $1 in
+  ssh)
+    trap - EXIT HUP INT TERM
+    exec /usr/local/bin/sofa-attach "$4" "$2" "$3"
+    ;;
+  mosh)
+    # Ends a server whose client has been gone for a week, or it would take memory forever
+    export MOSH_SERVER_NETWORK_TMOUT=604800
+    # Not exec: it goes on in the background, or fails, which must delete the file
+    /usr/bin/mosh-server new -i 127.0.0.1 -p 60000:61000 -c 256 -l LANG=C.UTF-8 \
+      -- /usr/local/bin/sofa-attach "$4" "$2" "$3" || exit 1
+    trap - EXIT HUP INT TERM
+    ;;
+  *)
+    exit 1
+    ;;
+esac

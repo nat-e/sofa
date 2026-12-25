@@ -23,6 +23,30 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
   'proposed',
 ];
 
+/** The part of a workspace that decides whether a terminal can attach to it. */
+export interface WorkspaceStatus {
+  name: string;
+  state: WorkspaceState;
+  failureReason: string | null;
+}
+
+/**
+ * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
+ * help.
+ */
+export function unattachableReason({name, state, failureReason}: WorkspaceStatus): string | null {
+  switch (state) {
+    case 'archived':
+      return `Workspace ${name} was removed`;
+    case 'failed':
+      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`;
+    case 'proposed':
+      return `Workspace ${name} has not been approved yet`;
+    default:
+      return null;
+  }
+}
+
 /** Returns a workspace that was just created. */
 export function formatNewWorkspace({name, state, project, branches}: Workspace): string {
   return [
@@ -60,16 +84,23 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
  * terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
-  return workspaces
-    .toSorted(
-      (a, b) => urgency(a) - urgency(b) || Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
-    )
+  return sortByUrgency(workspaces)
     .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
       [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
         .map(field => stripControls(field))
         .join('\t'),
     )
     .join('\n');
+}
+
+/**
+ * Returns the workspaces, the one that needs the user most first, and the last active first among
+ * equals.
+ */
+export function sortByUrgency(workspaces: readonly Workspace[]): Workspace[] {
+  return workspaces.toSorted(
+    (a, b) => urgency(a) - urgency(b) || Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
+  );
 }
 
 /** Returns the place of a workspace among the others, 0 for those that need the user. */

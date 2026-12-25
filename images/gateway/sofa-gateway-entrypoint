@@ -1,0 +1,12 @@
+#!/bin/sh
+# Starts sshd with the keys of /etc/sofa-ssh/secrets, which it only accepts in files of its own user.
+set -eu
+umask 077
+
+# Not cp, which would keep them read-only, and fail when the container restarts
+cat /etc/sofa-ssh/secrets/ssh-host-ed25519-key >/run/ssh/ssh_host_ed25519_key
+cat /etc/sofa-ssh/secrets/gateway-client-ed25519-key >/run/ssh/gateway_ed25519
+
+# sshd does not pass its own environment on to connections
+exec /usr/sbin/sshd -D -e -f /etc/sofa-ssh/config/sshd_config \
+  -o "SetEnv=SOFA_API_PRIVATE_URL=$SOFA_API_PRIVATE_URL"

@@ -9,9 +9,11 @@ import {
   retryWorkspace,
   sleepWorkspace,
 } from './api.ts';
+import {attachWorkspace} from './attach.ts';
 import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} from './cache.ts';
 import {CliError} from './cli-error.ts';
-import {loadApiUrl} from './config.ts';
+import {loadApiUrl, loadAttachConfig} from './config.ts';
+import {connectToWorkspace} from './connect.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {formatNewWorkspace, formatWorkspaces, formatWorkspacesTsv} from './workspaces.ts';
@@ -28,6 +30,7 @@ Commands:
       [--name <name>] [--json]
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
+  attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
@@ -35,6 +38,7 @@ Commands:
 Options:
       --name <name>  Name the workspace, instead of after its brief
       --all          List the removed workspaces too
+      --ssh          Connect with SSH instead of mosh, to see images and hidden links
       --json         Print JSON
       --tsv          Print a line for each workspace with tabs between its fields, most urgent first
       --live         Wait for the API, instead of printing its last known answer
@@ -45,7 +49,8 @@ Options:
 "status" and "ls --tsv" print the last known answer at once, and refresh it in the background.
 
 The editor is $VISUAL, $EDITOR or vi. The API's URL comes from SOFA_API_URL, or from "apiUrl" in
-~/.config/sofa/config.json.`;
+~/.config/sofa/config.json. SOFA_SSH_HOST, SOFA_SSH_PORT, SOFA_SSH_USER and SOFA_SSH_IDENTITY_FILE,
+or "sshHost", "sshPort", "sshUser" and "sshIdentityFile" there, change how attach connects.`;
 
 /**
  * Runs the command `args` describes, and returns what to print.
@@ -120,6 +125,23 @@ export async function runCli(
         return JSON.stringify(workspaces, null, 2);
       }
       return values.tsv ? formatWorkspacesTsv(workspaces) : formatWorkspaces(workspaces);
+    }
+    case 'attach': {
+      allowOptions(values, 'ssh');
+      const [workspace, ...others] = rest;
+      rejectArguments(others);
+      await attachWorkspace({workspace, useSsh: values.ssh ?? false}, terminal);
+      return '';
+    }
+    // Runs in the local tmux session that attach creates, so the help leaves it out
+    case '_connect': {
+      allowOptions(values, 'ssh');
+      const [workspace, ...others] = rest;
+      const name = requireName(workspace, 'workspace');
+      rejectArguments(others);
+      const {apiUrl, ssh} = await loadAttachConfig();
+      await connectToWorkspace({apiUrl, target: ssh, name, useSsh: values.ssh ?? false}, terminal);
+      return '';
     }
     case 'retry': {
       allowOptions(values, 'json');
@@ -241,6 +263,7 @@ function parseCliArgs(args: string[]) {
         json: {type: 'boolean'},
         live: {type: 'boolean'},
         name: {type: 'string'},
+        ssh: {type: 'boolean'},
         tsv: {type: 'boolean'},
         version: {type: 'boolean', short: 'V'},
       },

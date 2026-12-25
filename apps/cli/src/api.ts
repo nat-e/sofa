@@ -10,6 +10,8 @@ import {
   type StatusResponse,
   StatusResponseSchema,
   type Workspace,
+  type WorkspaceConnectResponse,
+  WorkspaceConnectResponseSchema,
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
@@ -18,10 +20,12 @@ import type {z} from 'zod';
 import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
+const CONNECTION_TIMEOUT_MS = 3_000;
 
-/** An answer of the API that refuses the request. */
-class RefusedError extends CliError {
-  override readonly name = 'RefusedError';
+/** An error thrown when the API answers a request with an error. */
+export class ApiError extends CliError {
+  override readonly name = 'ApiError';
+  /** The HTTP status of the answer. */
   readonly status: number;
 
   constructor(message: string, status: number) {
@@ -63,7 +67,7 @@ export function fetchProject(apiUrl: string, name: string): Promise<Project> {
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function createProject(apiUrl: string, config: ProjectConfig): Promise<Project> {
-  return request(ProjectSchema, 'POST', `${apiUrl}/v1/projects`, config);
+  return request(ProjectSchema, 'POST', `${apiUrl}/v1/projects`, {body: config});
 }
 
 /**
@@ -76,7 +80,7 @@ export function replaceProject(
   name: string,
   config: ProjectConfig,
 ): Promise<Project> {
-  return request(ProjectSchema, 'PUT', resourceUrl(apiUrl, 'projects', name), config);
+  return request(ProjectSchema, 'PUT', resourceUrl(apiUrl, 'projects', name), {body: config});
 }
 
 /**
@@ -93,6 +97,37 @@ export function fetchWorkspaces(
 }
 
 /**
+ * Returns the workspace with this name or ID.
+ *
+ * @throws {ApiError} If the API refuses the request, such as with 404.
+ * @throws {CliError} If the API is unreachable or answers something else.
+ */
+export function fetchWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'GET', resourceUrl(apiUrl, 'workspaces', name));
+}
+
+/**
+ * Returns how the gateway connects to a workspace, which only succeeds when it can.
+ *
+ * @throws {ApiError} If the workspace is missing, not running or unreachable.
+ * @throws {CliError} If the API is unreachable or answers something else.
+ */
+export function fetchConnection(apiUrl: string, name: string): Promise<WorkspaceConnectResponse> {
+  const url = `${resourceUrl(apiUrl, 'workspaces', name)}/connect`;
+  return request(WorkspaceConnectResponseSchema, 'GET', url, {timeoutMs: CONNECTION_TIMEOUT_MS});
+}
+
+/**
+ * Asks for a workspace that is asleep to run again.
+ *
+ * @throws {ApiError} If the API refuses the request, or cannot wake workspaces yet.
+ * @throws {CliError} If the API is unreachable or answers something else.
+ */
+export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/wake`);
+}
+
+/**
  * Creates a workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
@@ -101,7 +136,7 @@ export function createWorkspace(
   apiUrl: string,
   workspace: CreateWorkspaceRequest,
 ): Promise<Workspace> {
-  return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, workspace);
+  return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, {body: workspace});
 }
 
 /**
@@ -133,7 +168,7 @@ export async function sleepWorkspace(apiUrl: string, name: string): Promise<Work
   try {
     return await request(WorkspaceSchema, 'POST', `${url}/sleep`);
   } catch (error) {
-    if (!(error instanceof RefusedError) || ![404, 405, 501].includes(error.status)) {
+    if (!(error instanceof ApiError) || ![404, 405, 501].includes(error.status)) {
       throw error;
     }
     if (error.status === 404) {
@@ -152,36 +187,39 @@ function resourceUrl(apiUrl: string, collection: 'projects' | 'workspaces', name
   return `${apiUrl}/v1/${collection}/${encodeURIComponent(name)}`;
 }
 
+interface ApiRequestOptions {
+  body?: unknown;
+  timeoutMs?: number;
+}
+
 /**
  * Sends a request, with `body` as JSON, and returns the answer that `schema` describes.
  *
- * @throws {RefusedError} If the API answers with an error.
+ * @throws {ApiError} If the API answers with an error.
  * @throws {CliError} If it is unreachable or answers something else.
  */
 async function request<Schema extends z.ZodType>(
   schema: Schema,
   method: string,
   url: string,
-  body?: unknown,
+  {body, timeoutMs = REQUEST_TIMEOUT_MS}: ApiRequestOptions = {},
 ): Promise<z.infer<Schema>> {
   const {response, answer} = await send(url, {
     method,
     headers: {[API_VERSION_HEADER]: SOFA_CLI_VERSION, 'content-type': 'application/json'},
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const {origin} = new URL(url);
 
   if (!response.ok) {
     const envelope = ErrorEnvelopeSchema.safeParse(answer);
     if (!envelope.success) {
-      throw new RefusedError(
-        `${origin} refused the request: HTTP ${response.status}`,
-        response.status,
-      );
+      throw new ApiError(`${origin} refused the request: HTTP ${response.status}`, response.status);
     }
     const {message, details = []} = envelope.data.error;
     const hint = response.status === 426 ? ` (this is ${SOFA_CLI_VERSION}). Upgrade sofa` : '';
-    throw new RefusedError(
+    throw new ApiError(
       [`${origin} refused the request: ${message}${hint}`, ...formatDetails(details)].join('\n'),
       response.status,
     );
@@ -202,7 +240,7 @@ async function send(
   let response: Response;
   let text: string;
   try {
-    response = await fetch(url, {...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
+    response = await fetch(url, init);
     text = await response.text();
   } catch (error) {
     throw new CliError(`Cannot reach ${url}. Check that Tailscale is connected`, {cause: error});

@@ -4,6 +4,8 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !apps/api
+!apps/gateway
+!images/gateway
 !packages/contract
 !packages/pod
 !tsconfig.base.json
