@@ -465,21 +465,23 @@ Pods get each address as `SOFA_PREVIEW_URL_<NAME>`.
 
 Only what could change the design. In this order, as a failure early on makes later ones pointless.
 
-| | Test | Passes when | If it fails |
-| --- | --- | --- | --- |
-| **1** | **Watch Club in one hand-made pod** on `kflix`: five services, Rust build, web app, headless Chrome, all as a normal user | Everything runs within 8 GB of memory | Raise the limit and run fewer at once, or trim the catalog |
-| **2** | **Disk limit** on the system partition | A pod that fills its share gets an error, others don't notice, and programs run from it | Turn quotas on for the apps' partition, which changes the server's setup. **No workspace runs without a hard limit** |
-| **3** | **Prepared copy:** clone a ready Watch Club, services' data included | Pi can be typed in within 20 seconds, and the clone takes little disk | Copy only the big folders, or accept a slower start |
-| **4** | **Outpost:** Pi lists one private tool next to Metorial's and calls it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one |
-| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too |
-| **6** | **Expo** on my phone through an HTTPS address | The app opens and reloads on change | Previews for Expo over Tailscale |
+| | Test | Passes when | If it fails | Status |
+| --- | --- | --- | --- | --- |
+| **1** | **Watch Club in one hand-made pod** on `kflix`: five services, Rust build, web app, headless Chrome, all as a normal user | Everything runs within 8 GB of memory | Raise the limit and run fewer at once, or trim the catalog | **PASS** (2026-12-25) |
+| **2** | **Disk limit** on the system partition | A pod that fills its share gets an error, others don't notice, and programs run from it | Turn quotas on for the apps' partition, which changes the server's setup. **No workspace runs without a hard limit** | **PASS** (2026-12-25) |
+| **3** | **Prepared copy:** clone a ready Watch Club, services' data included | Pi can be typed in within 20 seconds, and the clone takes little disk | Copy only the big folders, or accept a slower start | **PASS** (2026-12-25) |
+| **4** | **Outpost:** Pi lists one private tool next to Metorial's and calls it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one | Pending |
+| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | Pending |
+| **6** | **Expo** on my phone through an HTTPS address | The app opens and reloads on change | Previews for Expo over Tailscale | Pending |
 
 Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Tests 4 to 6 need me: a Metorial credential, three sign-ins and my phone. While doing 5, I note what Claude charges.
 
 **Already known:**
 
 - The server has 64 GB, of which about 41 are free without `kflix-llm`: room for 4 large workspaces.
-- Watch Club's five service images start as a normal user, on my Mac.
+- **Test 1 (`INF-48`, 2026-12-25):** All 5 Watch Club services + 16-CPU Rust build + Vite + sandboxed headless Chromium run in one pod on `kflix` as UID `1000` under `restricted` PodSecurity and a pod-level `8Gi` memory limit (`spec.resources` works natively in K8s 1.35): 2.11 GiB peak anon / 3.19 GiB working set during `cargo build`, 1.62 GiB anon / 3.30 GiB working set all live, 0 OOMs/restarts. Postgres 18 needs a writable `/var/run/postgresql`; Radarr and Sonarr (`s6-overlay`) need `/run` owned by UID `1000` mode `0755` (created by a non-root `initContainer` on a shared `emptyDir` mounted with `subPath`).
+- **Test 2 (`INF-49`, 2026-12-25):** `/var` (`/dev/dm-1`, 200 GiB XFS) has `prjquota`, `exec`, `projid32bit=1`, and `reflink=1` enabled. XFS project quotas enforce exact hard caps with immediate `ENOSPC`, isolate sibling pods, and allow executing binaries/scripts. Reflinks from a read-only prepared copy into a quota-limited workspace share physical blocks (0 extra host disk) while charging logical size against the workspace's project quota (so PVC size must cover prepared copy + headroom). On Talos, kubelet only stats `hostPath` paths under kubelet-visible mounts (e.g. `/var/mnt/...` or `machine.kubelet.extraMounts`).
+- **Test 3 (`INF-50`, 2026-12-25):** Cloning a 3.7 GiB / 130k-file prepared Watch Club copy (with `node_modules`, Rust `target/`, and shut-down PG 18 data) via parallelized `cp -a --reflink=always` takes 4.6s (14.5s single-threaded) and adds 76 MB physical disk (2%). Boot from clone: ~5–7s to Pi ready (< 20s), ~9–11s to ready dev stack (< 60s).
 - Mosh works from my Mac into a pod, with Pi. The gateway's extra hop is tested when it's built, in phase 1.
 
 ## Acceptance Criteria (Test Gate)
