@@ -6,6 +6,8 @@ import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 
 const DOTFILES_TIMEOUT_MS = 120_000;
 
+type BootRepo = BootConfig['repos'][number];
+
 /** The script that starts Pi with the prompt in the file `$1`, or else in its last session. */
 const PI_SCRIPT = 'if [ -n "$1" ]; then exec pi -- "$(cat -- "$1")"; else exec pi --continue; fi';
 
@@ -50,7 +52,11 @@ export function setUpWorkspace(
   {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
 ): void {
   for (const repo of config.repos) {
-    checkOut(repo, join(paths.repos, repo.name));
+    const path = join(paths.repos, repo.name);
+    checkOut(repo, path);
+    if (repo.access === 'branches') {
+      protectDefaultBranch(repo, path);
+    }
   }
   if (chezmoiRepo) {
     applyDotfiles(chezmoiRepo);
@@ -75,7 +81,7 @@ export function setUpWorkspace(
  * Checks out a repo's branch. The folder can already have others in it, where services have their
  * mounts: they stay in place, as a mount would not follow a new folder.
  */
-function checkOut({url, defaultBranch, branch}: BootConfig['repos'][number], path: string): void {
+function checkOut({url, defaultBranch, branch}: BootRepo, path: string): void {
   const git = (...args: string[]) => {
     execFileSync('git', args, {
       cwd: path,
@@ -115,6 +121,32 @@ function isCheckedOut(path: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Makes Git refuse to push to a repo's default branch or delete it, unless the repo has a `pre-push`
+ * hook already. Only catches mistakes: the rules of the repo on GitHub are what protects it.
+ */
+function protectDefaultBranch({defaultBranch}: BootRepo, path: string): void {
+  const ref = `'${`refs/heads/${defaultBranch}`.replaceAll("'", `'\\''`)}'`;
+  const script = `#!/bin/sh
+# Installed by Sofa. Refuses to push to the default branch
+while IFS=' ' read -r _ _ remote_ref _; do
+  if [ "$remote_ref" = ${ref} ]; then
+    printf 'Sofa: push another branch than %s, and open a pull request\\n' "$remote_ref" >&2
+    exit 1
+  fi
+done
+`;
+  const hook = join(path, '.git/hooks/pre-push');
+  try {
+    mkdirSync(dirname(hook), {recursive: true});
+    writeFileSync(hook, script, {flag: 'wx', mode: 0o755});
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
+      console.error(`Could not protect the default branch of ${path}`, error);
+    }
   }
 }
 

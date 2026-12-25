@@ -6,16 +6,24 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {WorkspaceReport} from '@sofa/contract';
+import type {GitCredentialRequest, GitCredentialResponse, WorkspaceReport} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
-import {Agent, createReporter} from './agent.ts';
+import {Agent, ControlPlaneError, createCredentialGetter, createReporter} from './agent.ts';
 import {AgentConnection, sendReady} from './agent-connection.ts';
+import {requestGitCredential} from './git-credential.ts';
 import type {TabState} from './protocol.ts';
+
+const CREDENTIAL: GitCredentialResponse = {
+  username: 'x-access-token',
+  password: 'ghs_secret',
+  expiresAt: '2026-12-25T11:00:00Z',
+};
 
 let directory: string;
 let socketPath: string;
 let reports: WorkspaceReport[];
 let sendReport: (report: WorkspaceReport) => Promise<void>;
+let getGitCredential: (request: GitCredentialRequest) => Promise<GitCredentialResponse>;
 let agent: Agent;
 const connections: Array<{close(): void}> = [];
 
@@ -24,6 +32,7 @@ beforeEach(async () => {
   socketPath = join(directory, 'agent.sock');
   reports = [];
   sendReport = () => Promise.resolve();
+  getGitCredential = () => Promise.resolve(CREDENTIAL);
   agent = createAgent();
   await agent.listen();
 });
@@ -43,6 +52,7 @@ function createAgent({heartbeatMs = 60_000} = {}): Agent {
       reports.push(report);
       await sendReport(report);
     },
+    getGitCredential: request => getGitCredential(request),
     debounceMs: 30,
     retryMs: 50,
     heartbeatMs,
@@ -205,6 +215,97 @@ it('reports regularly when nothing changes', async () => {
   });
 });
 
+describe('Git credentials', () => {
+  async function readLine(socket: Socket): Promise<unknown> {
+    const [chunk] = await once(socket, 'data');
+    return JSON.parse(String(chunk));
+  }
+
+  it('come from the control plane, even before the workspace is ready', async () => {
+    const requests: GitCredentialRequest[] = [];
+    getGitCredential = async request => {
+      requests.push(request);
+      return CREDENTIAL;
+    };
+
+    expect(await requestGitCredential(socketPath, {host: 'github.com', path: 'a/b'})).toEqual(
+      CREDENTIAL,
+    );
+    expect(await requestGitCredential(socketPath, {host: 'github.com'})).toEqual(CREDENTIAL);
+
+    expect(requests).toEqual([{host: 'github.com', path: 'a/b'}, {host: 'github.com'}]);
+    expect(reports).toEqual([]);
+  });
+
+  it('do not make a process that asks for one a tab', async () => {
+    openTab('working');
+    await sendReady(socketPath);
+    await expect.poll(reportedStates).toEqual(['working']);
+    getGitCredential = () => Promise.reject(new Error('No answer'));
+
+    await expect(requestGitCredential(socketPath, {host: 'github.com'})).rejects.toThrow();
+    (await connectRaw()).destroy();
+
+    await sleep(100);
+    expect(reports).toHaveLength(1);
+  });
+
+  it.each([
+    [new ControlPlaneError('FORBIDDEN', 'No access'), 'FORBIDDEN', 'No access'],
+    [new TypeError('fetch'), 'CONTROL_PLANE_UNAVAILABLE', 'The control plane did not answer'],
+  ])('answer with the error %s', async (error, code, message) => {
+    getGitCredential = () => Promise.reject(error);
+    const socket = await connectRaw();
+
+    socket.write('{"type": "git-credential", "host": "github.com"}\n');
+
+    expect(await readLine(socket)).toEqual({ok: false, code, message});
+  });
+
+  it.each([
+    'invalid',
+    '{"type": "git-credential"}',
+    '{"type": "git-credential", "host": ""}',
+    '{"type": "git-credential", "host": "github.com", "path": ""}',
+  ])('refuse the request %s', async line => {
+    const socket = await connectRaw();
+
+    socket.write(`${line}\n`);
+
+    expect(await readLine(socket)).toEqual({
+      ok: false,
+      code: 'INVALID_MESSAGE',
+      message: 'Invalid message to sofa-agent',
+    });
+  });
+
+  it('survive a process that leaves before the answer', async () => {
+    const answer = Promise.withResolvers<GitCredentialResponse>();
+    getGitCredential = () => answer.promise;
+    const leaving = requestGitCredential(socketPath, {host: 'github.com'}, {timeoutMs: 30});
+    await expect(leaving).rejects.toThrow('sofa-agent did not answer');
+
+    answer.resolve(CREDENTIAL);
+
+    expect(await requestGitCredential(socketPath, {host: 'github.com'})).toEqual(CREDENTIAL);
+  });
+
+  it('are refused to a process that waits when the agent stops', async () => {
+    const asked = Promise.withResolvers<void>();
+    getGitCredential = () => {
+      asked.resolve();
+      return new Promise(() => undefined);
+    };
+    const waiting = requestGitCredential(socketPath, {host: 'github.com'});
+    waiting.catch(() => undefined);
+    await asked.promise;
+
+    agent.close();
+
+    await expect(waiting).rejects.toThrow('sofa-agent');
+  });
+});
+
 describe('AgentConnection', () => {
   it('connects again, and sends its current state', async () => {
     const tab = openTab('working');
@@ -222,23 +323,72 @@ describe('AgentConnection', () => {
   });
 });
 
+/** Starts a control plane that gives every request the answer that `answer` returns. */
+async function startControlPlane(
+  requests: unknown[],
+  answer: () => {status: number; body: string},
+): Promise<string> {
+  const server = createServer(async (request, response) => {
+    const {method, url, headers} = request;
+    requests.push({method, url, token: headers.authorization, body: await json(request)});
+    const {status, body} = answer();
+    response.writeHead(status).end(body);
+  });
+  server.listen(0, 'localhost');
+  onTestFinished(() => {
+    server.close();
+  });
+  await once(server, 'listening');
+  // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
+  const {port} = server.address() as AddressInfo;
+  return `http://localhost:${port}`;
+}
+
+describe('createCredentialGetter', () => {
+  it('asks as the workspace, for the repo only', async () => {
+    const requests: unknown[] = [];
+    const url = await startControlPlane(requests, () => ({
+      status: 200,
+      body: JSON.stringify({...CREDENTIAL, addedLater: 1}),
+    }));
+
+    const credential = await createCredentialGetter(url, 'secret')({host: 'github.com', path: 'a'});
+
+    expect(credential).toEqual(CREDENTIAL);
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        url: '/internal/git-credential',
+        token: 'Bearer secret',
+        body: {host: 'github.com', path: 'a'},
+      },
+    ]);
+  });
+
+  it.each([
+    [403, '{"error": {"code": "FORBIDDEN", "message": "No access"}}', 'FORBIDDEN', 'No access'],
+    [502, 'Bad gateway', 'CONTROL_PLANE_ERROR', 'The control plane answered HTTP 502'],
+    [
+      200,
+      '{"password": "ghs_secret"}',
+      'CONTROL_PLANE_ERROR',
+      'The control plane answered without a valid credential',
+    ],
+  ])('fails when the answer is HTTP %i %s', async (status, body, code, message) => {
+    const url = await startControlPlane([], () => ({status, body}));
+
+    await expect(createCredentialGetter(url, 'secret')({host: 'github.com'})).rejects.toMatchObject(
+      {name: 'ControlPlaneError', code, message},
+    );
+  });
+});
+
 describe('createReporter', () => {
   it('sends the report with the token, and fails when it is refused', async () => {
     const requests: unknown[] = [];
     let status = 200;
-    const server = createServer(async (request, response) => {
-      const {method, url, headers} = request;
-      requests.push({method, url, token: headers.authorization, body: await json(request)});
-      response.writeHead(status).end('{}');
-    });
-    server.listen(0, 'localhost');
-    onTestFinished(() => {
-      server.close();
-    });
-    await once(server, 'listening');
-    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
-    const {port} = server.address() as AddressInfo;
-    const send = createReporter(`http://localhost:${port}`, 'secret');
+    const url = await startControlPlane(requests, () => ({status, body: '{}'}));
+    const send = createReporter(url, 'secret');
     const report: WorkspaceReport = {ready: true, agentState: 'idle'};
 
     await send(report);
