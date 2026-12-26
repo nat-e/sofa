@@ -25,6 +25,18 @@ function exitAfter(name: string, reason: unknown): void {
   process.exit(1);
 }
 
+const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
+
+// Left by a container that stopped, if the folder outlives it
+rmSync(SOCKET_PATH, {force: true});
+const agent = spawn(process.execPath, [fileURLToPath(new URL('sofa-agent.js', import.meta.url))], {
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+const agentExit = once(agent, 'exit');
+void agentExit.then(([code, signal]) => {
+  exitAfter('sofa-agent', signal ?? code);
+});
+
 /** Ends everything in the workspace, and then this process. Does nothing when called again. */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
   if (isShuttingDown) {
@@ -37,18 +49,6 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   await Promise.all([agentExit, sshServer?.stop()]);
   process.exit(0);
 }
-
-const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
-
-// Left by a container that stopped, if the folder outlives it
-rmSync(SOCKET_PATH, {force: true});
-const agent = spawn(process.execPath, [fileURLToPath(new URL('sofa-agent.js', import.meta.url))], {
-  stdio: ['ignore', 'inherit', 'inherit'],
-});
-const agentExit = once(agent, 'exit');
-void agentExit.then(([code, signal]) => {
-  exitAfter('sofa-agent', signal ?? code);
-});
 
 const deadline = Date.now() + AGENT_START_TIMEOUT_MS;
 while (!existsSync(SOCKET_PATH)) {

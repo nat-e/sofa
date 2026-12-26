@@ -144,6 +144,9 @@ export const CreateWorkspaceMessageRequestSchema = z.strictObject({
 /** The message to send to Pi, in the first tab of a workspace. */
 export type CreateWorkspaceMessageRequest = z.infer<typeof CreateWorkspaceMessageRequestSchema>;
 
+/** The ID of a message to a workspace. */
+export const WorkspaceMessageIdSchema = z.uuid();
+
 /** The body of a successful `POST /v1/workspaces/:idOrName/messages`. */
 export const WorkspaceMessageSchema = z.object({
   id: z.string(),

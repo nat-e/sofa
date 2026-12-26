@@ -11,6 +11,13 @@ export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
 const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subagents:resumed'];
 
+// Pi does not tell when the prompt it was opened with fails, such as without credentials, or is only a
+// command. These limit how long messages wait for its run
+/** The time Pi has to submit that prompt. */
+const OPENING_PROMPT_TIMEOUT_MS = 30_000;
+/** The time Pi then has to start its run. */
+const RUN_START_TIMEOUT_MS = 10_000;
+
 interface BridgeOptions {
   socketPath: string;
   instructionsPath: string;
@@ -23,8 +30,8 @@ interface BridgeOptions {
 export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
   let connection: AgentConnection | undefined;
   let isPrimary = false;
-  /** Whether Pi has yet to start the prompt it was opened with. */
-  let hasInitialPrompt = false;
+  /** The time until which Pi may still start the prompt it was opened with, or 0 if it cannot. */
+  let openingPromptDeadline = 0;
   /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
   const deliveredIds = new Set<string>();
   let isIdle = () => true;
@@ -49,20 +56,21 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     if (deliveredIds.has(id)) {
       return true;
     }
+    // Pi would lose its first prompt if another one ran before it
+    if (Date.now() < openingPromptDeadline) {
+      return false;
+    }
     try {
-      // Pi would lose its first prompt if another one ran before it. Without a model or while it
-      // compacts, which is when it is neither idle nor in a run, it would lose this message
-      if (hasInitialPrompt || !ctx.model || (!isBusy && !ctx.isIdle())) {
+      // Without a model or while it compacts, which is when it is neither idle nor in a run, Pi would
+      // lose this message
+      if (!ctx.model || (!isBusy && !ctx.isIdle())) {
         return false;
       }
       // Always as a follow-up, as a run may start at any moment. By default, Pi does not take a text
       // that starts with / for a command, which must stay so: others than the user write messages
       pi.sendUserMessage(text, {deliverAs: 'followUp'});
-    } catch (error) {
+    } catch {
       // Such as when the session has just been replaced
-      if (!(error instanceof Error)) {
-        throw error;
-      }
       return false;
     }
     deliveredIds.add(id);
@@ -83,15 +91,15 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       return;
     }
     isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
-    hasInitialPrompt = env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup';
-    const tab = new AgentConnection(
+    // Without a model, Pi refuses the prompt at once
+    const hasOpeningPrompt =
+      env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup' && ctx.model !== undefined;
+    openingPromptDeadline = hasOpeningPrompt ? Date.now() + OPENING_PROMPT_TIMEOUT_MS : 0;
+    connection = new AgentConnection(
       socketPath,
       {state: 'idle', ...(isPrimary ? {primary: true} : {})},
-      directive => {
-        tab.sendAck({id: directive.id, ok: deliver(directive, ctx)});
-      },
+      directive => deliver(directive, ctx),
     );
-    connection = tab;
     isIdle = () => ctx.isIdle();
     instructions = readOptionalFile(instructionsPath);
 
@@ -127,12 +135,17 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
   });
 
+  pi.on('input', event => {
+    if (event.source === 'interactive') {
+      openingPromptDeadline = Math.min(openingPromptDeadline, Date.now() + RUN_START_TIMEOUT_MS);
+    }
+  });
   pi.on('before_agent_start', event => {
     if (!connection) {
       return;
     }
     isBusy = true;
-    hasInitialPrompt = false;
+    openingPromptDeadline = 0;
     hasFailed = false;
     report('working');
     if (instructions !== undefined) {

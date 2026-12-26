@@ -40,6 +40,7 @@ import {
   type OnWorkspaceFailed,
   retryWorkspace,
   sleepWorkspace,
+  WorkspaceRefusalError,
   type WorkspaceVersion,
   wakeWorkspace,
 } from './workspace-store.ts';
@@ -58,11 +59,6 @@ const INLINE_TIMEOUT_MS = 2_000;
 const STOP_TIMEOUT_MS = 20_000;
 
 const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
-
-/** An error thrown when a workspace has no pod to connect to in its state. */
-export class WorkspaceNotRunningError extends Error {
-  override readonly name = 'WorkspaceNotRunningError';
-}
 
 /** An error thrown when the pod of a running workspace does not accept connections now. */
 export class WorkspaceUnreachableError extends Error {
@@ -175,9 +171,7 @@ export class WorkspaceManager {
    * Creates a workspace, which starts when there is a slot for it. Returns null if its project does
    * not exist.
    *
-   * @throws {WorkspaceAlreadyExistsError} If its name is taken.
-   * @throws {SofaPausedError}
-   * @throws {ProjectPausedError}
+   * @throws {WorkspaceRefusalError} If its name is taken, or Sofa or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async create(request: CreateWorkspaceRequest): Promise<Workspace | null> {
@@ -192,9 +186,7 @@ export class WorkspaceManager {
    * Queues a failed workspace again, which then starts on the volume it had. Returns it, or null if
    * there is none with this ID or name.
    *
-   * @throws {WorkspaceNotFailedError}
-   * @throws {SofaPausedError}
-   * @throws {ProjectPausedError}
+   * @throws {WorkspaceRefusalError} If it has not failed, or Sofa or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async retry(idOrName: string): Promise<Workspace | null> {
@@ -209,7 +201,7 @@ export class WorkspaceManager {
    * Puts a running workspace to sleep: its pod stops, and its volume stays. The reconciler ends the
    * sleep once the pod is gone. Returns the workspace, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceNotSleepableError}
+   * @throws {WorkspaceRefusalError} If it has no pod to stop.
    * @throws {DatabaseUnavailableError}
    */
   async sleep(idOrName: string): Promise<Workspace | null> {
@@ -232,9 +224,8 @@ export class WorkspaceManager {
    * Wakes a workspace, which then starts on the volume it had. One that is still `sleeping` does so
    * once its pod is gone. Returns it, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceNotWakeableError}
-   * @throws {SofaPausedError}
-   * @throws {ProjectPausedError}
+   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or
+   *     its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async wake(idOrName: string): Promise<Workspace | null> {
@@ -249,9 +240,8 @@ export class WorkspaceManager {
    * Stores a message to a workspace's Pi, and wakes the workspace if needed. Returns the message, or
    * null if there is no workspace with this ID or name.
    *
-   * @throws {WorkspaceNotMessageableError}
-   * @throws {SofaPausedError}
-   * @throws {ProjectPausedError}
+   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or
+   *     its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async sendMessage(idOrName: string, text: string): Promise<WorkspaceMessage | null> {
@@ -296,7 +286,7 @@ export class WorkspaceManager {
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
    * with this ID or name.
    *
-   * @throws {WorkspaceNotRunningError}
+   * @throws {WorkspaceRefusalError} If it does not run.
    * @throws {WorkspaceUnreachableError}
    * @throws {DatabaseUnavailableError}
    */
@@ -307,7 +297,7 @@ export class WorkspaceManager {
     }
     const {id, name, state, sshHostPublicKey} = host;
     if (state !== 'running') {
-      throw new WorkspaceNotRunningError(`Workspace ${name} is ${state}`);
+      throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
 
     const podIp = await this.reachablePodIp(id);

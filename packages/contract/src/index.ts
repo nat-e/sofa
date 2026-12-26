@@ -54,6 +54,7 @@ export {
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   type WorkspaceMessage,
+  WorkspaceMessageIdSchema,
   type WorkspaceMessageListResponse,
   WorkspaceMessageListResponseSchema,
   WorkspaceMessageSchema,

@@ -8,7 +8,7 @@ import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promise
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {AgentMessageSchema} from './agent.ts';
 import {bridgePi} from './pi-bridge.ts';
 import {encodeMessage, type MessageAck} from './protocol.ts';
@@ -101,7 +101,7 @@ beforeEach(async () => {
     });
     createInterface({input: socket}).on('line', line => {
       const message = AgentMessageSchema.parse(JSON.parse(line));
-      if (message.type === 'message_ack') {
+      if (message.type === 'message-ack') {
         receivedAcks.push({id: message.id, ok: message.ok});
         return;
       }
@@ -308,12 +308,12 @@ it('says in each state that it is the first tab', async () => {
 });
 
 describe('a message', () => {
-  const FOLLOW_UP = {deliverAs: 'followUp'};
+  const followUp = {deliverAs: 'followUp'};
 
   /** Sends a message to the tab, and returns whether it says that Pi has it. */
   async function deliver(id: string, text = `Do ${id}`): Promise<boolean | undefined> {
     const {length} = acks;
-    sockets.at(-1)?.write(encodeMessage({type: 'deliver_message', id, text}));
+    sockets.at(-1)?.write(encodeMessage({type: 'deliver-message', id, text}));
     await expect.poll(() => acks.length).toBe(length + 1);
     expect(acks.at(-1)?.id).toBe(id);
     return acks.at(-1)?.ok;
@@ -327,8 +327,8 @@ describe('a message', () => {
     expect(await deliver('b')).toBe(true);
 
     expect(pi.sent).toEqual([
-      ['/quit', FOLLOW_UP],
-      ['Do b', FOLLOW_UP],
+      ['/quit', followUp],
+      ['Do b', followUp],
     ]);
   });
 
@@ -380,7 +380,7 @@ describe('a message', () => {
 
     end();
     expect(await deliver('a')).toBe(true);
-    expect(pi.sent).toEqual([['Do a', FOLLOW_UP]]);
+    expect(pi.sent).toEqual([['Do a', followUp]]);
   });
 
   it('waits until the prompt that Pi was opened with has started', async () => {
@@ -399,13 +399,44 @@ describe('a message', () => {
     expect(await deliver('b')).toBe(true);
   });
 
+  it('is given to Pi once it has a model, if it had none for the prompt it was opened with', async () => {
+    vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+    pi.model = undefined;
+    await startSession();
+    expect(await deliver('a')).toBe(false);
+
+    pi.model = {id: 'fake'};
+    expect(await deliver('a')).toBe(true);
+  });
+
+  it.each<[string, () => void, number]>([
+    ['fails', () => pi.emit('input', {source: 'interactive'}), 10_000],
+    ['is only a command', () => undefined, 30_000],
+  ])(
+    'waits no longer when the prompt that Pi was opened with %s',
+    async (_name, submit, waitMs) => {
+      vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+      onTestFinished(() => {
+        now.mockRestore();
+      });
+      await startSession();
+      submit();
+      now.mockReturnValue(waitMs - 1);
+      expect(await deliver('a')).toBe(false);
+
+      now.mockReturnValue(waitMs);
+      expect(await deliver('a')).toBe(true);
+    },
+  );
+
   it('is ignored when it is invalid', async () => {
     await startSession();
 
-    sockets[0]?.write('invalid\n[]\n{"type": "deliver_message", "id": "a"}\n{"ok": false}\n');
+    sockets[0]?.write('invalid\n[]\n{"type": "deliver-message", "id": "a"}\n{"ok": false}\n');
     expect(await deliver('b')).toBe(true);
 
-    expect(pi.sent).toEqual([['Do b', FOLLOW_UP]]);
+    expect(pi.sent).toEqual([['Do b', followUp]]);
     expect(acks).toHaveLength(1);
   });
 });

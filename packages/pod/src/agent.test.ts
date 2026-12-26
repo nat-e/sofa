@@ -14,12 +14,7 @@ import type {
   WorkspaceReport,
 } from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
-import {
-  Agent,
-  ControlPlaneError,
-  createControlPlaneClient,
-  createCredentialGetter,
-} from './agent.ts';
+import {Agent, ControlPlaneError, createControlPlaneClient} from './agent.ts';
 import {AgentConnection, requestGitCredential, sendReady} from './agent-connection.ts';
 import {encodeMessage, type TabDirective, type TabState} from './protocol.ts';
 
@@ -79,8 +74,8 @@ function createAgent({heartbeatMs = 60_000, pollMs = 60_000} = {}): Agent {
         acknowledged.push(id);
         messages = messages.filter(message => message.id !== id);
       },
+      getGitCredential: request => getGitCredential(request),
     },
-    getGitCredential: request => getGitCredential(request),
     readActivitySec: () => activitySec,
     pollMs,
     ackTimeoutMs: 100,
@@ -358,20 +353,28 @@ describe('messages', () => {
     return {id, workspaceId: 'taxes', text: `Do ${id}`, deliveredAt: null, createdAt};
   }
 
-  /** Opens a tab that answers each message with `answer`, or not at all. Returns what it gets. */
+  /** Opens a tab that answers each message with `answer`, or not at all for null. Returns what it gets. */
   function openAnsweringTab(
     answer: (directive: TabDirective) => boolean | null,
     primary?: boolean,
   ): TabDirective[] {
     const received: TabDirective[] = [];
-    const tab = new AgentConnection(socketPath, {state: 'idle', primary}, directive => {
+    // Not an AgentConnection, which always answers
+    const socket = createConnection(socketPath);
+    connections.push({
+      close() {
+        socket.destroy();
+      },
+    });
+    socket.write(encodeMessage({type: 'state', state: 'idle', primary}));
+    createInterface({input: socket}).on('line', line => {
+      const directive: TabDirective = JSON.parse(line);
       received.push(directive);
       const ok = answer(directive);
       if (ok !== null) {
-        tab.sendAck({id: directive.id, ok});
+        socket.write(encodeMessage({type: 'message-ack', id: directive.id, ok}));
       }
     });
-    connections.push(tab);
     return received;
   }
 
@@ -386,8 +389,8 @@ describe('messages', () => {
 
     await expect.poll(() => acknowledged).toEqual(['a', 'b']);
     expect(received).toEqual([
-      {type: 'deliver_message', id: 'a', text: 'Do a'},
-      {type: 'deliver_message', id: 'b', text: 'Do b'},
+      {type: 'deliver-message', id: 'a', text: 'Do a'},
+      {type: 'deliver-message', id: 'b', text: 'Do b'},
     ]);
     expect(reports).toEqual([]);
   });
@@ -473,8 +476,8 @@ describe('messages', () => {
     await sleep(30);
     const other = await connectRaw();
 
-    other.write(encodeMessage({type: 'message_ack', id: 'a', ok: true}));
-    other.write(encodeMessage({type: 'message_ack', id: 'b', ok: true}));
+    other.write(encodeMessage({type: 'message-ack', id: 'a', ok: true}));
+    other.write(encodeMessage({type: 'message-ack', id: 'b', ok: true}));
 
     await sleep(150);
     expect(acknowledged).toEqual([]);
@@ -573,18 +576,50 @@ describe('Git credentials', () => {
 });
 
 describe('AgentConnection', () => {
-  it('still has its state after an answer, when it connects again', async () => {
-    const answered = Promise.withResolvers<void>();
-    const tab = new AgentConnection(socketPath, {state: 'working', primary: true}, ({id}) => {
-      tab.sendAck({id, ok: true});
-      answered.resolve();
-    });
-    connections.push(tab);
-    messages = [
-      {id: 'a', workspaceId: '', text: 'Do it', deliveredAt: null, createdAt: '2026-12-25T10:00Z'},
-    ];
+  const message: WorkspaceMessage = {
+    id: 'a',
+    workspaceId: 'taxes',
+    text: 'Do it',
+    deliveredAt: null,
+    createdAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  it('answers whether Pi has a message', async () => {
+    messages = [message];
     await restartWithFastPoll();
-    await answered.promise;
+    const answers = [false, true];
+
+    connections.push(
+      new AgentConnection(socketPath, {state: 'idle'}, () => answers.shift() ?? false),
+    );
+
+    await expect.poll(() => acknowledged).toEqual(['a']);
+    expect(answers).toEqual([]);
+  });
+
+  it('gets a message with any line separator as it is', async () => {
+    const lines = 'one\u2028two\u2029three\r\nfour';
+    messages = [{...message, text: lines}];
+    const received: string[] = [];
+
+    connections.push(
+      new AgentConnection(socketPath, {state: 'idle'}, directive => {
+        received.push(directive.text);
+        return true;
+      }),
+    );
+
+    await expect.poll(() => acknowledged).toEqual(['a']);
+    expect(received).toEqual([lines]);
+  });
+
+  it('still has its state after an answer, when it connects again', async () => {
+    connections.push(
+      new AgentConnection(socketPath, {state: 'working', primary: true}, () => true),
+    );
+    messages = [message];
+    await restartWithFastPoll();
+    await expect.poll(() => acknowledged).toEqual(['a']);
 
     agent.close();
     reports = [];
@@ -632,7 +667,7 @@ async function startControlPlane(
   return `http://localhost:${port}`;
 }
 
-describe('createCredentialGetter', () => {
+describe('getGitCredential of the control plane', () => {
   it('asks as the workspace, for the repo only', async () => {
     const requests: unknown[] = [];
     const url = await startControlPlane(requests, () => ({
@@ -640,7 +675,9 @@ describe('createCredentialGetter', () => {
       body: JSON.stringify({...CREDENTIAL, addedLater: 1}),
     }));
 
-    const credential = await createCredentialGetter(url, 'secret')({host: 'github.com', path: 'a'});
+    const client = createControlPlaneClient(url, 'secret');
+
+    const credential = await client.getGitCredential({host: 'github.com', path: 'a'});
 
     expect(credential).toEqual(CREDENTIAL);
     expect(requests).toEqual([
@@ -665,14 +702,18 @@ describe('createCredentialGetter', () => {
   ])('fails when the answer is HTTP %i %s', async (status, body, code, message) => {
     const url = await startControlPlane([], () => ({status, body}));
 
-    await expect(createCredentialGetter(url, 'secret')({host: 'github.com'})).rejects.toMatchObject(
-      {name: 'ControlPlaneError', code, message},
-    );
+    const client = createControlPlaneClient(url, 'secret');
+
+    await expect(client.getGitCredential({host: 'github.com'})).rejects.toMatchObject({
+      name: 'ControlPlaneError',
+      code,
+      message,
+    });
   });
 });
 
 describe('createControlPlaneClient', () => {
-  const MESSAGE: WorkspaceMessage = {
+  const message: WorkspaceMessage = {
     id: 'a',
     workspaceId: 'taxes',
     text: 'Do it',
@@ -684,12 +725,12 @@ describe('createControlPlaneClient', () => {
     const requests: unknown[] = [];
     const url = await startControlPlane(requests, () => ({
       status: 200,
-      body: JSON.stringify({ok: true, messages: [{...MESSAGE, addedLater: 1}]}),
+      body: JSON.stringify({ok: true, messages: [{...message, addedLater: 1}]}),
     }));
     const client = createControlPlaneClient(url, 'secret');
 
     await client.sendReport({ready: true, agentState: 'idle'});
-    expect(await client.listMessages()).toEqual([MESSAGE]);
+    expect(await client.listMessages()).toEqual([message]);
     await client.ackMessage('a/b');
 
     const token = 'Bearer secret';

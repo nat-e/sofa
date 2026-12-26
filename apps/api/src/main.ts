@@ -60,16 +60,22 @@ function parseInterval(value: string): number {
 
 /** Returns the time that a workspace can be idle, in milliseconds. */
 function parseIdleSleep(minutes: string): number {
-  if (!/^\d+$/.test(minutes) || Number(minutes) < 1) {
+  const ms = Number(minutes) * 60_000;
+  if (!/^\d+$/.test(minutes) || !Number.isSafeInteger(ms) || ms < 60_000) {
     throw new Error(`Invalid SOFA_IDLE_SLEEP_MINUTES "${minutes}": it must be an integer from 1`);
   }
-  return Number(minutes) * 60_000;
+  return ms;
 }
 
 function listen(listener: string, app: Hono, port: string) {
   return serve({fetch: app.fetch, hostname: '0.0.0.0', port: parsePort(port)}, address => {
     log.info('Listening', {listener, port: address.port});
   });
+}
+
+/** Forgets the GitHub tokens of a workspace whose own token no longer works. */
+function onWorkspaceRevoked(workspaceId: string): void {
+  github?.clearWorkspace(workspaceId);
 }
 
 const github = createGitHubApp(process.env);
@@ -79,9 +85,6 @@ const cluster = createKubernetesCluster({
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
-const onWorkspaceRevoked = (workspaceId: string) => {
-  github?.clearWorkspace(workspaceId);
-};
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
   onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);

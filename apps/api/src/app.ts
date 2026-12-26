@@ -2,9 +2,11 @@ import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
+import type {WorkspaceRefusalCode} from './workspace-store.ts';
 
 /** The codes of the API's errors. */
 export type ApiErrorCode =
+  | WorkspaceRefusalCode
   | 'CLI_UPGRADE_REQUIRED'
   | 'DATABASE_UNAVAILABLE'
   | 'FORBIDDEN'
@@ -14,16 +16,8 @@ export type ApiErrorCode =
   | 'NOT_FOUND'
   | 'PROJECT_ALREADY_EXISTS'
   | 'PROJECT_HAS_WORKSPACES'
-  | 'PROJECT_PAUSED'
-  | 'SOFA_PAUSED'
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
-  | 'WORKSPACE_ALREADY_EXISTS'
-  | 'WORKSPACE_NOT_FAILED'
-  | 'WORKSPACE_NOT_MESSAGEABLE'
-  | 'WORKSPACE_NOT_RUNNING'
-  | 'WORKSPACE_NOT_SLEEPABLE'
-  | 'WORKSPACE_NOT_WAKEABLE'
   | 'WORKSPACE_UNREACHABLE';
 
 interface ErrorFields {

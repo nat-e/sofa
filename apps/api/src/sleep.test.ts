@@ -12,7 +12,7 @@ import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {PUBLIC_KEY} from '../test/fixtures.ts';
-import {Database} from './database.ts';
+import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -360,12 +360,12 @@ describe('an idle workspace', () => {
 });
 
 describe('a pod that a sleep overtakes', () => {
-  const FALL_ASLEEP = `UPDATE "Workspace" SET state = 'sleeping', "tokenHash" = NULL`;
+  const fallAsleep = `UPDATE "Workspace" SET state = 'sleeping', "tokenHash" = NULL`;
 
   it('can no longer report', async () => {
     const {token} = await run();
 
-    const response = await whileLocked(FALL_ASLEEP, () => report(token, {agentState: 'working'}));
+    const response = await whileLocked(fallAsleep, () => report(token, {agentState: 'working'}));
 
     expect(response.status).toBe(401);
     expect(await readRow()).toMatchObject({state: 'sleeping', agentState: 'idle'});
@@ -375,7 +375,7 @@ describe('a pod that a sleep overtakes', () => {
     const {token} = await run();
     const {id} = await send('Do it');
 
-    const response = await whileLocked(FALL_ASLEEP, () => acknowledge(token, id));
+    const response = await whileLocked(fallAsleep, () => acknowledge(token, id));
 
     expect(response.status).toBe(401);
     const {rows} = await sql.query('SELECT "deliveredAt" FROM "Message"');
@@ -450,7 +450,10 @@ describe('a sleeping workspace', () => {
       await expect
         .poll(async () => {
           const {rowCount} = await sql.query(
-            `SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 63`,
+            // Other databases of this Postgres can have the same lock
+            `SELECT FROM pg_locks JOIN pg_database ON pg_database.oid = pg_locks.database
+             WHERE locktype = 'advisory' AND objid = $1 AND datname = current_database()`,
+            [ADVISORY_LOCKS.reconcile],
           );
           return rowCount;
         })

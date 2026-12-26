@@ -6,7 +6,6 @@ import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
 import {
   encodeMessage,
   type GitCredentialReply,
-  type MessageAck,
   type Readiness,
   type TabDirective,
   type TabState,
@@ -22,7 +21,7 @@ const REPLY_TIMEOUT_MS = 15_000;
  */
 export class AgentConnection {
   private readonly socketPath: string;
-  private readonly onDirective: (directive: TabDirective) => void;
+  private readonly onDirective?: (directive: TabDirective) => boolean;
   private socket?: Socket;
   private retryTimer?: NodeJS.Timeout;
   private retryMs = MIN_RETRY_MS;
@@ -30,10 +29,14 @@ export class AgentConnection {
   /** The line with the tab's current state. */
   private line: string;
 
+  /**
+   * Connects a tab in this state. `onDirective` gives Pi a message, and returns whether Pi has it, which
+   * `sofa-agent` gets as the answer. Without it, messages have no answer.
+   */
   constructor(
     socketPath: string,
     state: TabState,
-    onDirective: (directive: TabDirective) => void = () => undefined,
+    onDirective?: (directive: TabDirective) => boolean,
   ) {
     this.socketPath = socketPath;
     this.onDirective = onDirective;
@@ -50,11 +53,6 @@ export class AgentConnection {
     this.line = line;
     // A new connection starts with the current state
     this.write(line);
-  }
-
-  /** Answers a directive. The answer is lost without a connection: `sofa-agent` then asks again. */
-  sendAck(ack: MessageAck): void {
-    this.write(encodeMessage({type: 'message_ack', ...ack}));
   }
 
   /** Disconnects for good, which makes `sofa-agent` forget the tab. */
@@ -78,8 +76,10 @@ export class AgentConnection {
     const lines = createInterface({input: socket});
     lines.on('line', line => {
       const directive = parseJson(line);
-      if (isTabDirective(directive)) {
-        this.onDirective(directive);
+      if (this.onDirective && isTabDirective(directive)) {
+        const ok = this.onDirective(directive);
+        // Lost if the connection has just ended: `sofa-agent` then asks again
+        this.write(encodeMessage({type: 'message-ack', id: directive.id, ok}));
       }
     });
     // It repeats the errors of the socket, which would end Pi if nothing handled them
@@ -176,7 +176,7 @@ function parseJson(line: string): unknown {
 function isTabDirective(value: unknown): value is TabDirective {
   return (
     isRecord(value) &&
-    value.type === 'deliver_message' &&
+    value.type === 'deliver-message' &&
     typeof value.id === 'string' &&
     typeof value.text === 'string'
   );

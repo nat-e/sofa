@@ -32,7 +32,7 @@ import {
 const REQUEST_TIMEOUT_MS = 10_000;
 const TMUX_TIMEOUT_MS = 2_000;
 
-/** An error thrown when the control plane refuses a request, with the code it gives. */
+/** An error thrown when the control plane refuses a request, or gives an invalid answer. */
 export class ControlPlaneError extends Error {
   override readonly name = 'ControlPlaneError';
   readonly code: string;
@@ -51,7 +51,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     waitingFor: z.string().optional(),
     primary: z.boolean().optional(),
   }),
-  z.object({type: z.literal('message_ack'), id: z.string(), ok: z.boolean()}),
+  z.object({type: z.literal('message-ack'), id: z.string(), ok: z.boolean()}),
   z.object({
     type: z.literal('ready'),
     sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
@@ -77,24 +77,22 @@ interface Summary {
   hasActiveTab: boolean;
 }
 
-/** The control plane, as a workspace sees it. Every method rejects if it does not accept the request. */
+/**
+ * The control plane, as a workspace sees it. Every method rejects with a `ControlPlaneError` if it
+ * refuses the request, and with another error if it does not answer.
+ */
 export interface ControlPlaneClient {
   sendReport(report: WorkspaceReport): Promise<void>;
   /** Returns the messages that wait for Pi, oldest first. */
   listMessages(): Promise<WorkspaceMessage[]>;
   /** Tells that Pi has a message, which `listMessages` then leaves out. */
   ackMessage(id: string): Promise<void>;
+  getGitCredential(request: GitCredentialRequest): Promise<GitCredentialResponse>;
 }
 
 interface AgentOptions {
   socketPath: string;
   controlPlane: ControlPlaneClient;
-  /**
-   * Gets a credential from the control plane.
-   *
-   * @throws {ControlPlaneError} If it refuses.
-   */
-  getGitCredential: (request: GitCredentialRequest) => Promise<GitCredentialResponse>;
   /**
    * Returns the time of the last key press in any tab, in seconds since 1970, or null if it is not
    * known.
@@ -146,7 +144,6 @@ export class Agent {
   constructor({
     socketPath,
     controlPlane,
-    getGitCredential,
     readActivitySec = readTmuxActivitySec,
     pollMs = 10_000,
     ackTimeoutMs = 5_000,
@@ -157,7 +154,6 @@ export class Agent {
     this.options = {
       socketPath,
       controlPlane,
-      getGitCredential,
       readActivitySec,
       pollMs,
       ackTimeoutMs,
@@ -226,7 +222,7 @@ export class Agent {
       if (isNew && isFirstOrPrimary) {
         void this.deliverMessages();
       }
-    } else if (message.type === 'message_ack') {
+    } else if (message.type === 'message-ack') {
       this.receiveAck(socket, message);
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
@@ -240,7 +236,8 @@ export class Agent {
   /** Answers a credential request without rejecting, as the process that asks gets the error. */
   private async answerGitCredential(socket: Socket, request: GitCredentialRequest): Promise<void> {
     try {
-      reply(socket, {ok: true, credential: await this.options.getGitCredential(request)});
+      const credential = await this.options.controlPlane.getGitCredential(request);
+      reply(socket, {ok: true, credential});
     } catch (error) {
       console.error('Could not get a Git credential', error);
       reply(socket, toAgentError(error));
@@ -293,7 +290,7 @@ export class Agent {
     this.isDelivering = true;
     try {
       for (const {id, text} of await controlPlane.listMessages()) {
-        if (!(await this.deliver({type: 'deliver_message', id, text}))) {
+        if (!(await this.deliver({type: 'deliver-message', id, text}))) {
           return;
         }
         await controlPlane.ackMessage(id);
@@ -408,14 +405,23 @@ function readTmuxActivitySec(): number | null {
 
 /** Returns the control plane, as the workspace with `token` sees it. */
 export function createControlPlaneClient(apiUrl: string, token: string): ControlPlaneClient {
-  /** Sends a request, and returns the text of the answer. */
-  async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<string> {
-    const response = await send(method, `${apiUrl}/internal/${path}`, token, body);
-    const text = await response.text();
+  /** Sends a request, and returns the JSON of the answer, or undefined if it is not JSON. */
+  async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+    const response = await fetch(`${apiUrl}/internal/${path}`, {
+      method,
+      headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    const answer = parseJson(await response.text());
     if (!response.ok) {
-      throw new Error(`The control plane answered HTTP ${response.status}`);
+      const error = ErrorEnvelopeSchema.safeParse(answer).data?.error;
+      throw new ControlPlaneError(
+        error?.code ?? 'CONTROL_PLANE_ERROR',
+        error?.message ?? `The control plane answered HTTP ${response.status}`,
+      );
     }
-    return text;
+    return answer;
   }
 
   return {
@@ -423,51 +429,29 @@ export function createControlPlaneClient(apiUrl: string, token: string): Control
       await request('POST', 'report', report);
     },
     async listMessages() {
-      const answer = parseJson(await request('GET', 'messages'));
-      return WorkspaceMessageListResponseSchema.parse(answer).messages;
+      const answer = await request('GET', 'messages');
+      const list = WorkspaceMessageListResponseSchema.safeParse(answer).data;
+      if (!list) {
+        throw new ControlPlaneError(
+          'CONTROL_PLANE_ERROR',
+          'The control plane answered without valid messages',
+        );
+      }
+      return list.messages;
     },
     async ackMessage(id) {
       await request('POST', `messages/${encodeURIComponent(id)}/ack`);
     },
+    async getGitCredential(credentialRequest) {
+      const answer = await request('POST', 'git-credential', credentialRequest);
+      const credential = GitCredentialResponseSchema.safeParse(answer).data;
+      if (!credential) {
+        throw new ControlPlaneError(
+          'CONTROL_PLANE_ERROR',
+          'The control plane answered without a valid credential',
+        );
+      }
+      return credential;
+    },
   };
-}
-
-/** Returns the function that gets a Git credential, as the workspace with `token`. */
-export function createCredentialGetter(
-  apiUrl: string,
-  token: string,
-): AgentOptions['getGitCredential'] {
-  return async request => {
-    const response = await send('POST', `${apiUrl}/internal/git-credential`, token, request);
-    const body = parseJson(await response.text());
-    if (!response.ok) {
-      const error = ErrorEnvelopeSchema.safeParse(body).data?.error;
-      throw new ControlPlaneError(
-        error?.code ?? 'CONTROL_PLANE_ERROR',
-        error?.message ?? `The control plane answered HTTP ${response.status}`,
-      );
-    }
-    const credential = GitCredentialResponseSchema.safeParse(body).data;
-    if (!credential) {
-      throw new ControlPlaneError(
-        'CONTROL_PLANE_ERROR',
-        'The control plane answered without a valid credential',
-      );
-    }
-    return credential;
-  };
-}
-
-function send(
-  method: 'GET' | 'POST',
-  url: string,
-  token: string,
-  body?: unknown,
-): Promise<Response> {
-  return fetch(url, {
-    method,
-    headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
 }

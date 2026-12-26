@@ -10,11 +10,11 @@ import {
   WorkspaceIdSchema,
   type WorkspaceKind,
   type WorkspaceMessage,
+  WorkspaceMessageIdSchema,
   WorkspaceRefSchema,
   type WorkspaceReport,
   type WorkspaceState,
 } from '@sofa/contract';
-import {z} from 'zod';
 import {
   ADVISORY_LOCKS,
   type Database,
@@ -59,39 +59,26 @@ const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
 const MAX_FAILURE_REASON_LENGTH = 500;
 
-/** An error thrown when a new workspace has the name of another one. */
-export class WorkspaceAlreadyExistsError extends Error {
-  override readonly name = 'WorkspaceAlreadyExistsError';
-}
+/** The reasons to refuse to create or change a workspace, or to connect to it. */
+export type WorkspaceRefusalCode =
+  | 'PROJECT_PAUSED'
+  | 'SOFA_PAUSED'
+  | 'WORKSPACE_ALREADY_EXISTS'
+  | 'WORKSPACE_NOT_FAILED'
+  | 'WORKSPACE_NOT_MESSAGEABLE'
+  | 'WORKSPACE_NOT_RUNNING'
+  | 'WORKSPACE_NOT_SLEEPABLE'
+  | 'WORKSPACE_NOT_WAKEABLE';
 
-/** An error thrown when a workspace cannot be retried, because it has not failed. */
-export class WorkspaceNotFailedError extends Error {
-  override readonly name = 'WorkspaceNotFailedError';
-}
+/** An error thrown when the state of a workspace, its project or Sofa does not allow a request. */
+export class WorkspaceRefusalError extends Error {
+  override readonly name = 'WorkspaceRefusalError';
+  readonly code: WorkspaceRefusalCode;
 
-/** An error thrown when a workspace cannot be put to sleep, because it does not run. */
-export class WorkspaceNotSleepableError extends Error {
-  override readonly name = 'WorkspaceNotSleepableError';
-}
-
-/** An error thrown when a workspace cannot be woken, because it can no longer or not yet run. */
-export class WorkspaceNotWakeableError extends Error {
-  override readonly name = 'WorkspaceNotWakeableError';
-}
-
-/** An error thrown when a workspace cannot get messages, because it can no longer or not yet run. */
-export class WorkspaceNotMessageableError extends Error {
-  override readonly name = 'WorkspaceNotMessageableError';
-}
-
-/** An error thrown when a workspace cannot be queued, because its project is paused. */
-export class ProjectPausedError extends Error {
-  override readonly name = 'ProjectPausedError';
-}
-
-/** An error thrown when a workspace cannot be queued, because Sofa is paused. */
-export class SofaPausedError extends Error {
-  override readonly name = 'SofaPausedError';
+  constructor(code: WorkspaceRefusalCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
 }
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
@@ -132,7 +119,11 @@ export function isPodOfWorkspace(
 
 /** Returns whether a workspace runs, but has had no work or key press since `cutoff`. */
 export function isIdle(
-  {state, agentState, lastActiveAt}: Omit<WorkspaceSnapshot, 'updatedAt'>,
+  {
+    state,
+    agentState,
+    lastActiveAt,
+  }: {state: WorkspaceState; agentState: AgentState; lastActiveAt: Date},
   cutoff: Date,
 ): boolean {
   return state === 'running' && IDLE_AGENT_STATES.includes(agentState) && lastActiveAt <= cutoff;
@@ -232,9 +223,7 @@ export async function findSshHost(
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
  *
- * @throws {WorkspaceAlreadyExistsError} If its name is taken.
- * @throws {SofaPausedError}
- * @throws {ProjectPausedError}
+ * @throws {WorkspaceRefusalError} If its name is taken, or Sofa or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
@@ -245,7 +234,10 @@ export async function createWorkspace(
   if (!project) {
     return null;
   }
-  await checkNotPaused(database, project);
+  const pause = findPause(await getOrCreateSettings(database), project);
+  if (pause) {
+    throw pause;
+  }
 
   if (name !== undefined) {
     return insertWorkspace(database, project, name, prompt);
@@ -256,18 +248,12 @@ export async function createWorkspace(
     try {
       return await insertWorkspace(database, project, `${derivedName}${suffix}`, prompt);
     } catch (error) {
-      if (!(error instanceof WorkspaceAlreadyExistsError) || attempt === MAX_NAME_ATTEMPTS) {
+      const isNameTaken =
+        error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_ALREADY_EXISTS';
+      if (!isNameTaken || attempt === MAX_NAME_ATTEMPTS) {
         throw error;
       }
     }
-  }
-}
-
-/** Throws a `SofaPausedError` or `ProjectPausedError` if workspaces of a project must not start. */
-async function checkNotPaused(database: Database, project: Project): Promise<void> {
-  const pause = findPause(await getOrCreateSettings(database), project);
-  if (pause) {
-    throw pause;
   }
 }
 
@@ -275,11 +261,13 @@ async function checkNotPaused(database: Database, project: Project): Promise<voi
 function findPause(
   settings: {paused: boolean},
   project: {name: string; paused: boolean},
-): SofaPausedError | ProjectPausedError | null {
+): WorkspaceRefusalError | null {
   if (settings.paused) {
-    return new SofaPausedError('Sofa is paused');
+    return new WorkspaceRefusalError('SOFA_PAUSED', 'Sofa is paused');
   }
-  return project.paused ? new ProjectPausedError(`Project ${project.name} is paused`) : null;
+  return project.paused
+    ? new WorkspaceRefusalError('PROJECT_PAUSED', `Project ${project.name} is paused`)
+    : null;
 }
 
 /** Returns a workspace's name made from the start of a text. */
@@ -326,7 +314,8 @@ async function insertWorkspace(
       error.sqlState === UNIQUE_VIOLATION &&
       error.constraint === 'Workspace_name_key'
     ) {
-      throw new WorkspaceAlreadyExistsError(
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_ALREADY_EXISTS',
         `Workspace ${name} already exists. Removed workspaces keep their name`,
         {cause: error},
       );
@@ -345,50 +334,32 @@ async function insertWorkspace(
 /**
  * Queues a failed workspace again, and returns it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceNotFailedError}
- * @throws {SofaPausedError}
- * @throws {ProjectPausedError}
+ * @throws {WorkspaceRefusalError} If it has not failed, or Sofa or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function retryWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<Workspace | null> {
-  const workspace = await findWorkspace(database, idOrName);
-  if (!workspace) {
-    return null;
-  }
-  const {id, name, state} = workspace;
-  // Comes before the pauses, which do not matter to a workspace that cannot be retried
-  if (state !== 'failed') {
-    throw new WorkspaceNotFailedError(`Workspace ${name} has not failed`);
-  }
-  const project = await findProject(database, workspace.project);
-  if (!project) {
-    return null;
-  }
-  await checkNotPaused(database, project);
-
-  const retried = await database.run(client =>
-    client.transaction(async tx => {
-      const updated = await tx.orm.public.Workspace.where({id, state: 'failed'})
-        .select('id')
-        .updateFirst(({version}, {fns}) => ({
-          ...STOPPED_AGENT,
-          state: 'queued',
-          failureReason: null,
-          lastActiveAt: new Date(),
-          version: fns.raw`${version} + 1`.returns('pg/int4@1'),
-        }));
-      const row = updated && (await selectWorkspaces(tx).where({id}).first());
-      return row && toWorkspace(row);
-    }),
-  );
-  // It may have been retried or archived meanwhile
-  if (!retried) {
-    throw new WorkspaceNotFailedError(`Workspace ${name} has not failed`);
-  }
-  return retried;
+  return changeWorkspace(database, idOrName, async (tx, locked) => {
+    const {id, name, state, version} = locked;
+    // Comes before the pauses, which do not matter to a workspace that cannot be retried
+    if (state !== 'failed') {
+      throw new WorkspaceRefusalError('WORKSPACE_NOT_FAILED', `Workspace ${name} has not failed`);
+    }
+    const pause = await findPauseOf(tx, locked);
+    if (pause) {
+      throw pause;
+    }
+    await updateLocked(tx, locked, {
+      ...STOPPED_AGENT,
+      state: 'queued',
+      failureReason: null,
+      lastActiveAt: new Date(),
+      version: version + 1,
+    });
+    return readWorkspace(tx, id);
+  });
 }
 
 /**
@@ -396,7 +367,7 @@ export async function retryWorkspace(
  * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call
  * changed it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceNotSleepableError}
+ * @throws {WorkspaceRefusalError} If it has no pod to stop.
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepWorkspace(
@@ -406,7 +377,10 @@ export async function sleepWorkspace(
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, state} = locked;
     if (state !== 'running' && state !== 'sleeping' && state !== 'asleep') {
-      throw new WorkspaceNotSleepableError(`Workspace ${name} is ${state}, so it cannot sleep`);
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_SLEEPABLE',
+        `Workspace ${name} is ${state}, so it cannot sleep`,
+      );
     }
     const isChanged = state === 'running';
     if (isChanged) {
@@ -471,9 +445,8 @@ export async function completeSleepingWorkspace(
  * Leaves one that runs, or is about to, as it is. Returns the workspace, or null if there is none with
  * this ID or name.
  *
- * @throws {WorkspaceNotWakeableError}
- * @throws {SofaPausedError}
- * @throws {ProjectPausedError}
+ * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or its
+ *     project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function wakeWorkspace(
@@ -483,7 +456,10 @@ export async function wakeWorkspace(
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, state} = locked;
     if (!canRun(state)) {
-      throw new WorkspaceNotWakeableError(`Workspace ${name} is ${state}, so it cannot wake`);
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_WAKEABLE',
+        `Workspace ${name} is ${state}, so it cannot wake`,
+      );
     }
     await wakeLocked(tx, locked);
     return readWorkspace(tx, id);
@@ -494,9 +470,8 @@ export async function wakeWorkspace(
  * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. Returns the message and the
  * workspace's state, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceNotMessageableError}
- * @throws {SofaPausedError}
- * @throws {ProjectPausedError}
+ * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or its
+ *     project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createMessage(
@@ -507,13 +482,14 @@ export async function createMessage(
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name} = locked;
     if (!canRun(locked.state)) {
-      throw new WorkspaceNotMessageableError(
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_MESSAGEABLE',
         `Workspace ${name} is ${locked.state}, so it cannot get messages`,
       );
     }
     const state = await wakeLocked(tx, locked);
-    if (state !== 'sleeping') {
-      // Otherwise, it could fall asleep before its pod gets the message
+    // Otherwise, it could fall asleep before its pod gets the message. Waking it has done the same
+    if (locked.state !== 'asleep' && state !== 'sleeping') {
       await updateLocked(tx, locked, {lastActiveAt: new Date()});
     }
     const message = await tx.orm.public.Message.create({workspaceId: id, text});
@@ -551,7 +527,7 @@ export async function ackMessage(
   messageId: string,
 ): Promise<'acknowledged' | 'revoked' | 'missing'> {
   // Postgres refuses to compare it
-  if (!z.uuid().safeParse(messageId).success) {
+  if (!WorkspaceMessageIdSchema.safeParse(messageId).success) {
     return 'missing';
   }
   return database.run(client =>

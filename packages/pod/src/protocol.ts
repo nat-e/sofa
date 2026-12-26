@@ -25,7 +25,7 @@ export interface Readiness {
 
 /** A request of `sofa-agent` to a Pi tab, to give Pi a message. A tab answers with a `MessageAck`. */
 export interface TabDirective {
-  type: 'deliver_message';
+  type: 'deliver-message';
   id: string;
   text: string;
 }
@@ -45,7 +45,7 @@ export interface MessageAck {
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
-  | ({type: 'message_ack'} & MessageAck)
+  | ({type: 'message-ack'} & MessageAck)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest);
 
@@ -61,5 +61,9 @@ export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} |
 
 /** Returns the line that carries a message or its answer. */
 export function encodeMessage(message: AgentMessage | GitCredentialReply | TabDirective): string {
-  return `${JSON.stringify(message)}\n`;
+  // Node's readline also ends a line at these two, which JSON leaves as they are
+  const json = JSON.stringify(message)
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+  return `${json}\n`;
 }
