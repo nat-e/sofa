@@ -80,7 +80,7 @@ export function createInternalApp({
         return c.json(errorEnvelope('FORBIDDEN', error.message), 403);
       }
       if (error instanceof GitHubApiError) {
-        log.error('No token from GitHub', {userId: user.id, error});
+        log.error('No token from GitHub', {userKind: user.kind, userId: user.id, error});
         return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
       }
       throw error;

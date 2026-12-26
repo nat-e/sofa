@@ -6,7 +6,7 @@ import {createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createGitHubApp, prepareUser} from './github.ts';
+import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
@@ -123,7 +123,7 @@ function onWorkspaceRevoked(workspaceId: string): void {
 
 /** Forgets the GitHub tokens of a prepare's pod, whose own token stopped working. */
 function onPrepareRevoked(runId: string): void {
-  github?.clearCredentials(prepareUser(runId).id);
+  github?.clearPrepareCredentials(runId);
 }
 
 const onWorkspaceFailed: OnWorkspaceFailed = event => {

@@ -86,7 +86,7 @@ beforeEach(async () => {
   revoked = [];
   const onPrepareRevoked = (runId: string) => {
     revoked.push(runId);
-    github?.clearCredentials(prepareUser(runId).id);
+    github?.clearPrepareCredentials(runId);
   };
   onPrepareFailed = vi.fn<OnPrepareFailed>();
   manager = createTestManager(database, cluster, {onPrepareRevoked, onPrepareFailed});
