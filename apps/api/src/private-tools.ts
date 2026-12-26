@@ -33,6 +33,12 @@ export interface CallToolResult {
   structuredContent?: Record<string, unknown>;
 }
 
+/** The answer of a private tool, with what the log says about the call. */
+export interface PrivateToolResult extends CallToolResult {
+  /** IDs and codes to log, which the caller does not get. Never what the agent wrote or gets. */
+  logFields?: {[field: string]: string};
+}
+
 /** The workspace that calls a tool. */
 export interface PrivateToolContext {
   workspaceId: string;
@@ -51,7 +57,10 @@ export interface PrivateToolDefinition {
   /** The slug of the custom provider in Metorial, such as `sofa-workspaces`. */
   providerSlug: string;
   /** Answers a call. The arguments are an object, but otherwise as the agent wrote them. */
-  execute: (args: Record<string, unknown>, context: PrivateToolContext) => Promise<CallToolResult>;
+  execute: (
+    args: Record<string, unknown>,
+    context: PrivateToolContext,
+  ) => Promise<PrivateToolResult>;
 }
 
 /** The workspace, endpoint and MCP session that a message to Metorial comes from. */
@@ -264,9 +273,10 @@ export class PrivateToolRegistry {
     {caller}: ToolSession,
   ): Promise<CallToolResult> {
     const startedAt = performance.now();
-    const result = await this.execute(definition, args, caller);
+    const {logFields, ...result} = await this.execute(definition, args, caller);
     const {workspaceId, projectId, kind} = caller;
     log.info('Private tool call', {
+      ...logFields,
       workspaceId,
       projectId,
       kind,
@@ -282,7 +292,7 @@ export class PrivateToolRegistry {
     definition: PrivateToolDefinition,
     args: unknown,
     caller: PrivateToolContext,
-  ): Promise<CallToolResult> {
+  ): Promise<PrivateToolResult> {
     const parsedArgs = ToolArgumentsSchema.safeParse(args === undefined ? {} : args);
     if (!parsedArgs.success) {
       return toolError('Invalid tool arguments: expected an object');

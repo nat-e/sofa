@@ -164,6 +164,14 @@ export class ScheduleManager {
     return workspace;
   }
 
+  /** Returns the next time at which a schedule starts a job by itself, or null while it is paused. */
+  nextRunAt({cron, timeZone, paused}: Schedule): Date | null {
+    if (paused) {
+      return null;
+    }
+    return this.boss.previewSchedule(cron, {tz: timeZone, count: 1})[0] ?? null;
+  }
+
   /**
    * Makes pg-boss follow the changes of these schedules that this manager did not make, such as their
    * pause after failures or their deletion with their project.

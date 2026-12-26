@@ -22,7 +22,7 @@ export {
   type InboxResponse,
   InboxResponseSchema,
 } from './inbox.ts';
-export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
+export {MAX_AUTO_WAKES_IN_A_ROW, MAX_LAST_OUTPUT_LENGTH} from './limits.ts';
 export {
   type PrepareConfig,
   PrepareConfigSchema,
@@ -141,6 +141,11 @@ export {
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from './workspace.ts';
+export {
+  type ToolDefinition,
+  WORKSPACE_TOOLS,
+  WORKSPACE_TOOLS_PROVIDER,
+} from './workspace-tools.ts';
 
 /** The request header that carries the CLI's version. */
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
