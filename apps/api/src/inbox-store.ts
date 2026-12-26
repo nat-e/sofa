@@ -1,9 +1,8 @@
 import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import type {InboxItem, InboxItemKind, WorkspaceKind} from '@sofa/contract';
 import type {Database} from './database.ts';
-import {eventRuleName} from './event-rule-failures.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {MAX_FAILURES_IN_A_ROW} from './schedule-failures.ts';
+import {eventRuleName, MAX_FAILURES_IN_A_ROW} from './trigger-failures.ts';
 
 type Client = PostgresClient<Contract>;
 

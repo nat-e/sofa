@@ -27,9 +27,9 @@ import type {ClusterPod} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
-import type {SchedulePausedEvent} from './schedule-failures.ts';
 import {findSchedule, listSchedules, spawnScheduledWorkspace} from './schedule-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import type {TriggerPausedEvent} from './trigger-failures.ts';
 import {authenticateWorkspace, findWorkspace} from './workspace-store.ts';
 
 const MINUTE = 60_000;
@@ -74,7 +74,7 @@ let cluster: FakeCluster;
 let manager: TestManager;
 let reconciler: Reconciler;
 let failedNames: string[];
-let pauses: SchedulePausedEvent[];
+let pauses: TriggerPausedEvent[];
 let revoked: string[];
 
 beforeEach(async () => {
@@ -91,11 +91,10 @@ beforeEach(async () => {
     onWorkspaceFailed: ({workspaceName}: {workspaceName: string}) => {
       failedNames.push(workspaceName);
     },
-    onSchedulePaused: async (event: SchedulePausedEvent) => {
+    onTriggerPaused: async (event: TriggerPausedEvent) => {
       pauses.push(event);
-      await manager.schedules.applyChanges([event.scheduleId]);
+      await manager.schedules.applyChanges([event.triggerId]);
     },
-    onEventRulePaused: () => undefined,
     onWorkspaceRevoked: (id: string) => {
       revoked.push(id);
     },
@@ -953,8 +952,9 @@ describe('failures in a row', () => {
     expect(await read(schedule.id)).toMatchObject({paused: true, failuresInARow: 3});
     expect(pauses).toEqual([
       {
-        scheduleId: schedule.id,
-        scheduleName: 'stuck-downloads',
+        kind: 'schedule',
+        triggerId: schedule.id,
+        triggerName: 'stuck-downloads',
         projectName: 'media',
         failuresInARow: 3,
         lastFailureReason: 'Job timed out after 2 hours',

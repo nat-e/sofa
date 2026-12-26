@@ -33,29 +33,21 @@ import {
   UNIQUE_VIOLATION,
   withSavepoint,
 } from './database.ts';
-import {
-  type EventRulePausedEvent,
-  type LockedEventRule,
-  lockEventRuleOfWorkspaceTx,
-  type OnEventRulePaused,
-  recordEventRuleFailureTx,
-  resetEventRuleFailuresTx,
-} from './event-rule-failures.ts';
 import {log} from './log.ts';
 import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {describeAutonomousKind, findPause, WorkspaceRefusalError} from './refusal.ts';
-import {
-  type LockedSchedule,
-  lockScheduleOfWorkspaceTx,
-  type OnSchedulePaused,
-  recordScheduleFailureTx,
-  resetScheduleFailuresTx,
-  type SchedulePausedEvent,
-} from './schedule-failures.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
+import {
+  type LockedTrigger,
+  lockTriggerOfWorkspaceTx,
+  type OnTriggerPaused,
+  recordTriggerFailureTx,
+  resetTriggerFailuresTx,
+  type TriggerPausedEvent,
+} from './trigger-failures.ts';
 import {closeLinksOfTx, closeLinkTx, insertLinksTx, toWorkspaceLink} from './workspace-links.ts';
 
 type Client = PostgresClient<Contract>;
@@ -1290,33 +1282,14 @@ export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> |
 /** The listeners for what the failure of a workspace causes. */
 export interface FailureListeners {
   onWorkspaceFailed: OnWorkspaceFailed;
-  onSchedulePaused: OnSchedulePaused;
-  onEventRulePaused: OnEventRulePaused;
+  onTriggerPaused: OnTriggerPaused;
 }
 
 /** The events to announce once the failure of a workspace is committed. */
 interface FailureEvents {
   workspaceFailed: WorkspaceFailedEvent;
-  /** The pause of the job's schedule, or null if the failure did not cause one. */
-  schedulePaused: SchedulePausedEvent | null;
-  /** The pause of the event rule that started it, or null if the failure did not cause one. */
-  eventRulePaused: EventRulePausedEvent | null;
-}
-
-/** The schedule or the event rule that started a workspace, if either did. */
-interface LockedTrigger {
-  schedule: LockedSchedule | null;
-  eventRule: LockedEventRule | null;
-}
-
-/** Locks what started a workspace. Must come before any lock of the workspace. */
-async function lockTriggerOfWorkspaceTx(
-  tx: Transaction,
-  workspaceId: string,
-): Promise<LockedTrigger> {
-  const schedule = await lockScheduleOfWorkspaceTx(tx, workspaceId);
-  const eventRule = await lockEventRuleOfWorkspaceTx(tx, workspaceId);
-  return {schedule, eventRule};
+  /** The pause of the schedule or event rule that started it, or null if there was none. */
+  triggerPaused: TriggerPausedEvent | null;
 }
 
 /**
@@ -1354,7 +1327,7 @@ async function markWorkspaceFailedTx(
   tx: Transaction,
   {id, version, state}: FailableWorkspace,
   failureReason: string,
-  {schedule, eventRule}: LockedTrigger,
+  trigger: LockedTrigger | null,
 ): Promise<FailureEvents | null> {
   const reason = toSingleLine(failureReason);
   const occurredAt = new Date();
@@ -1382,14 +1355,13 @@ async function markWorkspaceFailedTx(
       failureReason: reason,
       occurredAt,
     },
-    schedulePaused: schedule && (await recordScheduleFailureTx(tx, schedule, reason)),
-    eventRulePaused: eventRule && (await recordEventRuleFailureTx(tx, eventRule, reason)),
+    triggerPaused: trigger && (await recordTriggerFailureTx(tx, trigger, reason)),
   };
 }
 
 async function announceFailure(
-  {workspaceFailed, schedulePaused, eventRulePaused}: FailureEvents,
-  {onWorkspaceFailed, onSchedulePaused, onEventRulePaused}: FailureListeners,
+  {workspaceFailed, triggerPaused}: FailureEvents,
+  {onWorkspaceFailed, onTriggerPaused}: FailureListeners,
 ): Promise<void> {
   const {workspaceId} = workspaceFailed;
   try {
@@ -1397,18 +1369,12 @@ async function announceFailure(
   } catch (error) {
     log.error('Workspace failure not announced', {workspaceId, error});
   }
-  if (schedulePaused) {
+  if (triggerPaused) {
+    const {kind, triggerId} = triggerPaused;
     try {
-      await onSchedulePaused(schedulePaused);
+      await onTriggerPaused(triggerPaused);
     } catch (error) {
-      log.error('Schedule pause not announced', {scheduleId: schedulePaused.scheduleId, error});
-    }
-  }
-  if (eventRulePaused) {
-    try {
-      await onEventRulePaused(eventRulePaused);
-    } catch (error) {
-      log.error('Event rule pause not announced', {ruleId: eventRulePaused.ruleId, error});
+      log.error('Pause not announced', {kind, triggerId, error});
     }
   }
 }
@@ -1429,7 +1395,7 @@ interface PodCredential {
 export function completeJob(database: Database, credential: PodCredential): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
-      const {schedule, eventRule} = await lockTriggerOfWorkspaceTx(tx, credential.id);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
       if (!running) {
         return false;
@@ -1442,11 +1408,8 @@ export function completeJob(database: Database, credential: PodCredential): Prom
         version: running.version + 1,
       });
       await closeLinksOfTx(tx, running.id);
-      if (schedule) {
-        await resetScheduleFailuresTx(tx, schedule);
-      }
-      if (eventRule) {
-        await resetEventRuleFailuresTx(tx, eventRule);
+      if (trigger) {
+        await resetTriggerFailuresTx(tx, trigger);
       }
       return true;
     }),

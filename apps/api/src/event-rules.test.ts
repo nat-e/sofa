@@ -13,10 +13,10 @@ import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {NO_LISTENERS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import type {EventRulePausedEvent} from './event-rule-failures.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import type {TriggerPausedEvent} from './trigger-failures.ts';
 import {completeJob, createWorkspace, markWorkspaceFailed} from './workspace-store.ts';
 
 const RULE = {project: 'life', source: 'linear', eventType: 'issue.created', prompt: 'Look'};
@@ -188,7 +188,7 @@ describe('the routes of event rules', () => {
 });
 
 describe('the failures of the workspaces of a rule', () => {
-  let pauses: EventRulePausedEvent[];
+  let pauses: TriggerPausedEvent[];
   let ruleId: string;
 
   beforeEach(async () => {
@@ -212,7 +212,7 @@ describe('the failures of the workspaces of a rule', () => {
   async function fail(id: string): Promise<boolean> {
     return markWorkspaceFailed(database, {id, version: 1, state: 'running'}, 'Secret reason', {
       ...NO_LISTENERS,
-      onEventRulePaused(event) {
+      onTriggerPaused(event) {
         pauses.push(event);
         throw new Error('No network');
       },
@@ -229,9 +229,10 @@ describe('the failures of the workspaces of a rule', () => {
     expect(await fail(await start())).toBe(true);
 
     expect(await list()).toMatchObject([{paused: true, failuresInARow: 3}]);
-    const pause: EventRulePausedEvent = {
-      ruleId,
-      ruleName: 'Bug',
+    const pause: TriggerPausedEvent = {
+      kind: 'event_rule',
+      triggerId: ruleId,
+      triggerName: 'Bug',
       projectName: 'life',
       failuresInARow: 3,
       lastFailureReason: 'Secret reason',

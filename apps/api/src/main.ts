@@ -7,7 +7,6 @@ import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {EventRouter} from './event-router.ts';
-import {logEventRulePause, type OnEventRulePaused} from './event-rule-failures.ts';
 import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
@@ -22,10 +21,10 @@ import {parseTokenEncryptionKey} from './provider-crypto.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
-import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -176,16 +175,18 @@ const onWorkspaceFailed: OnWorkspaceFailed = event => {
   const {workspaceName, projectName} = event;
   alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
 };
-const onSchedulePaused: OnSchedulePaused = async event => {
-  logSchedulePause(event);
-  const {scheduleId, scheduleName, projectName} = event;
-  alerter.notify({kind: 'schedule_paused', scheduleName, projectName});
-  await schedules.applyChanges([scheduleId]);
-};
-const onEventRulePaused: OnEventRulePaused = event => {
-  logEventRulePause(event);
-  const {ruleName, projectName} = event;
-  alerter.notify({kind: 'rule_paused', ruleName, projectName});
+const onTriggerPaused: OnTriggerPaused = async event => {
+  logTriggerPause(event);
+  const {kind, triggerId, triggerName, projectName} = event;
+  switch (kind) {
+    case 'schedule':
+      alerter.notify({kind: 'schedule_paused', scheduleName: triggerName, projectName});
+      await schedules.applyChanges([triggerId]);
+      break;
+    case 'event_rule':
+      alerter.notify({kind: 'rule_paused', ruleName: triggerName, projectName});
+      break;
+  }
 };
 const onPrepareFailed: OnPrepareFailed = event => {
   logPrepareFailure(event);
@@ -208,8 +209,7 @@ const workspaces = new WorkspaceManager({
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
-  onSchedulePaused,
-  onEventRulePaused,
+  onTriggerPaused,
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
@@ -233,8 +233,7 @@ const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
-  onSchedulePaused,
-  onEventRulePaused,
+  onTriggerPaused,
   onWorkspaceRevoked,
   onPrepareRevoked,
   onPrepareFailed,

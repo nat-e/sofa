@@ -111,6 +111,5 @@ export const SELF: SelfIdentity = {
 /** Listeners that ignore the failure of a workspace. */
 export const NO_LISTENERS: FailureListeners = {
   onWorkspaceFailed: () => undefined,
-  onSchedulePaused: () => undefined,
-  onEventRulePaused: () => undefined,
+  onTriggerPaused: () => undefined,
 };

@@ -1,7 +1,6 @@
 import type {PgBoss} from 'pg-boss';
 import type {Database} from '../src/database.ts';
 import {EventRouter} from '../src/event-router.ts';
-import type {OnEventRulePaused} from '../src/event-rule-failures.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from '../src/job-queue.ts';
 import {
   type ClusterContainerStatus,
@@ -14,8 +13,8 @@ import {
   type WorkspaceCluster,
 } from '../src/k8s.ts';
 import type {OnPrepareFailed} from '../src/prepare-store.ts';
-import type {OnSchedulePaused} from '../src/schedule-failures.ts';
 import {ScheduleManager} from '../src/schedule-manager.ts';
+import type {OnTriggerPaused} from '../src/trigger-failures.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -239,8 +238,7 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
-  onSchedulePaused?: OnSchedulePaused;
-  onEventRulePaused?: OnEventRulePaused;
+  onTriggerPaused?: OnTriggerPaused;
   onSleepActivity?: () => void;
   onWorkspaceWakeLimit?: OnWorkspaceWakeLimit;
   onPrepareRevoked?: (runId: string) => void;
@@ -283,8 +281,7 @@ export function createTestManager(
   {
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
-    onSchedulePaused = () => undefined,
-    onEventRulePaused = () => undefined,
+    onTriggerPaused = () => undefined,
     onSleepActivity,
     onWorkspaceWakeLimit = () => undefined,
     onPrepareRevoked,
@@ -298,8 +295,7 @@ export function createTestManager(
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
-    onSchedulePaused,
-    onEventRulePaused,
+    onTriggerPaused,
     onSleepActivity,
     onWorkspaceWakeLimit,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
