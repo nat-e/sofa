@@ -367,7 +367,7 @@ sequenceDiagram
   Pi->>A: next request reads the new file
 ```
 
-- Pi reads `auth.json` again when it changes, so a workspace can run for weeks. Access tokens last about 1 hour (Gemini), 8 hours (Claude) and several days (Codex).
+- Pi reads `auth.json` again when it changes, so a workspace can run for weeks. Access tokens last about 1 hour (Gemini and OpenAI OAuth) and 8 hours (Claude).
 - `auth.json` in a pod has no usable refresh token. If `sofa-agent` stops, Pi fails with an error rather than breaking the login for every workspace.
 - If the control plane dies between the provider's answer and the save, that login may be lost. It can't be fully prevented, so it must be cheap: a refused refresh stops retrying, alerts me once, and `sofa login` repairs every running workspace.
 
@@ -492,7 +492,7 @@ Only what could change the design. In this order, as a failure early on makes la
 | **2** | **Disk limit** on the system partition | A pod that fills its share gets an error, others don't notice, and programs run from it | Turn quotas on for the apps' partition, which changes the server's setup. **No workspace runs without a hard limit** | **PASS** (2026-12-25) |
 | **3** | **Prepared copy:** clone a ready Watch Club, services' data included | Pi can be typed in within 20 seconds, and the clone takes little disk | Copy only the big folders, or accept a slower start | **PASS** (2026-12-25) |
 | **4** | **Outpost:** Pi lists one private tool, defined as a custom provider in Metorial, next to other tools and calls it, under the name Metorial gives it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one | **PASS** (2026-12-26) |
-| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | Pending |
+| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | **PASS** (2026-12-26) |
 | **6** | **Expo** on my phone through an HTTPS address | The app opens and reloads on change | Previews for Expo over Tailscale | Pending |
 
 Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Tests 4 to 6 need me: a Metorial credential, three sign-ins and my phone. While doing 5, I note what Claude charges.
@@ -509,6 +509,10 @@ Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Te
   - Returning a JSON-RPC result from `mcpMiddleware` without calling `call(message)` answers private tool calls 100% locally (zero requests sent upstream to Metorial), while non-private tools forward normally to Metorial Cloud.
   - A thin front-door auth proxy in front of `McpProxy` must **stream** responses (never buffer SSE `GET` streams) and strip workspace/internal headers in `McpProxy.create({ fetch })` before forwarding to Metorial (`SOFA_WORKSPACE_TOKEN` never leaves `sofa-api`, and Metorial's Magic MCP token never enters workspace pods).
   - Real `pi mcp list` connects cleanly to the single Outpost endpoint, lists both private and Metorial Cloud tools together (including `metorial_skills`), and sees `offers resources` (for `INF-71`'s `--enable-skill-resources` `skill://` resources + `skills/list`/`skills/get`).
+- **Test 5 (`INF-52`, 2026-12-26):** Verified live with isolated second logins for `anthropic` (`@gotgenes/pi-anthropic-auth`), `openai` (Pi OAuth for `gpt-6.2-sol`/`gpt-6.3-astra`), and `google` (`@cortexkit/pi-antigravity-auth@3.2.14` for `antigravity-gemini-4-neon`):
+  - Second logins and forced OAuth refreshes (`expires: 1`) succeed on all 3 providers without signing out Nathan's Mac (`~/.pi/agent`).
+  - Measured lifetimes and refresh rotation: `anthropic` ~8 h (`475m`, rotates refresh token), `openai` ~1 h (`57m`, rotates refresh token, carries `clientId` + `scopes`), `google` ~1 h (`60m`, reuses refresh token).
+  - Live `pi --mode rpc` proved Pi re-reads atomically replaced `auth.json` on every request with `refresh: ""` (recovering from an invalid access token to a fresh one in the same Pi process with zero restart), fails cleanly if `expires` lapses with `refresh: ""` (never corrupting the shared login), and answers across all 3 providers with access-only credentials.
 - Mosh works from my Mac into a pod, with Pi. The gateway's extra hop is tested when it's built, in phase 1.
 
 ## Acceptance Criteria (Test Gate)
