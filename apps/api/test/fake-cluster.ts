@@ -1,5 +1,6 @@
 import type {PgBoss} from 'pg-boss';
 import type {Database} from '../src/database.ts';
+import {EventRouter} from '../src/event-router.ts';
 import type {OnEventRulePaused} from '../src/event-rule-failures.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from '../src/job-queue.ts';
 import {
@@ -25,7 +26,7 @@ import {
   WORKSPACE_ID_LABEL,
 } from '../src/workspace-manifests.ts';
 import type {OnWorkspaceFailed, OnWorkspaceWakeLimit} from '../src/workspace-store.ts';
-import {RUNTIME} from './fixtures.ts';
+import {RUNTIME, SELF} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
 
@@ -246,9 +247,10 @@ interface ManagerListeners {
   onPrepareFailed?: OnPrepareFailed;
 }
 
-/** A manager of workspaces with queues and schedules of its own, which start and stop with it. */
+/** A manager of workspaces with queues, schedules and a router of events of its own, which start and stop with it. */
 export class TestManager extends WorkspaceManager {
   readonly schedules: ScheduleManager;
+  readonly events: EventRouter;
   readonly queues: PgBoss;
 
   constructor(options: ConstructorParameters<typeof WorkspaceManager>[0]) {
@@ -260,6 +262,7 @@ export class TestManager extends WorkspaceManager {
       boss,
       onWorkspaceQueued: () => this.requestSchedule(),
     });
+    this.events = new EventRouter({database, workspaces: this, self: SELF});
   }
 
   override async start(): Promise<void> {

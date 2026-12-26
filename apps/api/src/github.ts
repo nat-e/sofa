@@ -75,6 +75,7 @@ interface GitHubAppConfig {
   dotfilesRepo: string | null;
 }
 
+/** The owner and name of a repo on GitHub, which ignores their case. */
 interface RepoPath {
   owner: string;
   name: string;
@@ -433,7 +434,7 @@ function parseRequestPath(path: string): RepoPath | null {
 }
 
 /** Parses the URL of a project's repo. Returns null if it is not on GitHub. */
-function parseRepoUrl(url: string): RepoPath | null {
+export function parseRepoUrl(url: string): RepoPath | null {
   // Not with `URL`, which would resolve `..` and hide a port
   const path = /^https:\/\/github\.com\/(.+)$/i.exec(url)?.[1];
   // Git accepts a slash at the end

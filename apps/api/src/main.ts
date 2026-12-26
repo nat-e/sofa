@@ -6,6 +6,7 @@ import {createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {EventRouter} from './event-router.ts';
 import {logEventRulePause, type OnEventRulePaused} from './event-rule-failures.ts';
 import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -23,6 +24,7 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
 import {ScheduleManager} from './schedule-manager.ts';
+import {parseSelfIdentity} from './self-actor.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -112,6 +114,7 @@ function closeServer(server: Server): Promise<void> {
 
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
+const selfIdentity = parseSelfIdentity(process.env);
 const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);
@@ -216,6 +219,7 @@ const schedules = new ScheduleManager({
   boss,
   onWorkspaceQueued: () => workspaces.requestSchedule(),
 });
+const events = new EventRouter({database, workspaces, self: selfIdentity});
 registerWorkspaceTools(privateTools, {database, workspaces, schedules});
 const reconciler = new Reconciler({
   database,
@@ -236,6 +240,7 @@ const privateServer = createAppServer(
     database,
     workspaces,
     schedules,
+    events,
     syncs,
     providerTokens,
     previewDomain,

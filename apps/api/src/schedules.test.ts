@@ -130,6 +130,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     database,
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   }).request(`/v1/${path}`, {

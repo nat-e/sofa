@@ -5,6 +5,7 @@ import {
   type Resources,
   type Workspace,
 } from '@sofa/contract';
+import type {SelfIdentity} from '../src/self-actor.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
 import type {FailureListeners} from '../src/workspace-store.ts';
 
@@ -98,6 +99,13 @@ export const RUNTIME: WorkspaceRuntime = {
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   jobTimeoutMs: 7_200_000,
   outpostEnabled: false,
+};
+
+/** The names of a Sofa with a GitHub App and another account. */
+export const SELF: SelfIdentity = {
+  githubAppId: '12345',
+  githubAppSlug: 'sofa-klabs',
+  actors: new Set(['sofa@example.com']),
 };
 
 /** Listeners that ignore the failure of a workspace. */

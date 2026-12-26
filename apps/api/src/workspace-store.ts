@@ -939,12 +939,26 @@ export interface WorkspaceWakeLimitEvent {
 /** A listener that alerts the user to a workspace that stays asleep. Called once until they use it. */
 export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<void> | void;
 
+/** The effect of a message on its workspace. `WorkspaceManager.finishDelivery` acts on it. */
+interface WakeResult {
+  /** The state that the workspace is now in, or null if it stays asleep. */
+  wakeState: WorkspaceState | null;
+  /** Whether this woke it. Not if it already runs, or something else woke it before. */
+  didWake: boolean;
+  /** Whether it stays asleep, as events woke it too often without the user. */
+  wakeLimited: boolean;
+  /** The event to announce after the commit, only the first time that it stays asleep. */
+  wakeLimit: WorkspaceWakeLimitEvent | null;
+}
+
+/** A message that was stored, and its effect on the workspace. */
+export interface MessageDelivery extends WakeResult {
+  message: WorkspaceMessage;
+}
+
 /**
- * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. One from an event leaves the
- * workspace asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it: the
- * message then waits, and the first such message tells `onWorkspaceWakeLimit`, whose errors are only
- * logged. Returns the message and the state of the workspace, which is null if it stays asleep, or null
- * if there is none with this ID or name.
+ * Stores a message to Pi, and wakes its workspace like `createMessageTx`. Returns null if there is no
+ * workspace with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is the sender, a job or a triage, can no longer or not yet run,
  *     or must start while its project is paused.
@@ -955,49 +969,64 @@ export async function createMessage(
   idOrName: string,
   text: string,
   {source, senderWorkspaceId, ...scope}: MessageOptions,
-  onWorkspaceWakeLimit: OnWorkspaceWakeLimit,
-): Promise<{message: WorkspaceMessage; wakeState: WorkspaceState | null} | null> {
-  const result = await changeWorkspace(database, idOrName, scope, async (tx, locked) => {
-    const {id, name, kind} = locked;
-    if (id === senderWorkspaceId) {
+): Promise<MessageDelivery | null> {
+  return changeWorkspace(database, idOrName, scope, (tx, locked) => {
+    if (locked.id === senderWorkspaceId) {
       throw new WorkspaceRefusalError(
         'CANNOT_MESSAGE_SELF',
         'A workspace cannot send a message to itself',
       );
     }
-    if (isAutonomousKind(kind)) {
-      throw new WorkspaceRefusalError(
-        'WORKSPACE_NOT_MESSAGEABLE',
-        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get messages`,
-      );
-    }
-    if (!canRun(locked.state)) {
-      throw new WorkspaceRefusalError(
-        'WORKSPACE_NOT_MESSAGEABLE',
-        `Workspace ${name} is ${locked.state}, so it cannot get messages`,
-      );
-    }
-    const wake = await wakeLocked(tx, locked, source);
-    // Otherwise, it could fall asleep before its pod gets the message
-    if (!isAsleep(locked.state)) {
-      await updateLocked(tx, locked, {lastActiveAt: new Date()});
-    }
-    const message = await tx.orm.public.Message.create({workspaceId: id, text});
-    return {message: toMessage(message), ...wake};
+    return createMessageTx(tx, locked, text, source);
   });
-  if (!result) {
-    return null;
-  }
+}
 
-  const {message, wakeState, wakeLimit} = result;
-  if (wakeLimit) {
-    try {
-      await onWorkspaceWakeLimit(wakeLimit);
-    } catch (error) {
-      log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
-    }
+/**
+ * Stores a message to the Pi of a locked workspace, and wakes the workspace if it sleeps. One from an
+ * event leaves it asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it:
+ * the message then waits. The caller must pass the result to `WorkspaceManager.finishDelivery` after the
+ * commit.
+ *
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must start
+ *     while its project is paused. Nothing has changed then.
+ */
+export async function createMessageTx(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  text: string,
+  source: MessageSource,
+): Promise<MessageDelivery> {
+  const {id, name, kind, state} = locked;
+  if (isAutonomousKind(kind)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_MESSAGEABLE',
+      `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get messages`,
+    );
   }
-  return {message, wakeState};
+  if (!canRun(state)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_MESSAGEABLE',
+      `Workspace ${name} is ${state}, so it cannot get messages`,
+    );
+  }
+  const wake = await wakeLocked(tx, locked, source);
+  // Otherwise, it could fall asleep before its pod gets the message
+  if (!isAsleep(state)) {
+    await updateLocked(tx, locked, {lastActiveAt: new Date()});
+  }
+  const message = await tx.orm.public.Message.create({workspaceId: id, text});
+  return {message: toMessage(message), ...wake};
+}
+
+/** Returns whether a workspace can get messages, now or once something wakes it. */
+export function isMessageable({
+  kind,
+  state,
+}: {
+  kind: WorkspaceKind;
+  state: WorkspaceState;
+}): boolean {
+  return !isAutonomousKind(kind) && canRun(state);
 }
 
 /**
@@ -1054,7 +1083,7 @@ export async function ackMessage(
 }
 
 /** A workspace that no other transaction can change until the end of this one. */
-type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
+export type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
 
 /**
  * Runs `change` in a transaction that locks a workspace, so that it decides on the current state.
@@ -1076,6 +1105,11 @@ async function changeWorkspace<Result>(
       return locked && change(tx, locked);
     }),
   );
+}
+
+/** Locks the workspace with this ID, a UUID, and returns it, or null if there is none. */
+export function lockWorkspaceTx(tx: Transaction, id: string): Promise<LockedWorkspace | null> {
+  return lockFirst(tx.orm.public.Workspace.where({id}));
 }
 
 type WorkspaceQuery = ReturnType<Transaction['orm']['public']['Workspace']['where']>;
@@ -1127,15 +1161,13 @@ function fallAsleep(
 
 /**
  * Wakes a workspace if it is `asleep` or `sleeping`, unless its project is paused. An event only does
- * so a few times in a row, which the user ends. Returns the state it is then in, or null if it stays
- * asleep as events woke it too often, and the event to announce after the commit if this is the first
- * time.
+ * so a few times in a row, which the user ends.
  */
 async function wakeLocked(
   tx: Transaction,
   locked: LockedWorkspace,
   source: MessageSource,
-): Promise<{wakeState: WorkspaceState | null; wakeLimit: WorkspaceWakeLimitEvent | null}> {
+): Promise<WakeResult> {
   const {state, version, wakeRequested, autoWakesInARow} = locked;
   const pause = isAsleep(state) ? await findPauseOf(tx, locked) : null;
   if (pause) {
@@ -1146,10 +1178,11 @@ async function wakeLocked(
     if (source === 'user') {
       await resetAutoWakes(tx, locked);
     }
-    return {wakeState: state, wakeLimit: null};
+    return {wakeState: state, didWake: false, wakeLimited: false, wakeLimit: null};
   }
   if (source === 'event' && autoWakesInARow >= MAX_AUTO_WAKES_IN_A_ROW) {
-    return {wakeState: null, wakeLimit: await limitAutoWakes(tx, locked)};
+    const wakeLimit = await limitAutoWakes(tx, locked);
+    return {wakeState: null, didWake: false, wakeLimited: true, wakeLimit};
   }
 
   const autoWakes = source === 'event' ? {autoWakesInARow: autoWakesInARow + 1} : NO_AUTO_WAKES;
@@ -1161,10 +1194,10 @@ async function wakeLocked(
       lastActiveAt: new Date(),
       version: version + 1,
     });
-    return {wakeState: 'queued', wakeLimit: null};
+    return {wakeState: 'queued', didWake: true, wakeLimited: false, wakeLimit: null};
   }
   await updateLocked(tx, locked, {...autoWakes, wakeRequested: true});
-  return {wakeState: state, wakeLimit: null};
+  return {wakeState: state, didWake: true, wakeLimited: false, wakeLimit: null};
 }
 
 /**

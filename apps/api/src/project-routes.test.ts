@@ -72,6 +72,7 @@ beforeEach(async () => {
     database,
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     version: 'dev',
   });
 });

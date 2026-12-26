@@ -66,6 +66,7 @@ function serve(providerTokens: ProviderTokenManager | null): void {
     database,
     workspaces,
     schedules: workspaces.schedules,
+    events: workspaces.events,
     syncs,
     providerTokens,
     version: 'dev',
