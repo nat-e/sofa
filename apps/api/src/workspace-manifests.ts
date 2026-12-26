@@ -1,4 +1,5 @@
 import {type BootConfig, type Project, WORKSPACE_SSH_PORT, type Workspace} from '@sofa/contract';
+import {buildPreviewUrls} from './preview-url.ts';
 
 /** The most bytes of a boot config: half of what Linux allows a variable, for the escaping. */
 const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
@@ -46,6 +47,8 @@ export interface WorkspaceRuntime {
   chezmoiRepo?: string;
   /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
   gatewaySshPublicKey?: string;
+  /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
+  previewDomain?: string;
 }
 
 interface EnvironmentVariable {
@@ -82,6 +85,8 @@ interface WorkspaceStart {
   version: number;
   /** The token that the pod authenticates with. */
   token: string;
+  /** The token in the URLs of the workspace's previews, the same for all its starts. */
+  previewToken: string;
 }
 
 /** The volume claim of a workspace, as the Kubernetes API takes it. */
@@ -117,7 +122,7 @@ export function buildPvc(workspace: Workspace, runtime: WorkspaceRuntime) {
 export function buildPod(
   workspace: Workspace,
   project: Project,
-  {version, token}: WorkspaceStart,
+  {version, token, previewToken}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ) {
   const mounts = project.services.flatMap(service =>
@@ -166,6 +171,9 @@ export function buildPod(
       ...(runtime.chezmoiRepo ? {SOFA_CHEZMOI_REPO: runtime.chezmoiRepo} : {}),
       ...(runtime.gatewaySshPublicKey
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
+        : {}),
+      ...(runtime.previewDomain
+        ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
     }),
     ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
@@ -276,6 +284,25 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
     );
   }
   return json;
+}
+
+/** Returns the variables that tell a workspace the URLs of its previews. */
+function buildPreviewVariables(
+  {previews}: Project,
+  previewToken: string,
+  previewDomain: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    buildPreviewUrls(previews, previewToken, previewDomain).map(({name, url}) => [
+      previewEnvName(name),
+      url,
+    ]),
+  );
+}
+
+/** Returns the name of the variable with the URL of a preview, such as `SOFA_PREVIEW_URL_WEB`. */
+function previewEnvName(previewName: string): string {
+  return `SOFA_PREVIEW_URL_${previewName.toUpperCase().replaceAll('-', '_')}`;
 }
 
 function buildEnv(variables: Record<string, string>): EnvironmentVariable[] {

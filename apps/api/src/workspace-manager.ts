@@ -374,17 +374,19 @@ export class WorkspaceManager {
   }
 
   private async createResources(version: WorkspaceVersion): Promise<void> {
-    const workspace = await findStartingWorkspace(this.database, version);
-    const project = workspace && (await findProject(this.database, workspace.project));
+    const starting = await findStartingWorkspace(this.database, version);
+    const project = starting && (await findProject(this.database, starting.workspace.project));
     if (!project) {
       return;
     }
+    const {workspace, previewToken} = starting;
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {
       return;
     }
-    const pod = buildPod(workspace, project, {version: version.version, token}, this.runtime);
+    const start = {version: version.version, token, previewToken};
+    const pod = buildPod(workspace, project, start, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, this.runtime));
     try {
       await this.cluster.createPod(pod);

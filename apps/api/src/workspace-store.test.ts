@@ -10,6 +10,8 @@ import {
   type FailableWorkspace,
   fillSlots,
   findWorkspace,
+  findWorkspaceByPreviewToken,
+  findWorkspacePreviews,
   issueToken,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
@@ -28,7 +30,10 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   onWorkspaceFailed = vi.fn<OnWorkspaceFailed>();
   onWorkspaceWaiting = vi.fn<OnWorkspaceWaiting>();
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+  await createProject(
+    database,
+    ProjectConfigSchema.parse({name: 'life', previews: [{name: 'web', port: 5173}]}),
+  );
   await createWorkspace(database, {project: 'life', name: 'taxes'});
   await fillSlots(database, async (_transaction, workspace) => {
     starting = {...workspace, state: 'starting'};
@@ -125,6 +130,22 @@ it('keeps the reason to a short line without control characters', async () => {
 
   const reason = (await findWorkspace(database, 'taxes'))?.failureReason;
   expect(reason).toBe(`Pod evicted: [31m ${'x'.repeat(600)}`.slice(0, 500));
+});
+
+it('finds a workspace and its previews by its preview token only', async () => {
+  const previewToken = (await findWorkspacePreviews(database, 'taxes'))?.previewToken ?? '';
+  expect(previewToken).toMatch(/^[0-9a-f]{32}$/);
+
+  expect(await findWorkspaceByPreviewToken(database, previewToken)).toEqual({
+    id: starting.id,
+    name: 'taxes',
+    state: 'starting',
+    version: starting.version,
+    previews: [{name: 'web', port: 5173}],
+  });
+  for (const other of ['', previewToken.slice(1), `${previewToken}0`, '0'.repeat(32)]) {
+    expect(await findWorkspaceByPreviewToken(database, other)).toBeNull();
+  }
 });
 
 it.each([

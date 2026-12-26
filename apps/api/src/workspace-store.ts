@@ -4,6 +4,7 @@ import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
   type AgentState,
   type CreateWorkspaceRequest,
+  type Preview,
   type Project,
   type RepoAccess,
   type Workspace,
@@ -107,7 +108,7 @@ export function keepsPod(state: WorkspaceState | undefined): boolean {
  * start, with null, is.
  */
 export function isPodOfWorkspace(
-  workspace: WorkspaceSnapshot | undefined,
+  workspace: {state: WorkspaceState; version: number} | undefined,
   startVersion: number | null,
 ): boolean {
   const state = ACTIVE_STATES.find(active => active === workspace?.state);
@@ -217,6 +218,88 @@ export async function findSshHost(
       .select('id', 'name', 'state', 'sshHostPublicKey')
       .first(),
   );
+}
+
+/** A workspace with the addresses of its previews, which its token makes secret. */
+interface WorkspacePreviews {
+  id: string;
+  name: string;
+  state: WorkspaceState;
+  previewToken: string;
+  previews: Preview[];
+}
+
+/**
+ * Returns the previews of the workspace with this ID or name, ordered by name, or null if there is no
+ * such workspace.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findWorkspacePreviews(
+  database: Database,
+  idOrName: string,
+): Promise<WorkspacePreviews | null> {
+  const key = workspaceKey(idOrName);
+  if (!key) {
+    return null;
+  }
+  return database.run(async client => {
+    const row = await selectPreviews(client).where(key).first();
+    if (!row) {
+      return null;
+    }
+    const {id, name, state, previewToken, project} = row;
+    return {id, name, state, previewToken, previews: project?.previews ?? []};
+  });
+}
+
+/** A workspace that the token of a preview's address belongs to. */
+export interface PreviewedWorkspace extends WorkspaceVersion {
+  name: string;
+  state: WorkspaceState;
+  previews: Preview[];
+}
+
+/**
+ * Returns the workspace that a preview token belongs to, archived ones included, or null if there is
+ * none.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findWorkspaceByPreviewToken(
+  database: Database,
+  previewToken: string,
+): Promise<PreviewedWorkspace | null> {
+  const row = await database.run(client => selectPreviews(client).where({previewToken}).first());
+  if (!row || !isSameToken(row.previewToken, previewToken)) {
+    return null;
+  }
+  const {id, name, state, version, project} = row;
+  return {id, name, state, version, previews: project?.previews ?? []};
+}
+
+/** Returns the query of workspaces with their previews. */
+function selectPreviews(client: Client) {
+  return client.orm.public.Workspace.select(
+    'id',
+    'name',
+    'state',
+    'version',
+    'previewToken',
+  ).include('project', project =>
+    project
+      .select('id')
+      .include('previews', previews =>
+        previews.select('name', 'port').orderBy(preview => preview.name.asc()),
+      ),
+  );
+}
+
+/** Returns whether two tokens are equal, in a time that does not tell how much of them is. */
+function isSameToken(stored: string, given: string): boolean {
+  const a = Buffer.from(stored);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -847,18 +930,18 @@ export async function fillSlots(
 }
 
 /**
- * Returns a workspace that is still `starting` in this version, or null if its state has changed
- * since.
+ * Returns a workspace that is still `starting` in this version, with the token of its previews, or
+ * null if its state has changed since.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findStartingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
-): Promise<Workspace | null> {
+): Promise<{workspace: Workspace; previewToken: string} | null> {
   return database.run(async client => {
     const row = await selectWorkspaces(client).where({id, version, state: 'starting'}).first();
-    return row && toWorkspace(row);
+    return row && {workspace: toWorkspace(row), previewToken: row.previewToken};
   });
 }
 
@@ -916,11 +999,7 @@ export async function authenticateWorkspace(
       .first(),
   );
   // Postgres does not allow a missing project, which the types cannot tell
-  if (
-    !row?.tokenHash ||
-    !row.project ||
-    !timingSafeEqual(Buffer.from(row.tokenHash), Buffer.from(hash))
-  ) {
+  if (!row?.tokenHash || !row.project || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);

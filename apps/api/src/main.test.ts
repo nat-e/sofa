@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
 import {once} from 'node:events';
+import {type IncomingMessage, request as sendRequest} from 'node:http';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {
@@ -342,6 +343,31 @@ it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"'
   expect(status).toBe(1);
   expect(stderr).toContain(`Invalid port "${port}"`);
 });
+
+it('answers for the domain of previews itself, instead of the app', async () => {
+  api = await startApi({SOFA_PREVIEW_DOMAIN: 'preview.example'});
+  const {hostname, port} = new URL((await api.get('public', '/')).url);
+
+  const request = sendRequest({hostname, port, headers: {host: 'preview.example'}}).end();
+  const [response]: IncomingMessage[] = await once(request, 'response');
+
+  expect(response?.statusCode).toBe(404);
+  expect(response?.headers['referrer-policy']).toBe('no-referrer');
+  response?.resume();
+});
+
+it.each(['', 'example', 'https://preview.example', '*.preview.example', 'preview.example:443'])(
+  'refuses to start with the preview domain "%s"',
+  domain => {
+    const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+      env: {...process.env, SOFA_PREVIEW_DOMAIN: domain},
+      encoding: 'utf8',
+    });
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(`Invalid SOFA_PREVIEW_DOMAIN "${domain}"`);
+  },
+);
 
 it.each(['', 'ssh-ed25519 AAAA', 'ssh-rsa AAAAB3NzaC1yc2E='])(
   'refuses to start with the gateway key "%s"',
