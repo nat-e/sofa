@@ -24,7 +24,7 @@ A schedule starts workspaces of the kind `job`, which run their prompt once with
 
 `inbox-store.ts` computes `GET /v1/inbox` from the other tables, with a query for each kind of item. `alerts.ts` sends a push notification through `ntfy` when one appears, or only logs it without `SOFA_NTFY_URL`. An alert only has a kind and names: never add a prompt, a question or an error to one. Never log the URL of the topic, its token or an error of `fetch`, which can have them. `main.ts` connects the alerts to the functions that change states, which call their listener once for each change.
 
-`sofa sync` applies the latest dotfiles to workspaces that run. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `bootDotfiles` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
+`sofa sync` applies the latest dotfiles to workspaces that run, except jobs. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `bootDotfiles` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
 
 ## Commands
 

@@ -75,9 +75,10 @@ export async function syncAllWorkspaces(apiUrl: string, format: SyncFormat): Pro
   return output;
 }
 
+/** Returns the workspaces that can sync: all those that run, except scheduled jobs. */
 async function fetchRunningWorkspaces(apiUrl: string): Promise<Workspace[]> {
   const {workspaces} = await fetchWorkspaces(apiUrl, {includeArchived: false});
-  return workspaces.filter(({state}) => state === 'running');
+  return workspaces.filter(({kind, state}) => kind !== 'job' && state === 'running');
 }
 
 async function trySync(apiUrl: string, {id, name}: Workspace): Promise<SyncResult> {

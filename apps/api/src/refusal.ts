@@ -10,6 +10,7 @@ export type WorkspaceRefusalCode =
   | 'WORKSPACE_NOT_MESSAGEABLE'
   | 'WORKSPACE_NOT_RUNNING'
   | 'WORKSPACE_NOT_SLEEPABLE'
+  | 'WORKSPACE_NOT_SYNCABLE'
   | 'WORKSPACE_NOT_WAKEABLE';
 
 /** An error thrown when the state of a workspace, schedule, project or Sofa does not allow a request. */
