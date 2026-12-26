@@ -80,6 +80,7 @@ export const RUNTIME: WorkspaceRuntime = {
   volumeSizes: {small: '5Gi', large: '25Gi'},
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   jobTimeoutMs: 7_200_000,
+  outpostEnabled: false,
 };
 
 /** Listeners that ignore the failure of a workspace. */

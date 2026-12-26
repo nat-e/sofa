@@ -2,25 +2,24 @@ import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
+import type {ToolsRefusalCode} from './outpost.ts';
 import type {WorkspaceRefusalCode} from './refusal.ts';
 
 /** The codes of the API's errors. */
 export type ApiErrorCode =
+  | ToolsRefusalCode
   | WorkspaceRefusalCode
   | 'CLI_UPGRADE_REQUIRED'
   | 'DATABASE_UNAVAILABLE'
-  | 'FORBIDDEN'
   | 'GITHUB_API_ERROR'
   | 'GITHUB_NOT_CONFIGURED'
   | 'INTERNAL_ERROR'
-  | 'NOT_FOUND'
   | 'PREVIEW_NOT_CONFIGURED'
   | 'PROJECT_ALREADY_EXISTS'
   | 'PROJECT_HAS_WORKSPACES'
   | 'PROJECT_NOT_PREPARABLE'
   | 'PROJECT_PREPARING'
   | 'UNAUTHORIZED'
-  | 'VALIDATION_ERROR'
   | 'WORKSPACE_ARCHIVED'
   | 'WORKSPACE_SYNC_FAILED'
   | 'WORKSPACE_SYNC_TIMEOUT'

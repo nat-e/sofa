@@ -6,6 +6,7 @@ import {
   WORKSPACE_SSH_PORT,
   type Workspace,
 } from '@sofa/contract';
+import {selectToolsUrl} from './outpost.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 
 /** The most bytes of a pod's config: half of what Linux allows a variable, for the escaping. */
@@ -70,6 +71,8 @@ export interface WorkspaceRuntime {
   previewDomain?: string;
   /** The time after which Kubernetes stops the pod of a scheduled job or a triage. */
   jobTimeoutMs: number;
+  /** Whether the internal listener gives workspaces the tools of Metorial. */
+  outpostEnabled: boolean;
 }
 
 interface EnvironmentVariable {
@@ -214,6 +217,9 @@ export function buildPod(
         : {}),
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
+        : {}),
+      ...(runtime.outpostEnabled && selectToolsUrl(project, workspace.kind) !== null
+        ? {SOFA_MCP_ENABLED: '1'}
         : {}),
     }),
     ...(isAutonomous ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
