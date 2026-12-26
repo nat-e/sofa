@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
+import {ensureProviderTokens} from './agent-connection.ts';
 import {bootDotfiles} from './dotfiles.ts';
 import {FROM_PREPARED_MARKER, STARTED_MARKER} from './markers.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
@@ -59,6 +60,8 @@ interface SetUpOptions {
   /** The URL of the MCP server with the project's tools, if it has any. */
   mcpUrl?: string | null;
   paths?: WorkspacePaths;
+  /** The socket of `sofa-agent`, to wait for the provider tokens. Without it, Pi gets none. */
+  socketPath?: string;
 }
 
 /**
@@ -69,9 +72,9 @@ interface SetUpOptions {
  */
 export async function setUpWorkspace(
   config: BootConfig,
-  {chezmoiRepo, mcpUrl, paths = POD_PATHS}: SetUpOptions = {},
+  {chezmoiRepo, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
 ): Promise<void> {
-  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, mcpUrl, paths});
+  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, mcpUrl, paths, socketPath});
 
   // Only exists after the first start. Pi then already has the prompt, in its last session
   const startedMarker = join(paths.volume, STARTED_MARKER);
@@ -81,15 +84,15 @@ export async function setUpWorkspace(
 }
 
 /**
- * Checks out the repos, applies the dotfiles and writes the project's instructions: all that Pi needs
- * before it starts.
+ * Checks out the repos, applies the dotfiles, writes the project's instructions and waits for the
+ * provider tokens: all that Pi needs before it starts.
  *
  * @throws {CommandError} If a repo cannot be checked out.
  */
 export async function writeWorkspace(
   {repos, instructions}: BootConfig,
   runner: CommandLauncher,
-  {chezmoiRepo, mcpUrl, paths = POD_PATHS}: SetUpOptions = {},
+  {chezmoiRepo, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
 ): Promise<void> {
   await checkOutRepos(repos, paths, runner);
   await bootDotfiles({
@@ -100,6 +103,9 @@ export async function writeWorkspace(
   });
   if (instructions !== null) {
     writeFileSync(paths.instructions, instructions);
+  }
+  if (socketPath !== undefined) {
+    await ensureProviderTokens(socketPath);
   }
 }
 

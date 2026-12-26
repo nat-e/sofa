@@ -98,7 +98,9 @@ beforeEach(async () => {
   questions = [];
   terminal = {
     isInteractive: true,
+    canPrompt: true,
     readInput: () => Promise.reject(new Error('Nothing to read')),
+    promptLine: () => Promise.reject(new Error('Nothing to type')),
     confirm(question) {
       questions.push(question);
       return Promise.resolve(true);

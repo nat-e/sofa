@@ -53,8 +53,10 @@ export const STATUS: StatusResponse = {
 /** An interactive terminal whose user does nothing. */
 export const TERMINAL: Terminal = {
   isInteractive: true,
+  canPrompt: true,
   readInput: () => Promise.reject(new Error('Nothing to read')),
   confirm: () => Promise.reject(new Error('Nothing to confirm')),
+  promptLine: () => Promise.reject(new Error('Nothing to type')),
   notify: () => undefined,
   promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
 };

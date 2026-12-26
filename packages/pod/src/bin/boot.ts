@@ -101,7 +101,11 @@ async function runJob(jobConfig: BootConfig): Promise<void> {
 /** Sets up a workspace for the user, which runs until Kubernetes stops the pod. */
 async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   let sshServer: SshServer | undefined;
-  await setUpWorkspace(workspaceConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO, mcpUrl});
+  await setUpWorkspace(workspaceConfig, {
+    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
+    mcpUrl,
+    socketPath: SOCKET_PATH,
+  });
   // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
   shutDownOnSignal(async () => {
     await stopTmux();

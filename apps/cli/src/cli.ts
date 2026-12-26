@@ -4,10 +4,12 @@ import {
   changeProjectPause,
   changeSchedulePause,
   createWorkspace,
+  deleteProviderLogin,
   deleteSchedule,
   fetchInbox,
   fetchProject,
   fetchProjects,
+  fetchProviders,
   fetchSchedules,
   fetchWorkspaces,
   fetchWorkspaceUrls,
@@ -26,6 +28,7 @@ import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
+import {formatLogin, formatProviders, logInToProvider, parseProvider} from './providers.ts';
 import {
   createScheduleWithPrompt,
   editSchedule,
@@ -48,6 +51,10 @@ const HELP = `Usage: sofa <command>
 Commands:
   status [--live] [--json]             Show the control plane's status
   inbox [--json]                       List what needs you, most urgent first
+  providers [--json]                   List the model subscriptions, and the state of their logins
+  login <provider> [--no-browser]      Sign in to a model subscription for all workspaces
+      [--json]
+  logout <provider> [--json]           Take a model subscription from all workspaces
   pause <project> [--json]             Keep a project from starting workspaces
   resume <project> [--json]            Let a project start workspaces again
   projects [--json]                    List the projects
@@ -81,6 +88,8 @@ Commands:
   schedules rm <schedule> [--json]     Delete a schedule
   schedules run <schedule> [--json]    Start a job of a schedule now
 
+A <provider> is anthropic, openai or google.
+
 A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 
 Options:
@@ -92,6 +101,7 @@ Options:
       --all             List the removed workspaces too, or sync all that run
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
+      --no-browser      Only print the address where to sign in, such as over SSH
       --wait            Wait until the copy is ready
       --json            Print JSON
       --tsv             Print a line for each workspace with tabs between fields, most urgent first
@@ -146,6 +156,31 @@ export async function runCli(
       rejectArguments(rest);
       const inbox = await fetchInbox(await loadApiUrl());
       return values.json ? JSON.stringify(inbox, null, 2) : formatInbox(inbox);
+    }
+    case 'providers': {
+      allowOptions(values, 'json');
+      rejectArguments(rest);
+      const providers = await fetchProviders(await loadApiUrl());
+      return values.json ? JSON.stringify(providers, null, 2) : formatProviders(providers);
+    }
+    case 'login': {
+      allowOptions(values, 'json', 'no-browser');
+      const [name, ...others] = rest;
+      const provider = parseProvider(name);
+      rejectArguments(others);
+      const opensBrowser = !values['no-browser'];
+      const status = await logInToProvider(await loadApiUrl(), provider, {opensBrowser}, terminal);
+      return values.json ? JSON.stringify(status, null, 2) : formatLogin(status);
+    }
+    case 'logout': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const provider = parseProvider(name);
+      rejectArguments(others);
+      const status = await deleteProviderLogin(await loadApiUrl(), provider);
+      return values.json
+        ? JSON.stringify(status, null, 2)
+        : `Logged out of ${provider}. Running workspaces updated.`;
     }
     case 'pause':
     case 'resume': {
@@ -485,6 +520,7 @@ function parseCliArgs(args: string[]) {
         'json': {type: 'boolean'},
         'live': {type: 'boolean'},
         'name': {type: 'string'},
+        'no-browser': {type: 'boolean'},
         'project': {type: 'string'},
         'prompt': {type: 'string'},
         'ssh': {type: 'boolean'},

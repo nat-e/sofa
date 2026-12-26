@@ -17,6 +17,7 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 import {Agent, ControlPlaneError, createControlPlaneClient} from './agent.ts';
 import {
   AgentConnection,
+  ensureProviderTokens,
   requestGitCredential,
   sendJobResult,
   sendReady,
@@ -40,6 +41,7 @@ let ackMessage: () => Promise<void>;
 /** The time of the last key press, or null if tmux does not answer. */
 let activitySec: number | null;
 let getGitCredential: (request: GitCredentialRequest) => Promise<GitCredentialResponse>;
+let syncTokens: () => Promise<void>;
 let agent: Agent;
 let readyCount: number;
 const connections: Array<{close(): void}> = [];
@@ -55,6 +57,7 @@ beforeEach(async () => {
   ackMessage = () => Promise.resolve();
   activitySec = null;
   getGitCredential = () => Promise.resolve(CREDENTIAL);
+  syncTokens = () => Promise.resolve();
   agent = createAgent();
   await agent.listen();
 });
@@ -87,6 +90,7 @@ function createAgent({heartbeatMs = 60_000, pollMs = 60_000} = {}): Agent {
     onReady() {
       readyCount++;
     },
+    syncTokens: () => syncTokens(),
     pollMs,
     ackTimeoutMs: 100,
     debounceMs: 30,
@@ -999,5 +1003,51 @@ describe('createControlPlaneClient', () => {
     const url = await startControlPlane([], () => ({status: 200, body}));
 
     await expect(createControlPlaneClient(url, 'secret').listMessages()).rejects.toThrow();
+  });
+});
+
+describe('the provider tokens', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockReturnValue();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('are waited for', async () => {
+    const synced = Promise.withResolvers<void>();
+    syncTokens = () => synced.promise;
+    let isDone = false;
+
+    const waiting = ensureProviderTokens(socketPath).then(() => {
+      isDone = true;
+    });
+    await sleep(50);
+    expect(isDone).toBe(false);
+    synced.resolve();
+
+    await waiting;
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<void>, string]>([
+    ['they do not come', () => Promise.reject(new Error('Down')), 'The control plane did not'],
+    ['they take too long', () => new Promise(() => undefined), 'sofa-agent did not answer'],
+  ])('only make an error in the log if %s', async (_name, sync, message) => {
+    syncTokens = sync;
+
+    await ensureProviderTokens(socketPath, {timeoutMs: 100});
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      'Pi starts without new provider tokens',
+      expect.objectContaining({message: expect.stringContaining(message)}),
+    );
+  });
+
+  it('only make an error in the log without sofa-agent', async () => {
+    await ensureProviderTokens(join(directory, 'missing.sock'));
+
+    expect(console.error).toHaveBeenCalledOnce();
   });
 });

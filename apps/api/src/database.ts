@@ -27,6 +27,9 @@ export const RESTRICT_VIOLATION = '23001';
 /** The keys of the advisory locks, which all tasks of the database share. */
 export const ADVISORY_LOCKS = {fillSlots: 57, reconcile: 63, syncSchedules: 73} as const;
 
+/** The keys of the advisory locks that let one process at a time refresh the login of a provider. */
+export const PROVIDER_REFRESH_LOCKS = {anthropic: 5901, openai: 5902, google: 5903} as const;
+
 /** A Prisma transaction. */
 export type Transaction = PostgresTransactionContext<Contract>;
 

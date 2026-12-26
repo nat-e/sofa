@@ -11,9 +11,11 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
 import type {BootConfig} from '@sofa/contract';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {fakeCommand} from '../test/fake-command.ts';
+import {Agent, createControlPlaneClient} from './agent.ts';
 import {setUpWorkspace, type WorkspacePaths} from './boot.ts';
 
 /** Text that a shell or tmux could run. */
@@ -113,6 +115,36 @@ it("gives Pi the project's tools before it starts", async () => {
   expect(JSON.parse(readFileSync(join(directory, 'seen'), 'utf8'))).toEqual({
     mcpServers: {sofa: {url: mcpUrl}},
   });
+});
+
+it('gives Pi the provider tokens before it starts', async () => {
+  const socketPath = join(directory, 'agent.sock');
+  const auth = join(paths.home, '.pi/agent/auth.json');
+  const agent = new Agent({
+    socketPath,
+    controlPlane: createControlPlaneClient('http://localhost:1', 'token'),
+    async syncTokens() {
+      await sleep(100);
+      writeFileSync(auth, 'the tokens');
+    },
+  });
+  await agent.listen();
+  onTestFinished(() => {
+    agent.close();
+  });
+  tmuxCalls = fakeCommand(bin, 'tmux', `cp '${auth}' '${directory}/seen'`);
+  const config: BootConfig = {
+    kind: 'task',
+    repos: [],
+    setupCommand: null,
+    devCommand: null,
+    instructions: null,
+    prompt: null,
+  };
+
+  await setUpWorkspace(config, {paths, socketPath});
+
+  expect(readFileSync(join(directory, 'seen'), 'utf8')).toBe('the tokens');
 });
 
 describe('repos', () => {

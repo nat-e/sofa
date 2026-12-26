@@ -11,9 +11,9 @@ const WORKSPACE_ID = '0197f3a0-0000-7000-8000-000000000003';
 
 let sql: Client;
 
-/** Inserts a row with a new ID, whatever its columns are called. */
+/** Inserts a row, with a new ID unless `row` has a provider as its key, whatever its columns are called. */
 async function insert(table: string, row: Record<string, unknown>): Promise<void> {
-  const values = {id: crypto.randomUUID(), ...row};
+  const values = 'provider' in row ? row : {id: crypto.randomUUID(), ...row};
   const columns = Object.keys(values).map(name => `"${name}"`);
   const parameters = columns.map((_, index) => `$${index + 1}`);
   await sql.query(
@@ -59,6 +59,13 @@ const WORKSPACE = {
 };
 const OTHER_WORKSPACE = {...WORKSPACE, name: 'a', tokenHash: null, previewToken: 'a'};
 const BRANCH = {workspaceId: WORKSPACE_ID, repo: 'app', branch: 'sofa/fix'};
+const PROVIDER_TOKEN = {
+  provider: 'openai',
+  encryptedBlob: 'v1:',
+  expiresAt: NOW,
+  revision: RUN_ID,
+  updatedAt: NOW,
+};
 const MESSAGE = {workspaceId: WORKSPACE_ID, text: 'Do it', createdAt: NOW};
 
 beforeEach(async () => {
@@ -112,6 +119,7 @@ it.each([
   ['Workspace', {...OTHER_WORKSPACE, projectId: SERVICE_ID}, 'Workspace_projectId_fkey'],
   ['WorkspaceBranch', BRANCH, 'WorkspaceBranch_workspaceId_repo_key'],
   ['Message', {...MESSAGE, workspaceId: SERVICE_ID}, 'Message_workspaceId_fkey'],
+  ['ProviderToken', {...PROVIDER_TOKEN, provider: 'mistral'}, 'provider_token_provider_valid'],
 ])('refuses the %s %j', async (table, row, constraint) => {
   await expect(insert(table, row)).rejects.toThrow(constraint);
 });
@@ -192,6 +200,14 @@ it('deletes the config of a project with it', async () => {
     const {rowCount} = await sql.query(`SELECT FROM "${table}"`);
     expect(rowCount, table).toBe(0);
   }
+});
+
+it('stores one login for each provider, which works at first', async () => {
+  await insert('ProviderToken', PROVIDER_TOKEN);
+
+  await expect(insert('ProviderToken', PROVIDER_TOKEN)).rejects.toThrow('ProviderToken_pkey');
+  const {rows} = await sql.query('SELECT "needsLogin", "lastError" FROM "ProviderToken"');
+  expect(rows).toEqual([{needsLogin: false, lastError: null}]);
 });
 
 it('stores no JSON', async () => {
