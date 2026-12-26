@@ -1,4 +1,9 @@
-import {isAllowedPreviewPort, type PreviewUrl} from '@sofa/contract';
+import {
+  isAllowedPreviewPort,
+  type Preview,
+  PreviewNameSchema,
+  type PreviewUrl,
+} from '@sofa/contract';
 
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DOMAIN_PATTERN = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})+$`);
@@ -7,13 +12,7 @@ const DOMAIN_PATTERN = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})+$`);
 const MAX_DOMAIN_LENGTH = 189;
 
 /** The label of a preview's host: the preview's name, then the token of its workspace. */
-const PREVIEW_LABEL_PATTERN = /^([a-z](?:[a-z0-9-]{0,28}[a-z0-9])?)-([0-9a-f]{32})$/;
-
-/** A port of a workspace to open in a browser, as it is stored: it can be one that is refused. */
-export interface Preview {
-  name: string;
-  port: number;
-}
+const PREVIEW_LABEL_PATTERN = /^(.+)-([0-9a-f]{32})$/;
 
 /** The parts of a preview's host. */
 export interface PreviewHost {
@@ -53,21 +52,24 @@ export function buildPreviewUrls(
     .map(({name, port}) => ({name, port, url: `https://${name}-${previewToken}.${previewDomain}`}));
 }
 
-/** Returns whether a `Host` header is this domain or anything under it. */
-export function isUnderDomain(hostHeader: string, domain: string): boolean {
-  return `.${normalizeHost(hostHeader)}`.endsWith(`.${domain}`);
+/** What a `Host` header has to do with previews. */
+interface PreviewHostMatch {
+  /** Whether it is the domain of previews or anything under it. */
+  isUnderDomain: boolean;
+  /** The parts of the host, or null if it cannot be a preview's. */
+  host: PreviewHost | null;
 }
 
-/** Returns the parts of the host of a preview under this domain, or null for any other host. */
-export function parsePreviewHost(hostHeader: string, previewDomain: string): PreviewHost | null {
+/** Compares a `Host` header with the domain that previews are under, which no host is without one. */
+export function matchPreviewHost(hostHeader = '', previewDomain?: string): PreviewHostMatch {
   const canonicalHost = normalizeHost(hostHeader);
-  const suffix = `.${previewDomain}`;
-  if (!canonicalHost.endsWith(suffix)) {
-    return null;
+  if (previewDomain === undefined || !`.${canonicalHost}`.endsWith(`.${previewDomain}`)) {
+    return {isUnderDomain: false, host: null};
   }
-  const [, previewName, previewToken] =
-    PREVIEW_LABEL_PATTERN.exec(canonicalHost.slice(0, -suffix.length)) ?? [];
-  return previewName && previewToken ? {previewName, previewToken, canonicalHost} : null;
+  const label = canonicalHost.slice(0, -`.${previewDomain}`.length);
+  const [, previewName = '', previewToken] = PREVIEW_LABEL_PATTERN.exec(label) ?? [];
+  const isPreview = previewToken && PreviewNameSchema.safeParse(previewName).success;
+  return {isUnderDomain: true, host: isPreview ? {previewName, previewToken, canonicalHost} : null};
 }
 
 /** Returns a `Host` header in lowercase, without its port and then a trailing dot. */

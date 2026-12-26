@@ -50,6 +50,7 @@ let publicServer: PublicServer;
 let publicPort: number;
 /** The dev server in the pod. */
 let pod: Server;
+let podPort: number;
 /** Its WebSockets that the proxy has not ended. */
 let podSockets: Set<Duplex>;
 let onRequest: (request: IncomingMessage, response: ServerResponse) => void;
@@ -70,7 +71,9 @@ beforeEach(async () => {
   });
   sockets = [];
   podSockets = new Set();
-  onRequest = (_request, response) => response.end('hello');
+  onRequest = (_request, response) => {
+    response.end('hello');
+  };
   onUpgrade = (_request, socket) => {
     socket.write(`${SWITCHING}\r\n`);
     socket.pipe(socket);
@@ -81,11 +84,14 @@ beforeEach(async () => {
   pod.on('upgrade', (request, socket, head) => {
     podSockets.add(socket);
     socket.on('error', () => undefined);
-    socket.on('end', () => podSockets.delete(socket));
-    socket.on('close', () => podSockets.delete(socket));
+    for (const event of ['end', 'close']) {
+      socket.on(event, () => {
+        podSockets.delete(socket);
+      });
+    }
     onUpgrade(request, socket, head);
   });
-  const port = await listen(pod);
+  podPort = await listen(pod);
 
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
@@ -94,8 +100,8 @@ beforeEach(async () => {
   await startServer();
 
   const previews = [
-    {name: 'web', port},
-    {name: 'admin-api', port: port === 5173 ? 5174 : 5173},
+    {name: 'web', port: podPort},
+    {name: 'admin-api', port: podPort === 5173 ? 5174 : 5173},
   ];
   await createProject(database, ProjectConfigSchema.parse({name: 'life', previews}));
   id = (await createWorkspace(database, {project: 'life', name: 'taxes'}))?.id ?? '';
@@ -286,7 +292,7 @@ describe('HTTP', () => {
     });
     expect(requests[0]?.url).toBe(`/a%20b/?${QUERY}`);
     expect(requests[0]?.headers).toEqual({
-      host,
+      'host': host,
       'connection': 'close',
       'cookie': 'session=1',
       'x-forwarded-for': '203.0.113.7, 127.0.0.1',
@@ -333,9 +339,7 @@ describe('HTTP', () => {
 
   it('finds a preview with a hyphen in its name', async () => {
     await sql.query(`UPDATE "Preview" SET port = 65000 WHERE name = 'web'`);
-    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
-    const {port} = pod.address() as AddressInfo;
-    await sql.query(`UPDATE "Preview" SET port = $1 WHERE name = 'admin-api'`, [port]);
+    await sql.query(`UPDATE "Preview" SET port = $1 WHERE name = 'admin-api'`, [podPort]);
 
     const {body} = await send({headers: {host: `admin-api-${previewToken}.${DOMAIN}`}});
 
@@ -369,7 +373,7 @@ describe('HTTP', () => {
     });
 
     expect(podHeaders).toEqual({
-      host,
+      'host': host,
       'connection': 'close',
       'x-forwarded-for': '127.0.0.1',
       'x-forwarded-host': host,
@@ -462,7 +466,9 @@ describe('HTTP', () => {
     await expect.poll(() => logs).toContain('"kind":"preview"');
     release();
     cluster.before = () => undefined;
-    onRequest = (_request, response) => response.end();
+    onRequest = (_request, response) => {
+      response.end();
+    };
     await send();
 
     expect(onPodRequest).not.toHaveBeenCalled();
@@ -486,11 +492,36 @@ describe('HTTP', () => {
   );
 
   it.each<[string, (socket: Duplex) => void]>([
-    ['closes the connection', socket => socket.destroy()],
-    ['sends garbage', socket => socket.end('garbage')],
-    ['answers with an invalid status', socket => socket.end('HTTP/1.1 000 A\r\n\r\n')],
-    ['answers with an invalid header', socket => socket.end('HTTP/1.1 200 A\r\na: \x01\r\n\r\n')],
-    ['switches protocols', socket => socket.write(`${SWITCHING}\r\n`)],
+    [
+      'closes the connection',
+      socket => {
+        socket.destroy();
+      },
+    ],
+    [
+      'sends garbage',
+      socket => {
+        socket.end('garbage');
+      },
+    ],
+    [
+      'answers with an invalid status',
+      socket => {
+        socket.end('HTTP/1.1 000 A\r\n\r\n');
+      },
+    ],
+    [
+      'answers with an invalid header',
+      socket => {
+        socket.end('HTTP/1.1 200 A\r\na: \x01\r\n\r\n');
+      },
+    ],
+    [
+      'switches protocols',
+      socket => {
+        socket.write(`${SWITCHING}\r\n`);
+      },
+    ],
   ])('answers with 502 when the pod %s', async (_name, answer) => {
     onRequest = request => {
       answer(request.socket);
@@ -735,7 +766,7 @@ describe('WebSockets', () => {
     ]);
     expect(podUrl).toBe(`/hmr?${QUERY}`);
     expect(podHeaders).toEqual({
-      host,
+      'host': host,
       'connection': 'Upgrade',
       'upgrade': 'websocket',
       'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
@@ -758,15 +789,15 @@ describe('WebSockets', () => {
     });
   });
 
-  const [CONNECTION = '', UPGRADE = '', KEY = '', VERSION = ''] = WEBSOCKET_HEADERS;
+  const [connection = '', upgrade = '', key = '', version = ''] = WEBSOCKET_HEADERS;
 
   it.each([
     ['another method', {requestLine: 'POST / HTTP/1.1'}],
     ['a URL that names a host', {requestLine: 'GET http://a.example/ HTTP/1.1'}],
-    ['HTTP/2', {headers: [CONNECTION, 'Upgrade: h2c', KEY, VERSION]}],
-    ['several protocols', {headers: [CONNECTION, 'Upgrade: websocket, h2c', KEY, VERSION]}],
-    ['no key', {headers: [CONNECTION, UPGRADE, VERSION]}],
-    ['an empty key', {headers: [CONNECTION, UPGRADE, 'Sec-WebSocket-Key:', VERSION]}],
+    ['HTTP/2', {headers: [connection, 'Upgrade: h2c', key, version]}],
+    ['several protocols', {headers: [connection, 'Upgrade: websocket, h2c', key, version]}],
+    ['no key', {headers: [connection, upgrade, version]}],
+    ['an empty key', {headers: [connection, upgrade, 'Sec-WebSocket-Key:', version]}],
     ['a body', {headers: [...WEBSOCKET_HEADERS, 'Content-Length: 4'], head: 'body'}],
   ])('refuses %s', async (_name, options) => {
     const onPodUpgrade = vi.fn<() => void>();
@@ -830,6 +861,76 @@ describe('WebSockets', () => {
     ]);
   });
 
+  it.each([
+    ['204 No Content', undefined],
+    ['304 Not Modified', undefined],
+    ['304 Not Modified', '1234'],
+  ])('adds no length to %s, which had %s', async (status, length) => {
+    onUpgrade = (_request, socket) => {
+      const header = length === undefined ? '' : `Content-Length: ${length}\r\n`;
+      socket.end(`HTTP/1.1 ${status}\r\nX-Pod: 1\r\n${header}\r\n`);
+    };
+
+    const [start = '', body] = (await readAll(sendUpgrade())).split('\r\n\r\n');
+
+    expect(body).toBe('');
+    expect(start.split('\r\n').toSorted()).toEqual([
+      `HTTP/1.1 ${status}`,
+      'connection: close',
+      ...(length === undefined ? [] : [`content-length: ${length}`]),
+      'referrer-policy: no-referrer',
+      'x-pod: 1',
+      'x-robots-tag: noindex, nofollow',
+    ]);
+  });
+
+  it.each(['204 No Content', '101 Switching Protocols'])(
+    'drops the length that the pod gives to %s',
+    async status => {
+      onUpgrade = (_request, socket) => {
+        const upgrade = status.startsWith('101')
+          ? 'Connection: Upgrade\r\nUpgrade: websocket\r\n'
+          : '';
+        socket.end(`HTTP/1.1 ${status}\r\n${upgrade}Content-Length: 0\r\n\r\n`);
+      };
+
+      const answer = await readAll(sendUpgrade());
+
+      expect(answer).toContain(`HTTP/1.1 ${status}\r\n`);
+      expect(answer).not.toContain('content-length');
+    },
+  );
+
+  it.each([
+    [
+      'of the pod',
+      'HTTP/1.1 403 Forbidden\r\n\r\nwrong origin',
+      /^HTTP\/1\.1 403 .*wrong origin$/s,
+    ],
+    ['of its own', '', /^HTTP\/1\.1 502 .*this preview\n$/s],
+  ])(
+    'sends a whole refusal %s to a browser that ended its side',
+    async (_name, answer, expected) => {
+      publicServer.server.once('connection', (socket: Socket) => {
+        // Like a slow network, which has not sent the refusal yet when the browser ends its side
+        const write = socket._write.bind(socket);
+        vi.spyOn(socket, '_write').mockImplementation((...args) => {
+          setTimeout(() => {
+            write(...args);
+          }, 100);
+        });
+      });
+      const connection = sendUpgrade();
+      onUpgrade = (_request, socket) => {
+        // The proxy reads the end only after the data, once it refuses
+        connection.socket.end('early');
+        socket.end(answer);
+      };
+
+      expect(await readAll(connection)).toMatch(expected);
+    },
+  );
+
   it('cuts a long refusal at 64 KiB', async () => {
     onUpgrade = (_request, socket) => {
       socket.end(`HTTP/1.1 400 Bad Request\r\n\r\n${'a'.repeat(100_000)}`);
@@ -879,8 +980,18 @@ describe('WebSockets', () => {
   });
 
   it.each<[string, (socket: Socket) => void]>([
-    ['disconnects', socket => socket.resetAndDestroy()],
-    ['says that it ends', socket => socket.end()],
+    [
+      'disconnects',
+      socket => {
+        socket.resetAndDestroy();
+      },
+    ],
+    [
+      'says that it ends',
+      socket => {
+        socket.end();
+      },
+    ],
   ])('ends the handshake when the browser %s', async (_name, leave) => {
     onUpgrade = (_request, socket) => {
       socket.resume();
@@ -983,11 +1094,15 @@ describe('close', () => {
     await startServer({drainTimeoutMs: 500});
     const events: string[] = [];
     const webSocket = await openWebSocket();
-    webSocket.socket.on('close', () => events.push('websocket'));
+    webSocket.socket.on('close', () => {
+      events.push('websocket');
+    });
     onRequest = ({url}, response) => {
       response.write('start;');
       if (url === '/quick') {
-        setTimeout(() => response.end('end'), 100);
+        setTimeout(() => {
+          response.end('end');
+        }, 100);
       }
     };
     const quick = await open({path: '/quick'});
@@ -1020,5 +1135,19 @@ describe('close', () => {
 
     expect(await readAll(connection)).toBe('');
     await expect.poll(() => podSockets.size).toBe(0);
+  });
+
+  it('refuses a WebSocket that a connection asks for meanwhile', async () => {
+    await startServer({drainTimeoutMs: 60_000});
+    const connected = once(publicServer.server, 'connection');
+    const connection = sendRaw('GET / HTTP/1.1', `Host: ${host}`, '');
+    const [serverSocket]: Socket[] = await connected;
+    await expect.poll(() => serverSocket?.bytesRead).toBeGreaterThan(0);
+
+    const closed = publicServer.close();
+    connection.socket.write([...WEBSOCKET_HEADERS, '', ''].join('\r\n'));
+
+    expect(await readAll(connection)).toMatch(/^HTTP\/1\.1 503 /);
+    await closed;
   });
 });

@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {PREVIEW_TOKEN} from '../test/fixtures.ts';
-import {buildPreviewUrls, parsePreviewDomain, parsePreviewHost} from './preview-url.ts';
+import {buildPreviewUrls, matchPreviewHost, parsePreviewDomain} from './preview-url.ts';
 
 const DOMAIN = 'preview.example';
 /** The longest domain with room for the label of a preview. */
@@ -38,7 +38,7 @@ describe('parsePreviewDomain', () => {
   });
 });
 
-describe('parsePreviewHost', () => {
+describe('matchPreviewHost', () => {
   it.each([
     ['web', `web-${PREVIEW_TOKEN}.${DOMAIN}`],
     ['web', `WEB-${PREVIEW_TOKEN.toUpperCase()}.Preview.Example`],
@@ -48,16 +48,19 @@ describe('parsePreviewHost', () => {
     ['a-b--c', `a-b--c-${PREVIEW_TOKEN}.${DOMAIN}`],
     ['a'.repeat(30), `${'a'.repeat(30)}-${PREVIEW_TOKEN}.${DOMAIN}`],
   ])('finds the preview %s in %s', (previewName, host) => {
-    expect(parsePreviewHost(host, DOMAIN)).toEqual({
-      previewName,
-      previewToken: PREVIEW_TOKEN,
-      canonicalHost: `${previewName}-${PREVIEW_TOKEN}.${DOMAIN}`,
+    expect(matchPreviewHost(host, DOMAIN)).toEqual({
+      isUnderDomain: true,
+      host: {
+        previewName,
+        previewToken: PREVIEW_TOKEN,
+        canonicalHost: `${previewName}-${PREVIEW_TOKEN}.${DOMAIN}`,
+      },
     });
   });
 
   it.each([
-    '',
     DOMAIN,
+    `${DOMAIN.toUpperCase()}.:443`,
     `.${DOMAIN}`,
     `web.${DOMAIN}`,
     `${PREVIEW_TOKEN}.${DOMAIN}`,
@@ -68,12 +71,26 @@ describe('parsePreviewHost', () => {
     `web-${PREVIEW_TOKEN.slice(1)}g.${DOMAIN}`,
     `${'a'.repeat(31)}-${PREVIEW_TOKEN}.${DOMAIN}`,
     `a.web-${PREVIEW_TOKEN}.${DOMAIN}`,
+  ])('finds no preview in "%s"', host => {
+    expect(matchPreviewHost(host, DOMAIN)).toEqual({isUnderDomain: true, host: null});
+  });
+
+  it.each([
+    '',
+    undefined,
     `web-${PREVIEW_TOKEN}.${DOMAIN}..`,
     `web-${PREVIEW_TOKEN}.${DOMAIN}.evil.example`,
     `web-${PREVIEW_TOKEN}.evil${DOMAIN}`,
     `web-${PREVIEW_TOKEN}.previewxexample`,
-  ])('finds none in "%s"', host => {
-    expect(parsePreviewHost(host, DOMAIN)).toBeNull();
+  ])('leaves "%s" to others', host => {
+    expect(matchPreviewHost(host, DOMAIN)).toEqual({isUnderDomain: false, host: null});
+  });
+
+  it('leaves every host to others without a domain', () => {
+    expect(matchPreviewHost(`web-${PREVIEW_TOKEN}.${DOMAIN}`)).toEqual({
+      isUnderDomain: false,
+      host: null,
+    });
   });
 });
 

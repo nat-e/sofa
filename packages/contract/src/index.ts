@@ -17,7 +17,9 @@ export {
 export {
   isAllowedPreviewPort,
   type ParseProjectResult,
-  PreviewConfigSchema,
+  type Preview,
+  PreviewNameSchema,
+  PreviewSchema,
   type Project,
   type ProjectConfig,
   ProjectConfigSchema,

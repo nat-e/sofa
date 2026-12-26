@@ -3,6 +3,7 @@ import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
   type CreateWorkspaceRequest,
+  type Preview,
   type Project,
   type RepoAccess,
   type Workspace,
@@ -22,7 +23,6 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import {log} from './log.ts';
-import type {Preview} from './preview-url.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
@@ -672,7 +672,7 @@ export async function authenticateWorkspace(
       )
       .first(),
   );
-  if (!row?.tokenHash || !timingSafeEqual(Buffer.from(row.tokenHash), Buffer.from(hash))) {
+  if (!row?.tokenHash || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = ACTIVE_STATES.find(active => active === row.state);
