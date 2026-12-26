@@ -2,7 +2,6 @@ import {createHash, randomUUID} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {
-  type Settings,
   type StatusResponse,
   StatusResponseSchema,
   type Workspace,
@@ -166,13 +165,6 @@ export const statusCache = {
    */
   async fetch(apiUrl: string): Promise<StatusResponse> {
     return (await CACHES.status.fetch(apiUrl)).status;
-  },
-
-  /** Puts the current settings in the last known status, which stays as old as it was. */
-  async patch(apiUrl: string, {paused, maxLargeWorkspaces}: Settings): Promise<void> {
-    await CACHES.status.update(apiUrl, ({status}) => ({
-      status: {...status, paused, maxLargeWorkspaces},
-    }));
   },
 
   /** Starts a process that refreshes the status, unless one runs or just did. Never waits for it. */

@@ -31,8 +31,6 @@ export const STATUS: StatusResponse = {
   version: 'sha-1234567',
   minCliVersion: '0.2.0',
   database: 'ok',
-  paused: false,
-  maxLargeWorkspaces: 4,
 };
 
 /** An interactive terminal whose user does nothing. */

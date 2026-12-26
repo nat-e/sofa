@@ -644,19 +644,15 @@ describe('a job', () => {
     expect(await jobCount()).toBe(1);
   });
 
-  it.each([
-    ['SOFA_PAUSED', 'INSERT INTO "Settings" (id, paused, "updatedAt") VALUES (1, true, now())'],
-    ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
-  ])('does not start with %s', async (code, statement) => {
+  it('does not start while its project is paused', async () => {
     const {id} = await create();
-    await sql.query('DELETE FROM "Settings"');
-    await sql.query(statement);
+    await sql.query('UPDATE "Project" SET paused = true');
 
     await trigger(id);
     const response = await request('POST', `schedules/${id}/run`);
 
     expect(response.status).toBe(409);
-    expect((await errorOf(response)).code).toBe(code);
+    expect((await errorOf(response)).code).toBe('PROJECT_PAUSED');
     expect(await jobCount()).toBe(0);
     expect((await read(id)).lastRunAt).toBeNull();
   });

@@ -11,8 +11,6 @@ describe('StatusResponseSchema', () => {
     version: 'dev',
     minCliVersion: '0.1.0',
     database: 'ok',
-    paused: false,
-    maxLargeWorkspaces: 4,
   };
 
   it('drops unknown fields, so older CLIs accept newer responses', () => {

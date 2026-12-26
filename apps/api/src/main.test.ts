@@ -193,8 +193,6 @@ describe('with Postgres', () => {
       version: 'sha-1234567',
       minCliVersion: MIN_CLI_VERSION,
       database: 'ok',
-      paused: false,
-      maxLargeWorkspaces: 4,
     });
 
     const health = await api.get('private', '/healthz', /* cliVersion= */ null);
@@ -235,7 +233,6 @@ describe('with Postgres', () => {
         '/v1/projects',
         '/v1/schedules',
         '/v1/inbox',
-        '/v1/settings',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
       ]) {

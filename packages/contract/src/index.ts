@@ -1,5 +1,4 @@
 import {z} from 'zod';
-import {SettingsSchema} from './settings.ts';
 
 export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
@@ -77,12 +76,6 @@ export {
   parseScheduleYaml,
 } from './schedule-yaml.ts';
 export {
-  type Settings,
-  SettingsSchema,
-  type UpdateSettingsRequest,
-  UpdateSettingsRequestSchema,
-} from './settings.ts';
-export {
   MAX_COMMAND_ERROR_LENGTH,
   type PodCommand,
   type PodCommandResult,
@@ -158,7 +151,6 @@ export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
-  ...SettingsSchema.shape,
 });
-/** The control plane's version, settings and database state. */
+/** The control plane's version and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

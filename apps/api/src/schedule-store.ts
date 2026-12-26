@@ -174,7 +174,7 @@ interface SpawnOptions extends ScheduleScope {
  * has two unfinished jobs. Returns null if there is no schedule with this ID, or if its cron
  * expression triggers it while it is paused.
  *
- * @throws {WorkspaceRefusalError} If its last job has not ended, or Sofa or its project is paused.
+ * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function spawnScheduledWorkspace(

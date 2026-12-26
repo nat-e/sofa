@@ -263,7 +263,6 @@ describe('POST /v1/projects/:name/prepare', () => {
   });
 
   it.each([
-    ['SOFA_PAUSED', 'INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())'],
     ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
     ['PROJECT_NOT_PREPARABLE', 'SELECT 1'],
   ])('refuses with %s', async (code, statement) => {
@@ -431,14 +430,6 @@ describe('each night', () => {
     ]);
   });
 
-  it('does nothing while Sofa is paused', async () => {
-    await sql.query('INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())');
-
-    await requestNightlyPrepares(database);
-
-    expect(await readRow()).toMatchObject({prepareRequest: null});
-  });
-
   it('runs as a job on a schedule', async () => {
     await manager.start();
     const {rows} = await sql.query(
@@ -516,31 +507,16 @@ describe('the slots', () => {
     expect(results.flatMap(({prepares}) => prepares)).toHaveLength(1);
   });
 
-  it('go to large workspaces first, and are shared with large prepares', async () => {
-    await sql.query('INSERT INTO "Settings" ("maxLargeWorkspaces", "updatedAt") VALUES (1, now())');
+  it('go to every workspace and a prepare next to them, whatever their size', async () => {
     await requestPrepare(database, 'watch_club', {fresh: false});
-    await createWorkspace(database, {project: 'watch_club', name: 'first'});
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      await createWorkspace(database, {project: 'watch_club', name});
+    }
 
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 1});
+    const {prepares, workspaceCount} = await fill();
 
-    // A small one does not wait for the large one
-    await add('small', {size: 'small'});
-    expect((await fill()).prepares).toHaveLength(1);
-    await finish();
-
-    await sql.query(`UPDATE "Workspace" SET state = 'asleep'`);
-    expect((await fill()).prepares).toHaveLength(1);
-    await createWorkspace(database, {project: 'watch_club', name: 'second'});
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 0});
-    await finish();
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 1});
-  });
-
-  it('go to no prepare while Sofa is paused', async () => {
-    await requestPrepare(database, 'watch_club', {fresh: false});
-    await sql.query('UPDATE "Settings" SET paused = true');
-
-    expect((await fill()).prepares).toEqual([]);
+    expect(workspaceCount).toBe(5);
+    expect(prepares).toHaveLength(1);
   });
 });
 

@@ -37,9 +37,7 @@ describe('sofa status', () => {
     expect(await runCli(['status'])).toMatchInlineSnapshot(`
       "Version:               sha-1234567
       Minimum CLI version:   0.2.0
-      Database:              ok
-      Paused:                no
-      Max large workspaces:  4"
+      Database:              ok"
     `);
     expect(requests[0]?.url).toBe('/v1/status');
     expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.2.0');
@@ -79,16 +77,14 @@ describe('sofa status', () => {
   it('waits for the API with --live, and keeps the last known status if it fails', async () => {
     answer = {status: 200, body: JSON.stringify(STATUS)};
     await runCli(['status']);
-    answer = {status: 200, body: JSON.stringify({...STATUS, paused: true})};
-    expect(JSON.parse(await runCli(['status', '--live', '--json']))).toEqual({
-      ...STATUS,
-      paused: true,
-    });
+    const newStatus = {...STATUS, version: 'sha-7654321'};
+    answer = {status: 200, body: JSON.stringify(newStatus)};
+    expect(JSON.parse(await runCli(['status', '--live', '--json']))).toEqual(newStatus);
 
     answer = {status: 503, body: ''};
     await expect(runCli(['status', '--live'])).rejects.toThrow('HTTP 503');
 
-    expect(await runCli(['status'])).toMatch(/Paused: +yes/);
+    expect(await runCli(['status'])).toContain('sha-7654321');
   });
 
   it('asks to upgrade when the API requires a newer CLI', async () => {
@@ -112,7 +108,7 @@ describe('sofa status', () => {
     ],
     [502, 'Bad gateway', 'HTTP 502'],
     [200, '<html>', 'did not answer like a Sofa API'],
-    [200, JSON.stringify({...STATUS, paused: undefined}), 'did not answer like a Sofa API'],
+    [200, JSON.stringify({...STATUS, database: undefined}), 'did not answer like a Sofa API'],
   ])('fails when the API answers %i %s', async (status, body, message) => {
     answer = {status, body};
 
@@ -143,6 +139,7 @@ it.each(['--help', '-h'])('prints the help with %s', async option => {
 it.each([
   [[], /^Usage: sofa/],
   [['stop'], /^Unknown command: stop/],
+  [['settings'], /^Unknown command: settings/],
   [['status', '--yaml'], /--yaml/],
 ])('rejects the arguments %j', async (args, message) => {
   const run = runCli(args);
@@ -168,19 +165,9 @@ it.each([
   [['ls', '--ssh'], /--ssh/],
   [['urls', 'a', 'b'], /^Too many arguments: b/],
   [['urls', 'a', '--live'], /--live/],
-  [['pause', ''], /^Give the name of a project/],
   [['pause', 'a', 'b'], /^Too many arguments: b/],
   [['pause', '--resume'], /--resume/],
-  [['resume', ''], /^Give the name of a project/],
   [['resume', '--all'], /--all/],
-  [['settings', 'paused'], /^Too many arguments: paused/],
-  [['settings', '--live'], /--live/],
-  [['settings', '--max-large', ''], /^Invalid --max-large ""/],
-  [['settings', '--max-large', '0'], /^Invalid --max-large "0"/],
-  [['settings', '--max-large=-1'], /^Invalid --max-large "-1"/],
-  [['settings', '--max-large', '1.5'], /^Invalid --max-large "1.5"/],
-  [['settings', '--max-large', '1e3'], /^Invalid --max-large "1e3"/],
-  [['settings', '--max-large', '2147483648'], /^Invalid --max-large "2147483648"/],
   [['_connect'], /^Give the name of a workspace/],
   [['_connect', 'a', 'b'], /^Too many arguments: b/],
   [['ls', '--tsv', '--json', '--live'], /^Choose --tsv or --json/],

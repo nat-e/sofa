@@ -5,7 +5,6 @@ export type WorkspaceRefusalCode =
   | 'PROJECT_PAUSED'
   | 'SCHEDULE_ALREADY_EXISTS'
   | 'SCHEDULE_ALREADY_RUNNING'
-  | 'SOFA_PAUSED'
   | 'WORKSPACE_ALREADY_EXISTS'
   | 'WORKSPACE_NOT_ATTACHABLE'
   | 'WORKSPACE_NOT_FAILED'
@@ -15,7 +14,7 @@ export type WorkspaceRefusalCode =
   | 'WORKSPACE_NOT_SYNCABLE'
   | 'WORKSPACE_NOT_WAKEABLE';
 
-/** An error thrown when the state of a workspace, schedule, project or Sofa does not allow a request. */
+/** An error thrown when the state of a workspace, schedule or project does not allow a request. */
 export class WorkspaceRefusalError extends Error {
   override readonly name = 'WorkspaceRefusalError';
   readonly code: WorkspaceRefusalCode;
@@ -32,13 +31,7 @@ export function describeAutonomousKind(kind: AutonomousKind): string {
 }
 
 /** Returns the error that keeps the workspaces and prepares of a project from starting, or null. */
-export function findPause(
-  settings: {paused: boolean},
-  project: {name: string; paused: boolean},
-): WorkspaceRefusalError | null {
-  if (settings.paused) {
-    return new WorkspaceRefusalError('SOFA_PAUSED', 'Sofa is paused');
-  }
+export function findPause(project: {name: string; paused: boolean}): WorkspaceRefusalError | null {
   return project.paused
     ? new WorkspaceRefusalError('PROJECT_PAUSED', `Project ${project.name} is paused`)
     : null;

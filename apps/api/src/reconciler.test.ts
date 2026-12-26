@@ -826,17 +826,14 @@ describe('with the jobs', () => {
     await sql.query(`UPDATE pgboss.job SET start_after = now() WHERE state = 'retry'`);
   }
 
-  it('starts the fifth large workspace once one of the others crashes, then retries it', async () => {
+  it('starts a workspace that waits once another one crashes, then retries that one', async () => {
+    await sql.query('UPDATE "Project" SET "maxWorkspaces" = 1');
     await manager.start();
-    const ids: string[] = [];
-    for (const name of ['l1', 'l2', 'l3', 'l4', 'l5']) {
-      ids.push(await create(name, 'watch_club'));
-    }
-    const [first = '', ...others] = ids;
-    const fifth = others.at(-1) ?? '';
+    const first = await create('first', 'watch_club');
+    const second = await create('second', 'watch_club');
     const token = await waitForToken(first);
     expect(await report(token)).toBe(200);
-    expect(await stateOf(fifth)).toBe('queued');
+    expect(await stateOf(second)).toBe('queued');
     const pvc = cluster.pvcs.get(`ws-${first}`);
     cluster.changePod(`ws-${first}`, withContainer('workspace', OOM_KILLED));
 
@@ -844,10 +841,10 @@ describe('with the jobs', () => {
 
     expect(await stateOf(first)).toBe('failed');
     expect(await report(token)).toBe(401);
-    await waitForToken(fifth);
+    await waitForToken(second);
 
-    await manager.retry('l1');
-    await manager.remove('l5');
+    await manager.retry('first');
+    await manager.remove('second');
     expect(await report(await waitForToken(first))).toBe(200);
     await reconciler.reconcileOnce();
     expect(await stateOf(first)).toBe('running');

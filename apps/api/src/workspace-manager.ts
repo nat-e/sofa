@@ -5,8 +5,6 @@ import {
   type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
-  type Settings,
-  type UpdateSettingsRequest,
   WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceConnectResponse,
@@ -36,7 +34,6 @@ import {
 } from './prepare-store.ts';
 import {findProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
-import {updateSettings} from './settings-store.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -241,7 +238,7 @@ export class WorkspaceManager {
    * Creates a workspace, which starts when there is a slot for it. Returns null if its project does
    * not exist.
    *
-   * @throws {WorkspaceRefusalError} If its name is taken, or Sofa or its project is paused.
+   * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async create(request: CreateWorkspaceRequest): Promise<Workspace | null> {
@@ -256,8 +253,8 @@ export class WorkspaceManager {
    * Queues a failed workspace again, which then starts on the volume it had. Returns it, or null if
    * there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or Sofa or its
-   *     project is paused.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or its project is
+   *     paused.
    * @throws {DatabaseUnavailableError}
    */
   async retry(idOrName: string): Promise<Workspace | null> {
@@ -295,8 +292,8 @@ export class WorkspaceManager {
    * Wakes a workspace, which then starts on the volume it had. One that is still `sleeping` does so
    * once its pod is gone. Returns it, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or
-   *     its project is paused.
+   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while its
+   *     project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async wake(idOrName: string): Promise<Workspace | null> {
@@ -315,7 +312,7 @@ export class WorkspaceManager {
    * workspace, and the first such message tells `onWorkspaceWakeLimit`. Its errors are only logged.
    *
    * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
-   *     start while Sofa or its project is paused.
+   *     start while its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async sendMessage(
@@ -397,7 +394,7 @@ export class WorkspaceManager {
    * Requests a prepare of a project's copy, which starts when there is a slot for it. Returns the
    * project, or null if there is none with this name.
    *
-   * @throws {WorkspaceRefusalError} If Sofa or the project is paused.
+   * @throws {WorkspaceRefusalError} If the project is paused.
    * @throws {ProjectNotPreparableError} If a copy of the project would be empty.
    * @throws {DatabaseUnavailableError}
    */
@@ -421,7 +418,7 @@ export class WorkspaceManager {
       const runId = result.endedRunId;
       this.onPrepareRevoked(runId);
       try {
-        // Now, as its slot may go to another large pod at once
+        // Now, as its slot may go to another prepare at once
         await this.cluster.deletePreparePod(runId, {timeoutMs: INLINE_TIMEOUT_MS});
       } catch (error) {
         log.warn('Prepare pod not deleted yet', {runId, error});
@@ -446,22 +443,6 @@ export class WorkspaceManager {
       await this.requestSchedule();
     }
     return result?.project ?? null;
-  }
-
-  /**
-   * Changes the given settings, after which what waited for the end of a pause or a higher limit can
-   * start. Returns all settings.
-   *
-   * @throws {DatabaseUnavailableError}
-   */
-  async updateSettings(changes: UpdateSettingsRequest): Promise<Settings> {
-    const {previous, current} = await updateSettings(this.database, changes);
-    const hasMoreSlots =
-      previous.paused || current.maxLargeWorkspaces > previous.maxLargeWorkspaces;
-    if (!current.paused && hasMoreSlots) {
-      await this.requestSchedule();
-    }
-    return current;
   }
 
   /**

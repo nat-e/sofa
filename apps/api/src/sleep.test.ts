@@ -219,10 +219,9 @@ async function whileLocked<Result>(
   return result;
 }
 
-const PAUSES = [
-  ['SOFA_PAUSED', 'UPDATE "Settings" SET paused = true'],
-  ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
-] as const;
+async function pauseProjects(): Promise<void> {
+  await sql.query('UPDATE "Project" SET paused = true');
+}
 
 describe('POST /v1/workspaces/:idOrName/sleep', () => {
   it('revokes the token, and stops the pod gracefully but keeps the volume', async () => {
@@ -656,28 +655,28 @@ it('refuses to use a triage like a workspace of the user', async () => {
   expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
 });
 
-describe('while something is paused', () => {
-  it.each(PAUSES)('nothing wakes: %s', async (code, pause) => {
+describe('while its project is paused', () => {
+  it('a workspace does not wake', async () => {
     await run();
-    await sql.query(pause);
+    await pauseProjects();
 
     for (const state of ['asleep', 'sleeping']) {
       await setState(state);
       for (const path of ['wake', 'messages']) {
         const response = await post(`taxes/${path}`, {text: 'Do it'});
         expect(response.status).toBe(409);
-        expect(await errorCode(response)).toBe(code);
+        expect(await errorCode(response)).toBe('PROJECT_PAUSED');
       }
       expect(await readRow()).toMatchObject({state, wakeRequested: false});
     }
     expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
   });
 
-  it.each(PAUSES)('a workspace that had to wake falls asleep: %s', async (_code, pause) => {
+  it('a workspace that had to wake falls asleep', async () => {
     const {id} = await run();
     await post('taxes/sleep');
     await post('taxes/wake');
-    await sql.query(pause);
+    await pauseProjects();
 
     await finishStopping(id);
     await reconciler.reconcileOnce();
@@ -687,7 +686,7 @@ describe('while something is paused', () => {
 
   it('a running workspace still gets messages', async () => {
     const {token} = await run();
-    await sql.query('UPDATE "Settings" SET paused = true');
+    await pauseProjects();
 
     await send('Do it');
 
@@ -919,14 +918,14 @@ describe('events', () => {
     });
   });
 
-  it.each(PAUSES)('are refused while something is paused: %s', async (code, pause) => {
+  it('are refused while its project is paused', async () => {
     await run();
     await setState('asleep');
-    await sql.query(pause);
+    await pauseProjects();
 
     for (const count of [0, 5]) {
       await setAutoWakes(count);
-      await expect(sendEvent()).rejects.toMatchObject({code});
+      await expect(sendEvent()).rejects.toMatchObject({code: 'PROJECT_PAUSED'});
       expect(await readRow()).toMatchObject({autoWakesInARow: count, autoWakeLimitedAt: null});
     }
   });

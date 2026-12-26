@@ -133,9 +133,12 @@ describe('sofa new', () => {
   });
 
   it('prints why the API refuses', async () => {
-    answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
+    answer = {
+      status: 409,
+      body: {error: {code: 'PROJECT_PAUSED', message: 'Project life is paused'}},
+    };
 
-    await expect(runCli(['new', 'life'])).rejects.toThrow('Sofa is paused');
+    await expect(runCli(['new', 'life'])).rejects.toThrow('Project life is paused');
   });
 });
 
@@ -451,9 +454,12 @@ describe('sofa wake', () => {
 
   it('prints why the API refuses, and leaves the cache as it was', async () => {
     await warmCache({...FIX, state: 'asleep'});
-    answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
+    answer = {
+      status: 409,
+      body: {error: {code: 'PROJECT_PAUSED', message: 'Project life is paused'}},
+    };
 
-    await expect(runCli(['wake', 'fix-login'])).rejects.toThrow('Sofa is paused');
+    await expect(runCli(['wake', 'fix-login'])).rejects.toThrow('Project life is paused');
     expect(await cachedStates()).toEqual([['fix-login', 'asleep']]);
   });
 
