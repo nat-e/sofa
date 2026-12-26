@@ -1,7 +1,7 @@
 import type {Transaction} from './database.ts';
 import {log} from './log.ts';
 
-/** The failures in a row that pause a schedule. */
+/** The failures in a row that pause a schedule or an event rule. */
 export const MAX_FAILURES_IN_A_ROW = 3;
 
 /** A schedule that Sofa paused, as too many of its jobs failed in a row. */
@@ -22,8 +22,8 @@ export type LockedSchedule = NonNullable<Awaited<ReturnType<typeof lockScheduleO
 
 /**
  * Locks the schedule that started a workspace, and returns it, or null if there is none. Must come
- * before any lock of the workspace: all transactions lock a project, then its schedule, then its
- * workspaces, so that none waits for another in a circle.
+ * before any lock of an event rule or the workspace: all transactions lock a project, then a schedule,
+ * then an event rule, then a workspace, so that none waits for another in a circle.
  */
 export async function lockScheduleOfWorkspaceTx(tx: Transaction, workspaceId: string) {
   const workspace = await tx.orm.public.Workspace.where({id: workspaceId})

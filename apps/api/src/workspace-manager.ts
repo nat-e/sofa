@@ -160,6 +160,7 @@ export class WorkspaceManager {
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
     onSchedulePaused,
+    onEventRulePaused,
     onSleepActivity = () => undefined,
     onWorkspaceWakeLimit,
     prepareSchedule,
@@ -171,7 +172,7 @@ export class WorkspaceManager {
     this.cluster = cluster;
     this.runtime = runtime;
     this.onWorkspaceRevoked = onWorkspaceRevoked;
-    this.failureListeners = {onWorkspaceFailed, onSchedulePaused};
+    this.failureListeners = {onWorkspaceFailed, onSchedulePaused, onEventRulePaused};
     this.onSleepActivity = onSleepActivity;
     this.onWorkspaceWakeLimit = onWorkspaceWakeLimit;
     this.prepareSchedule = prepareSchedule;

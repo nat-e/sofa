@@ -33,6 +33,14 @@ import {
   UNIQUE_VIOLATION,
   withSavepoint,
 } from './database.ts';
+import {
+  type EventRulePausedEvent,
+  type LockedEventRule,
+  lockEventRuleOfWorkspaceTx,
+  type OnEventRulePaused,
+  recordEventRuleFailureTx,
+  resetEventRuleFailuresTx,
+} from './event-rule-failures.ts';
 import {log} from './log.ts';
 import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
@@ -1250,6 +1258,7 @@ export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> |
 export interface FailureListeners {
   onWorkspaceFailed: OnWorkspaceFailed;
   onSchedulePaused: OnSchedulePaused;
+  onEventRulePaused: OnEventRulePaused;
 }
 
 /** The events to announce once the failure of a workspace is committed. */
@@ -1257,13 +1266,31 @@ interface FailureEvents {
   workspaceFailed: WorkspaceFailedEvent;
   /** The pause of the job's schedule, or null if the failure did not cause one. */
   schedulePaused: SchedulePausedEvent | null;
+  /** The pause of the event rule that started it, or null if the failure did not cause one. */
+  eventRulePaused: EventRulePausedEvent | null;
+}
+
+/** What started a workspace: a schedule, an event rule, or null for both. */
+interface LockedTrigger {
+  schedule: LockedSchedule | null;
+  eventRule: LockedEventRule | null;
+}
+
+/** Locks what started a workspace. Must come before any lock of the workspace. */
+async function lockTriggerOfWorkspaceTx(
+  tx: Transaction,
+  workspaceId: string,
+): Promise<LockedTrigger> {
+  const schedule = await lockScheduleOfWorkspaceTx(tx, workspaceId);
+  const eventRule = await lockEventRuleOfWorkspaceTx(tx, workspaceId);
+  return {schedule, eventRule};
 }
 
 /**
  * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells the
  * listeners. Its volume stays, for a retry or, after a job, to find out why. The third failure in a
- * row of a schedule's jobs pauses the schedule. Returns false, and does nothing, if the workspace's
- * state or version has changed. An error of a listener is only logged.
+ * row of the workspaces of a schedule or an event rule pauses it. Returns false, and does nothing, if
+ * the workspace's state or version has changed. An error of a listener is only logged.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -1275,8 +1302,8 @@ export async function markWorkspaceFailed(
 ): Promise<boolean> {
   const events = await database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, workspace.id);
-      return markWorkspaceFailedTx(tx, workspace, failureReason, schedule);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, workspace.id);
+      return markWorkspaceFailedTx(tx, workspace, failureReason, trigger);
     }),
   );
   if (events) {
@@ -1286,15 +1313,15 @@ export async function markWorkspaceFailed(
 }
 
 /**
- * Does the part of `markWorkspaceFailed` that must be all or nothing. Takes the schedule that started
- * the workspace, or null if none did, as it must be locked before the workspace. Returns what to
- * announce once it is committed, or null if the workspace's state or version has changed.
+ * Does the part of `markWorkspaceFailed` that must be all or nothing. Takes what started the
+ * workspace, as it must be locked before the workspace. Returns what to announce once it is committed,
+ * or null if the workspace's state or version has changed.
  */
 async function markWorkspaceFailedTx(
   tx: Transaction,
   {id, version, state}: FailableWorkspace,
   failureReason: string,
-  schedule: LockedSchedule | null,
+  {schedule, eventRule}: LockedTrigger,
 ): Promise<FailureEvents | null> {
   const reason = toSingleLine(failureReason);
   const occurredAt = new Date();
@@ -1323,12 +1350,13 @@ async function markWorkspaceFailedTx(
       occurredAt,
     },
     schedulePaused: schedule && (await recordScheduleFailureTx(tx, schedule, reason)),
+    eventRulePaused: eventRule && (await recordEventRuleFailureTx(tx, eventRule, reason)),
   };
 }
 
 async function announceFailure(
-  {workspaceFailed, schedulePaused}: FailureEvents,
-  {onWorkspaceFailed, onSchedulePaused}: FailureListeners,
+  {workspaceFailed, schedulePaused, eventRulePaused}: FailureEvents,
+  {onWorkspaceFailed, onSchedulePaused, onEventRulePaused}: FailureListeners,
 ): Promise<void> {
   const {workspaceId} = workspaceFailed;
   try {
@@ -1336,13 +1364,19 @@ async function announceFailure(
   } catch (error) {
     log.error('Workspace failure not announced', {workspaceId, error});
   }
-  if (!schedulePaused) {
-    return;
+  if (schedulePaused) {
+    try {
+      await onSchedulePaused(schedulePaused);
+    } catch (error) {
+      log.error('Schedule pause not announced', {scheduleId: schedulePaused.scheduleId, error});
+    }
   }
-  try {
-    await onSchedulePaused(schedulePaused);
-  } catch (error) {
-    log.error('Schedule pause not announced', {scheduleId: schedulePaused.scheduleId, error});
+  if (eventRulePaused) {
+    try {
+      await onEventRulePaused(eventRulePaused);
+    } catch (error) {
+      log.error('Event rule pause not announced', {ruleId: eventRulePaused.ruleId, error});
+    }
   }
 }
 
@@ -1354,15 +1388,15 @@ interface PodCredential {
 }
 
 /**
- * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of its
- * schedule. Returns false, and does nothing, if its token was revoked, as when it has ended already.
+ * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of what
+ * started it. Returns false, and does nothing, if its token was revoked, as when it has ended already.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function completeJob(database: Database, credential: PodCredential): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const {schedule, eventRule} = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
       if (!running) {
         return false;
@@ -1377,6 +1411,9 @@ export function completeJob(database: Database, credential: PodCredential): Prom
       await closeLinksOfTx(tx, running.id);
       if (schedule) {
         await resetScheduleFailuresTx(tx, schedule);
+      }
+      if (eventRule) {
+        await resetEventRuleFailuresTx(tx, eventRule);
       }
       return true;
     }),
@@ -1397,9 +1434,9 @@ export async function failJob(
 ): Promise<boolean> {
   const events = await database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
-      return running && markWorkspaceFailedTx(tx, running, failureReason, schedule);
+      return running && markWorkspaceFailedTx(tx, running, failureReason, trigger);
     }),
   );
   if (events) {

@@ -6,6 +6,7 @@ import {createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {logEventRulePause, type OnEventRulePaused} from './event-rule-failures.ts';
 import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
@@ -172,6 +173,11 @@ const onSchedulePaused: OnSchedulePaused = async event => {
   alerter.notify({kind: 'schedule_paused', scheduleName, projectName});
   await schedules.applyChanges([scheduleId]);
 };
+const onEventRulePaused: OnEventRulePaused = event => {
+  logEventRulePause(event);
+  const {ruleName, projectName} = event;
+  alerter.notify({kind: 'rule_paused', ruleName, projectName});
+};
 const onPrepareFailed: OnPrepareFailed = event => {
   logPrepareFailure(event);
   alerter.notify({kind: 'prepare_failed', projectName: event.projectName});
@@ -194,6 +200,7 @@ const workspaces = new WorkspaceManager({
   onWorkspaceRevoked,
   onWorkspaceFailed,
   onSchedulePaused,
+  onEventRulePaused,
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
@@ -215,6 +222,7 @@ const reconciler = new Reconciler({
   cluster,
   onWorkspaceFailed,
   onSchedulePaused,
+  onEventRulePaused,
   onWorkspaceRevoked,
   onPrepareRevoked,
   onPrepareFailed,

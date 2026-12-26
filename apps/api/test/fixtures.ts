@@ -104,4 +104,5 @@ export const RUNTIME: WorkspaceRuntime = {
 export const NO_LISTENERS: FailureListeners = {
   onWorkspaceFailed: () => undefined,
   onSchedulePaused: () => undefined,
+  onEventRulePaused: () => undefined,
 };

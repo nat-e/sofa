@@ -95,6 +95,7 @@ beforeEach(async () => {
       pauses.push(event);
       await manager.schedules.applyChanges([event.scheduleId]);
     },
+    onEventRulePaused: () => undefined,
     onWorkspaceRevoked: (id: string) => {
       revoked.push(id);
     },

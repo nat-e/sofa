@@ -8,6 +8,7 @@ import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
+import {createEventRuleRoutes} from './event-routes.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
@@ -73,6 +74,7 @@ export function createPrivateApp({
   app.get('/v1/inbox', async c =>
     c.json({items: await listInbox(database)} satisfies InboxResponse),
   );
+  app.route('/v1/event-rules', createEventRuleRoutes(database));
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));

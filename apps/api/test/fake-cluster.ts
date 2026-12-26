@@ -1,5 +1,6 @@
 import type {PgBoss} from 'pg-boss';
 import type {Database} from '../src/database.ts';
+import type {OnEventRulePaused} from '../src/event-rule-failures.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from '../src/job-queue.ts';
 import {
   type ClusterContainerStatus,
@@ -238,6 +239,7 @@ interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
   onSchedulePaused?: OnSchedulePaused;
+  onEventRulePaused?: OnEventRulePaused;
   onSleepActivity?: () => void;
   onWorkspaceWakeLimit?: OnWorkspaceWakeLimit;
   onPrepareRevoked?: (runId: string) => void;
@@ -279,6 +281,7 @@ export function createTestManager(
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
     onSchedulePaused = () => undefined,
+    onEventRulePaused = () => undefined,
     onSleepActivity,
     onWorkspaceWakeLimit = () => undefined,
     onPrepareRevoked,
@@ -293,6 +296,7 @@ export function createTestManager(
     onWorkspaceRevoked,
     onWorkspaceFailed,
     onSchedulePaused,
+    onEventRulePaused,
     onSleepActivity,
     onWorkspaceWakeLimit,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},

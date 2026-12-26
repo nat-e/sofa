@@ -94,6 +94,7 @@ beforeEach(async () => {
     cluster,
     onWorkspaceFailed: () => undefined,
     onSchedulePaused: () => undefined,
+    onEventRulePaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked,
     onPrepareFailed,

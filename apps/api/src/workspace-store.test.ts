@@ -1,7 +1,7 @@
 import type {WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {projectConfig} from '../test/fixtures.ts';
+import {NO_LISTENERS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject} from './project-store.ts';
@@ -35,7 +35,7 @@ let token: string;
 beforeEach(async () => {
   database = new Database(databaseUrl());
   onWorkspaceFailed = vi.fn<OnWorkspaceFailed>();
-  listeners = {onWorkspaceFailed, onSchedulePaused: () => undefined};
+  listeners = {...NO_LISTENERS, onWorkspaceFailed};
   onWorkspaceWaiting = vi.fn<OnWorkspaceWaiting>();
   await createProject(
     database,
