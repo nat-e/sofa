@@ -5,19 +5,11 @@ import type {WorkspaceUrlsResponse} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
+import {TERMINAL} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
 import {cacheDir} from './config.ts';
 import {spawnSelf} from './self-spawn.ts';
-import type {Terminal} from './terminal.ts';
-
-const TERMINAL: Terminal = {
-  isInteractive: true,
-  readInput: () => Promise.reject(new Error('Nothing to read')),
-  confirm: () => Promise.reject(new Error('Nothing to confirm')),
-  notify: () => undefined,
-  promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
-};
 
 const URLS: WorkspaceUrlsResponse = {
   workspaceId: WORKSPACE.id,
