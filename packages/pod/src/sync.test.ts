@@ -1,4 +1,4 @@
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {MAX_COMMAND_ERROR_LENGTH, PodCommandResultSchema, type TabReloads} from '@sofa/contract';
@@ -57,6 +57,16 @@ it('applies the dotfiles, then makes tmux and Pi load them', async () => {
 
   expect(tmuxCalls()).toEqual([['list-sessions'], ['source-file', '--', config]]);
   expect(order).toEqual(['chezmoi: 1, tmux: 2']);
+});
+
+it("keeps the project's tools of Pi", async () => {
+  fakeCommand(bin, 'chezmoi', 'rm -rf "$HOME/.pi"; git init --quiet "$HOME/.local/share/chezmoi"');
+  const mcpUrl = 'http://127.0.0.1:4000/mcp';
+  const chezmoiRepo = 'https://github.com/nat-e/dotfiles.git';
+
+  await syncWorkspace({home: directory, chezmoiRepo, mcpUrl, reloadTabs});
+
+  expect(readFileSync(join(directory, '.pi/agent/mcp.json'), 'utf8')).toContain(mcpUrl);
 });
 
 it('loads the config again without a dotfiles repo', async () => {

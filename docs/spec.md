@@ -248,7 +248,7 @@ erDiagram
 ```
 
 - `direct` access lets a desk commit to the default branch: a life project's notes.
-- The Metorial tokens are in the same Kubernetes secret as the project's other secrets.
+- The Metorial tokens are not in the project's secret, which its pods can read: they are in `Secret/sofa-metorial`, in the namespace `sofa`, which only `sofa-api` gets.
 - **Editing:** `sofa project edit` opens the project as YAML in my editor, checks it, then saves it to these tables in one transaction. A change applies when a workspace next starts.
 - **No history of changes.** The nightly database backup covers mistakes, and `sofa project export` gives a file to keep in Git.
 

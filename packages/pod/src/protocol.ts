@@ -7,6 +7,8 @@ import type {
 
 /** The Unix socket of `sofa-agent`, which the other processes of the pod connect to. */
 export const SOCKET_PATH = '/tmp/sofa-agent.sock';
+/** The file with the URL of `sofa-agent`'s MCP server, which it writes before it creates the socket. */
+export const MCP_URL_PATH = '/tmp/sofa-mcp.url';
 
 /** The variable that is `1` in the workspace's first tab. */
 export const PRIMARY_TAB_VARIABLE = 'SOFA_PRIMARY_TAB';

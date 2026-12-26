@@ -269,6 +269,28 @@ describe('buildPod', () => {
     expect(JSON.stringify(build({previews}))).not.toContain('SOFA_PREVIEW_URL');
   });
 
+  it('has the tools of Metorial only if there are any for its kind, and never their URL', () => {
+    const readToolsUrl = 'https://metorial.example/connect/magic/read';
+    const writeToolsUrl = 'https://metorial.example/connect/magic/write';
+    const isEnabled = (
+      project: Partial<Project>,
+      kind: Workspace['kind'] = 'task',
+      outpostEnabled = true,
+    ) => {
+      const runtime = {...RUNTIME, outpostEnabled};
+      const {spec} = buildPod({...WORKSPACE, kind}, {...PROJECT, ...project}, START, runtime);
+      expect(JSON.stringify(spec)).not.toContain('metorial');
+      return workspaceEnv(spec).SOFA_MCP_ENABLED === '1';
+    };
+
+    expect(isEnabled({readToolsUrl})).toBe(true);
+    expect(isEnabled({writeToolsUrl})).toBe(true);
+    expect(isEnabled({readToolsUrl}, 'triage')).toBe(true);
+    expect(isEnabled({writeToolsUrl}, 'triage')).toBe(false);
+    expect(isEnabled({})).toBe(false);
+    expect(isEnabled({writeToolsUrl}, 'task', /* outpostEnabled= */ false)).toBe(false);
+  });
+
   it('keeps texts as they are, whatever Kubernetes could expand in them', () => {
     const services = [{name: 'a', image: 'a:1', variables: {TEXT: TRICKY}, mounts: []}];
     const spec = build({services, instructions: TRICKY}, {prompt: TRICKY});

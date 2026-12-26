@@ -1,4 +1,4 @@
-import {createServer, type Server} from 'node:http';
+import {createServer, type Server, type ServerOptions} from 'node:http';
 import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
@@ -11,9 +11,11 @@ import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {createOutpost} from './outpost.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
+import {PrivateToolRegistry} from './private-tools.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
@@ -87,8 +89,8 @@ function listen(listener: string, server: Server, port: string): void {
 }
 
 /** Returns a server that waits for running requests when it closes, however long they take. */
-function createAppServer(app: Hono): Server {
-  return createServer(getRequestListener(app.fetch));
+function createAppServer(app: Hono, options: ServerOptions = {}): Server {
+  return createServer(options, getRequestListener(app.fetch));
 }
 
 function closeServer(server: Server): Promise<void> {
@@ -102,6 +104,7 @@ function closeServer(server: Server): Promise<void> {
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 const alerter = createAlerter(process.env);
+const outpost = createOutpost(process.env, new PrivateToolRegistry());
 const jobTimeoutMs = parseMilliseconds('SOFA_JOB_TIMEOUT_MS', SOFA_JOB_TIMEOUT_MS);
 
 const database = new Database(databaseUrl());
@@ -122,6 +125,7 @@ const syncs = new WorkspaceSyncCoordinator();
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
+  outpost?.revokeWorkspace(workspaceId);
   syncs.revokeWorkspace(workspaceId);
   publicServer.revokeWorkspace(workspaceId);
 }
@@ -160,6 +164,7 @@ const workspaces = new WorkspaceManager({
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
     previewDomain,
     jobTimeoutMs,
+    outpostEnabled: outpost !== null,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
@@ -199,6 +204,7 @@ const internalServer = createAppServer(
   createInternalApp({
     database,
     github,
+    outpost,
     syncs,
     workspaces,
     onWorkspaceWaiting(event) {
@@ -206,10 +212,13 @@ const internalServer = createAppServer(
       alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});
     },
   }),
+  // A client of MCP can send a request for as long as it wants, but not its headers
+  {requestTimeout: 0, headersTimeout: 15_000},
 );
 listen('public', publicServer.server, PUBLIC_PORT);
 listen('private', privateServer, PRIVATE_PORT);
 listen('internal', internalServer, INTERNAL_PORT);
+outpost?.start();
 
 let isShuttingDown = false;
 
@@ -225,10 +234,12 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
-  // The servers wait for all requests, and those of the pods for commands stay open
+  // The servers wait for all requests, and those of the pods for commands and tools stay open
   syncs.close();
+  const outpostClosed = outpost?.close();
   try {
     await Promise.all([
+      outpostClosed,
       publicServer.close(),
       closeServer(privateServer),
       closeServer(internalServer),

@@ -7,7 +7,8 @@ import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {API_VERSION_HEADER, MIN_CLI_VERSION, type WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, onTestFinished} from 'vitest';
+import {createCredential, FakeMetorial} from '../test/fake-metorial.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -24,6 +25,8 @@ interface Api {
   get(listener: Listener, path: string, cliVersion?: string | null): Promise<Response>;
   /** Asks for a command, as the pod with this token. */
   pollCommands(token: string): Promise<Response>;
+  /** Sends a request to the project's tools, as the pod with this token. */
+  requestTools(token: string, init?: RequestInit): Promise<Response>;
   /** Reports a state of Pi, as the pod with this token. */
   report(token: string, report: WorkspaceReport): Promise<Response>;
   /** The lines logged since it listens. */
@@ -88,6 +91,10 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
       const url = `http://localhost:${ports.get('internal')}/internal/commands`;
       return fetch(url, {headers: {authorization: `Bearer ${token}`}});
     },
+    requestTools(token, init) {
+      const url = `http://localhost:${ports.get('internal')}/internal/mcp`;
+      return fetch(url, {...init, headers: {authorization: `Bearer ${token}`}});
+    },
     report(token, report) {
       return fetch(`http://localhost:${ports.get('internal')}/internal/report`, {
         method: 'POST',
@@ -116,6 +123,17 @@ async function createStartingWorkspace(): Promise<string> {
     return token;
   } finally {
     await database.close();
+  }
+}
+
+/** Gives all projects the tools of an endpoint. */
+async function setToolsUrl(url: string): Promise<void> {
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    await sql.query('UPDATE "Project" SET "writeToolsUrl" = $1', [url]);
+  } finally {
+    await sql.end();
   }
 }
 
@@ -321,6 +339,52 @@ describe('with Postgres', () => {
     expect(performance.now() - startedAt).toBeLessThan(15_000);
   });
 
+  it('exits at once although pods use the tools of Metorial, without a home to write to', async () => {
+    const metorial = await FakeMetorial.start();
+    onTestFinished(() => {
+      metorial.close();
+    });
+    metorial.handler = (_request, response) => {
+      response.writeHead(200, {'content-type': 'text/event-stream'});
+      response.write('data: {"jsonrpc":"2.0","method":"notifications/message"}\n\n');
+    };
+    const token = await createStartingWorkspace();
+    await setToolsUrl(`${metorial.origin}/connect/magic/life`);
+    api = await startApi({...metorial.env, HOME: '/nonexistent'});
+    await expect.poll(() => api?.logs.join('')).toContain('Outpost registered');
+    const body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a"}}';
+    const streams = await Promise.all([
+      api.requestTools(token),
+      api.requestTools(token, {method: 'POST', body}),
+    ]);
+    expect(streams.map(({status}) => status)).toEqual([200, 200]);
+
+    const startedAt = performance.now();
+    api.process.kill('SIGTERM');
+
+    await Promise.all(streams.map(stream => stream.text()));
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    expect(performance.now() - startedAt).toBeLessThan(10_000);
+    expect(api.logs.join('')).not.toContain(token);
+    expect(api.logs.join('')).not.toContain('metorial_sk_default');
+  });
+
+  it('exits at once while Metorial is unreachable, and is ready meanwhile', async () => {
+    api = await startApi({
+      METORIAL_OUTPOST_CREDENTIAL: createCredential(),
+      METORIAL_MCP_TOKEN: 'metorial_sk_default',
+      SOFA_METORIAL_UPSTREAM_URL: 'http://127.0.0.1:1',
+    });
+    await expect.poll(() => api?.logs.join('')).toContain('Outpost not registered');
+    await expect
+      .poll(async () => (await api?.get('private', '/readyz', /* cliVersion= */ null))?.status)
+      .toBe(200);
+
+    api.process.kill('SIGTERM');
+
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+  });
+
   it('exits cleanly when both signals arrive', async () => {
     api = await startApi();
     await api.get('private', '/v1/status');
@@ -361,6 +425,7 @@ it.each([
   '/internal/messages',
   '/internal/git-credential',
   '/internal/commands',
+  '/internal/mcp',
 ])('only serves %s on the internal listener', async path => {
   api = await startApi();
 
@@ -394,6 +459,17 @@ it.each([
   expect(status).toBe(1);
   expect(stderr).toContain('SOFA_NTFY_');
   expect(stdout + stderr).not.toMatch(/secret[- ]t/);
+});
+
+it('refuses to start with half of the Metorial settings, without showing them', () => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, METORIAL_MCP_TOKENS: '{"life":"secret-token"}'},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('METORIAL_OUTPOST_CREDENTIAL');
+  expect(stdout + stderr).not.toContain('secret-token');
 });
 
 it('refuses to start with dotfiles that no workspace may have', () => {

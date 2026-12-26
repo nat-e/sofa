@@ -17,6 +17,7 @@ import {bootDotfiles, syncDotfiles} from './dotfiles.ts';
 
 const PI_BRIDGE = '/opt/sofa/pi-bridge/index.js';
 const OPTIONS = ['--force', '--exclude=encrypted,scripts'];
+const MCP_URL = 'http://127.0.0.1:4000/mcp';
 /** The packages of the image. */
 const PACKAGES = [
   'npm:@gotgenes/pi-subagents@26.0.2',
@@ -96,6 +97,10 @@ function commit(content: string): void {
 
 function applied(): string {
   return readFileSync(join(home, '.dotfile'), 'utf8');
+}
+
+function readMcpConfig(): unknown {
+  return JSON.parse(readFileSync(join(home, '.pi/agent/mcp.json'), 'utf8'));
 }
 
 /** Returns the path of the extension that Pi loads. */
@@ -193,6 +198,56 @@ describe.each([
     expect(applied()).toBe('third');
   });
 
+  it("gives Pi the project's tools, over what the dotfiles have", async () => {
+    fakeChezmoi(`mkdir -p "$HOME/.pi/agent"
+      echo '{"a": 1, "mcpServers": {"other": {"url": "x"}, "sofa": {"url": "old"}}}' > "$HOME/.pi/agent/mcp.json"`);
+
+    await apply({home, repoUrl, bakedPiPath, mcpUrl: MCP_URL});
+
+    expect(readMcpConfig()).toEqual({
+      a: 1,
+      mcpServers: {other: {url: 'x'}, sofa: {url: MCP_URL}},
+    });
+  });
+
+  it('gives Pi the tools in a home without its folder', async () => {
+    await apply({home, repoUrl, bakedPiPath, mcpUrl: MCP_URL});
+    expect(readMcpConfig()).toEqual({mcpServers: {sofa: {url: MCP_URL}}});
+  });
+
+  it('takes the tools away once the project has none, and only them', async () => {
+    await apply({home, repoUrl, bakedPiPath, mcpUrl: MCP_URL});
+    const path = join(home, '.pi/agent/mcp.json');
+    writeFileSync(path, '{"mcpServers": {"other": {"url": "x"}, "sofa": {"url": "old"}}}');
+
+    await apply({home, repoUrl, bakedPiPath, mcpUrl: null});
+
+    expect(readMcpConfig()).toEqual({mcpServers: {other: {url: 'x'}}});
+  });
+
+  it('leaves the config alone without tools', async () => {
+    await apply({home, repoUrl, bakedPiPath});
+    const path = join(home, '.pi/agent/mcp.json');
+    expect(existsSync(path)).toBe(false);
+
+    for (const config of ['{"mcpServers":{"other":{}}}', '{}']) {
+      writeFileSync(path, config);
+      await apply({home, repoUrl, bakedPiPath, mcpUrl: null});
+      expect(readFileSync(path, 'utf8')).toBe(config);
+    }
+  });
+
+  it.each([null, MCP_URL])('keeps a config that is not valid, with the tools %s', async mcpUrl => {
+    await apply({home, repoUrl, bakedPiPath});
+    const path = join(home, '.pi/agent/mcp.json');
+    writeFileSync(path, '{"mcpServers": ');
+
+    await apply({home, repoUrl, bakedPiPath, mcpUrl});
+
+    expect(readFileSync(path, 'utf8')).toBe('{"mcpServers": ');
+    expect(console.error).toHaveBeenCalledOnce();
+  });
+
   it('restores the extension that the dotfiles delete', async () => {
     fakeChezmoi('rm -rf "$HOME/.pi/agent/extensions"');
 
@@ -251,6 +306,13 @@ describe('syncDotfiles', () => {
 
     await expect(syncDotfiles({home, repoUrl})).rejects.toThrow('bad template');
     expect(linkedBridge()).toBe(PI_BRIDGE);
+  });
+
+  it('keeps the tools of Pi when the dotfiles cannot be applied', async () => {
+    fakeChezmoi('rm -rf "$HOME/.pi/agent"; exit 1');
+
+    await expect(syncDotfiles({home, repoUrl, mcpUrl: MCP_URL})).rejects.toThrow();
+    expect(readMcpConfig()).toEqual({mcpServers: {sofa: {url: MCP_URL}}});
   });
 
   it('fails when they take too long', async () => {

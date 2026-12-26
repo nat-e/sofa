@@ -105,6 +105,38 @@ it('asks for the command again when its result could not be sent', async () => {
   expect(requests).toEqual([POLL, resultRequest(COMMAND), POLL, resultRequest(COMMAND), POLL]);
 });
 
+it('stops at once when it is told to, while it waits for a command', async () => {
+  const stop = new AbortController();
+  server.removeAllListeners('request');
+  // Never answers
+  const asked = once(server, 'request');
+  const following = followCommands(url, 'secret', runCommand, {...RETRIES, signal: stop.signal});
+  await asked;
+
+  stop.abort();
+
+  await following;
+  expect(console.error).not.toHaveBeenCalled();
+  server.closeAllConnections();
+});
+
+it('stops at once when it is told to, while it waits to try again', async () => {
+  const stop = new AbortController();
+  answers = [[500]];
+  const following = followCommands(url, 'secret', runCommand, {
+    minRetryMs: 60_000,
+    signal: stop.signal,
+  });
+  await vi.waitFor(() => {
+    expect(console.error).toHaveBeenCalledOnce();
+  });
+
+  stop.abort();
+
+  await following;
+  expect(requests).toEqual([POLL]);
+});
+
 it.each<[string, Answer[]]>([
   ['a command', []],
   ['a result', [[200, COMMAND]]],

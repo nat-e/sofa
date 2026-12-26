@@ -28,3 +28,21 @@ export const log = {
     write('error', message, fields);
   },
 };
+
+/** The parts of an error that are safe to log when its message, stack or cause can have a secret. */
+interface ErrorDescription {
+  errorName: string;
+  errorCode?: string;
+}
+
+/** Returns the name and code of an error, which cannot have the URL or the token of a request. */
+export function describeError(error: unknown): ErrorDescription {
+  if (!(error instanceof Error)) {
+    return {errorName: 'unknown'};
+  }
+  // fetch puts the error of the network in the cause
+  const code = [error, error.cause]
+    .map(source => (source instanceof Error && 'code' in source ? source.code : undefined))
+    .find(value => typeof value === 'string');
+  return {errorName: error.name, errorCode: code};
+}

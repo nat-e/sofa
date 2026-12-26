@@ -1334,7 +1334,13 @@ export async function issueToken(
 export interface AuthenticatedWorkspace extends WorkspaceVersion, PodCredential {
   kind: WorkspaceKind;
   state: ServingState;
+  workspaceName: string;
+  projectId: string;
   projectName: string;
+  /** The URL of its project's Metorial endpoint with the tools that only read, if there is one. */
+  readToolsUrl: string | null;
+  /** The URL of its project's Metorial endpoint with all tools, if there is one. */
+  writeToolsUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -1351,10 +1357,10 @@ export async function authenticateWorkspace(
   const hash = hashToken(token);
   const row = await database.run(client =>
     client.orm.public.Workspace.where({tokenHash: hash})
-      .select('id', 'version', 'kind', 'state', 'tokenHash')
+      .select('id', 'name', 'version', 'kind', 'state', 'tokenHash')
       .include('project', project =>
         project
-          .select('name')
+          .select('id', 'name', 'readToolsUrl', 'writeToolsUrl')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
@@ -1369,9 +1375,21 @@ export async function authenticateWorkspace(
   if (!state) {
     return null;
   }
-  const {id, version, kind, project} = row;
-  const {name: projectName, repos} = project;
-  return {id, version, kind, state, tokenHash: hash, projectName, repos};
+  const {id, name: workspaceName, version, kind, project} = row;
+  const {id: projectId, name: projectName, readToolsUrl, writeToolsUrl, repos} = project;
+  return {
+    id,
+    version,
+    kind,
+    state,
+    tokenHash: hash,
+    workspaceName,
+    projectId,
+    projectName,
+    readToolsUrl,
+    writeToolsUrl,
+    repos,
+  };
 }
 
 /** The start of a wait for the user, in a workspace that runs. */

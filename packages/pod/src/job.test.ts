@@ -85,7 +85,7 @@ afterEach(() => {
   rmSync(directory, {recursive: true});
 });
 
-function createJob(fields: Partial<BootConfig> = {}): Job {
+function createJob(fields: Partial<BootConfig> = {}, mcpUrl?: string): Job {
   const config: BootConfig = {
     kind: 'job',
     repos: [],
@@ -95,7 +95,7 @@ function createJob(fields: Partial<BootConfig> = {}): Job {
     prompt: 'Look',
     ...fields,
   };
-  return new Job(config, {paths, socketPath});
+  return new Job(config, {paths, socketPath, mcpUrl});
 }
 
 function repo(fields: Partial<BootConfig['repos'][number]> = {}): BootConfig['repos'][number] {
@@ -171,6 +171,16 @@ describe('a job that succeeds', () => {
       agentState: 'done',
       jobResult: {status: 'succeeded'},
     });
+  });
+
+  it("gives Pi the project's tools", async () => {
+    fakeCommand(bin, 'pi', 'cat .pi/agent/mcp.json');
+    const mcpUrl = 'http://127.0.0.1:4000/mcp';
+
+    await createJob({}, mcpUrl).run();
+
+    expect(readLog()).toContain(`"url": "${mcpUrl}"`);
+    expect(results()).toEqual([{status: 'succeeded'}]);
   });
 
   it('starts at home without repos, and gets the instructions', async () => {

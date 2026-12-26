@@ -15,6 +15,9 @@ const CHEZMOI_OPTIONS = ['--force', '--exclude=encrypted,scripts'];
 /** The bundled Pi extension, in the image. */
 const PI_BRIDGE_PATH = '/opt/sofa/pi-bridge/index.js';
 
+/** The name of the project's tools among Pi's MCP servers. */
+const MCP_SERVER_NAME = 'sofa';
+
 /** The part of the image's `packages.json` that Pi's settings need. */
 const BakedPackagesSchema = z.object({
   packages: z.array(z.string()),
@@ -33,6 +36,8 @@ interface DotfilesOptions {
   home: string;
   /** The URL of the dotfiles repo. Without it, there is nothing to apply. */
   repoUrl?: string;
+  /** The URL of the MCP server to give Pi, or null for none, which is the default. */
+  mcpUrl?: string | null;
   timeoutMs?: number;
 }
 
@@ -42,13 +47,14 @@ interface BootDotfilesOptions extends DotfilesOptions {
 }
 
 /**
- * Applies the latest dotfiles, and makes Pi load `pi-bridge` and the packages of the image. Only logs
- * errors, as the workspace works without.
+ * Applies the latest dotfiles, and makes Pi load `pi-bridge`, the packages of the image and the tools at
+ * `mcpUrl`. Only logs errors, as the workspace works without.
  */
 export async function bootDotfiles({
   home,
   repoUrl,
   bakedPiPath,
+  mcpUrl = null,
   timeoutMs = BOOT_TIMEOUT_MS,
 }: BootDotfilesOptions): Promise<void> {
   if (repoUrl) {
@@ -59,6 +65,7 @@ export async function bootDotfiles({
     }
   }
   linkPiBridge(home);
+  wireMcpConfig(home, mcpUrl);
   // Last, as the dotfiles' own settings of Pi can list packages too
   wireBakedPiRuntime(home, bakedPiPath);
 }
@@ -72,6 +79,7 @@ export async function bootDotfiles({
 export async function syncDotfiles({
   home,
   repoUrl,
+  mcpUrl = null,
   timeoutMs = SYNC_TIMEOUT_MS,
 }: DotfilesOptions): Promise<'applied' | 'skipped'> {
   if (!repoUrl) {
@@ -80,8 +88,9 @@ export async function syncDotfiles({
   try {
     await applyLatest(home, repoUrl, timeoutMs);
   } finally {
-    // The dotfiles can own the folder of the extensions, and delete what they do not know
+    // The dotfiles can own these files, and delete what they do not know
     linkPiBridge(home);
+    wireMcpConfig(home, mcpUrl);
   }
   return 'applied';
 }
@@ -153,6 +162,27 @@ function linkPiBridge(home: string): void {
 }
 
 /**
+ * Makes Pi use the MCP server at `mcpUrl` for the project's tools, or none if it is null. Leaves the
+ * other servers alone. Only logs an error, as Pi works without.
+ */
+function wireMcpConfig(home: string, mcpUrl: string | null): void {
+  const path = join(home, '.pi/agent/mcp.json');
+  try {
+    updateJson(path, config => {
+      const {[MCP_SERVER_NAME]: previous, ...others} = JsonObjectSchema.parse(
+        config.mcpServers ?? {},
+      );
+      if (mcpUrl !== null) {
+        return {...config, mcpServers: {...others, [MCP_SERVER_NAME]: {url: mcpUrl}}};
+      }
+      return previous === undefined ? config : {...config, mcpServers: others};
+    });
+  } catch (error) {
+    console.error("Could not set up Pi's tools", error);
+  }
+}
+
+/**
  * Makes Pi use the packages of the image, in place of those of an earlier image or of the dotfiles.
  * Only logs an error, as Pi works without.
  */
@@ -187,7 +217,7 @@ function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-/** Changes the object in a JSON file, which is empty if there is no file. */
+/** Changes the object in a JSON file, which is empty if there is no file. Returning it changes nothing. */
 function updateJson(
   path: string,
   change: (value: Record<string, unknown>) => Record<string, unknown>,
@@ -200,7 +230,11 @@ function updateJson(
       throw error;
     }
   }
-  writeFileSync(path, `${JSON.stringify(change(value), null, 2)}\n`);
+  const changed = change(value);
+  if (changed !== value) {
+    mkdirSync(dirname(path), {recursive: true});
+    writeFileSync(path, `${JSON.stringify(changed, null, 2)}\n`);
+  }
 }
 
 /** Creates a link, in place of what is at its path. */

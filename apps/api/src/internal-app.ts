@@ -17,6 +17,7 @@ import {
   RepoForbiddenError,
 } from './github.ts';
 import {log} from './log.ts';
+import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
 import {authenticatePrepare} from './prepare-store.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
@@ -37,10 +38,24 @@ interface WorkspaceEnv {
   };
 }
 
+/** The HTTP status of each refusal of a request for tools. */
+const TOOLS_REFUSAL_STATUS = {
+  FORBIDDEN: 403,
+  INVALID_TOOLS_URL: 422,
+  METORIAL_NOT_CONFIGURED: 503,
+  NOT_FOUND: 404,
+  TOOLS_NOT_CONFIGURED: 404,
+  TOOLS_UNAVAILABLE: 503,
+  TOOLS_UPSTREAM_ERROR: 502,
+  VALIDATION_ERROR: 400,
+} as const satisfies Record<ToolsRefusalCode, number>;
+
 interface InternalAppOptions {
   database: Database;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
+  /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
+  outpost?: Outpost | null;
   syncs: WorkspaceSyncCoordinator;
   /** The manager that ends the scheduled jobs. */
   workspaces: WorkspaceManager;
@@ -52,6 +67,7 @@ interface InternalAppOptions {
 export function createInternalApp({
   database,
   github,
+  outpost = null,
   syncs,
   workspaces,
   onWorkspaceWaiting = () => undefined,
@@ -161,6 +177,23 @@ export function createInternalApp({
     return isSettled
       ? c.json({ok: true})
       : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);
+  });
+
+  routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
+    if (!outpost) {
+      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'Sofa has no Metorial Outpost'), 503);
+    }
+    try {
+      return await outpost.handleRequest(c.get('workspace'), c.req.raw);
+    } catch (error) {
+      if (!(error instanceof ToolsRefusalError)) {
+        throw error;
+      }
+      if (outpost.isClosed) {
+        c.header('Connection', 'close');
+      }
+      return c.json(errorEnvelope(error.code, error.message), TOOLS_REFUSAL_STATUS[error.code]);
+    }
   });
 
   const app = createApp('internal', {quietPaths: ['/internal/commands']});

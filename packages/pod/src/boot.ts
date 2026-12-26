@@ -56,6 +56,8 @@ export const POD_PATHS: WorkspacePaths = {
 interface SetUpOptions {
   /** The dotfiles repo to apply. */
   chezmoiRepo?: string;
+  /** The URL of the MCP server with the project's tools, if it has any. */
+  mcpUrl?: string | null;
   paths?: WorkspacePaths;
 }
 
@@ -67,9 +69,9 @@ interface SetUpOptions {
  */
 export async function setUpWorkspace(
   config: BootConfig,
-  {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
+  {chezmoiRepo, mcpUrl, paths = POD_PATHS}: SetUpOptions = {},
 ): Promise<void> {
-  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, paths});
+  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, mcpUrl, paths});
 
   // Only exists after the first start. Pi then already has the prompt, in its last session
   const startedMarker = join(paths.volume, STARTED_MARKER);
@@ -87,10 +89,15 @@ export async function setUpWorkspace(
 export async function writeWorkspace(
   {repos, instructions}: BootConfig,
   runner: CommandLauncher,
-  {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
+  {chezmoiRepo, mcpUrl, paths = POD_PATHS}: SetUpOptions = {},
 ): Promise<void> {
   await checkOutRepos(repos, paths, runner);
-  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo, bakedPiPath: paths.bakedPi});
+  await bootDotfiles({
+    home: paths.home,
+    repoUrl: chezmoiRepo,
+    bakedPiPath: paths.bakedPi,
+    mcpUrl,
+  });
   if (instructions !== null) {
     writeFileSync(paths.instructions, instructions);
   }
