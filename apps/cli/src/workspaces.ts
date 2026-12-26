@@ -54,9 +54,18 @@ export function removedProblem(name: string): string {
 }
 
 /** Returns a workspace that was just created. */
-export function formatNewWorkspace({name, state, project, branches}: Workspace): string {
+export function formatNewWorkspace(workspace: Workspace): string {
+  return formatSummary(`Created workspace ${workspace.name}`, workspace);
+}
+
+/** Returns the desk of a project, which may have existed before. */
+export function formatDesk(desk: Workspace): string {
+  return formatSummary(`Desk ${desk.name}`, desk);
+}
+
+function formatSummary(title: string, {state, project, branches}: Workspace): string {
   return [
-    `Created workspace ${name}`,
+    title,
     `State:    ${state}`,
     `Project:  ${project}`,
     ...branches.map(({repo, branch}) => `Branch:   ${branch} (${repo})`),

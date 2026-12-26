@@ -142,6 +142,16 @@ export function prepareProject(
 }
 
 /**
+ * Opens the desk of the project called `name`: creates it if there is none, or wakes it if it sleeps.
+ * Returns it, even if it failed.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function openDesk(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'projects', name)}/desk`);
+}
+
+/**
  * Returns the workspaces, newest first.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
