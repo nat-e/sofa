@@ -18,6 +18,8 @@ export type ApiErrorCode =
   | 'PROJECT_HAS_WORKSPACES'
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
+  | 'WORKSPACE_SYNC_FAILED'
+  | 'WORKSPACE_SYNC_TIMEOUT'
   | 'WORKSPACE_UNREACHABLE';
 
 interface ErrorFields {

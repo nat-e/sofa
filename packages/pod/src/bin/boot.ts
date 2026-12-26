@@ -63,7 +63,7 @@ const {env} = process;
 delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
 
-setUpWorkspace(config, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+await setUpWorkspace(config, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
 // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {

@@ -1,5 +1,4 @@
-import {type ChildProcess, spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {spawn} from 'node:child_process';
 import {isIPv6} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {Workspace, WorkspaceState} from '@sofa/contract';
@@ -7,6 +6,7 @@ import {ApiError, fetchConnection, fetchWorkspace, wakeWorkspace} from './api.ts
 import {workspacesCache} from './cache.ts';
 import {CliError} from './cli-error.ts';
 import type {SshTarget} from './config.ts';
+import {exitCode} from './exit-code.ts';
 import type {Terminal} from './terminal.ts';
 import {removedProblem, unattachableReason} from './workspaces.ts';
 
@@ -135,7 +135,7 @@ async function runTransport(options: ConnectOptions): Promise<Interruption | nul
   const transport = spawn(command, args, {stdio: 'inherit'});
   let hasSucceeded: boolean;
   try {
-    hasSucceeded = await succeeds(transport);
+    hasSucceeded = (await exitCode(transport)) === 0;
   } catch {
     return {
       problem: `Cannot start ${command}. Install it${options.useSsh ? '' : ', or use --ssh'}`,
@@ -148,11 +148,6 @@ async function runTransport(options: ConnectOptions): Promise<Interruption | nul
     return null;
   }
   return explainDisconnection(apiUrl, name);
-}
-
-async function succeeds(process: ChildProcess): Promise<boolean> {
-  const [code]: unknown[] = await once(process, 'exit');
-  return code === 0;
 }
 
 async function canConnect(apiUrl: string, name: string): Promise<boolean> {

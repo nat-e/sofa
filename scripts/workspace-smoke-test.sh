@@ -2,7 +2,8 @@
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
 # project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
-# Git and gh get their credentials, and that it stops cleanly and starts again with its files and chat.
+# Git and gh get their credentials, that Pi loads the extensions of the image, that a sync applies new
+# dotfiles, and that it stops cleanly and starts again with its files and chat.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -66,6 +67,8 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
   // Waits from the start, when Pi also has a prompt to begin with
   let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
+  const {setTimeout: sleep} = require("node:timers/promises");
+  let command;
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
@@ -80,6 +83,18 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     }
     if (request.url === "/internal/messages/first/ack") {
       messages = [];
+    }
+    // Makes the workspace sync, like the CLI
+    if (request.url === "/sync") {
+      command = {id: crypto.randomUUID(), type: "sync"};
+    }
+    if (request.url === "/internal/commands") {
+      for (let wait = 0; !command && wait < 20; wait++) {
+        await sleep(100);
+      }
+      response.writeHead(command ? 200 : 204).end(command && JSON.stringify(command));
+      command = undefined;
+      return;
     }
     if (!request.url.endsWith("/chat/completions")) {
       response.end("{}");
@@ -100,7 +115,11 @@ models='{"providers": {"fake": {
 docker run --rm --volume "$name:/workspace" --entrypoint bash "$image" -c '
   mkdir -p /workspace/home/.pi/agent && cd /workspace/home/.pi/agent
   echo "$1" >models.json
-  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json' \
+  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json
+  git init --quiet --initial-branch=main /workspace/dotfiles && cd /workspace/dotfiles
+  echo "set-option -g @dotfiles first" >dot_tmux.conf
+  echo "exit 1" >run_once_script.sh
+  git add . && git commit --quiet --message=first' \
   bash "$models"
 
 boot_config='{
@@ -118,6 +137,7 @@ boot_config='{
 docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
+  --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles \
   --env SOFA_WORKSPACE_NAME=smoke-test --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
   --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
@@ -151,6 +171,55 @@ if in_workspace test -e /tmp/pwned; then
   echo "A shell ran the prompt" >&2
   exit 1
 fi
+
+# Pi has the packages of the image, next to the settings it had. All of them load: each has a command or
+# a skill, and Pi says which extensions fail
+in_workspace node --eval '
+  const {deepEqual} = require("node:assert/strict");
+  const {packages} = require("/opt/pi/packages.json");
+  const settings = require("/workspace/home/.pi/agent/settings.json");
+  deepEqual([settings.packages, settings.defaultProvider], [packages, "fake"]);'
+[[ $(in_workspace pi --version) == $(in_workspace node --print 'require("/opt/pi/pi.json").piVersion') ]]
+in_workspace bash -c '
+  coproc pi { exec pi --mode rpc --no-session 2>/tmp/pi-errors; }
+  echo "{\"type\": \"get_commands\"}" >&"${pi[1]}"
+  while read -r -t 60 line <&"${pi[0]}"; do
+    if [[ $line == *"\"command\":\"get_commands\""* ]]; then
+      echo "$line" >/tmp/pi-commands
+      break
+    fi
+  done
+  kill "$pi_PID"
+  cat /tmp/pi-errors
+  ! grep --ignore-case "extension" /tmp/pi-errors'
+in_workspace node --eval '
+  const {deepEqual} = require("node:assert/strict");
+  const {packages} = require("/opt/pi/packages.json");
+  const {data} = JSON.parse(require("node:fs").readFileSync("/tmp/pi-commands", "utf8"));
+  const loaded = new Set(data.commands.map(({sourceInfo}) => sourceInfo.source));
+  deepEqual(packages.filter(source => !loaded.has(source)), []);'
+
+# A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
+tmux_option_is() {
+  [[ $(in_workspace tmux show-options -gv @dotfiles) == "$1" ]]
+}
+pi_settings() {
+  in_workspace sha256sum /workspace/home/.pi/agent/settings.json /workspace/home/.pi/agent/subagents.json
+}
+tmux_option_is first
+settings=$(pi_settings)
+in_workspace bash -c 'cd /workspace/dotfiles && echo "set-option -g @dotfiles second" >dot_tmux.conf &&
+  echo "[{{ env \"SOFA_WORKSPACE_TOKEN\" }}{{ env \"SOFA_BOOT_CONFIG\" }}]" >dot_secrets.tmpl &&
+  git add . && git commit --quiet --message=second'
+docker exec "$name-api" node --eval 'fetch("http://localhost:8082/sync")'
+eventually reported '/result Bearer secret-token {"ok":true,"chezmoi":"applied","tmux":"reloaded","tmuxError":null,"piTabs":{"reloaded":1,"deferred":0,"timedOut":0}}'
+tmux_option_is second
+# The dotfiles cannot read the token of sofa-agent
+[[ $(in_workspace cat /workspace/home/.secrets) == '[]' ]]
+eventually pane_contains pi "Reloaded"
+[[ $(pi_settings) == "$settings" ]]
+[[ $(in_workspace readlink /workspace/home/.pi/agent/npm) == /opt/pi/npm ]]
+[[ $(in_workspace readlink /workspace/home/.pi/agent/extensions/sofa-bridge.js) == /opt/sofa/pi-bridge/index.js ]]
 
 # Connects like the gateway does, with a key and the host key that the pod reported
 connect() {

@@ -14,11 +14,21 @@ import {bridgePi} from './pi-bridge.ts';
 import {encodeMessage, type MessageAck} from './protocol.ts';
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
+type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
 
 /** The parts of Pi that the extension uses. */
 class FakePi {
   readonly events = new EventEmitter();
   readonly handlers = new Map<string, Handler>();
+  readonly commands = new Map<string, CommandHandler>();
+  /** The messages shown to the user. */
+  readonly notifications: string[] = [];
+  /** The number of times the config was reloaded. */
+  reloadCount = 0;
+  /** Whether Pi reloads when asked to, or refuses like while it works. */
+  acceptsReload = true;
+  /** The promise a reload waits for before it ends the session. */
+  beforeReload = Promise.resolve();
   mode = 'tui';
   isIdle = true;
   model: object | undefined = {id: 'fake'};
@@ -33,10 +43,6 @@ class FakePi {
       on: (event: string, handler: Handler) => {
         this.handlers.set(event, handler);
       },
-      sendUserMessage: (text: string, options: unknown) => {
-        this.beforeSend();
-        this.sent.push([text, options]);
-      },
       events: {
         on: (channel: string, handler: (data: unknown) => void) => {
           this.events.on(channel, handler);
@@ -44,6 +50,17 @@ class FakePi {
             this.events.off(channel, handler);
           };
         },
+      },
+      registerCommand: (name: string, {handler}: {handler: CommandHandler}) => {
+        this.commands.set(name, handler);
+      },
+      sendUserMessage: (text: string, options?: {expandPromptTemplates?: boolean}) => {
+        if (options?.expandPromptTemplates) {
+          void this.commands.get(text.slice(1))?.('', {reload: () => this.reload()});
+          return;
+        }
+        this.beforeSend();
+        this.sent.push([text, options]);
       },
     };
     // biome-ignore lint/nursery/noUnsafeTypeAssertion: the extension only uses these methods
@@ -60,8 +77,24 @@ class FakePi {
       get model() {
         return getModel();
       },
+      ui: {
+        notify: (message: string) => {
+          this.notifications.push(message);
+        },
+      },
     };
     this.handlers.get(event)?.({type: event, ...fields}, ctx);
+  }
+
+  /** Ends the session and starts it again, as the real one does. */
+  private async reload(): Promise<void> {
+    this.reloadCount++;
+    await this.beforeReload;
+    if (!this.acceptsReload) {
+      return;
+    }
+    this.emit('session_shutdown', {reason: 'reload'});
+    this.emit('session_start', {reason: 'reload'});
   }
 
   subagent(event: string, id?: string): void {
@@ -77,6 +110,7 @@ let connectionCount: number;
 let states: string[];
 /** The answers to messages so far. */
 let acks: MessageAck[];
+/** The connections of the tabs so far. */
 let sockets: Socket[];
 let pi: FakePi;
 
@@ -103,6 +137,10 @@ beforeEach(async () => {
       const message = AgentMessageSchema.parse(JSON.parse(line));
       if (message.type === 'message-ack') {
         receivedAcks.push({id: message.id, ok: message.ok});
+        return;
+      }
+      if (message.type === 'reload-ack') {
+        received.push(`${message.status} ${message.syncId}`);
         return;
       }
       if (message.type !== 'state') {
@@ -283,6 +321,193 @@ describe('in a tab', () => {
     await expect.poll(() => states).toEqual(['background', 'closed', 'idle']);
   });
 
+  describe('when sofa-agent asks to reload', () => {
+    function askToReload(syncId = 'a'): void {
+      sockets.at(-1)?.write(encodeMessage({type: 'reload', syncId}));
+    }
+
+    it('answers, then reloads at once if Pi is idle', async () => {
+      askToReload();
+
+      await expect.poll(() => states).toHaveLength(3);
+      // The answer must arrive before the tab disconnects. The next one connects meanwhile
+      expect(states[0]).toBe('reloading a');
+      expect(states.slice(1).sort()).toEqual(['closed', 'idle']);
+      expect(pi.reloadCount).toBe(1);
+      expect(pi.notifications).toEqual([]);
+    });
+
+    it('disconnects before the reload, and starts no other one meanwhile', async () => {
+      const {promise, resolve} = Promise.withResolvers<void>();
+      pi.beforeReload = promise;
+      askToReload('a');
+      await expect.poll(() => states).toEqual(['reloading a', 'closed']);
+
+      askToReload('b');
+      pi.emit('session_tree');
+      pi.emit('agent_settled', {aborted: false});
+      await sleep(50);
+      expect(pi.reloadCount).toBe(1);
+
+      resolve();
+      await expect.poll(() => states).toEqual(['reloading a', 'closed', 'idle']);
+      expect(pi.reloadCount).toBe(1);
+    });
+
+    it('connects again with its state when Pi refuses to reload', async () => {
+      startRun();
+      pi.emit('agent_settled', {aborted: false});
+      await expect.poll(() => states).toEqual(['working', 'done']);
+      pi.acceptsReload = false;
+      askToReload('a');
+      await expect.poll(() => states).toHaveLength(5);
+      expect(states[2]).toBe('reloading a');
+      // The new connection can start before the end of the old one arrives
+      expect(states.slice(3).sort()).toEqual(['closed', 'done']);
+
+      pi.acceptsReload = true;
+      askToReload('b');
+
+      await expect.poll(() => pi.reloadCount).toBe(2);
+      await expect.poll(() => states).toContain('reloading b');
+    });
+
+    it('tries again once Pi is idle after it refused to reload', async () => {
+      pi.acceptsReload = false;
+      askToReload();
+      await expect.poll(() => states).toHaveLength(3);
+      expect(pi.reloadCount).toBe(1);
+
+      pi.acceptsReload = true;
+      startRun();
+      pi.emit('agent_settled', {aborted: false});
+
+      await expect.poll(() => pi.reloadCount).toBe(2);
+    });
+
+    it.each(['ends', 'is aborted'])('waits for a branch summary that %s', async end => {
+      const controller = new AbortController();
+      pi.isIdle = false;
+      pi.emit('session_before_tree', {signal: controller.signal});
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+
+      if (end === 'ends') {
+        pi.emit('session_tree');
+      } else {
+        controller.abort();
+      }
+      // Pi is only idle after the event
+      pi.isIdle = true;
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('ignores other messages', async () => {
+      sockets.at(-1)?.write('invalid\n{"type": "reload"}\n{"ok": false}\n[]\nnull\n');
+      askToReload();
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+      expect(states[0]).toBe('reloading a');
+    });
+
+    it('waits for the end of a run', async () => {
+      startRun();
+      askToReload('a');
+      askToReload('b');
+      await expect.poll(() => states).toEqual(['working', 'deferred a', 'deferred b']);
+      expect(pi.reloadCount).toBe(0);
+      expect(pi.notifications).toHaveLength(2);
+
+      pi.emit('agent_settled', {aborted: false});
+
+      await expect.poll(() => states).toHaveLength(6);
+      expect(states[3]).toBe('done');
+      expect(pi.reloadCount).toBe(1);
+    });
+
+    it('waits for the answer to a question', async () => {
+      pi.emit('ui_prompt_start', {title: 'Deploy?'});
+      askToReload();
+      await expect.poll(() => states).toEqual(['waiting: Deploy?', 'deferred a']);
+
+      pi.emit('ui_prompt_end');
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('waits for the run that a question interrupts', async () => {
+      startRun();
+      pi.emit('ui_prompt_start', {title: 'Deploy?'});
+      askToReload();
+      await expect.poll(() => states).toContain('deferred a');
+
+      pi.emit('ui_prompt_end');
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+
+      pi.emit('agent_settled', {aborted: true});
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it.each(['session_compact', 'session_compact_failed'])(
+      'waits for a compaction that ends with %s',
+      async event => {
+        pi.isIdle = false;
+        askToReload();
+        await expect.poll(() => states).toEqual(['deferred a']);
+
+        // Pi is only idle after the event
+        pi.emit(event);
+        pi.isIdle = true;
+
+        await expect.poll(() => pi.reloadCount).toBe(1);
+      },
+    );
+
+    it('waits for all subagents, and for what Pi does with their result', async () => {
+      pi.subagent('created', 'a');
+      pi.subagent('created', 'b');
+      askToReload();
+      await expect.poll(() => states).toEqual(['background', 'deferred a']);
+
+      pi.subagent('completed', 'a');
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+
+      pi.subagent('failed', 'b');
+      startRun();
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+
+      pi.emit('agent_settled', {aborted: false});
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('reloads once the last subagent ends', async () => {
+      pi.subagent('created', 'a');
+      askToReload();
+      await expect.poll(() => states).toEqual(['background', 'deferred a']);
+
+      pi.subagent('completed', 'a');
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('forgets the request when the session ends', async () => {
+      startRun();
+      askToReload();
+      await expect.poll(() => states).toEqual(['working', 'deferred a']);
+
+      pi.emit('session_shutdown');
+      pi.emit('session_start');
+      pi.emit('agent_settled', {aborted: false});
+
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+    });
+  });
+
   it('adds no instructions when the project has none', () => {
     expect(startRun()).toEqual({});
   });
@@ -435,6 +660,71 @@ describe('a message', () => {
       expect(await deliver('a')).toBe(true);
     },
   );
+
+  describe('when Pi must reload its config', () => {
+    function askToReload(): void {
+      sockets.at(-1)?.write(encodeMessage({type: 'reload', syncId: 'a'}));
+    }
+
+    it('makes the reload wait for its run', async () => {
+      await startSession();
+      expect(await deliver('a')).toBe(true);
+
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+      startRun();
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+
+      pi.emit('agent_settled', {aborted: false});
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('is refused if the reload is about to begin, and accepted after it', async () => {
+      await startSession();
+      const requests = [
+        encodeMessage({type: 'reload', syncId: 'a'}),
+        encodeMessage({type: 'deliver-message', id: 'a', text: 'Do a'}),
+      ];
+      sockets[0]?.write(requests.join(''));
+
+      await expect.poll(() => connectionCount).toBe(2);
+      expect(acks).toEqual([{id: 'a', ok: false}]);
+      expect(pi.reloadCount).toBe(1);
+      expect(await deliver('a')).toBe(true);
+      expect(pi.sent).toEqual([['Do a', followUp]]);
+    });
+
+    it('goes to the first tab, which still says so after the reload', async () => {
+      vi.stubEnv('SOFA_PRIMARY_TAB', '1');
+      pi.emit('session_start', {reason: 'startup'});
+      await expect.poll(() => states).toEqual(['idle (first tab)']);
+
+      askToReload();
+
+      await expect
+        .poll(() => states.filter(state => state.startsWith('idle')))
+        .toEqual(['idle (first tab)', 'idle (first tab)']);
+    });
+
+    it('does not keep the reload waiting when no run starts', async () => {
+      vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+      onTestFinished(() => {
+        now.mockRestore();
+      });
+      await startSession();
+      // Almost the end of the wait for the prompt that Pi was opened with
+      now.mockReturnValue(29_900);
+
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+      expect(pi.reloadCount).toBe(0);
+      now.mockReturnValue(30_000);
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+  });
 
   it('is ignored when it is invalid', async () => {
     await startSession();

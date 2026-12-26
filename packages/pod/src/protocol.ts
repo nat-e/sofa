@@ -23,20 +23,36 @@ export interface Readiness {
   sshHostPublicKey?: string;
 }
 
-/** A request of `sofa-agent` to a Pi tab, to give Pi a message. A tab answers with a `MessageAck`. */
-export interface TabDirective {
+/** The request of `sofa-agent` that a Pi tab gives a message to Pi. */
+export interface DeliveryRequest {
   type: 'deliver-message';
   id: string;
   text: string;
 }
 
-/** The answer of a tab to a `TabDirective`. */
+/** The answer of a Pi tab to a `DeliveryRequest`. */
 export interface MessageAck {
   /** The ID of the message. */
   id: string;
   /** Whether Pi has the message. If not, `sofa-agent` tries again later. */
   ok: boolean;
 }
+
+/** The request of `sofa-agent` that a Pi tab reloads its config, during the sync with this ID. */
+export interface ReloadRequest {
+  type: 'reload';
+  syncId: string;
+}
+
+/** The answer of a Pi tab to a `ReloadRequest`. */
+export interface ReloadAck {
+  syncId: string;
+  /** The time of the reload: now, or once the tab is idle. */
+  status: 'reloading' | 'deferred';
+}
+
+/** A request of `sofa-agent` to a Pi tab, which answers with a `MessageAck` or a `ReloadAck`. */
+export type TabDirective = DeliveryRequest | ReloadRequest;
 
 /**
  * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, that the workspace
@@ -46,6 +62,7 @@ export interface MessageAck {
 export type AgentMessage =
   | ({type: 'state'} & TabState)
   | ({type: 'message-ack'} & MessageAck)
+  | ({type: 'reload-ack'} & ReloadAck)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest);
 
@@ -66,4 +83,13 @@ export function encodeMessage(message: AgentMessage | GitCredentialReply | TabDi
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
   return `${json}\n`;
+}
+
+/** Returns the value of a text, or undefined if it is not JSON: an error could quote a credential. */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }

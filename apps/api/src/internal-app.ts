@@ -1,5 +1,6 @@
 import {
   GitCredentialRequestSchema,
+  PodCommandResultSchema,
   type WorkspaceMessageListResponse,
   WorkspaceReportSchema,
 } from '@sofa/contract';
@@ -15,6 +16,7 @@ import {
 } from './github.ts';
 import {log} from './log.ts';
 import {invalidBody, readBody} from './request-body.ts';
+import type {WorkspaceSyncCoordinator} from './sync.ts';
 import {
   type AuthenticatedWorkspace,
   ackMessage,
@@ -34,10 +36,11 @@ interface InternalAppOptions {
   database: Database;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
+  syncs: WorkspaceSyncCoordinator;
 }
 
 /** Returns the app that only workspaces' pods reach, each with its own token. */
-export function createInternalApp({database, github}: InternalAppOptions): Hono {
+export function createInternalApp({database, github, syncs}: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
   routes.use(
@@ -108,7 +111,31 @@ export function createInternalApp({database, github}: InternalAppOptions): Hono 
     }
   });
 
-  const app = createApp('internal');
+  routes.get('/commands', async c => {
+    const workspace = c.get('workspace');
+    const command = await syncs.nextCommand(workspace.id, c.req.raw.signal);
+    if (command) {
+      return c.json(command);
+    }
+    if (syncs.isClosed) {
+      c.header('Connection', 'close');
+    }
+    return c.body(null, 204);
+  });
+
+  routes.post('/commands/:id/result', async c => {
+    const workspace = c.get('workspace');
+    const body = await readBody(c, PodCommandResultSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid command result', body.errors);
+    }
+    const isSettled = syncs.settle(workspace.id, c.req.param('id'), body.value);
+    return isSettled
+      ? c.json({ok: true})
+      : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);
+  });
+
+  const app = createApp('internal', {quietPaths: ['/internal/commands']});
   app.route('/internal', routes);
   return app;
 }

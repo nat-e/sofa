@@ -18,6 +18,7 @@ import {createInternalApp} from './internal-app.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {findWorkspace, sleepIfIdle} from './workspace-store.ts';
 
@@ -31,6 +32,7 @@ let sql: Client;
 let cluster: FakeCluster;
 let manager: WorkspaceManager;
 let reconciler: Reconciler;
+let syncs: WorkspaceSyncCoordinator;
 let revoked: string[];
 let sleepActivityCount: number;
 let onSleepActivity: () => void;
@@ -41,6 +43,7 @@ beforeEach(async () => {
   await sql.connect();
   cluster = new FakeCluster();
   cluster.stopsSlowly = true;
+  syncs = new WorkspaceSyncCoordinator();
   revoked = [];
   sleepActivityCount = 0;
   onSleepActivity = () => undefined;
@@ -69,6 +72,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  syncs.close();
   await reconciler.stop();
   await manager.stop();
   await database.close();
@@ -77,7 +81,7 @@ afterEach(async () => {
 
 /** Asks the control plane, as the CLI, for an action on a workspace. */
 async function post(path: string, body?: unknown): Promise<Response> {
-  const app = createPrivateApp({database, workspaces: manager, version: 'dev'});
+  const app = createPrivateApp({database, workspaces: manager, syncs, version: 'dev'});
   return app.request(`/v1/workspaces/${path}`, {
     method: 'POST',
     headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
@@ -99,7 +103,7 @@ async function requestAsPod(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  return createInternalApp({database, github: null}).request(`/internal/${path}`, {
+  return createInternalApp({database, github: null, syncs}).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},
     body: JSON.stringify(body),

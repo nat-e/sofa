@@ -42,7 +42,7 @@ export interface WorkspaceRuntime {
   volumeSizes: Record<Project['size'], string>;
   /** The URL at which pods reach the internal listener. */
   internalApiUrl: string;
-  /** The public dotfiles repo to apply, for chezmoi. */
+  /** The dotfiles repo to apply, for chezmoi. */
   chezmoiRepo?: string;
   /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
   gatewaySshPublicKey?: string;
@@ -62,6 +62,7 @@ interface VolumeMount {
 interface Container {
   name: string;
   image: string;
+  imagePullPolicy?: 'Always';
   command?: string[];
   env?: EnvironmentVariable[];
   envFrom?: Array<{secretRef: {name: string}}>;
@@ -129,6 +130,7 @@ export function buildPod(
   const initContainer: Container = {
     name: INIT_CONTAINER_NAME,
     image: runtime.image,
+    imagePullPolicy: 'Always',
     command: [
       '/bin/sh',
       '-ec',
@@ -148,6 +150,8 @@ export function buildPod(
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
+    // Its tag moves with each update of Pi. A pull only downloads the layers that changed
+    imagePullPolicy: 'Always',
     env: buildEnv({
       HOME: '/workspace/home',
       // Git fails without a credential, instead of waiting for someone to type one

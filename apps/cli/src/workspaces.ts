@@ -115,6 +115,6 @@ function urgency({state, agentState}: Workspace): number {
 }
 
 /** Replaces control characters, which could break a line or command the terminal, with spaces. */
-function stripControls(text: string): string {
+export function stripControls(text: string): string {
   return text.replaceAll(/\p{Cc}+/gu, ' ');
 }

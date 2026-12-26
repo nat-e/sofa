@@ -13,6 +13,7 @@ import {
   type GitCredentialResponse,
   GitCredentialResponseSchema,
   SshEd25519PublicKeySchema,
+  type TabReloads,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   type WorkspaceReport,
@@ -21,16 +22,21 @@ import {z} from 'zod';
 import {
   type AgentError,
   type AgentMessage,
+  type DeliveryRequest,
   encodeMessage,
   type GitCredentialReply,
   type MessageAck,
+  parseJson,
   type Readiness,
+  type ReloadAck,
   type TabDirective,
   type TabState,
 } from './protocol.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const TMUX_TIMEOUT_MS = 2_000;
+/** The time a Pi tab has to answer a request to reload. */
+const RELOAD_TIMEOUT_MS = 2_000;
 
 /** An error thrown when the control plane refuses a request, or gives an invalid answer. */
 export class ControlPlaneError extends Error {
@@ -52,6 +58,11 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     primary: z.boolean().optional(),
   }),
   z.object({type: z.literal('message-ack'), id: z.string(), ok: z.boolean()}),
+  z.object({
+    type: z.literal('reload-ack'),
+    syncId: z.string(),
+    status: z.enum(['reloading', 'deferred']),
+  }),
   z.object({
     type: z.literal('ready'),
     sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
@@ -98,6 +109,8 @@ interface AgentOptions {
    * known.
    */
   readActivitySec?: () => number | null;
+  /** The listener for the end of the workspace's setup. Called once. */
+  onReady?: () => void;
   /** The time between two looks for key presses and messages. */
   pollMs?: number;
   /** The time a tab has to answer when it gets a message. */
@@ -108,6 +121,8 @@ interface AgentOptions {
   heartbeatMs?: number;
   /** The time to wait before another try, when a report fails. */
   retryMs?: number;
+  /** The time a tab has to answer a request to reload. */
+  reloadTimeoutMs?: number;
 }
 
 /**
@@ -118,12 +133,15 @@ interface AgentOptions {
  * Gives the messages from the control plane to the first tab, or else to the one that has been
  * connected longest, in order and at least once.
  *
- * Also gets Git credentials for the pod's other processes, which do not have the workspace's token.
+ * Also asks the tabs to reload their config, and gets Git credentials for the pod's other processes,
+ * which do not have the workspace's token.
  */
 export class Agent {
   /** All the connections, those of tabs included. */
   private readonly sockets = new Set<Socket>();
   private readonly tabs = new Map<Socket, TabState>();
+  /** The functions that take a tab's answer to a request to reload, or null if it disconnects. */
+  private readonly reloads = new Map<Socket, (ack: ReloadAck | null) => void>();
   private readonly server = createServer(socket => {
     this.accept(socket);
   });
@@ -145,21 +163,25 @@ export class Agent {
     socketPath,
     controlPlane,
     readActivitySec = readTmuxActivitySec,
+    onReady = () => undefined,
     pollMs = 10_000,
     ackTimeoutMs = 5_000,
     debounceMs = 200,
     heartbeatMs = 60_000,
     retryMs = 5_000,
+    reloadTimeoutMs = RELOAD_TIMEOUT_MS,
   }: AgentOptions) {
     this.options = {
       socketPath,
       controlPlane,
       readActivitySec,
+      onReady,
       pollMs,
       ackTimeoutMs,
       debounceMs,
       heartbeatMs,
       retryMs,
+      reloadTimeoutMs,
     };
   }
 
@@ -174,6 +196,43 @@ export class Agent {
       this.checkInput();
       void this.deliverMessages();
     }, pollMs);
+  }
+
+  /** Asks every tab to reload its config, and returns their answers. Leaves out those that close. */
+  async reloadTabs(syncId: string): Promise<TabReloads> {
+    const answers = await Promise.all(
+      [...this.tabs.keys()].map(socket => this.reloadTab(socket, syncId)),
+    );
+    const count = (answer: (typeof answers)[number]) =>
+      answers.filter(other => other === answer).length;
+    return {
+      reloaded: count('reloading'),
+      deferred: count('deferred'),
+      timedOut: count('timedOut'),
+    };
+  }
+
+  private async reloadTab(
+    socket: Socket,
+    syncId: string,
+  ): Promise<ReloadAck['status'] | 'timedOut' | 'closed'> {
+    const {promise, resolve} = Promise.withResolvers<ReloadAck['status'] | 'timedOut' | 'closed'>();
+    const timer = setTimeout(() => {
+      resolve('timedOut');
+    }, this.options.reloadTimeoutMs);
+    this.reloads.set(socket, ack => {
+      // A late answer can be about an earlier sync
+      if (ack === null || ack.syncId === syncId) {
+        resolve(ack?.status ?? 'closed');
+      }
+    });
+    send(socket, {type: 'reload', syncId});
+    try {
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      this.reloads.delete(socket);
+    }
   }
 
   /** Disconnects every process, and stops reporting. */
@@ -197,6 +256,7 @@ export class Agent {
       if (this.awaitedAck?.tab === socket) {
         this.awaitedAck.resolve(false);
       }
+      this.reloads.get(socket)?.(null);
       if (this.tabs.delete(socket)) {
         this.onChange();
       }
@@ -213,7 +273,7 @@ export class Agent {
     const message = AgentMessageSchema.safeParse(parseJson(line)).data;
     if (!message) {
       console.error('Ignored an invalid message');
-      reply(socket, {ok: false, code: 'INVALID_MESSAGE', message: 'Invalid message to sofa-agent'});
+      send(socket, {ok: false, code: 'INVALID_MESSAGE', message: 'Invalid message to sofa-agent'});
     } else if (message.type === 'state') {
       const isFirstOrPrimary = this.tabs.size === 0 || message.primary === true;
       const isNew = !this.tabs.has(socket);
@@ -224,11 +284,14 @@ export class Agent {
       }
     } else if (message.type === 'message-ack') {
       this.receiveAck(socket, message);
+    } else if (message.type === 'reload-ack') {
+      this.reloads.get(socket)?.(message);
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
       void this.answerGitCredential(socket, {host, path});
     } else if (!this.isReady) {
       this.isReady = true;
+      this.options.onReady();
       void this.reportForever(message);
     }
   }
@@ -237,10 +300,10 @@ export class Agent {
   private async answerGitCredential(socket: Socket, request: GitCredentialRequest): Promise<void> {
     try {
       const credential = await this.options.controlPlane.getGitCredential(request);
-      reply(socket, {ok: true, credential});
+      send(socket, {ok: true, credential});
     } catch (error) {
       console.error('Could not get a Git credential', error);
-      reply(socket, toAgentError(error));
+      send(socket, toAgentError(error));
     }
   }
 
@@ -303,18 +366,18 @@ export class Agent {
   }
 
   /** Gives a message to a tab. Returns whether the tab answers in time that Pi has it. */
-  private async deliver(directive: TabDirective): Promise<boolean> {
+  private async deliver(request: DeliveryRequest): Promise<boolean> {
     const tabs = [...this.tabs];
     const [tab] = tabs.find(([, {primary}]) => primary) ?? tabs[0] ?? [];
     if (!tab?.writable) {
       return false;
     }
     const {promise, resolve} = Promise.withResolvers<boolean>();
-    this.awaitedAck = {id: directive.id, tab, resolve};
+    this.awaitedAck = {id: request.id, tab, resolve};
     const timer = setTimeout(() => {
       resolve(false);
     }, this.options.ackTimeoutMs);
-    tab.write(encodeMessage(directive));
+    send(tab, request);
     try {
       return await promise;
     } finally {
@@ -363,8 +426,8 @@ export class Agent {
   }
 }
 
-/** Answers a process, unless it is gone. */
-function reply(socket: Socket, message: GitCredentialReply): void {
+/** Sends a message to a process, unless it is gone. */
+function send(socket: Socket, message: GitCredentialReply | TabDirective): void {
   if (socket.writable) {
     socket.write(encodeMessage(message));
   }
@@ -374,14 +437,6 @@ function toAgentError(error: unknown): AgentError {
   return error instanceof ControlPlaneError
     ? {ok: false, code: error.code, message: error.message}
     : {ok: false, code: 'CONTROL_PLANE_UNAVAILABLE', message: 'The control plane did not answer'};
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -407,12 +462,7 @@ function readTmuxActivitySec(): number | null {
 export function createControlPlaneClient(apiUrl: string, token: string): ControlPlaneClient {
   /** Sends a request, and returns the JSON of the answer, or undefined if it is not JSON. */
   async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
-    const response = await fetch(`${apiUrl}/internal/${path}`, {
-      method,
-      headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await fetchAsWorkspace(`${apiUrl}/internal/${path}`, token, {method, body});
     const answer = parseJson(await response.text());
     if (!response.ok) {
       const error = ErrorEnvelopeSchema.safeParse(answer).data?.error;
@@ -454,4 +504,25 @@ export function createControlPlaneClient(apiUrl: string, token: string): Control
       return credential;
     },
   };
+}
+
+interface WorkspaceRequest {
+  method: 'GET' | 'POST';
+  /** A value to send as JSON. */
+  body?: unknown;
+  timeoutMs?: number;
+}
+
+/** Sends a request to the control plane, as the workspace with `token`. */
+export function fetchAsWorkspace(
+  url: string,
+  token: string,
+  {method, body, timeoutMs = REQUEST_TIMEOUT_MS}: WorkspaceRequest,
+): Promise<Response> {
+  return fetch(url, {
+    method,
+    headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 }

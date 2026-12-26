@@ -129,6 +129,19 @@ describe('buildPod', () => {
     ]);
   });
 
+  it('always asks for the latest image of the workspace, and never of the services', () => {
+    const {initContainers, containers} = build();
+
+    expect(
+      [...initContainers, ...containers].map(({name, imagePullPolicy}) => [name, imagePullPolicy]),
+    ).toEqual([
+      ['init-workspace', 'Always'],
+      ['workspace', 'Always'],
+      ['db', undefined],
+      ['radarr', undefined],
+    ]);
+  });
+
   it('gives the token and the secret to the workspace only', () => {
     const [workspace, ...services] = build().containers;
 

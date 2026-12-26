@@ -9,6 +9,7 @@ import {createInternalApp} from './internal-app.ts';
 import type {ClusterContainerStatus, ClusterPod, ClusterPvc} from './k8s.ts';
 import {createProject} from './project-store.ts';
 import {classifyPodFailure, Reconciler} from './reconciler.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
 import {
@@ -758,7 +759,11 @@ describe('with the jobs', () => {
   }
 
   async function report(token: string): Promise<number> {
-    const response = await createInternalApp({database, github: null}).request('/internal/report', {
+    const response = await createInternalApp({
+      database,
+      syncs: new WorkspaceSyncCoordinator(),
+      github: null,
+    }).request('/internal/report', {
       method: 'POST',
       headers: {authorization: `Bearer ${token}`},
       body: JSON.stringify({ready: true, agentState: 'idle'}),

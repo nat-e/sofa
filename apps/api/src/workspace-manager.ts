@@ -60,7 +60,7 @@ const STOP_TIMEOUT_MS = 20_000;
 
 const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
 
-/** An error thrown when the pod of a running workspace does not accept connections now. */
+/** An error thrown when the pod of a running workspace cannot be reached now, or Sofa is restarting. */
 export class WorkspaceUnreachableError extends Error {
   override readonly name = 'WorkspaceUnreachableError';
 }

@@ -6,7 +6,9 @@ import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
 import {
   encodeMessage,
   type GitCredentialReply,
+  parseJson,
   type Readiness,
+  type ReloadAck,
   type TabDirective,
   type TabState,
 } from './protocol.ts';
@@ -15,13 +17,23 @@ const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
 const REPLY_TIMEOUT_MS = 15_000;
 
+interface AgentConnectionOptions {
+  /**
+   * Gives Pi a message, and returns whether Pi has it, which `sofa-agent` gets as the answer. Without
+   * it, messages have no answer.
+   */
+  onMessage?: (id: string, text: string) => boolean;
+  /** The listener for `sofa-agent` asking the tab to reload, which `acknowledgeReload` answers. */
+  onReloadRequest?: (syncId: string) => void;
+}
+
 /**
- * A Pi tab's connection to `sofa-agent`, which carries the tab's state, and messages for Pi. Connects
- * again by itself, and never keeps Pi from exiting.
+ * A Pi tab's connection to `sofa-agent`, which carries the tab's state, messages for Pi and the requests
+ * to reload it. Connects again by itself, and never keeps Pi from exiting.
  */
 export class AgentConnection {
   private readonly socketPath: string;
-  private readonly onDirective?: (directive: TabDirective) => boolean;
+  private readonly options: AgentConnectionOptions;
   private socket?: Socket;
   private retryTimer?: NodeJS.Timeout;
   private retryMs = MIN_RETRY_MS;
@@ -29,17 +41,9 @@ export class AgentConnection {
   /** The line with the tab's current state. */
   private line: string;
 
-  /**
-   * Connects a tab in this state. `onDirective` gives Pi a message, and returns whether Pi has it, which
-   * `sofa-agent` gets as the answer. Without it, messages have no answer.
-   */
-  constructor(
-    socketPath: string,
-    state: TabState,
-    onDirective?: (directive: TabDirective) => boolean,
-  ) {
+  constructor(socketPath: string, state: TabState, options: AgentConnectionOptions = {}) {
     this.socketPath = socketPath;
-    this.onDirective = onDirective;
+    this.options = options;
     this.line = encodeMessage({type: 'state', ...state});
     this.connect();
   }
@@ -55,11 +59,38 @@ export class AgentConnection {
     this.write(line);
   }
 
-  /** Disconnects for good, which makes `sofa-agent` forget the tab. */
+  /** Answers a request to reload, and calls `onSent` once the answer has left this process. */
+  acknowledgeReload(ack: ReloadAck, onSent: () => void): void {
+    this.socket?.write(encodeMessage({type: 'reload-ack', ...ack}), error => {
+      if (!error) {
+        onSent();
+      }
+    });
+  }
+
+  /** Disconnects for good once all is sent, which makes `sofa-agent` forget the tab. */
   close(): void {
+    if (this.isClosed) {
+      return;
+    }
     this.isClosed = true;
     clearTimeout(this.retryTimer);
-    this.socket?.destroy();
+    if (this.socket?.readyState === 'open') {
+      this.socket.end();
+    } else {
+      this.socket?.destroy();
+    }
+  }
+
+  private receive(directive: TabDirective): void {
+    const {onMessage, onReloadRequest} = this.options;
+    if (directive.type === 'reload') {
+      onReloadRequest?.(directive.syncId);
+    } else if (onMessage) {
+      const {id, text} = directive;
+      // Lost if the connection has just ended: `sofa-agent` then asks again
+      this.write(encodeMessage({type: 'message-ack', id, ok: onMessage(id, text)}));
+    }
   }
 
   private write(line: string): void {
@@ -76,10 +107,8 @@ export class AgentConnection {
     const lines = createInterface({input: socket});
     lines.on('line', line => {
       const directive = parseJson(line);
-      if (this.onDirective && isTabDirective(directive)) {
-        const ok = this.onDirective(directive);
-        // Lost if the connection has just ended: `sofa-agent` then asks again
-        this.write(encodeMessage({type: 'message-ack', id: directive.id, ok}));
+      if (!this.isClosed && isTabDirective(directive)) {
+        this.receive(directive);
       }
     });
     // It repeats the errors of the socket, which would end Pi if nothing handled them
@@ -161,28 +190,19 @@ function parseReply(line: string): GitCredentialReply {
   return reply;
 }
 
-/** Returns the value of a line, or undefined if it is not JSON. */
-function parseJson(line: string): unknown {
-  try {
-    return JSON.parse(line);
-  } catch {
-    // Without the error, whose message can quote a credential
-    return undefined;
-  }
-}
-
 // The functions below check values without Zod, which would end up in the Pi extension
 
 function isTabDirective(value: unknown): value is TabDirective {
-  return (
-    isRecord(value) &&
-    value.type === 'deliver-message' &&
-    typeof value.id === 'string' &&
-    typeof value.text === 'string'
-  );
+  if (!isRecord(value)) {
+    return false;
+  }
+  return value.type === 'reload'
+    ? typeof value.syncId === 'string'
+    : value.type === 'deliver-message' &&
+        typeof value.id === 'string' &&
+        typeof value.text === 'string';
 }
 
-/** Returns whether a value is a reply. */
 function isGitCredentialReply(value: unknown): value is GitCredentialReply {
   if (!isRecord(value)) {
     return false;

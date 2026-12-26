@@ -10,6 +10,7 @@ import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 
@@ -75,17 +76,20 @@ function listen(listener: string, app: Hono, port: string) {
 
 const github = createGitHubApp(process.env);
 
-/** Forgets the GitHub tokens of a workspace whose own token no longer works. */
-function onWorkspaceRevoked(workspaceId: string): void {
-  github?.clearWorkspace(workspaceId);
-}
-
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
   namespace: SOFA_WORKSPACES_NAMESPACE,
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const syncs = new WorkspaceSyncCoordinator();
+
+/** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
+function onWorkspaceRevoked(workspaceId: string): void {
+  github?.clearWorkspace(workspaceId);
+  syncs.revokeWorkspace(workspaceId);
+}
+
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
   onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);
@@ -119,8 +123,12 @@ const reconciler = new Reconciler({
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
-  listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
-  listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
+  listen(
+    'private',
+    createPrivateApp({database, workspaces, syncs, version: SOFA_VERSION}),
+    PRIVATE_PORT,
+  ),
+  listen('internal', createInternalApp({database, github, syncs}), INTERNAL_PORT),
 ];
 
 let isShuttingDown = false;
@@ -136,6 +144,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
+  // The servers wait for all requests, and those of the pods for commands stay open
+  syncs.close();
   const closed = servers.map(
     server =>
       new Promise<void>(resolve => {
