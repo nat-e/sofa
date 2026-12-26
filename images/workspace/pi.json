@@ -7,5 +7,6 @@
     "npm:pi-tidy@0.13.1",
     "npm:@plannotator/pi-extension@0.29.27",
     "npm:@cortexkit/pi-antigravity-auth@3.2.14"
-  ]
+  ],
+  "uiOnlyPackages": ["npm:pi-tidy", "npm:@plannotator/pi-extension"]
 }

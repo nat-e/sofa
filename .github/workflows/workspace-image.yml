@@ -8,7 +8,10 @@ on:
       - images/workspace/**
       - packages/pod/**
       - packages/contract/**
+      - package.json
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - .dockerignore
       - .github/workflows/workspace-image.yml
       - scripts/workspace-smoke-test.sh
@@ -23,10 +26,11 @@ on:
 
 permissions: {}
 
-# Runs queue up, so that an older image never replaces a newer one
+# A new push to a pull request cancels its previous run. Runs on main queue up instead, so that an older
+# image never replaces a newer one
 concurrency:
-  group: workspace-image-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Only main writes to the cache, so a pull request cannot change what main's runs reuse
 jobs:

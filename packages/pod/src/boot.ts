@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
-import {bootDotfiles, wireBakedPiRuntime} from './dotfiles.ts';
+import {bootDotfiles} from './dotfiles.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 
 type BootRepo = BootConfig['repos'][number];
@@ -69,9 +69,7 @@ export async function setUpWorkspace(
       protectDefaultBranch(repo, path);
     }
   }
-  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo});
-  // After the dotfiles, whose settings of Pi list packages too
-  wireBakedPiRuntime({home: paths.home, bakedPath: paths.bakedPi});
+  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo, bakedPiPath: paths.bakedPi});
   if (config.instructions !== null) {
     writeFileSync(paths.instructions, config.instructions);
   }

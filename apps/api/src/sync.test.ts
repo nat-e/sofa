@@ -125,7 +125,7 @@ async function errorOf(response: Response): Promise<unknown[]> {
   return [response.status, error.code, error.message];
 }
 
-/** Whether a request has not been answered yet. */
+/** Returns whether a request has not been answered yet. */
 async function isOpen(request: Promise<unknown>): Promise<boolean> {
   return (await Promise.race([request.then(() => false), sleep(50, true)])) === true;
 }

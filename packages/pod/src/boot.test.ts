@@ -1,6 +1,5 @@
 import {execFileSync} from 'node:child_process';
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +13,7 @@ import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {fakeCommand} from '../test/fake-command.ts';
 import {setUpWorkspace, type WorkspacePaths} from './boot.ts';
 
 /** Text that a shell or tmux could run. */
@@ -22,6 +22,9 @@ const TRICKY = 'a "b" \'c\' `touch pwned` $(touch pwned) $HOME\n#{pane_id} & tou
 let directory: string;
 let paths: WorkspacePaths;
 let origin: string;
+let bin: string;
+let tmuxCalls: () => string[][];
+let chezmoiCalls: () => string[][];
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-boot-'));
@@ -45,10 +48,11 @@ beforeEach(() => {
   git(origin, 'init', '--quiet', '--initial-branch=trunk');
   commit('README', 'first');
 
-  mkdirSync(join(directory, 'bin'));
-  vi.stubEnv('PATH', `${join(directory, 'bin')}${delimiter}${process.env.PATH}`);
-  fakeCommand('tmux');
-  fakeCommand('chezmoi');
+  bin = join(directory, 'bin');
+  mkdirSync(bin);
+  vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
+  tmuxCalls = fakeCommand(bin, 'tmux');
+  chezmoiCalls = fakeCommand(bin, 'chezmoi');
 });
 
 afterEach(() => {
@@ -68,21 +72,9 @@ function commit(name: string, content: string): void {
   git(origin, 'commit', '--quiet', `--message=${name}`);
 }
 
-/** Puts a command in the path that writes its arguments to a file, runs a script, and exits. */
-function fakeCommand(name: string, exitCode = 0, script = ':'): void {
-  const path = join(directory, 'bin', name);
-  const log = `printf '%s\\0' "$@" > '${logPath(name)}'`;
-  writeFileSync(path, `#!/bin/sh\n${log}\n${script}\nexit ${exitCode}\n`);
-  chmodSync(path, 0o755);
-}
-
-function logPath(name: string): string {
-  return join(directory, `${name}.log`);
-}
-
-/** Returns the arguments of the last call of a fake command. */
-function argumentsOf(name: string): string[] {
-  return readFileSync(logPath(name), 'utf8').split('\0').slice(0, -1);
+/** Returns the arguments of the last call of tmux. */
+function tmuxArguments(): string[] {
+  return tmuxCalls().at(-1) ?? [];
 }
 
 async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Promise<void> {
@@ -187,7 +179,7 @@ describe('repos', () => {
 
   it('fails when a repo cannot be fetched', async () => {
     await expect(setUp({repos: [{...repo(), url: 'file:///missing'}]})).rejects.toThrow();
-    expect(existsSync(logPath('tmux'))).toBe(false);
+    expect(tmuxCalls()).toEqual([]);
   });
 
   it('does not take a URL for an option', async () => {
@@ -284,14 +276,14 @@ describe('the default branch', () => {
 
     await setUp({repos: [repo()]});
 
-    expect(argumentsOf('tmux')).toContain('new-session');
+    expect(tmuxArguments()).toContain('new-session');
   });
 });
 
 describe('tmux', () => {
   /** Returns the words after the script that bash runs in a window. */
   function scriptArguments(window: 'pi' | 'dev'): string[] {
-    const words = argumentsOf('tmux');
+    const words = tmuxArguments();
     const start = words.lastIndexOf(window);
     const end = words.indexOf(';', start);
     return words.slice(start + 1, end === -1 ? undefined : end);
@@ -301,7 +293,7 @@ describe('tmux', () => {
     await setUp({repos: [repo(), {...repo(), name: 'docs'}]});
 
     const app = join(paths.repos, 'app');
-    expect(argumentsOf('tmux')).toEqual([
+    expect(tmuxArguments()).toEqual([
       'start-server',
       ';',
       ...['set-option', '-g', 'remain-on-exit', 'on'],
@@ -314,7 +306,7 @@ describe('tmux', () => {
   it('starts at home without repos', async () => {
     await setUp();
 
-    const words = argumentsOf('tmux');
+    const words = tmuxArguments();
     expect(words[words.indexOf('-c') + 1]).toBe(paths.home);
   });
 
@@ -330,7 +322,7 @@ describe('tmux', () => {
     const text = 'a'.repeat(20_000);
     await setUp({setupCommand: text, devCommand: text, prompt: text});
 
-    expect(argumentsOf('tmux').join(' ').length).toBeLessThan(2_000);
+    expect(tmuxArguments().join(' ').length).toBeLessThan(2_000);
   });
 
   it.each([
@@ -352,10 +344,10 @@ describe('tmux', () => {
   });
 
   it('gives Pi the prompt again if tmux did not start', async () => {
-    fakeCommand('tmux', /* exitCode= */ 1);
+    fakeCommand(bin, 'tmux', 'exit 1');
     await expect(setUp({prompt: 'Fix it'})).rejects.toThrow();
 
-    fakeCommand('tmux');
+    fakeCommand(bin, 'tmux');
     await setUp({prompt: 'Fix it'});
     expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
   });
@@ -372,7 +364,7 @@ describe('tmux', () => {
 describe('the scripts', () => {
   // Runs the script of a window like tmux does, with a fake Pi
   function run(window: 'pi' | 'dev'): {output: string; status: number} {
-    const words = argumentsOf('tmux').map(word => word.replace(/\\;$/, ';'));
+    const words = tmuxArguments().map(word => word.replace(/\\;$/, ';'));
     const start = words.lastIndexOf(window);
     const command = words.slice(start - 3, start + 3).filter(word => word !== undefined);
     const [bash = '', ...args] = command.slice(0, window === 'pi' ? 5 : 6);
@@ -390,14 +382,13 @@ describe('the scripts', () => {
   }
 
   it('starts Pi with exactly the prompt', async () => {
-    fakeCommand('pi');
+    const piCalls = fakeCommand(bin, 'pi');
     await setUp({prompt: TRICKY});
     run('pi');
-    expect(argumentsOf('pi')).toEqual(['--', TRICKY]);
 
     await setUp({prompt: TRICKY});
     run('pi');
-    expect(argumentsOf('pi')).toEqual(['--continue']);
+    expect(piCalls()).toEqual([['--', TRICKY], ['--continue']]);
     expect(existsSync(join(directory, 'pwned'))).toBe(false);
   });
 
@@ -419,9 +410,12 @@ describe('Pi', () => {
     const agent = join(paths.home, '.pi/agent');
     const packages = ['npm:pi-tidy@1.0.0', '/opt/pi/pi-extensions/packages/pi-usage'];
     mkdirSync(paths.bakedPi);
-    writeFileSync(join(paths.bakedPi, 'packages.json'), JSON.stringify({packages}));
+    writeFileSync(
+      join(paths.bakedPi, 'packages.json'),
+      JSON.stringify({packages, uiOnlyPackages: []}),
+    );
     mkdirSync(agent, {recursive: true});
-    fakeCommand('chezmoi', 0, `echo '{"packages": ["npm:other"]}' > '${agent}/settings.json'`);
+    fakeCommand(bin, 'chezmoi', `echo '{"packages": ["npm:other"]}' > '${agent}/settings.json'`);
 
     await setUp({}, 'https://github.com/nat-e/dotfiles.git');
 
@@ -448,11 +442,13 @@ describe('Pi', () => {
 describe('dotfiles', () => {
   it('are optional', async () => {
     await setUp();
-    expect(existsSync(logPath('chezmoi'))).toBe(false);
+    expect(chezmoiCalls()).toEqual([]);
 
-    fakeCommand('chezmoi', /* exitCode= */ 1);
+    fakeCommand(bin, 'chezmoi', 'exit 1');
     await setUp({}, 'https://github.com/nat-e/dotfiles.git');
-    expect(argumentsOf('chezmoi')).toContain('https://github.com/nat-e/dotfiles.git');
-    expect(argumentsOf('tmux')).toContain('new-session');
+    expect(chezmoiCalls()).toEqual([
+      expect.arrayContaining(['https://github.com/nat-e/dotfiles.git']),
+    ]);
+    expect(tmuxArguments()).toContain('new-session');
   });
 });

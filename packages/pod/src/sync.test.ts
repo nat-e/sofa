@@ -1,10 +1,9 @@
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
-import {PodCommandResultSchema} from '@sofa/contract';
+import {MAX_COMMAND_ERROR_LENGTH, PodCommandResultSchema, type TabReloads} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {fakeProgram} from '../test/fake-program.ts';
-import type {TabReloads} from './agent.ts';
+import {fakeCommand} from '../test/fake-command.ts';
 import {syncWorkspace} from './sync.ts';
 
 const TABS: TabReloads = {reloaded: 1, deferred: 2, timedOut: 0};
@@ -12,7 +11,7 @@ const TABS: TabReloads = {reloaded: 1, deferred: 2, timedOut: 0};
 let directory: string;
 let bin: string;
 let config: string;
-let tmuxCalls: () => string[];
+let tmuxCalls: () => string[][];
 const reloadTabs = vi.fn<() => Promise<TabReloads>>();
 
 beforeEach(() => {
@@ -21,7 +20,7 @@ beforeEach(() => {
   mkdirSync(bin);
   vi.stubEnv('PATH', `${bin}${delimiter}/usr/bin${delimiter}/bin`);
   vi.spyOn(console, 'error').mockReturnValue();
-  tmuxCalls = fakeProgram(bin, 'tmux');
+  tmuxCalls = fakeCommand(bin, 'tmux');
   config = join(directory, '.tmux.conf');
   writeFileSync(config, '');
   reloadTabs.mockReset().mockResolvedValue(TABS);
@@ -41,7 +40,7 @@ async function sync(chezmoiRepo?: string) {
 
 it('applies the dotfiles, then makes tmux and Pi load them', async () => {
   const order: string[] = [];
-  const chezmoiCalls = fakeProgram(bin, 'chezmoi');
+  const chezmoiCalls = fakeCommand(bin, 'chezmoi');
   reloadTabs.mockImplementation(async () => {
     order.push(`chezmoi: ${chezmoiCalls().length}, tmux: ${tmuxCalls().length}`);
     return TABS;
@@ -55,7 +54,7 @@ it('applies the dotfiles, then makes tmux and Pi load them', async () => {
     piTabs: TABS,
   });
 
-  expect(tmuxCalls()).toEqual(['list-sessions', `source-file -- ${config}`]);
+  expect(tmuxCalls()).toEqual([['list-sessions'], ['source-file', '--', config]]);
   expect(order).toEqual(['chezmoi: 1, tmux: 2']);
 });
 
@@ -71,31 +70,31 @@ it('skips tmux without a config', async () => {
 });
 
 it('skips a tmux that does not run', async () => {
-  tmuxCalls = fakeProgram(bin, 'tmux', 'exit 1');
+  tmuxCalls = fakeCommand(bin, 'tmux', 'exit 1');
 
   expect(await sync()).toMatchObject({tmux: 'skipped', tmuxError: null});
-  expect(tmuxCalls()).toEqual(['list-sessions']);
+  expect(tmuxCalls()).toEqual([['list-sessions']]);
 });
 
 it('says why tmux refuses its config, and still reloads Pi', async () => {
   const script = `[ "$1" = list-sessions ] || { printf 'line 1:\\n\\033[31munknown%0600d' 1 >&2; exit 1; }`;
-  fakeProgram(bin, 'tmux', script);
+  fakeCommand(bin, 'tmux', script);
 
   const result = await sync();
 
   expect(result).toMatchObject({ok: true, tmux: 'error', piTabs: TABS});
   const text = result.ok ? result.tmuxError : null;
   expect(text).toContain('line 1: [31munknown0');
-  expect(text).toHaveLength(500);
+  expect(text).toHaveLength(MAX_COMMAND_ERROR_LENGTH);
 });
 
 it('says why the dotfiles cannot be applied, and reloads nothing', async () => {
-  fakeProgram(bin, 'chezmoi', `printf 'no access%0600d' 1 >&2; exit 1`);
+  fakeCommand(bin, 'chezmoi', `printf 'no access%0600d' 1 >&2; exit 1`);
 
   const result = await sync('https://github.com/nat-e/dotfiles.git');
 
   expect(result).toEqual({ok: false, error: expect.stringContaining('no access0')});
-  expect(result.ok ? '' : result.error).toHaveLength(500);
+  expect(result.ok ? '' : result.error).toHaveLength(MAX_COMMAND_ERROR_LENGTH);
   expect(tmuxCalls()).toEqual([]);
   expect(reloadTabs).not.toHaveBeenCalled();
 });

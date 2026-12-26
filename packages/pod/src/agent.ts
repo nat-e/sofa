@@ -12,6 +12,7 @@ import {
   type GitCredentialResponse,
   GitCredentialResponseSchema,
   SshEd25519PublicKeySchema,
+  type TabReloads,
   type WorkspaceReport,
 } from '@sofa/contract';
 import {z} from 'zod';
@@ -20,6 +21,7 @@ import {
   type AgentMessage,
   encodeMessage,
   type GitCredentialReply,
+  parseJson,
   type Readiness,
   type ReloadAck,
   type ReloadRequest,
@@ -71,14 +73,6 @@ const STATES_BY_URGENCY: readonly AgentState[] = [
 ];
 
 const IDLE: TabState = {state: 'idle'};
-
-/** The number of tabs by their answer to a request to reload. */
-export interface TabReloads {
-  reloaded: number;
-  /** The tabs that reload once they are idle. */
-  deferred: number;
-  timedOut: number;
-}
 
 interface AgentOptions {
   socketPath: string;
@@ -314,14 +308,6 @@ function toAgentError(error: unknown): AgentError {
   return error instanceof ControlPlaneError
     ? {ok: false, code: error.code, message: error.message}
     : {ok: false, code: 'CONTROL_PLANE_UNAVAILABLE', message: 'The control plane did not answer'};
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Returns the function that sends a report to the control plane, as the workspace with `token`. */

@@ -24,6 +24,10 @@ class FakePi {
   readonly notifications: string[] = [];
   /** The number of times the config was reloaded. */
   reloadCount = 0;
+  /** Whether Pi reloads when asked to, or refuses like while it works. */
+  acceptsReload = true;
+  /** What a reload waits for before it ends the session. */
+  beforeReload = Promise.resolve();
   mode = 'tui';
   isIdle = true;
 
@@ -66,6 +70,10 @@ class FakePi {
   /** Ends the session and starts it again, as the real one does. */
   private async reload(): Promise<void> {
     this.reloadCount++;
+    await this.beforeReload;
+    if (!this.acceptsReload) {
+      return;
+    }
     this.emit('session_shutdown', {reason: 'reload'});
     this.emit('session_start', {reason: 'reload'});
   }
@@ -296,6 +304,59 @@ describe('in a tab', () => {
       expect(states.slice(1).sort()).toEqual(['closed', 'idle']);
       expect(pi.reloadCount).toBe(1);
       expect(pi.notifications).toEqual([]);
+    });
+
+    it('disconnects before the reload, and starts no other one meanwhile', async () => {
+      const {promise, resolve} = Promise.withResolvers<void>();
+      pi.beforeReload = promise;
+      askToReload('a');
+      await expect.poll(() => states).toEqual(['reloading a', 'closed']);
+
+      askToReload('b');
+      pi.emit('session_tree');
+      pi.emit('agent_settled', {aborted: false});
+      await sleep(50);
+      expect(pi.reloadCount).toBe(1);
+
+      resolve();
+      await expect.poll(() => states).toEqual(['reloading a', 'closed', 'idle']);
+      expect(pi.reloadCount).toBe(1);
+    });
+
+    it('connects again with its state when Pi refuses to reload', async () => {
+      startRun();
+      pi.emit('agent_settled', {aborted: false});
+      await expect.poll(() => states).toEqual(['working', 'done']);
+      pi.acceptsReload = false;
+      askToReload('a');
+      await expect.poll(() => states).toHaveLength(5);
+      expect(states[2]).toBe('reloading a');
+      // The new connection can start before the end of the old one arrives
+      expect(states.slice(3).sort()).toEqual(['closed', 'done']);
+
+      pi.acceptsReload = true;
+      askToReload('b');
+
+      await expect.poll(() => pi.reloadCount).toBe(2);
+      await expect.poll(() => states).toContain('reloading b');
+    });
+
+    it.each(['ends', 'is aborted'])('waits for a branch summary that %s', async end => {
+      const controller = new AbortController();
+      pi.isIdle = false;
+      pi.emit('session_before_tree', {signal: controller.signal});
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+
+      if (end === 'ends') {
+        pi.emit('session_tree');
+      } else {
+        controller.abort();
+      }
+      // Pi is only idle after the event
+      pi.isIdle = true;
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
     });
 
     it('ignores other messages', async () => {

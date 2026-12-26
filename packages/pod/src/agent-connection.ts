@@ -6,6 +6,7 @@ import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
 import {
   encodeMessage,
   type GitCredentialReply,
+  parseJson,
   type Readiness,
   type ReloadAck,
   type ReloadRequest,
@@ -66,6 +67,9 @@ export class AgentConnection {
 
   /** Disconnects for good once all is sent, which makes `sofa-agent` forget the tab. */
   close(): void {
+    if (this.isClosed) {
+      return;
+    }
     this.isClosed = true;
     clearTimeout(this.retryTimer);
     if (this.socket?.readyState === 'open') {
@@ -163,15 +167,6 @@ function parseReply(line: string): GitCredentialReply {
     throw new Error('sofa-agent sent an invalid reply');
   }
   return reply;
-}
-
-/** Returns the value of a text, or undefined if it is not JSON: an error could quote a credential. */
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 // The messages are checked without Zod, which would end up in the Pi extension

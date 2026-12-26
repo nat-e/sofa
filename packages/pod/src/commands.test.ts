@@ -4,7 +4,7 @@ import type {AddressInfo} from 'node:net';
 import {text} from 'node:stream/consumers';
 import type {PodCommand, PodCommandResult} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {createCommandSource, followCommands} from './commands.ts';
+import {followCommands} from './commands.ts';
 
 type Answer = [status: number, body?: unknown];
 
@@ -51,7 +51,7 @@ function resultRequest({id}: PodCommand): string {
 }
 
 function follow(): Promise<void> {
-  return followCommands(createCommandSource(url, 'secret'), runCommand, RETRIES);
+  return followCommands(url, 'secret', runCommand, RETRIES);
 }
 
 it('runs one command after the other, and sends their results', async () => {
@@ -88,12 +88,13 @@ it('waits longer after each failure in a row', async () => {
 });
 
 it('tries again when the control plane is unreachable', async () => {
-  const source = createCommandSource(url, 'secret');
-  const next = vi.spyOn(source, 'next').mockRejectedValueOnce(new TypeError('fetch failed'));
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  fetchSpy.mockRejectedValueOnce(new TypeError('fetch failed'));
 
-  await followCommands(source, runCommand, RETRIES);
+  await follow();
 
-  expect(next).toHaveBeenCalledTimes(2);
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  expect(requests).toEqual([POLL]);
 });
 
 it('asks for the command again when its result could not be sent', async () => {

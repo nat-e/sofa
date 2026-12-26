@@ -3,6 +3,7 @@ import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-age
 import type {AgentState} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
+import type {TabState} from './protocol.ts';
 
 /** The file with the project's instructions, which only exists when there are some. */
 export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
@@ -31,12 +32,20 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   let question: string | undefined;
   let hasFailed = false;
   let isReloadPending = false;
+  let isReloading = false;
+  /** The state that `sofa-agent` knows, or gets once this tab is connected. */
+  let tabState: TabState = {state: 'idle'};
   const subagents = new Set<string>();
   const unsubscribe: Array<() => void> = [];
 
+  function connect(): void {
+    connection = new AgentConnection(socketPath, tabState, {onReloadRequest});
+  }
+
   /** Reports the state, or that Pi waits for the user if it asks something. */
   function report(state: AgentState): void {
-    connection?.send(isPrompting ? {state: 'waiting', waitingFor: question} : {state});
+    tabState = isPrompting ? {state: 'waiting', waitingFor: question} : {state};
+    connection?.send(tabState);
   }
 
   function settledState(): AgentState {
@@ -46,15 +55,23 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     return subagents.size > 0 ? 'background' : 'done';
   }
 
-  /** Whether a reload would interrupt nothing: neither Pi, a question, a compaction nor a subagent. */
+  /**
+   * Returns whether a reload would interrupt nothing: neither Pi, a question, a compaction, a subagent
+   * nor another reload.
+   */
   function canReload(): boolean {
-    return context?.isIdle() === true && !isBusy && !isPrompting && subagents.size === 0;
+    return (
+      context?.isIdle() === true && !isReloading && !isBusy && !isPrompting && subagents.size === 0
+    );
   }
 
   /** Reloads Pi's config if `sofa-agent` asked for it and Pi has become idle. */
   function reloadIfIdle(): void {
     if (isReloadPending && canReload()) {
       isReloadPending = false;
+      isReloading = true;
+      // So that `sofa-agent` asks nothing of a tab that is about to end
+      connection?.close();
       pi.sendUserMessage(`/${RELOAD_COMMAND}`, {expandPromptTemplates: true});
     }
   }
@@ -77,7 +94,15 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   pi.registerCommand(RELOAD_COMMAND, {
     description: "Reload Pi's config, as sofa sync does",
     async handler(_args, ctx) {
-      await ctx.reload();
+      try {
+        await ctx.reload();
+      } finally {
+        // Pi refused, as the end of the session would have cleared it
+        if (isReloading) {
+          isReloading = false;
+          connect();
+        }
+      }
     },
   });
 
@@ -88,7 +113,8 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       return;
     }
     context = ctx;
-    connection = new AgentConnection(socketPath, {state: 'idle'}, {onReloadRequest});
+    tabState = {state: 'idle'};
+    connect();
     instructions = readOptionalFile(instructionsPath);
 
     for (const channel of SUBAGENT_START_CHANNELS) {
@@ -175,6 +201,11 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
 
   pi.on('session_compact', reloadSoon);
   pi.on('session_compact_failed', reloadSoon);
+  // Pi is not idle either while it summarizes the branch that `/tree` leaves
+  pi.on('session_tree', reloadSoon);
+  pi.on('session_before_tree', ({signal}) => {
+    signal.addEventListener('abort', reloadSoon, {once: true});
+  });
 
   pi.on('session_shutdown', () => {
     for (const stop of unsubscribe.splice(0)) {
@@ -182,6 +213,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
     subagents.clear();
     isReloadPending = false;
+    isReloading = false;
     context = undefined;
     connection?.close();
     connection = undefined;

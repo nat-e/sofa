@@ -1,4 +1,4 @@
-import {type ExecFileOptions, execFile} from 'node:child_process';
+import {type ExecFileOptionsWithStringEncoding, execFile} from 'node:child_process';
 import {mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {promisify} from 'node:util';
@@ -15,11 +15,12 @@ const CHEZMOI_OPTIONS = ['--force', '--exclude=encrypted,scripts'];
 /** The bundled Pi extension, in the image. */
 const PI_BRIDGE_PATH = '/opt/sofa/pi-bridge/index.js';
 
-/** The npm packages of Pi that subagents load without. They are for the user's own chat. */
-const UI_ONLY_PACKAGES = ['npm:pi-tidy', 'npm:@plannotator/pi-extension'];
-
 /** The part of the image's `packages.json` that Pi's settings need. */
-const BakedPackagesSchema = z.object({packages: z.array(z.string())});
+const BakedPackagesSchema = z.object({
+  packages: z.array(z.string()),
+  /** The packages, without their versions, that subagents load without. */
+  uiOnlyPackages: z.array(z.string()),
+});
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
@@ -32,15 +33,21 @@ interface DotfilesOptions {
   timeoutMs?: number;
 }
 
+interface BootDotfilesOptions extends DotfilesOptions {
+  /** The folder of the image with Pi's packages and their list, `packages.json`. */
+  bakedPiPath: string;
+}
+
 /**
- * Applies the latest dotfiles, and makes Pi load `pi-bridge`. Only logs an error of the dotfiles, as
- * the workspace works without.
+ * Applies the latest dotfiles, and makes Pi load `pi-bridge` and the packages of the image. Only logs
+ * errors, as the workspace works without.
  */
 export async function bootDotfiles({
   home,
   repoUrl,
+  bakedPiPath,
   timeoutMs = BOOT_TIMEOUT_MS,
-}: DotfilesOptions): Promise<void> {
+}: BootDotfilesOptions): Promise<void> {
   if (repoUrl) {
     try {
       await applyLatest(home, repoUrl, timeoutMs);
@@ -49,10 +56,13 @@ export async function bootDotfiles({
     }
   }
   linkPiBridge(home);
+  // Last, as the dotfiles' own settings of Pi can list packages too
+  wireBakedPiRuntime(home, bakedPiPath);
 }
 
 /**
- * Applies the latest dotfiles to a workspace that runs. Leaves alone what `wireBakedPiRuntime` sets.
+ * Applies the latest dotfiles to a workspace that runs. Leaves Pi's packages alone, as a Pi that runs
+ * must keep them.
  *
  * @throws {Error} If they cannot be fetched or applied in time.
  */
@@ -76,41 +86,57 @@ export async function syncDotfiles({
 /** Fetches the dotfiles without their history, and applies them over any change made here. */
 async function applyLatest(home: string, repoUrl: string, timeoutMs: number): Promise<void> {
   const source = join(home, '.local/share/chezmoi');
+  const timeout = AbortSignal.timeout(timeoutMs);
   // Asynchronous, as Git asks `sofa-agent` for its credential, which can be this process
-  const options = {
+  const options: ExecFileOptionsWithStringEncoding = {
+    encoding: 'utf8',
     env: {...process.env, HOME: home, GIT_TERMINAL_PROMPT: '0'},
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: timeout,
   };
   const git = (...args: string[]) => run('git', ['-C', source, ...args], options);
 
   try {
-    const hasCommit = await git('rev-parse', '--verify', '--quiet', 'HEAD').then(
-      () => true,
-      () => false,
-    );
-    if (hasCommit) {
+    if (await isCloneOf(repoUrl, git)) {
       await git('fetch', '--depth=1', 'origin');
       await git('reset', '--hard', 'FETCH_HEAD');
       await run('chezmoi', ['apply', ...CHEZMOI_OPTIONS], options);
     } else {
-      // Left by a clone that stopped halfway, which chezmoi would take for the dotfiles
+      // A clone that stopped halfway or of another repo, which chezmoi would take for the dotfiles
       rmSync(source, {recursive: true, force: true});
       const args = ['init', '--depth=1', '--apply', ...CHEZMOI_OPTIONS, '--', repoUrl];
       await run('chezmoi', args, options);
     }
   } catch (error) {
-    if (options.signal.aborted) {
+    if (timeout.aborted) {
       throw new Error(`The dotfiles took more than ${timeoutMs / 1000} seconds`, {cause: error});
     }
     throw error;
   }
 }
 
-/** Runs a program that nobody can answer. */
-function run(file: string, args: string[], options: ExecFileOptions): Promise<unknown> {
+/** Returns whether the folder that `git` runs in has a commit of this repo. */
+async function isCloneOf(
+  repoUrl: string,
+  git: (...args: string[]) => Promise<string>,
+): Promise<boolean> {
+  try {
+    await git('rev-parse', '--verify', '--quiet', 'HEAD');
+    // Not `git remote get-url`, which gives the URL that `insteadOf` makes of it
+    return (await git('config', '--get', 'remote.origin.url')).trim() === repoUrl;
+  } catch {
+    return false;
+  }
+}
+
+/** Runs a program that nobody can answer, and returns its output. */
+async function run(
+  file: string,
+  args: string[],
+  options: ExecFileOptionsWithStringEncoding,
+): Promise<string> {
   const running = execFileAsync(file, args, options);
   running.child.stdin?.end();
-  return running;
+  return (await running).stdout;
 }
 
 /** Makes Pi load `pi-bridge`. */
@@ -118,20 +144,18 @@ function linkPiBridge(home: string): void {
   replaceWithLink(join(home, '.pi/agent/extensions/sofa-bridge.js'), PI_BRIDGE_PATH);
 }
 
-interface BakedPiOptions {
-  home: string;
-  /** The folder with Pi's packages and their list, `packages.json`. */
-  bakedPath: string;
-}
-
 /**
  * Makes Pi use the packages of the image, in place of those of an earlier image or of the dotfiles.
- * Only for boot, as a Pi that runs must keep its packages. Only logs an error, as Pi works without.
+ * Only logs an error, as Pi works without.
  */
-export function wireBakedPiRuntime({home, bakedPath}: BakedPiOptions): void {
+function wireBakedPiRuntime(home: string, bakedPath: string): void {
   const agentPath = join(home, '.pi/agent');
   try {
-    const {packages} = BakedPackagesSchema.parse(readJson(join(bakedPath, 'packages.json')));
+    const {packages, uiOnlyPackages} = BakedPackagesSchema.parse(
+      readJson(join(bakedPath, 'packages.json')),
+    );
+    const isUiOnly = (source: string) =>
+      uiOnlyPackages.some(name => source === name || source.startsWith(`${name}@`));
     replaceWithLink(join(agentPath, 'npm'), join(bakedPath, 'npm'));
 
     updateJson(join(agentPath, 'settings.json'), settings => ({...settings, packages}));
@@ -149,10 +173,6 @@ export function wireBakedPiRuntime({home, bakedPath}: BakedPiOptions): void {
   } catch (error) {
     console.error("Could not set up Pi's packages", error);
   }
-}
-
-function isUiOnly(source: string): boolean {
-  return UI_ONLY_PACKAGES.some(name => source === name || source.startsWith(`${name}@`));
 }
 
 function readJson(path: string): unknown {

@@ -25,7 +25,7 @@ export interface ReloadRequest {
 /** The answer of a Pi tab to a `ReloadRequest`. */
 export interface ReloadAck {
   syncId: string;
-  /** Whether the tab reloads now, or once it is idle. */
+  /** The time of the reload: now, or once the tab is idle. */
   status: 'reloading' | 'deferred';
 }
 
@@ -53,4 +53,13 @@ export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} |
 /** Returns the line that carries a message or its answer. */
 export function encodeMessage(message: AgentMessage | GitCredentialReply | ReloadRequest): string {
   return `${JSON.stringify(message)}\n`;
+}
+
+/** Returns the value of a text, or undefined if it is not JSON: an error could quote a credential. */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }

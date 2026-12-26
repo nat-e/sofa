@@ -1,7 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {PodCommand, PodCommandResult, WorkspaceSyncResponse} from '@sofa/contract';
 import {WorkspaceNotRunningError, WorkspaceUnreachableError} from './workspace-manager.ts';
-import {toSingleLine} from './workspace-store.ts';
 
 /** An error thrown when a pod takes a sync, but does not say in time how it went. */
 export class WorkspaceSyncTimeoutError extends Error {
@@ -142,7 +141,7 @@ export class WorkspaceSyncCoordinator {
       const {chezmoi, tmux, tmuxError, piTabs} = result;
       this.take(workspaceId)?.resolve({workspaceId, name, chezmoi, tmux, tmuxError, piTabs});
     } else {
-      const reason = toSingleLine(result.error);
+      const reason = result.error.replaceAll(/[\p{Cc}\s]+/gu, ' ').trim();
       this.fail(
         workspaceId,
         new WorkspaceSyncFailedError(`Workspace ${name} could not sync: ${reason}`),

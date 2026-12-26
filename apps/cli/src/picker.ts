@@ -8,7 +8,7 @@ import type {Terminal} from './terminal.ts';
 import {sortByUrgency} from './workspaces.ts';
 
 /** The exit codes of fzf when nothing matches, and when the user leaves. */
-const FZF_CANCEL_CODES: readonly unknown[] = [1, 130];
+const FZF_CANCEL_CODES: ReadonlyArray<number | null> = [1, 130];
 
 /**
  * Lets the user pick one of these workspaces with fzf, and returns its name, or null if they leave.
@@ -39,7 +39,7 @@ export async function pickWorkspace(
   // It can exit without reading everything
   fzf.stdin.on('error', () => undefined);
   fzf.stdin.end(table);
-  let code: unknown;
+  let code: number | null;
   let choice: string;
   try {
     [code, choice] = await Promise.all([exitCode(fzf), text(fzf.stdout)]);

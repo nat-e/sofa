@@ -192,10 +192,13 @@ pi_settings() {
 tmux_option_is first
 settings=$(pi_settings)
 in_workspace bash -c 'cd /workspace/dotfiles && echo "set-option -g @dotfiles second" >dot_tmux.conf &&
-  git commit --quiet --all --message=second'
+  echo "[{{ env \"SOFA_WORKSPACE_TOKEN\" }}{{ env \"SOFA_BOOT_CONFIG\" }}]" >dot_secrets.tmpl &&
+  git add . && git commit --quiet --message=second'
 docker exec "$name-api" node --eval 'fetch("http://localhost:8082/sync")'
 eventually reported '/result Bearer secret-token {"ok":true,"chezmoi":"applied","tmux":"reloaded","tmuxError":null,"piTabs":{"reloaded":1,"deferred":0,"timedOut":0}}'
 tmux_option_is second
+# The dotfiles cannot read the token of sofa-agent
+[[ $(in_workspace cat /workspace/home/.secrets) == '[]' ]]
 eventually pane_contains pi "Reloaded"
 [[ $(pi_settings) == "$settings" ]]
 [[ $(in_workspace readlink /workspace/home/.pi/agent/npm) == /opt/pi/npm ]]

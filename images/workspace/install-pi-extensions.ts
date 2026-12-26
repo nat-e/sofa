@@ -35,13 +35,13 @@ for (const folder of UNUSED_FOLDERS) {
 
 const extensionPaths: string[] = [];
 for (const manifestPath of globSync(`${EXTENSIONS_PATH}/packages/*/package.json`).sort()) {
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const manifest = readJsonObject(manifestPath);
   if (!manifest.pi) {
     continue;
   }
   const path = dirname(manifestPath);
   extensionPaths.push(path);
-  if (Object.keys(manifest.dependencies ?? {}).length > 0) {
+  if (isObject(manifest.dependencies) && Object.keys(manifest.dependencies).length > 0) {
     // As Pi installs packages: it has the peer dependencies itself
     run('npm', ['install', '--omit=dev', '--legacy-peer-deps', '--no-audit', '--no-fund'], path);
   }
@@ -50,10 +50,38 @@ if (extensionPaths.length === 0) {
   throw new Error(`Commit ${sha} of nat-e/pi-extensions has no extensions`);
 }
 
-const {piVersion, npmPackages} = JSON.parse(readFileSync(join(PI_PATH, 'pi.json'), 'utf8'));
-const packages = {piVersion, piExtensionsSha: sha, packages: [...npmPackages, ...extensionPaths]};
+const {piVersion, npmPackages, uiOnlyPackages} = readJsonObject(join(PI_PATH, 'pi.json'));
+if (
+  typeof piVersion !== 'string' ||
+  !isStringArray(npmPackages) ||
+  !isStringArray(uiOnlyPackages)
+) {
+  throw new Error('Invalid pi.json');
+}
+const packages = {
+  piVersion,
+  piExtensionsSha: sha,
+  packages: [...npmPackages, ...extensionPaths],
+  uiOnlyPackages,
+};
 writeFileSync(join(PI_PATH, 'packages.json'), `${JSON.stringify(packages, null, 2)}\n`);
 
 function run(command: string, args: string[], cwd?: string): void {
   execFileSync(command, args, {cwd, stdio: 'inherit'});
+}
+
+function readJsonObject(path: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (!isObject(value)) {
+    throw new Error(`${path} has no JSON object`);
+  }
+  return value;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string');
 }

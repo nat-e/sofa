@@ -6,12 +6,12 @@ import {post} from './agent.ts';
 const POLL_TIMEOUT_MS = 35_000;
 
 /** An error thrown when the control plane no longer accepts the workspace's token. */
-export class RevokedTokenError extends Error {
+class RevokedTokenError extends Error {
   override readonly name = 'RevokedTokenError';
 }
 
 /** The control plane's commands for this workspace. */
-export interface CommandSource {
+interface CommandSource {
   /**
    * Waits for the next command. Returns null if there is none for a while.
    *
@@ -27,7 +27,7 @@ export interface CommandSource {
 }
 
 /** Returns the commands for the workspace with `token`. */
-export function createCommandSource(apiUrl: string, token: string): CommandSource {
+function createCommandSource(apiUrl: string, token: string): CommandSource {
   const url = `${apiUrl}/internal/commands`;
   return {
     async next() {
@@ -70,14 +70,19 @@ interface FollowOptions {
   maxRetryMs?: number;
 }
 
-/** Runs each command, one after the other, until the workspace's token is revoked. */
+/**
+ * Runs the control plane's commands for the workspace with `token`, one after the other, and sends
+ * their results. Ends once the token is revoked.
+ */
 export async function followCommands(
-  source: CommandSource,
+  apiUrl: string,
+  token: string,
   runCommand: (command: PodCommand) => Promise<PodCommandResult>,
   {minRetryMs = 1_000, maxRetryMs = 15_000}: FollowOptions = {},
 ): Promise<void> {
+  const source = createCommandSource(apiUrl, token);
   let retryMs = minRetryMs;
-  while (true) {
+  for (;;) {
     try {
       const command = await source.next();
       if (command) {

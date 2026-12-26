@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {
+  MAX_COMMAND_ERROR_LENGTH,
   type PodCommandResult,
   PodCommandResultSchema,
   PodCommandSchema,
@@ -59,19 +60,22 @@ describe('PodCommandSchema', () => {
 describe('PodCommandResultSchema', () => {
   it.each<PodCommandResult>([
     RESULT,
-    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(500)},
-    {ok: false, error: 'a'.repeat(500)},
+    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH)},
+    {ok: false, error: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH)},
   ])('accepts %j', result => {
     expect(PodCommandResultSchema.parse(result)).toEqual(result);
   });
 
   it.each([
     {...RESULT, ok: undefined},
-    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(501)},
+    {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH + 1)},
     {...RESULT, piTabs: undefined},
     {ok: false},
     {ok: false, error: ' '},
-    {ok: false, error: 'a'.repeat(501)},
+    {ok: false, error: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH + 1)},
+    {...RESULT, unknown: 1},
+    {...RESULT, piTabs: {...PI_TABS, unknown: 1}},
+    {ok: false, error: 'No access', unknown: 1},
   ])('rejects %j', result => {
     expect(PodCommandResultSchema.safeParse(result).success).toBe(false);
   });

@@ -2,18 +2,18 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import type {PodCommandResult} from '@sofa/contract';
-import type {TabReloads} from './agent.ts';
+import {MAX_COMMAND_ERROR_LENGTH, type PodCommandResult, type TabReloads} from '@sofa/contract';
 import {syncDotfiles} from './dotfiles.ts';
 
 const TMUX_TIMEOUT_MS = 3_000;
 
-/** The most characters of an error that the control plane takes. */
-const MAX_ERROR_LENGTH = 500;
-
 const run = promisify(execFile);
 
-type SyncOutcome = Extract<PodCommandResult, {ok: true}>;
+/** The outcome for tmux, with its error if there is one. */
+interface TmuxReload {
+  tmux: 'reloaded' | 'skipped' | 'error';
+  tmuxError: string | null;
+}
 
 interface SyncWorkspaceOptions {
   home: string;
@@ -23,7 +23,7 @@ interface SyncWorkspaceOptions {
   reloadTabs: () => Promise<TabReloads>;
 }
 
-/** Applies the latest dotfiles, and makes tmux and Pi load them. Never rejects. */
+/** Applies the latest dotfiles, and makes tmux and Pi load them. An error is part of the result. */
 export async function syncWorkspace({
   home,
   chezmoiRepo,
@@ -34,13 +34,16 @@ export async function syncWorkspace({
     const tmux = await reloadTmux(join(home, '.tmux.conf'));
     return {ok: true, chezmoi, ...tmux, piTabs: await reloadTabs()};
   } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
     console.error('Could not sync', error);
     return {ok: false, error: toErrorText(error)};
   }
 }
 
 /** Makes tmux load its config, if it runs and has one. */
-async function reloadTmux(configPath: string): Promise<Pick<SyncOutcome, 'tmux' | 'tmuxError'>> {
+async function reloadTmux(configPath: string): Promise<TmuxReload> {
   if (!existsSync(configPath)) {
     return {tmux: 'skipped', tmuxError: null};
   }
@@ -55,15 +58,18 @@ async function reloadTmux(configPath: string): Promise<Pick<SyncOutcome, 'tmux' 
     await run('tmux', ['source-file', '--', configPath], options);
     return {tmux: 'reloaded', tmuxError: null};
   } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
     return {tmux: 'error', tmuxError: toErrorText(error)};
   }
 }
 
 /** Returns the message of an error on one line, short enough for the control plane. */
-function toErrorText(error: unknown): string {
-  const text = String(error instanceof Error ? error.message : error)
+function toErrorText({message}: Error): string {
+  const text = message
     .replaceAll(/[\p{Cc}\s]+/gu, ' ')
     .trim()
-    .slice(0, MAX_ERROR_LENGTH);
+    .slice(0, MAX_COMMAND_ERROR_LENGTH);
   return text || 'Unknown error';
 }

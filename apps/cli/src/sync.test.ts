@@ -171,11 +171,11 @@ describe('sofa sync', () => {
 });
 
 describe('sofa sync --all', () => {
-  const FAILED: Workspace = {...WORKSPACE, id: '0197f3a0-0000-7000-8000-000000000001', name: 'bad'};
+  const failed: Workspace = {...WORKSPACE, id: '0197f3a0-0000-7000-8000-000000000001', name: 'bad'};
 
   /** Makes the API know three workspaces, two of which run and one of these fails. */
   function serveMixed(): void {
-    serve([FAILED, {name: 'sleepy', state: 'asleep'}, {name: 'taxes'}], name =>
+    serve([failed, {name: 'sleepy', state: 'asleep'}, {name: 'taxes'}], name =>
       name === 'bad' ? refusal(502, 'No\u001b[31m access') : [200, SYNCED],
     );
   }
@@ -262,7 +262,7 @@ describe('sofa sync --all', () => {
     expect(JSON.parse(output)).toEqual([
       {
         ok: false,
-        workspaceId: FAILED.id,
+        workspaceId: failed.id,
         name: 'bad',
         error: expect.stringContaining('No\u001b[31m access'),
       },

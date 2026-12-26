@@ -10,20 +10,28 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {delimiter, join} from 'node:path';
+import {delimiter, dirname, join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {fakeProgram} from '../test/fake-program.ts';
-import {bootDotfiles, syncDotfiles, wireBakedPiRuntime} from './dotfiles.ts';
+import {fakeCommand} from '../test/fake-command.ts';
+import {bootDotfiles, syncDotfiles} from './dotfiles.ts';
 
 const PI_BRIDGE = '/opt/sofa/pi-bridge/index.js';
-const OPTIONS = '--force --exclude=encrypted,scripts';
+const OPTIONS = ['--force', '--exclude=encrypted,scripts'];
+/** The packages of the image. */
+const PACKAGES = [
+  'npm:@gotgenes/pi-subagents@26.0.2',
+  'npm:pi-tidy@0.13.1',
+  'npm:@plannotator/pi-extension@0.29.27',
+  '/opt/pi/pi-extensions/packages/pi-usage',
+];
 
 let directory: string;
 let home: string;
 let source: string;
 let origin: string;
 let repoUrl: string;
-let chezmoiCalls: () => string[];
+let bakedPiPath: string;
+let chezmoiCalls: () => string[][];
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-dotfiles-'));
@@ -33,6 +41,18 @@ beforeEach(() => {
   repoUrl = `file://${origin}`;
   mkdirSync(home);
   mkdirSync(origin);
+  bakedPiPath = join(directory, 'pi');
+  mkdirSync(join(bakedPiPath, 'npm'), {recursive: true});
+  writeFileSync(join(bakedPiPath, 'npm/package.json'), '{}');
+  writeFileSync(
+    join(bakedPiPath, 'packages.json'),
+    JSON.stringify({
+      piVersion: '1.11.0',
+      piExtensionsSha: 'a',
+      packages: PACKAGES,
+      uiOnlyPackages: ['npm:pi-tidy', 'npm:@plannotator/pi-extension'],
+    }),
+  );
   mkdirSync(join(directory, 'bin'));
   vi.stubEnv('PATH', `${join(directory, 'bin')}${delimiter}${process.env.PATH}`);
   vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
@@ -51,8 +71,8 @@ afterEach(() => {
   rmSync(directory, {recursive: true});
 });
 
-function fakeChezmoi(script = ''): () => string[] {
-  return fakeProgram(
+function fakeChezmoi(script = ''): () => string[][] {
+  return fakeCommand(
     join(directory, 'bin'),
     'chezmoi',
     `if [ "$1" = init ]; then
@@ -88,35 +108,35 @@ describe.each([
   ['syncDotfiles', syncDotfiles],
 ])('%s', (_name, apply) => {
   it('clones the dotfiles without their history, secrets and scripts', async () => {
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
 
-    expect(chezmoiCalls()).toEqual([`init --depth=1 --apply ${OPTIONS} -- ${repoUrl}`]);
+    expect(chezmoiCalls()).toEqual([['init', '--depth=1', '--apply', ...OPTIONS, '--', repoUrl]]);
     expect(applied()).toBe('second');
     expect(git(source, 'rev-list', '--count', 'HEAD')).toBe('1');
     expect(linkedBridge()).toBe(PI_BRIDGE);
   });
 
   it('then fetches only the latest version', async () => {
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
     commit('third');
     commit('fourth');
 
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
 
-    expect(chezmoiCalls()).toEqual([expect.stringContaining('init'), `apply ${OPTIONS}`]);
+    expect(chezmoiCalls()).toEqual([expect.arrayContaining(['init']), ['apply', ...OPTIONS]]);
     expect(applied()).toBe('fourth');
     expect(git(source, 'rev-list', '--count', 'HEAD')).toBe('1');
   });
 
   it('replaces changes made here and a history that was rewritten', async () => {
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
     writeFileSync(join(source, 'dotfile'), 'mine');
     git(source, 'commit', '--quiet', '--all', '--message=mine');
     writeFileSync(join(source, 'dotfile'), 'dirty');
     git(origin, 'reset', '--quiet', '--hard', 'HEAD~1');
     commit('rewritten');
 
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
 
     expect(applied()).toBe('rewritten');
     expect(git(source, 'status', '--porcelain')).toBe('');
@@ -127,16 +147,41 @@ describe.each([
     git(source, 'init', '--quiet');
     writeFileSync(join(source, 'partial'), '');
 
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
 
     expect(applied()).toBe('second');
     expect(existsSync(join(source, 'partial'))).toBe(false);
   });
 
+  it('clones again when the repo is another one', async () => {
+    const other = join(directory, 'other');
+    git(directory, 'clone', '--quiet', `file://${origin}`, other);
+    mkdirSync(dirname(source), {recursive: true});
+    git(directory, 'clone', '--quiet', '--depth=1', `file://${other}`, source);
+    writeFileSync(join(source, 'untracked'), '');
+
+    await apply({home, repoUrl, bakedPiPath});
+
+    expect(chezmoiCalls()).toEqual([expect.arrayContaining(['init', repoUrl])]);
+    expect(git(source, 'config', 'remote.origin.url')).toBe(repoUrl);
+    expect(existsSync(join(source, 'untracked'))).toBe(false);
+  });
+
+  it('does not clone again when Git replaces the URL', async () => {
+    await apply({home, repoUrl, bakedPiPath});
+    symlinkSync(origin, join(directory, 'mirror'));
+    git(source, 'config', `url.file://${directory}/mirror.insteadOf`, repoUrl);
+    expect(git(source, 'remote', 'get-url', 'origin')).not.toBe(repoUrl);
+
+    await apply({home, repoUrl, bakedPiPath});
+
+    expect(chezmoiCalls().at(-1)).toEqual(['apply', ...OPTIONS]);
+  });
+
   it('restores the extension that the dotfiles delete', async () => {
     fakeChezmoi('rm -rf "$HOME/.pi/agent/extensions"');
 
-    await apply({home, repoUrl});
+    await apply({home, repoUrl, bakedPiPath});
 
     expect(linkedBridge()).toBe(PI_BRIDGE);
   });
@@ -144,17 +189,17 @@ describe.each([
 
 describe('bootDotfiles', () => {
   it('only makes Pi load the extension without a repo', async () => {
-    await bootDotfiles({home});
+    await bootDotfiles({home, bakedPiPath});
 
     expect(chezmoiCalls()).toEqual([]);
     expect(linkedBridge()).toBe(PI_BRIDGE);
   });
 
   it('keeps the last dotfiles when the latest cannot be fetched', async () => {
-    await bootDotfiles({home, repoUrl});
+    await bootDotfiles({home, repoUrl, bakedPiPath});
     rmSync(origin, {recursive: true});
 
-    await bootDotfiles({home, repoUrl});
+    await bootDotfiles({home, repoUrl, bakedPiPath});
 
     expect(applied()).toBe('second');
     expect(console.error).toHaveBeenCalledOnce();
@@ -164,7 +209,7 @@ describe('bootDotfiles', () => {
   it('gives up after a while', async () => {
     fakeChezmoi('exec sleep 10');
 
-    await bootDotfiles({home, repoUrl, timeoutMs: 500});
+    await bootDotfiles({home, repoUrl, bakedPiPath, timeoutMs: 500});
 
     expect(console.error).toHaveBeenCalledOnce();
     expect(linkedBridge()).toBe(PI_BRIDGE);
@@ -218,26 +263,11 @@ describe('syncDotfiles', () => {
   });
 });
 
-describe('wireBakedPiRuntime', () => {
-  const PACKAGES = [
-    'npm:@gotgenes/pi-subagents@26.0.2',
-    'npm:pi-tidy@0.13.1',
-    'npm:@plannotator/pi-extension@0.29.27',
-    '/opt/pi/pi-extensions/packages/pi-usage',
-  ];
-
+describe('the packages of Pi at boot', () => {
   let agent: string;
-  let bakedPath: string;
 
   beforeEach(() => {
     agent = join(home, '.pi/agent');
-    bakedPath = join(directory, 'pi');
-    mkdirSync(join(bakedPath, 'npm'), {recursive: true});
-    writeFileSync(join(bakedPath, 'npm/package.json'), '{}');
-    writeFileSync(
-      join(bakedPath, 'packages.json'),
-      JSON.stringify({piVersion: '1.11.0', piExtensionsSha: 'a', packages: PACKAGES}),
-    );
     mkdirSync(agent, {recursive: true});
   });
 
@@ -245,17 +275,17 @@ describe('wireBakedPiRuntime', () => {
     return JSON.parse(readFileSync(join(agent, name), 'utf8'));
   }
 
-  it('sets up a home without settings', () => {
-    wireBakedPiRuntime({home, bakedPath});
+  it('sets up a home without settings', async () => {
+    await bootDotfiles({home, bakedPiPath});
 
-    expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPath, 'npm'));
+    expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPiPath, 'npm'));
     expect(read('settings.json')).toEqual({packages: PACKAGES});
     expect(read('subagents.json')).toEqual({
       excludedExtensionPackages: ['npm:pi-tidy@0.13.1', 'npm:@plannotator/pi-extension@0.29.27'],
     });
   });
 
-  it('replaces the packages of an earlier image, and keeps other settings', () => {
+  it('replaces the packages of an earlier image, and keeps other settings', async () => {
     mkdirSync(join(agent, 'npm/node_modules'), {recursive: true});
     writeFileSync(
       join(agent, 'settings.json'),
@@ -266,12 +296,12 @@ describe('wireBakedPiRuntime', () => {
       '{"other": 1, "excludedExtensionPackages": ["npm:pi-tidy", "npm:pi-tidy@0.1.0", "npm:pi-tidy-2"]}',
     );
 
-    wireBakedPiRuntime({home, bakedPath});
-    wireBakedPiRuntime({home, bakedPath});
+    await bootDotfiles({home, bakedPiPath});
+    await bootDotfiles({home, bakedPiPath});
 
-    expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPath, 'npm'));
+    expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPiPath, 'npm'));
     // The link was replaced, and not what it leads to
-    expect(existsSync(join(bakedPath, 'npm/package.json'))).toBe(true);
+    expect(existsSync(join(bakedPiPath, 'npm/package.json'))).toBe(true);
     expect(read('settings.json')).toEqual({defaultThinkingLevel: 'high', packages: PACKAGES});
     expect(read('subagents.json')).toEqual({
       other: 1,
@@ -283,19 +313,19 @@ describe('wireBakedPiRuntime', () => {
     });
   });
 
-  it('changes nothing without the packages of the image', () => {
-    rmSync(join(bakedPath, 'packages.json'));
+  it('changes nothing without the packages of the image', async () => {
+    rmSync(join(bakedPiPath, 'packages.json'));
 
-    wireBakedPiRuntime({home, bakedPath});
+    await bootDotfiles({home, bakedPiPath});
 
     expect(existsSync(join(agent, 'npm'))).toBe(false);
     expect(existsSync(join(agent, 'settings.json'))).toBe(false);
   });
 
-  it('keeps settings that are not valid JSON', () => {
+  it('keeps settings that are not valid JSON', async () => {
     writeFileSync(join(agent, 'settings.json'), '{"a": ');
 
-    wireBakedPiRuntime({home, bakedPath});
+    await bootDotfiles({home, bakedPiPath});
 
     expect(readFileSync(join(agent, 'settings.json'), 'utf8')).toBe('{"a": ');
     expect(console.error).toHaveBeenCalledOnce();

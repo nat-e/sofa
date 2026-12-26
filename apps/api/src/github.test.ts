@@ -135,23 +135,23 @@ describe('createGitHubApp', () => {
 });
 
 describe('the dotfiles repo', () => {
-  const DOTFILES = {SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/Dotfiles.git'};
-  const DOTFILES_SCOPE = {
+  const dotfiles = {SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/Dotfiles.git'};
+  const dotfilesScope = {
     repositories: ['Dotfiles'],
     permissions: {contents: 'read', metadata: 'read'},
   };
 
   beforeEach(() => {
-    app = createApp(DOTFILES);
+    app = createApp(dotfiles);
   });
 
   it.each(['nat-e/dotfiles', 'NAT-E/DOTFILES.git', 'nat-e/dotfiles.git/info/lfs'])(
     'can be read by every workspace, as %s',
     async path => {
       for (const workspace of [WORKSPACE, withRepos([]), withRepos([['app', 'read']], 'triage')]) {
-        app = createApp(DOTFILES);
+        app = createApp(dotfiles);
         await getToken(path, workspace);
-        expect(requestedScope()).toEqual(DOTFILES_SCOPE);
+        expect(requestedScope()).toEqual(dotfilesScope);
       }
     },
   );

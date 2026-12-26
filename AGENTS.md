@@ -16,7 +16,7 @@ In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces
 
 `sofa attach` goes from a local tmux session, over mosh or SSH, to the gateway, which connects to the pod's own SSH server and its tmux session `main`. The gateway asks `GET /v1/workspaces/:idOrName/connect` for the pod's address and host key, as it has no access to Kubernetes.
 
-`sofa sync` applies the latest dotfiles to workspaces that run. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `wireBakedPiRuntime` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
+`sofa sync` applies the latest dotfiles to workspaces that run. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `bootDotfiles` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
 
 ## Commands
 
