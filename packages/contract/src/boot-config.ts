@@ -5,8 +5,8 @@ import {WorkspaceKindSchema} from './workspace.ts';
 /** The value of `SOFA_BOOT_CONFIG`, from which a workspace's pod sets itself up. */
 export const BootConfigSchema = z.object({
   /**
-   * The kind of the workspace. A `job` runs its prompt once, without a terminal. The others start Pi in
-   * tmux.
+   * The kind of the workspace. A `job` or a `triage` runs its prompt once, without a terminal. The others
+   * start Pi in tmux.
    */
   kind: WorkspaceKindSchema.default('task'),
   /** The repos to check out. The first is the start folder. */

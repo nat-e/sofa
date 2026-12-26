@@ -29,6 +29,7 @@ export const FIX: Workspace = {
   agentState: 'working',
   waitingFor: null,
   prompt: 'Fix the login',
+  proposalSummary: null,
   failureReason: null,
   branches: [
     {repo: 'watch_club', branch: 'sofa/fix-login'},

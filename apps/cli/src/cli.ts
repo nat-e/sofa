@@ -1,6 +1,7 @@
 import {parseArgs} from 'node:util';
 import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
 import {
+  approveWorkspace,
   changeEventRulePause,
   changeProjectPause,
   changeSchedulePause,
@@ -8,12 +9,14 @@ import {
   deleteEventRule,
   deleteProviderLogin,
   deleteSchedule,
+  dismissWorkspace,
   fetchEventRules,
   fetchInbox,
   fetchProject,
   fetchProjects,
   fetchProviders,
   fetchSchedules,
+  fetchWorkspace,
   fetchWorkspaces,
   fetchWorkspaceUrls,
   openDesk,
@@ -34,6 +37,7 @@ import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
+import {formatProposal, formatProposals} from './proposals.ts';
 import {formatLogin, formatProviders, logInToProvider, parseProvider} from './providers.ts';
 import {
   createEventRuleWithPrompt,
@@ -53,6 +57,7 @@ import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
 import {
+  formatApprovedWorkspace,
   formatDesk,
   formatNewWorkspace,
   formatWorkspaces,
@@ -65,6 +70,10 @@ const HELP = `Usage: sofa <command>
 Commands:
   status [--live] [--json]             Show the control plane's status
   inbox [--json]                       List what needs you, most urgent first
+  proposals [workspace]                List the workspaces that wait for your approval, or show all of one
+      [--project <name>] [--json]
+  approve <workspace> [--json]         Start a proposed workspace
+  dismiss <workspace> [--json]         Refuse a proposed workspace, and ignore its events for 7 days
   providers [--json]                   List the model subscriptions, and the state of their logins
   login <provider> [--no-browser]      Sign in to a model subscription for all workspaces
       [--json]
@@ -134,7 +143,8 @@ Options:
       --cron <expr>     Start a job at these times: 5 numeric fields, such as "0 9 * * 1-5"
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
       --prompt <text>   Give Pi this text in each job, or for each event
-      --project <name>  List only the schedules or rules of this project, or only use its rules
+      --project <name>  List only the schedules, rules or proposals of this project, or
+                        only use its rules
       --link <link>     Send the events about this to the workspace. Can be repeated
       --label <label>   Only match events with this label, or send one. An event can have several
       --clear-label     Match events whatever their labels
@@ -199,6 +209,43 @@ export async function runCli(
       rejectArguments(rest);
       const inbox = await fetchInbox(await loadApiUrl());
       return values.json ? JSON.stringify(inbox, null, 2) : formatInbox(inbox);
+    }
+    case 'proposals': {
+      allowOptions(values, 'json', 'project');
+      const [name, ...others] = rest;
+      rejectArguments(others);
+      if (name === undefined) {
+        const {project} = values;
+        const proposals = await fetchWorkspaces(await loadApiUrl(), {state: 'proposed', project});
+        return values.json ? JSON.stringify(proposals, null, 2) : formatProposals(proposals);
+      }
+      if (values.project !== undefined) {
+        throw new CliError('Give a workspace or --project, not both. See sofa --help');
+      }
+      const workspace = await fetchWorkspace(await loadApiUrl(), name);
+      return values.json ? JSON.stringify(workspace, null, 2) : formatProposal(workspace);
+    }
+    case 'approve': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await approveWorkspace(apiUrl, required);
+      await workspacesCache.upsert(apiUrl, workspace);
+      return values.json ? JSON.stringify(workspace, null, 2) : formatApprovedWorkspace(workspace);
+    }
+    case 'dismiss': {
+      allowOptions(values, 'json');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await dismissWorkspace(apiUrl, required);
+      await workspacesCache.remove(apiUrl, workspace.id);
+      return values.json
+        ? JSON.stringify(workspace, null, 2)
+        : `Dismissed proposal ${workspace.name}`;
     }
     case 'providers': {
       allowOptions(values, 'json');

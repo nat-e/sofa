@@ -32,7 +32,7 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
 
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
- * help. Nobody can attach to a scheduled job. Says how to go on after a failure.
+ * help. Nobody can attach to a scheduled job or a triage. Says how to go on after a failure.
  */
 export function unattachableReason({name, kind, state, failureReason}: Workspace): string | null {
   switch (state) {
@@ -47,8 +47,8 @@ export function unattachableReason({name, kind, state, failureReason}: Workspace
     case 'proposed':
       return `Workspace ${name} has not been approved yet`;
     default:
-      return kind === 'job'
-        ? `Workspace ${name} is a scheduled job, which nobody can attach to`
+      return isAutonomousKind(kind)
+        ? `Workspace ${name} is ${kind === 'job' ? 'a scheduled job' : 'a triage'}, which nobody can attach to`
         : null;
   }
 }
@@ -61,6 +61,11 @@ export function removedProblem(name: string): string {
 /** Returns a workspace that was just created. */
 export function formatNewWorkspace(workspace: Workspace): string {
   return formatSummary(`Created workspace ${workspace.name}`, workspace);
+}
+
+/** Returns a proposed workspace that the user has just approved. */
+export function formatApprovedWorkspace(workspace: Workspace): string {
+  return formatSummary(`Approved workspace ${workspace.name}`, workspace);
 }
 
 /** Returns the desk of a project, which may have existed before. */

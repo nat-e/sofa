@@ -3,7 +3,7 @@ import {once} from 'node:events';
 import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {type BootConfig, BootConfigSchema} from '@sofa/contract';
+import {type BootConfig, BootConfigSchema, isAutonomousKind} from '@sofa/contract';
 import {sendReady} from '../agent-connection.ts';
 import {setUpWorkspace} from '../boot.ts';
 import {Job} from '../job.ts';
@@ -77,15 +77,19 @@ delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
 const mcpUrl = env.SOFA_MCP_ENABLED === '1' ? readFileSync(MCP_URL_PATH, 'utf8') : null;
 
-if (config.kind === 'job') {
+if (isAutonomousKind(config.kind)) {
   await runJob(config);
 } else {
   await startWorkspace(config);
 }
 
-/** Runs a scheduled job, and then ends this process: with an error if its result is not known. */
+/** Runs a scheduled job or a triage, and then ends this process: with an error if its result is not known. */
 async function runJob(jobConfig: BootConfig): Promise<void> {
-  const job = new Job(jobConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO, mcpUrl});
+  const job = new Job(jobConfig, {
+    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
+    mcpUrl,
+    projectName: env.SOFA_PROJECT_NAME,
+  });
   const stop = () => job.stop();
   shutDownOnSignal(stop);
   let exitCode = 0;
