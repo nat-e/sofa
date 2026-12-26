@@ -3,10 +3,10 @@
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
 # workspace clones it and becomes ready, with a repo, Pi and the
 # project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
-# Git and gh get their credentials, that Pi loads the extensions of the image and lists the tools of the
-# project, that a sync applies new
-# dotfiles, and that it stops cleanly and starts again with its files and chat. Also checks that a
-# scheduled job runs once, reports its result and leaves its log.
+# Git and gh get their credentials, that Pi loads the extensions of the image and lists the tools and
+# the Metorial skills of the project, that a sync applies new dotfiles, and that it stops cleanly and
+# starts again with its files and chat. Also checks that a scheduled job runs once with these skills,
+# reports its result and leaves its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -49,6 +49,13 @@ reported() {
 }
 pane_contains() {
   [[ $(in_workspace tmux capture-pane -p -t "main:$1") == *"$2"* ]]
+}
+# Whether the model got a request with this text that also has the Metorial skill and its tool
+model_got_skill() {
+  local requests
+  requests=$(docker logs "$name-api" | grep '/chat/completions' | grep --fixed-strings -- "$1")
+  [[ $requests == *'<metorial_skills>'*'<id>acme/smoke-skill</id>'* &&
+    $requests == *'"name":"read_metorial_skill"'* ]]
 }
 pane_shell_is() {
   [[ $(in_workspace tmux display-message -p -t main:shell '#{pane_current_command}') == "$1" ]]
@@ -101,17 +108,37 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       command = undefined;
       return;
     }
-    // The MCP server with the tools of the project
+    // The MCP server with the tools and the skills of the project
     if (request.url === "/internal/mcp") {
       const {id, method} = body.length > 0 ? JSON.parse(body.join("")) : {};
       if (id === undefined) {
         response.writeHead(request.method === "GET" ? 405 : 202).end();
         return;
       }
-      const result = method === "initialize"
-        ? {protocolVersion: "2025-06-18", capabilities: {tools: {}},
-          serverInfo: {name: "sofa", version: "1"}}
-        : {tools: [{name: "smoke_tool", description: "A tool", inputSchema: {type: "object"}}]};
+      const results = {
+        "initialize": {
+          protocolVersion: "2025-06-18",
+          capabilities: {
+            tools: {},
+            resources: {},
+            extensions: {"io.modelcontextprotocol/skills": {}},
+          },
+          serverInfo: {name: "sofa", version: "1"},
+        },
+        "tools/list": {
+          tools: [{name: "smoke_tool", description: "A tool", inputSchema: {type: "object"}}],
+        },
+        "resources/list": {resources: []},
+        "resources/templates/list": {resourceTemplates: []},
+        "skills/list": {
+          skills: [{
+            uri: "skill://acme/smoke-skill/SKILL.md",
+            frontmatter: {name: "smoke-skill", description: "A skill"},
+            resources: "dynamic",
+          }],
+        },
+      };
+      const result = results[method] ?? {};
       response.writeHead(200, {"content-type": "application/json"});
       response.end(JSON.stringify({jsonrpc: "2.0", id, result}));
       return;
@@ -265,6 +292,8 @@ mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
 [[ $mcp_servers == *sofa* && $mcp_servers == *smoke_tool* ]]
 reported 'POST /internal/mcp Bearer secret-token {"'
 tools=$(mcp_config)
+# Its extension has the skills, from the same server
+eventually model_got_skill 'Say \"hi\"'
 
 # A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
 tmux_option_is() {
@@ -399,7 +428,7 @@ run_job() {
   docker rm --force "$name-job" >/dev/null 2>&1 || true
   docker run --name "$name-job" --network "$name" --user 1000:1000 --cap-drop ALL \
     --security-opt no-new-privileges --volume "$name-job:/workspace" --env HOME=/workspace/home \
-    --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
+    --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 --env SOFA_MCP_ENABLED=1 \
     --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=job-token \
     --env "SOFA_BOOT_CONFIG=$config" "$@" "$image" 2>&1
 }
@@ -409,6 +438,7 @@ output=$(run_job 'echo \"set up in $PWD, token: [$SOFA_WORKSPACE_TOKEN]\"')
 reported 'POST /internal/report Bearer job-token {"ready":true,"agentState":"working"'
 reported 'Bearer job-token {"ready":true,"agentState":"done","jobResult":{"status":"succeeded"}}'
 reported 'Check \"it\"; $(touch /workspace/pwned)'
+model_got_skill 'Check \"it\"'
 # It succeeds even so, as the control plane knows the result
 run_job 'exit 3' >/dev/null
 reported '"jobResult":{"status":"failed","reason":"Setup command failed (exit code 3)"}'
