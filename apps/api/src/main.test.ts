@@ -4,7 +4,12 @@ import {generateKeyPairSync} from 'node:crypto';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {API_VERSION_HEADER, MIN_CLI_VERSION, ProjectConfigSchema} from '@sofa/contract';
+import {
+  API_VERSION_HEADER,
+  MIN_CLI_VERSION,
+  ProjectConfigSchema,
+  type WorkspaceReport,
+} from '@sofa/contract';
 import {afterEach, describe, expect, it} from 'vitest';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -19,6 +24,10 @@ interface Api {
   get(listener: Listener, path: string, cliVersion?: string | null): Promise<Response>;
   /** Asks for a command, as the pod with this token. */
   pollCommands(token: string): Promise<Response>;
+  /** Reports a state of Pi, as the pod with this token. */
+  report(token: string, report: WorkspaceReport): Promise<Response>;
+  /** The lines logged since it listens. */
+  logs: string[];
 }
 
 let api: Api | undefined;
@@ -59,7 +68,8 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
       break;
     }
   }
-  child.stdout.resume();
+  const logs: string[] = [];
+  createInterface({input: child.stdout}).on('line', line => logs.push(line));
 
   return {
     process: child,
@@ -76,6 +86,14 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
       const url = `http://localhost:${ports.get('internal')}/internal/commands`;
       return fetch(url, {headers: {authorization: `Bearer ${token}`}});
     },
+    report(token, report) {
+      return fetch(`http://localhost:${ports.get('internal')}/internal/report`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`},
+        body: JSON.stringify(report),
+      });
+    },
+    logs,
   };
 }
 
@@ -148,12 +166,30 @@ describe('with Postgres', () => {
     api = await startApi();
 
     for (const listener of ['public', 'internal'] as const) {
-      for (const path of ['/', '/healthz', '/readyz', '/v1/status', '/v1/projects']) {
+      for (const path of ['/', '/healthz', '/readyz', '/v1/status', '/v1/projects', '/v1/inbox']) {
         const response = await api.get(listener, path);
         expect(response.status).toBe(404);
         expect(await response.json()).toEqual({error: {code: 'NOT_FOUND', message: 'Not found'}});
       }
     }
+  });
+
+  it('alerts the user to a workspace that waits, without its question', async () => {
+    api = await startApi();
+    const token = await createStartingWorkspace();
+
+    await api.report(token, {ready: true, agentState: 'waiting', waitingFor: 'Which year?'});
+    await api.report(token, {agentState: 'waiting', waitingFor: 'Which month?'});
+
+    const alerts = () => api?.logs.filter(line => line.includes('"message":"Alert"')) ?? [];
+    await expect.poll(alerts).toHaveLength(1);
+    expect(JSON.parse(alerts()[0] ?? '')).toEqual({
+      time: expect.any(String),
+      level: 'info',
+      message: 'Alert',
+      kind: 'workspace_waiting',
+      subject: 'life (life)',
+    });
   });
 
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {
@@ -238,6 +274,22 @@ it('refuses to start with a GitHub App that is not complete', () => {
   expect(status).toBe(1);
   expect(stderr).toContain('SOFA_GITHUB_INSTALLATION_ID, SOFA_GITHUB_OWNER missing');
   expect(stderr).not.toContain('secret-key');
+});
+
+it.each([
+  {SOFA_NTFY_URL: 'https://ntfy.sh/secret-topic?auth=secret-token'},
+  {SOFA_NTFY_URL: 'https://[ntfy.sh/secret-topic'},
+  {SOFA_NTFY_URL: 'https://ntfy.sh/topic', SOFA_NTFY_TOKEN: 'secret token'},
+  {SOFA_NTFY_TOKEN: 'secret-token'},
+])('refuses to start with invalid alert settings, without showing them', env => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, ...env},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('SOFA_NTFY_');
+  expect(stdout + stderr).not.toMatch(/secret[- ]t/);
 });
 
 it('refuses to start with dotfiles that no workspace may have', () => {

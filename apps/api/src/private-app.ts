@@ -1,8 +1,14 @@
-import {type HealthResponse, MIN_CLI_VERSION, type StatusResponse} from '@sofa/contract';
+import {
+  type HealthResponse,
+  type InboxResponse,
+  MIN_CLI_VERSION,
+  type StatusResponse,
+} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
+import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
 import {getOrCreateSettings} from './settings-store.ts';
@@ -50,6 +56,9 @@ export function createPrivateApp({database, workspaces, syncs, version}: Private
     };
     return c.json(status);
   });
+  app.get('/v1/inbox', async c =>
+    c.json({items: await listInbox(database)} satisfies InboxResponse),
+  );
   app.route('/v1/projects', createProjectRoutes(database));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs));
 

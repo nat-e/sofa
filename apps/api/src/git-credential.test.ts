@@ -49,7 +49,12 @@ beforeEach(async () => {
     SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
     SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles.git',
   });
-  internalApp = createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github});
+  internalApp = createInternalApp({
+    database,
+    syncs: new WorkspaceSyncCoordinator(),
+    github,
+    onWorkspaceWaiting: () => undefined,
+  });
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
     return Response.json({token: 'ghs_secret', expires_at: expiresAt}, {status: 201});
@@ -160,7 +165,12 @@ describe('the order of the checks', () => {
     expect((await requestCredential()).status).toBe(status);
     const unconfigured = await requestCredential(
       '{',
-      createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github: null}),
+      createInternalApp({
+        database,
+        syncs: new WorkspaceSyncCoordinator(),
+        github: null,
+        onWorkspaceWaiting: () => undefined,
+      }),
     );
     expect(unconfigured.status).toBe(status === 200 ? 503 : 401);
   });
@@ -170,6 +180,7 @@ describe('the order of the checks', () => {
       database,
       syncs: new WorkspaceSyncCoordinator(),
       github: null,
+      onWorkspaceWaiting: () => undefined,
     });
     const forbidden = {host: 'gitlab.com', path: '../klabs'};
 

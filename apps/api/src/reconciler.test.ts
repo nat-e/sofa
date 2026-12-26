@@ -763,6 +763,7 @@ describe('with the jobs', () => {
       database,
       syncs: new WorkspaceSyncCoordinator(),
       github: null,
+      onWorkspaceWaiting: () => undefined,
     }).request('/internal/report', {
       method: 'POST',
       headers: {authorization: `Bearer ${token}`},

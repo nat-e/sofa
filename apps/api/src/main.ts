@@ -1,6 +1,7 @@
 import {serve} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
+import {createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -75,6 +76,7 @@ function listen(listener: string, app: Hono, port: string) {
 }
 
 const github = createGitHubApp(process.env);
+const alerter = createAlerter(process.env);
 
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
@@ -93,6 +95,8 @@ function onWorkspaceRevoked(workspaceId: string): void {
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
   onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);
+  const {workspaceName, projectName} = event;
+  alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
 };
 const workspaces = new WorkspaceManager({
   database,
@@ -128,14 +132,26 @@ const servers = [
     createPrivateApp({database, workspaces, syncs, version: SOFA_VERSION}),
     PRIVATE_PORT,
   ),
-  listen('internal', createInternalApp({database, github, syncs}), INTERNAL_PORT),
+  listen(
+    'internal',
+    createInternalApp({
+      database,
+      github,
+      syncs,
+      onWorkspaceWaiting({workspaceName, projectName}) {
+        alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});
+      },
+    }),
+    INTERNAL_PORT,
+  ),
 ];
 
 let isShuttingDown = false;
 
 /**
- * Lets running requests, then the reconciler and running jobs finish, and closes the database. Node then exits by itself. Does
- * nothing when a shutdown is already running, as when both signals arrive.
+ * Lets running requests, then the reconciler and running jobs, then alerts finish, and closes the
+ * database. Node then exits by itself. Does nothing when a shutdown is already running, as when both
+ * signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
   if (isShuttingDown) {
@@ -158,6 +174,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await Promise.all(closed);
     await reconciler.stop();
     await workspaces.stop();
+    // Comes after all that can send alerts
+    await alerter.drain(2_000);
     await database.close();
   } catch (error) {
     log.error('Shutdown failed', {error});
