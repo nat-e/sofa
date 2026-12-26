@@ -594,18 +594,21 @@ interface WorkspaceRequest {
   /** A value to send as JSON. */
   body?: unknown;
   timeoutMs?: number;
+  /** The signal that ends the request early. */
+  signal?: AbortSignal;
 }
 
 /** Sends a request to the control plane, as the workspace with `token`. */
 export function fetchAsWorkspace(
   url: string,
   token: string,
-  {method, body, timeoutMs = REQUEST_TIMEOUT_MS}: WorkspaceRequest,
+  {method, body, timeoutMs = REQUEST_TIMEOUT_MS, signal}: WorkspaceRequest,
 ): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return fetch(url, {
     method,
     headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 }

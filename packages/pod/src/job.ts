@@ -25,6 +25,8 @@ type OutputListener = (chunk: Buffer) => void;
 interface JobOptions {
   /** The dotfiles repo to apply. */
   chezmoiRepo?: string;
+  /** The URL of the MCP server with the project's tools, if it has any. */
+  mcpUrl?: string | null;
   paths?: WorkspacePaths;
   socketPath?: string;
 }
@@ -36,15 +38,20 @@ interface JobOptions {
  */
 export class Job {
   private readonly config: BootConfig;
-  private readonly options: {chezmoiRepo?: string; paths: WorkspacePaths; socketPath: string};
+  private readonly options: {
+    chezmoiRepo?: string;
+    mcpUrl: string | null;
+    paths: WorkspacePaths;
+    socketPath: string;
+  };
   private readonly commands: JobCommands;
 
   constructor(
     config: BootConfig,
-    {chezmoiRepo, paths = POD_PATHS, socketPath = SOCKET_PATH}: JobOptions = {},
+    {chezmoiRepo, mcpUrl = null, paths = POD_PATHS, socketPath = SOCKET_PATH}: JobOptions = {},
   ) {
     this.config = config;
-    this.options = {chezmoiRepo, paths, socketPath};
+    this.options = {chezmoiRepo, mcpUrl, paths, socketPath};
     this.commands = new JobCommands(chunk => {
       this.log(chunk);
     });
@@ -76,14 +83,14 @@ export class Job {
   }
 
   private async execute(): Promise<JobResult> {
-    const {chezmoiRepo, paths, socketPath} = this.options;
+    const {chezmoiRepo, mcpUrl, paths, socketPath} = this.options;
     const {setupCommand, instructions, prompt} = this.config;
     try {
       // First, for the errors of all that follows
       mkdirSync(dirname(this.logPath), {recursive: true});
       this.log(`--- Job started at ${new Date().toISOString()} ---\n`);
 
-      await writeWorkspace(this.config, this.commands, {chezmoiRepo, paths});
+      await writeWorkspace(this.config, this.commands, {chezmoiRepo, mcpUrl, paths});
       await sendReady(socketPath);
 
       const cwd = startFolder(this.config, paths);

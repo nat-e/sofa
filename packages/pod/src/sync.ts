@@ -19,6 +19,8 @@ interface SyncWorkspaceOptions {
   home: string;
   /** The URL of the dotfiles repo, if there is one. */
   chezmoiRepo?: string;
+  /** The URL of the MCP server with the project's tools, if it has any. */
+  mcpUrl?: string | null;
   /** Makes the Pi tabs reload their config. */
   reloadTabs: () => Promise<TabReloads>;
 }
@@ -27,10 +29,11 @@ interface SyncWorkspaceOptions {
 export async function syncWorkspace({
   home,
   chezmoiRepo,
+  mcpUrl,
   reloadTabs,
 }: SyncWorkspaceOptions): Promise<PodCommandResult> {
   try {
-    const chezmoi = await syncDotfiles({home, repoUrl: chezmoiRepo});
+    const chezmoi = await syncDotfiles({home, repoUrl: chezmoiRepo, mcpUrl});
     const tmux = await reloadTmux(join(home, '.tmux.conf'));
     return {ok: true, chezmoi, ...tmux, piTabs: await reloadTabs()};
   } catch (error) {

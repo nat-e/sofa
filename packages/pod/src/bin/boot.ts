@@ -1,13 +1,13 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, rmSync} from 'node:fs';
+import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {type BootConfig, BootConfigSchema} from '@sofa/contract';
 import {sendReady} from '../agent-connection.ts';
 import {setUpWorkspace} from '../boot.ts';
 import {Job} from '../job.ts';
-import {SOCKET_PATH} from '../protocol.ts';
+import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {stopTmux} from '../shutdown.ts';
 import {type SshServer, startSshServer} from '../ssh-server.ts';
@@ -29,6 +29,7 @@ const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CON
 
 // Left by a container that stopped, if the folder outlives it
 rmSync(SOCKET_PATH, {force: true});
+rmSync(MCP_URL_PATH, {force: true});
 const agent = spawn(process.execPath, [fileURLToPath(new URL('sofa-agent.js', import.meta.url))], {
   stdio: ['ignore', 'inherit', 'inherit'],
 });
@@ -74,6 +75,7 @@ while (!existsSync(SOCKET_PATH)) {
 const {env} = process;
 delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
+const mcpUrl = env.SOFA_MCP_ENABLED === '1' ? readFileSync(MCP_URL_PATH, 'utf8') : null;
 
 if (config.kind === 'job') {
   await runJob(config);
@@ -83,7 +85,7 @@ if (config.kind === 'job') {
 
 /** Runs a scheduled job, and then ends this process: with an error if its result is not known. */
 async function runJob(jobConfig: BootConfig): Promise<void> {
-  const job = new Job(jobConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+  const job = new Job(jobConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO, mcpUrl});
   const stop = () => job.stop();
   shutDownOnSignal(stop);
   let exitCode = 0;
@@ -99,7 +101,7 @@ async function runJob(jobConfig: BootConfig): Promise<void> {
 /** Sets up a workspace for the user, which runs until Kubernetes stops the pod. */
 async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   let sshServer: SshServer | undefined;
-  await setUpWorkspace(workspaceConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+  await setUpWorkspace(workspaceConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO, mcpUrl});
   // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
   shutDownOnSignal(async () => {
     await stopTmux();

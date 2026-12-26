@@ -96,6 +96,25 @@ function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
   return {name: 'app', url, defaultBranch: 'trunk', branch, access: 'branches'};
 }
 
+it("gives Pi the project's tools before it starts", async () => {
+  const mcpUrl = 'http://127.0.0.1:4000/mcp';
+  tmuxCalls = fakeCommand(bin, 'tmux', `cp '${paths.home}/.pi/agent/mcp.json' '${directory}/seen'`);
+  const config: BootConfig = {
+    kind: 'task',
+    repos: [],
+    setupCommand: null,
+    devCommand: null,
+    instructions: null,
+    prompt: null,
+  };
+
+  await setUpWorkspace(config, {paths, mcpUrl});
+
+  expect(JSON.parse(readFileSync(join(directory, 'seen'), 'utf8'))).toEqual({
+    mcpServers: {sofa: {url: mcpUrl}},
+  });
+});
+
 describe('repos', () => {
   it('checks out the branch, from the default one', async () => {
     await setUp({repos: [repo(), {...repo('trunk'), name: 'docs'}]});

@@ -1,7 +1,9 @@
+import {writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {Agent, createControlPlaneClient} from '../agent.ts';
 import {followCommands} from '../commands.ts';
-import {SOCKET_PATH} from '../protocol.ts';
+import {startMcpProxy} from '../mcp-proxy.ts';
+import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {syncWorkspace} from '../sync.ts';
 
@@ -13,18 +15,41 @@ const {SOFA_CHEZMOI_REPO: chezmoiRepo} = env;
 delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
 
+const mcpProxy = env.SOFA_MCP_ENABLED === '1' ? await startMcpProxy(apiUrl, token) : null;
+const shutdown = new AbortController();
 const agent = new Agent({
   socketPath: SOCKET_PATH,
   controlPlane: createControlPlaneClient(apiUrl, token),
   // Not before, as the setup applies the dotfiles too
   onReady() {
-    void followCommands(apiUrl, token, ({id}) =>
-      syncWorkspace({
-        home: homedir(),
-        chezmoiRepo,
-        reloadTabs: () => agent.reloadTabs(id),
-      }),
+    void followCommands(
+      apiUrl,
+      token,
+      ({id}) =>
+        syncWorkspace({
+          home: homedir(),
+          chezmoiRepo,
+          mcpUrl: mcpProxy?.url,
+          reloadTabs: () => agent.reloadTabs(id),
+        }),
+      {signal: shutdown.signal},
     );
   },
 });
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    shutdown.abort();
+    agent.close();
+    void Promise.resolve(mcpProxy?.close()).then(() => {
+      // A report or a sync can still run, which nobody waits for anymore
+      process.exit();
+    });
+  });
+}
+
+if (mcpProxy) {
+  // Before the socket, whose creation tells `boot.ts` to read it
+  writeFileSync(MCP_URL_PATH, mcpProxy.url, {mode: 0o600});
+}
 await agent.listen();
