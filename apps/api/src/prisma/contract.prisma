@@ -30,26 +30,43 @@ enum RepoAccess {
   direct
 }
 
+/// How to prepare a project's copy: from the previous one, or from nothing.
+enum PrepareMode {
+  @@type("pg/text@1")
+  incremental
+  fresh
+}
+
 /// What workspaces start from.
 model Project {
-  id            Uuid               @id @onCreate(uuid(7))
-  name          String             @unique
-  size          ProjectSize        @default(small)
-  setupCommand  String?
-  devCommand    String?
-  instructions  String?
+  id                 Uuid               @id @onCreate(uuid(7))
+  name               String             @unique
+  size               ProjectSize        @default(small)
+  setupCommand       String?
+  devCommand         String?
+  instructions       String?
   /// The name of a Kubernetes secret, never its value.
-  secretName    String?
-  readToolsUrl  String?
-  writeToolsUrl String?
+  secretName         String?
+  readToolsUrl       String?
+  writeToolsUrl      String?
   /// No limit of its own when null.
-  maxWorkspaces Int?
+  maxWorkspaces      Int?
   /// When its files were last prepared for new workspaces.
-  preparedAt    DateTime?
-  prepareError  String?
-  paused        Boolean            @default(false)
-  createdAt     temporal.CreatedAt
-  updatedAt     temporal.UpdatedAt
+  preparedAt         DateTime?
+  prepareError       String?
+  /// The run that made the copy new workspaces clone, in the volume claim `prep-<id>`.
+  preparedRunId      Uuid?              @unique
+  /// How to prepare the next copy. Null when none is requested.
+  prepareRequest     PrepareMode?
+  /// The run that prepares a copy now, in the pod and volume claim `prep-<id>`.
+  preparingRunId     Uuid?              @unique
+  /// When that run took its slot.
+  preparingStartedAt DateTime?
+  /// The SHA-256 of the token that run's pod gets GitHub credentials with.
+  prepareTokenHash   String?            @unique
+  paused             Boolean            @default(false)
+  createdAt          temporal.CreatedAt
+  updatedAt          temporal.UpdatedAt
 
   repos      Repo[]
   services   Service[]
@@ -186,6 +203,8 @@ model Workspace {
   failureReason    String?
   /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
   wakeRequested    Boolean            @default(false)
+  /// When it first became `running`. Until then, it starts from its project's prepared copy.
+  firstStartedAt   DateTime?
   lastActiveAt     DateTime
   createdAt        temporal.CreatedAt
   updatedAt        temporal.UpdatedAt

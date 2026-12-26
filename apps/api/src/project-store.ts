@@ -1,6 +1,7 @@
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
+  type PrepareState,
   type Project,
   type ProjectConfig,
   ProjectNameSchema,
@@ -33,6 +34,8 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
       'paused',
       'preparedAt',
       'prepareError',
+      'prepareRequest',
+      'preparingRunId',
       'createdAt',
       'updatedAt',
     )
@@ -43,12 +46,17 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
       .all(),
   );
 
-  return rows.map(({repos, services, previews, ...project}) => ({
-    ...project,
-    ...isoDates(project),
-    repoCount: repos,
-    serviceCount: services,
-    previewCount: previews,
+  return rows.map(row => ({
+    id: row.id,
+    name: row.name,
+    size: row.size,
+    paused: row.paused,
+    prepareError: row.prepareError,
+    prepareState: prepareStateOf(row),
+    ...isoDates(row),
+    repoCount: row.repos,
+    serviceCount: row.services,
+    previewCount: row.previews,
   }));
 }
 
@@ -200,11 +208,31 @@ async function insertChildren(
   );
 }
 
-async function readProject(
+/** Returns a project as the API shows it, or null if there is none with this name. */
+export async function readProject(
   client: PostgresClient<Contract> | Transaction,
   name: string,
 ): Promise<Project | null> {
-  const project = await client.orm.public.Project.where({name})
+  const row = await client.orm.public.Project.where({name})
+    .select(
+      'id',
+      'name',
+      'size',
+      'setupCommand',
+      'devCommand',
+      'instructions',
+      'secretName',
+      'readToolsUrl',
+      'writeToolsUrl',
+      'maxWorkspaces',
+      'paused',
+      'preparedAt',
+      'prepareError',
+      'prepareRequest',
+      'preparingRunId',
+      'createdAt',
+      'updatedAt',
+    )
     .include('repos', repos =>
       repos.select('name', 'url', 'defaultBranch', 'access').orderBy(repo => repo.position.asc()),
     )
@@ -223,18 +251,47 @@ async function readProject(
       previews.select('name', 'port').orderBy(preview => preview.name.asc()),
     )
     .first();
-  if (!project) {
+  if (!row) {
     return null;
   }
 
+  // Without a spread, so that a column the API must not show cannot slip through
   return {
-    ...project,
-    ...isoDates(project),
-    services: project.services.map(({variables, ...service}) => ({
+    id: row.id,
+    name: row.name,
+    size: row.size,
+    setupCommand: row.setupCommand,
+    devCommand: row.devCommand,
+    instructions: row.instructions,
+    secretName: row.secretName,
+    readToolsUrl: row.readToolsUrl,
+    writeToolsUrl: row.writeToolsUrl,
+    maxWorkspaces: row.maxWorkspaces,
+    paused: row.paused,
+    repos: row.repos,
+    services: row.services.map(({variables, ...service}) => ({
       ...service,
-      variables: Object.fromEntries(variables.map(({name, value}) => [name, value])),
+      variables: Object.fromEntries(variables.map(({name: key, value}) => [key, value])),
     })),
+    previews: row.previews,
+    prepareError: row.prepareError,
+    prepareState: prepareStateOf(row),
+    ...isoDates(row),
   };
+}
+
+/** Returns what the preparation of a project's copy is up to. */
+function prepareStateOf({
+  preparingRunId,
+  prepareRequest,
+}: {
+  preparingRunId: string | null;
+  prepareRequest: string | null;
+}): PrepareState {
+  if (preparingRunId !== null) {
+    return 'running';
+  }
+  return prepareRequest === null ? 'idle' : 'queued';
 }
 
 interface ProjectDates {

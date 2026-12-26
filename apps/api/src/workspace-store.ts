@@ -959,9 +959,15 @@ export function recordReport(
         ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
       });
       if (ready && state === 'starting') {
-        await workspaces
-          .where({state, version})
-          .updateAndCount({state: 'running', version: version + 1, lastActiveAt: new Date()});
+        await workspaces.where({state, version}).updateAndCount(({firstStartedAt}, {fns}) => ({
+          state: 'running',
+          version: version + 1,
+          lastActiveAt: new Date(),
+          // From now on, it never starts from its project's prepared copy again
+          firstStartedAt: fns.raw`COALESCE(${firstStartedAt}, now())`.returns(
+            'pg/timestamptz-date@1',
+          ),
+        }));
       }
       return true;
     }),

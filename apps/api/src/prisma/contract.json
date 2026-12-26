@@ -78,6 +78,19 @@
               }
             ]
           },
+          "PrepareMode": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "incremental",
+                "value": "incremental"
+              },
+              {
+                "name": "fresh",
+                "value": "fresh"
+              }
+            ]
+          },
           "ProjectSize": {
             "codecId": "pg/text@1",
             "members": [
@@ -381,7 +394,51 @@
                   "kind": "scalar"
                 }
               },
+              "prepareRequest": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "PrepareMode",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "prepareTokenHash": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "preparedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "preparedRunId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "preparingRunId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "preparingStartedAt": {
                 "nullable": true,
                 "type": {
                   "codecId": "pg/timestamptz-date@1",
@@ -531,8 +588,23 @@
                 "prepareError": {
                   "column": "prepareError"
                 },
+                "prepareRequest": {
+                  "column": "prepareRequest"
+                },
+                "prepareTokenHash": {
+                  "column": "prepareTokenHash"
+                },
                 "preparedAt": {
                   "column": "preparedAt"
+                },
+                "preparedRunId": {
+                  "column": "preparedRunId"
+                },
+                "preparingRunId": {
+                  "column": "preparingRunId"
+                },
+                "preparingStartedAt": {
+                  "column": "preparingStartedAt"
                 },
                 "readToolsUrl": {
                   "column": "readToolsUrl"
@@ -981,6 +1053,16 @@
                   "kind": "scalar"
                 }
               },
+              "firstStartedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -1156,6 +1238,9 @@
                 },
                 "failureReason": {
                   "column": "failureReason"
+                },
+                "firstStartedAt": {
+                  "column": "firstStartedAt"
                 },
                 "id": {
                   "column": "id"
@@ -1449,6 +1534,11 @@
             "Project": {
               "checks": [
                 {
+                  "expression": "\"prepareRequest\" IN ('incremental', 'fresh')",
+                  "name": "Project_prepareRequest_check_f46c8516",
+                  "prefix": "Project_prepareRequest_check"
+                },
+                {
                   "expression": "\"size\" IN ('small', 'large')",
                   "name": "Project_size_check_f6a2b7cc",
                   "prefix": "Project_size_check"
@@ -1507,7 +1597,41 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "prepareRequest": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "PrepareMode",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "prepareTokenHash": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "preparedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "preparedRunId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "preparingRunId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "preparingStartedAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
                   "nullable": true,
@@ -1570,6 +1694,21 @@
                 {
                   "columns": [
                     "name"
+                  ]
+                },
+                {
+                  "columns": [
+                    "prepareTokenHash"
+                  ]
+                },
+                {
+                  "columns": [
+                    "preparedRunId"
+                  ]
+                },
+                {
+                  "columns": [
+                    "preparingRunId"
                   ]
                 }
               ]
@@ -2003,6 +2142,14 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "firstStartedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
@@ -2254,6 +2401,13 @@
                 "error"
               ]
             },
+            "PrepareMode": {
+              "kind": "valueSet",
+              "values": [
+                "incremental",
+                "fresh"
+              ]
+            },
             "ProjectSize": {
               "kind": "valueSet",
               "values": [
@@ -2297,7 +2451,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "af11b28f01e8bb8aef4dce5341c057664eb37612c1db025f8f1283c8ec9654de"
+    "storageHash": "4d7905716490f6e9b1af819939261ae73ae91633c72139447317e5272b187e3e"
   },
   "execution": {
     "executionHash": "b64e6e0790c05851a1376137d1b3a1b4229f762f291338eda766b5cf84eea956",

@@ -13,6 +13,7 @@ import {
   markWorkspaceFailed,
   type OnWorkspaceFailed,
   recordReport,
+  retryWorkspace,
 } from './workspace-store.ts';
 
 let database: Database;
@@ -79,6 +80,29 @@ it('fails a running workspace, resets its agent and revokes its token', async ()
       },
     ],
   ]);
+});
+
+it('keeps the time of the first start only', async () => {
+  const readFirstStart = async () => {
+    const workspace = await database.run(client =>
+      client.orm.public.Workspace.select('firstStartedAt').first(),
+    );
+    return workspace?.firstStartedAt;
+  };
+  expect(await readFirstStart()).toBeNull();
+
+  const running = await run();
+  const firstStartedAt = await readFirstStart();
+  expect(firstStartedAt).toBeInstanceOf(Date);
+
+  await markWorkspaceFailed(database, running, 'Out of memory', onWorkspaceFailed);
+  await retryWorkspace(database, 'taxes');
+  await fillSlots(database, async (_transaction, workspace) => {
+    starting = {...workspace, state: 'starting'};
+  });
+  token = (await issueToken(database, starting)) ?? '';
+  await run();
+  expect(await readFirstStart()).toEqual(firstStartedAt);
 });
 
 it('fails a workspace once, however many notice', async () => {
