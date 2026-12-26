@@ -457,6 +457,7 @@ function buildPrepareMetadata({name, size}: Project, runId: string): Metadata {
 function buildBootConfig(workspace: Workspace, project: Project): string {
   const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
   const config: BootConfig = {
+    kind: workspace.kind,
     // A repo added to the project since then has no branch in this workspace
     repos: project.repos.flatMap(({name, url, defaultBranch, access}) => {
       const branch = branches.get(name);

@@ -1,37 +1,14 @@
-import {Document, LineCounter, parseDocument, Scalar, stringify, visit} from 'yaml';
+import {stringify} from 'yaml';
 import {type ParseProjectResult, type ProjectConfig, parseProjectConfig} from './project.ts';
+import {formatYaml, readYaml} from './yaml.ts';
 
 /** Reads and validates a project's YAML. `defaultName` names the project when the file does not. */
 export function parseProjectYaml(source: string, defaultName?: string): ParseProjectResult {
-  const lineCounter = new LineCounter();
-  const document = parseDocument(source, {
-    lineCounter,
-    logLevel: 'error',
-    prettyErrors: false,
-    uniqueKeys: true,
-    version: '1.2',
-  });
-  // Such as an unknown tag, whose value would be read as plain text
-  const problems = [...document.errors, ...document.warnings];
-  if (problems.length > 0) {
-    const errors = problems.map(({message, pos}) => {
-      const {line, col} = lineCounter.linePos(pos[0]);
-      return {path: '', message: `${message} (line ${line}, column ${col})`};
-    });
-    return {ok: false, errors};
+  const yaml = readYaml(source);
+  if (!yaml.ok) {
+    return yaml;
   }
-
-  let value: unknown;
-  try {
-    value = document.toJS();
-  } catch (error) {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
-    // Aliases are only resolved here
-    return {ok: false, errors: [{path: '', message: error.message}]};
-  }
-
+  let {value} = yaml;
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
     value = {name: defaultName, ...value};
   }
@@ -43,8 +20,7 @@ export function parseProjectYaml(source: string, defaultName?: string): ParsePro
  * the fields that only a stored `Project` has.
  */
 export function formatProjectYaml(config: ProjectConfig): string {
-  // `Document` leaves out undefined fields
-  const fields = {
+  return formatYaml({
     name: config.name,
     size: config.size,
     setupCommand: config.setupCommand ?? undefined,
@@ -74,24 +50,7 @@ export function formatProjectYaml(config: ProjectConfig): string {
       })),
     ),
     previews: undefinedIfEmpty(config.previews.map(({name, port}) => ({name, port}))),
-  };
-  const document = new Document(fields, {aliasDuplicateObjects: false});
-  visit(document, {
-    Scalar(_key, node) {
-      if (typeof node.value === 'string' && isUnsafeAsBlock(node.value)) {
-        node.type = Scalar.QUOTE_DOUBLE;
-      }
-    },
   });
-  return document.toString({lineWidth: 0});
-}
-
-/**
- * Returns whether text must be quoted instead of written as a block: `yaml` misreads a block of only
- * whitespace, and empty lines at the end of a block could end the file.
- */
-function isUnsafeAsBlock(text: string): boolean {
-  return text.includes('\n') && (text.trim() === '' || text.endsWith('\n\n'));
 }
 
 function undefinedIfEmpty<T>(items: T[]): T[] | undefined {

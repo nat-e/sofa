@@ -56,6 +56,8 @@ export const WORKSPACE: Workspace = {
     {repo: 'watch_club', branch: 'sofa/fix-login'},
     {repo: 'docs', branch: 'main'},
   ],
+  scheduleId: null,
+  endedAt: null,
   lastActiveAt: DATES.createdAt,
   ...DATES,
 };

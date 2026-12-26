@@ -17,6 +17,8 @@ export const FIX: Workspace = {
     {repo: 'watch_club', branch: 'sofa/fix-login'},
     {repo: 'docs', branch: 'main'},
   ],
+  scheduleId: null,
+  endedAt: null,
   lastActiveAt: '2026-12-25T10:00:00.000Z',
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',
