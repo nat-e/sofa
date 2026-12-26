@@ -25,6 +25,7 @@ import {
   sqlExecutor,
   type Transaction,
   UNIQUE_VIOLATION,
+  withSavepoint,
 } from './database.ts';
 import {log} from './log.ts';
 import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
@@ -326,10 +327,54 @@ export async function createWorkspace(
     return insertWorkspace(database, project, name, prompt);
   }
   const derivedName = deriveName(prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
+  return insertUnderFreeName(
+    attempt => (attempt === 1 ? derivedName : `${derivedName}-${randomBytes(2).toString('hex')}`),
+    freeName => insertWorkspace(database, project, freeName, prompt),
+  );
+}
+
+/** The job of a schedule to create a workspace for. */
+interface NewJob {
+  projectId: string;
+  scheduleId: string;
+  scheduleName: string;
+  prompt: string;
+}
+
+/**
+ * Stores the workspace of a new job, which waits for a slot, and returns it. Its name starts like that
+ * of its schedule.
+ */
+export async function createJobWorkspaceTx(
+  tx: Transaction,
+  {projectId, scheduleId, scheduleName, prompt}: NewJob,
+): Promise<Workspace> {
+  const repos = await tx.orm.public.Repo.where({projectId})
+    .select('name', 'defaultBranch', 'access')
+    .all();
+  return insertUnderFreeName(
+    () => deriveJobName(scheduleName),
+    // The error of a name that is taken would otherwise end the transaction
+    name =>
+      withSavepoint(tx, () =>
+        insertWorkspaceTx(tx, {id: projectId, repos}, {name, prompt, kind: 'job', scheduleId}),
+      ),
+  );
+}
+
+/**
+ * Calls `insert` with the name that `nameAttempt` returns for the first attempt, and again for the
+ * next ones while another workspace has the name. Returns the result of `insert`.
+ *
+ * @throws {WorkspaceRefusalError} If the names of all attempts are taken.
+ */
+async function insertUnderFreeName<Result>(
+  nameAttempt: (attempt: number) => string,
+  insert: (name: string) => Promise<Result>,
+): Promise<Result> {
   for (let attempt = 1; ; attempt++) {
-    const suffix = attempt === 1 ? '' : `-${randomBytes(2).toString('hex')}`;
     try {
-      return await insertWorkspace(database, project, `${derivedName}${suffix}`, prompt);
+      return await insert(nameAttempt(attempt));
     } catch (error) {
       const isNameTaken =
         error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_ALREADY_EXISTS';
@@ -341,7 +386,7 @@ export async function createWorkspace(
 }
 
 /** Returns a name for the workspace of a schedule's job, unlikely to be taken. */
-export function deriveJobName(scheduleName: string): string {
+function deriveJobName(scheduleName: string): string {
   return `${deriveName(scheduleName, MAX_JOB_NAME_LENGTH)}-${randomBytes(4).toString('hex')}`;
 }
 
@@ -386,6 +431,13 @@ async function insertWorkspace(
   }
 }
 
+/** A repo in which a new workspace gets a branch. */
+interface BranchedRepo {
+  name: string;
+  defaultBranch: string;
+  access: RepoAccess;
+}
+
 interface NewWorkspace {
   name: string;
   prompt: string | null;
@@ -399,9 +451,9 @@ interface NewWorkspace {
  *
  * @throws {WorkspaceRefusalError} If its name is taken.
  */
-export async function insertWorkspaceTx(
+async function insertWorkspaceTx(
   tx: Transaction,
-  {id: projectId, repos}: {id: string; repos: Array<Omit<Project['repos'][number], 'url'>>},
+  {id: projectId, repos}: {id: string; repos: BranchedRepo[]},
   {name, prompt, kind, scheduleId}: NewWorkspace,
 ): Promise<Workspace> {
   let id: string;

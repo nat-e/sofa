@@ -13,16 +13,13 @@ import {
   FOREIGN_KEY_VIOLATION,
   type Transaction,
   UNIQUE_VIOLATION,
-  withSavepoint,
 } from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {deriveJobName, findPauseOf, insertWorkspaceTx} from './workspace-store.ts';
+import {createJobWorkspaceTx, findPauseOf} from './workspace-store.ts';
 
 /** The states of a job that has not ended. */
 const UNFINISHED_STATES: WorkspaceState[] = ['queued', 'starting', 'running', 'sleeping'];
-
-const MAX_NAME_ATTEMPTS = 10;
 
 /** The schedules that a caller can see and change. All others are missing for it. */
 export interface ScheduleScope {
@@ -201,7 +198,7 @@ export async function spawnScheduledWorkspace(
         const schedule =
           project &&
           (await tx.orm.public.Schedule.where(key)
-            .select('id', 'name', 'prompt', 'paused')
+            .select('name', 'prompt', 'paused')
             .forUpdate()
             .first());
         if (!schedule || (schedule.paused && trigger === 'cron')) {
@@ -223,38 +220,17 @@ export async function spawnScheduledWorkspace(
           );
         }
 
-        const workspace = await insertJob(tx, project.id, schedule);
+        const workspace = await createJobWorkspaceTx(tx, {
+          projectId: project.id,
+          scheduleId: id,
+          scheduleName: schedule.name,
+          prompt: schedule.prompt,
+        });
         await tx.orm.public.Schedule.where({id}).updateAndCount({lastRunAt: new Date()});
         return workspace;
       }),
     )
   );
-}
-
-/** Stores the workspace of a job, under a name that no other one has. */
-async function insertJob(
-  tx: Transaction,
-  projectId: string,
-  {id: scheduleId, name: scheduleName, prompt}: {id: string; name: string; prompt: string},
-): Promise<Workspace> {
-  const repos = await tx.orm.public.Repo.where({projectId})
-    .select('name', 'defaultBranch', 'access')
-    .all();
-  for (let attempt = 1; ; attempt++) {
-    const name = deriveJobName(scheduleName);
-    try {
-      // The error of a name that is taken would otherwise end the transaction
-      return await withSavepoint(tx, () =>
-        insertWorkspaceTx(tx, {id: projectId, repos}, {name, prompt, kind: 'job', scheduleId}),
-      );
-    } catch (error) {
-      const isNameTaken =
-        error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_ALREADY_EXISTS';
-      if (!isNameTaken || attempt === MAX_NAME_ATTEMPTS) {
-        throw error;
-      }
-    }
-  }
 }
 
 interface ScheduleKey extends ScheduleScope {
