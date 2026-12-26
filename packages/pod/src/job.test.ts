@@ -399,12 +399,11 @@ describe('stopping', () => {
 });
 
 it('writes to the log before it checks out the repos', async () => {
+  // Reads all of the log before it prints any, as the job adds what it prints to the same file
   writeFileSync(
     join(bin, 'git'),
-    `#!/bin/sh\ncat ${paths.home}/.local/state/sofa/job.log\nexit 1\n`,
-    {
-      mode: 0o755,
-    },
+    `#!/bin/sh\nlog=$(cat ${paths.home}/.local/state/sofa/job.log)\necho "$log"\nexit 1\n`,
+    {mode: 0o755},
   );
 
   await createJob({repos: [repo()]}).run();
