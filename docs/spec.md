@@ -21,12 +21,13 @@ Pi sessions run in pods on my Hetzner server instead of my Mac. I open one from 
 - Sleep and wake
 - Metorial tools and skills through one endpoint, with private factory tools added to it
 - Events, triage, scheduled jobs, inbox and phone alerts
+- iPhone and Android phones that a Mac lends to workspaces, and app builds on it ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md))
 
 **Out of scope, each with its own spec later:**
 
 - Mobile web app
 - Overflow to Hetzner cloud servers, and a shared remote build cache
-- Tools on the Mac: real Chrome, iOS Simulator, Android Emulator
+- Real Chrome on the Mac
 - Long-term memory for life projects, and search over past sessions
 - Moving a running workspace between the Mac and a pod
 - Projects that need Docker itself, such as `metorial-enterprise`: their pods would run in small virtual machines, chosen per project
@@ -39,6 +40,9 @@ flowchart LR
   subgraph mac [Mac]
     AT[agent-tmux, Alt+s] --> CLI[sofa CLI]
   end
+  subgraph phones [Mac that lends phones]
+    HOST[sofa-mac, Simlock worker]
+  end
   subgraph cloud [Internet]
     MET[Metorial Cloud]
     CF[Cloudflare Tunnel]
@@ -50,6 +54,7 @@ flowchart LR
     POD[workspace pods]
   end
   CLI -->|Tailscale| GW
+  HOST -->|Tailscale| GW
   GW -->|API| API
   GW -->|tmux, over SSH| POD
   CF -->|webhook, previews| API
@@ -81,6 +86,7 @@ One pnpm and Turborepo monorepo in `~/dev/nat-e/sofa`: TypeScript 7, Hono 5, Pri
 ```
 apps/api            control plane (Node 26)
 apps/cli            sofa CLI (compiled with `bun build --compile`)
+apps/mac            sofa-mac, which builds apps on a Mac
 packages/contract   Zod schemas of the REST API and of a project's YAML
 packages/pod        sofa-agent and pi-bridge
 images/workspace      workspace image
@@ -368,7 +374,7 @@ sequenceDiagram
 
 Pi has one MCP server configured: the Outpost, in the control plane. Metorial's tool filters decide what each endpoint offers.
 
-**Private tools.** Metorial Cloud can't call into the cluster. The Outpost adds the factory's tools to the tool list and answers those calls itself, so they never go through Metorial. It knows the workspace from its token, which it removes before forwarding anything to Metorial.
+**Private tools.** Metorial Cloud can't call into the cluster. The factory's tools are defined in Metorial as custom providers, so a project's endpoint and its filters decide who gets them, as for any tool. The Outpost answers their calls itself, so they never go through Metorial. It knows the workspace from its token, which it removes before forwarding anything to Metorial.
 
 | Tools | task | desk | triage | job |
 | --- | --- | --- | --- | --- |
@@ -376,6 +382,7 @@ Pi has one MCP server configured: the Outpost, in the control plane. Metorial's 
 | `workspace_start`, `workspace_message` | – | Own project | – | – |
 | `workspace_list`, `workspace_read` | Own project | Own project | – | – |
 | `schedule_*` | – | Own project | – | – |
+| `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md)) | As the endpoint says | As the endpoint says | As the endpoint says | As the endpoint says |
 
 An agent can never change a project's settings: a desk reads outside text too, and the settings decide repos, commands and secrets. Private tool calls are written to the logs, which the cluster already collects.
 
@@ -421,6 +428,7 @@ Code and text in a workspace are untrusted.
 - **Memory:** a low memory request and the lowest priority, so workspaces are stopped first. The `kflix` Postgres has no memory request today, which makes it an early target for the kernel: it gets one.
 - **Disk:** a hard limit per workspace. Workspace volumes go on the server's system partition (`/var`, about 190 GB), which has XFS quotas on. The apps' partition has them off, doesn't let programs run, and holds the `kflix` Postgres.
 - **GitHub:** a GitHub App installed on chosen repos, never `klabs`, whose CI is cluster admin. Workspaces get one-hour tokens for their project's writable repos. Triage gets read-only ones.
+- **The Mac that lends phones** runs the apps and builds of projects whose agents have those tools, as my laptop does today. It calls out to the cluster, which has no route to it.
 - **What an agent can still leak:** the model access tokens, its repo token and the project's dev secrets, for as long as they're valid. No production secret goes into a pod.
 
 **Previews** are at `https://<name>-<token>.<preview-domain>`, with a random 128-bit token per workspace and no login, so Expo and my phone can open them. They're on their own domain so that a preview page can't act on Argo CD or Grafana with my login. The proxy carries WebSockets, for live reload, and sends `Referrer-Policy: no-referrer`. Logs leave the token out.
@@ -469,6 +477,7 @@ Pods get each address as `SOFA_PREVIEW_URL_<NAME>`.
 | **1. Core** | Control plane, CLI, pods with services, attaching, tokens, `Alt+s`, crash handling | I work a full day on Watch Club in a pod, with all three subscriptions |
 | **2. Daily use** | Prepared copy, previews and Expo, sleep and wake, backups | I choose it over local worktrees |
 | **3. Tools** | Outpost, private tools, skills, desks, schedules, life projects | I create a schedule by asking a desk |
+| **3b. Phones** | Phones and builds from a Mac, as tools. Needs the Outpost | An agent tests its change to Watch Club's app on both phones |
 | **4. Events** | Webhook, triage, proposals, alerts | A Sentry issue becomes a draft pull request with one `sofa approve` |
 
 ### Phase 0: throwaway tests
@@ -480,7 +489,7 @@ Only what could change the design. In this order, as a failure early on makes la
 | **1** | **Watch Club in one hand-made pod** on `kflix`: five services, Rust build, web app, headless Chrome, all as a normal user | Everything runs within 8 GB of memory | Raise the limit and run fewer at once, or trim the catalog | **PASS** (2026-12-25) |
 | **2** | **Disk limit** on the system partition | A pod that fills its share gets an error, others don't notice, and programs run from it | Turn quotas on for the apps' partition, which changes the server's setup. **No workspace runs without a hard limit** | **PASS** (2026-12-25) |
 | **3** | **Prepared copy:** clone a ready Watch Club, services' data included | Pi can be typed in within 20 seconds, and the clone takes little disk | Copy only the big folders, or accept a slower start | **PASS** (2026-12-25) |
-| **4** | **Outpost:** Pi lists one private tool next to Metorial's and calls it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one | Pending |
+| **4** | **Outpost:** Pi lists one private tool, defined as a custom provider in Metorial, next to other tools and calls it, under the name Metorial gives it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one | Pending |
 | **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | Pending |
 | **6** | **Expo** on my phone through an HTTPS address | The app opens and reloads on change | Previews for Expo over Tailscale | Pending |
 
@@ -505,6 +514,7 @@ Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Te
 - [ ] Closing the laptop for 10 minutes, or changing network, returns to the same screen without a command. After an hour, Enter wakes the workspace.
 - [ ] `ask_secret` works in a pod.
 - [ ] The Expo app on my phone opens a workspace through its preview address and reloads on change.
+- [ ] An agent borrows an iPhone and an Android phone, and tests its change to an app on them.
 
 **Reliability**
 
