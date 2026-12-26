@@ -217,16 +217,18 @@ it('exits cleanly without Postgres', async () => {
   expect(await once(api.process, 'exit')).toEqual([0, null]);
 });
 
-it.each(['/internal/report', '/internal/git-credential', '/internal/commands'])(
-  'only serves %s on the internal listener',
-  async path => {
-    api = await startApi();
+it.each([
+  '/internal/report',
+  '/internal/messages',
+  '/internal/git-credential',
+  '/internal/commands',
+])('only serves %s on the internal listener', async path => {
+  api = await startApi();
 
-    expect((await api.get('internal', path)).status).toBe(401);
-    expect((await api.get('private', path)).status).toBe(404);
-    expect((await api.get('public', path)).status).toBe(404);
-  },
-);
+  expect((await api.get('internal', path)).status).toBe(401);
+  expect((await api.get('private', path)).status).toBe(404);
+  expect((await api.get('public', path)).status).toBe(404);
+});
 
 it('refuses to start with a GitHub App that is not complete', () => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
@@ -266,6 +268,19 @@ it.each(['30s', '0', '-1', '2147483648'])('refuses to start with the interval "%
   expect(status).toBe(1);
   expect(stderr).toContain(`Invalid SOFA_RECONCILE_INTERVAL_MS "${interval}"`);
 });
+
+it.each(['30m', '0', '-1', '1.5', '', '9'.repeat(16)])(
+  'refuses to start with %j idle minutes',
+  minutes => {
+    const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+      env: {...process.env, SOFA_IDLE_SLEEP_MINUTES: minutes},
+      encoding: 'utf8',
+    });
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(`Invalid SOFA_IDLE_SLEEP_MINUTES "${minutes}"`);
+  },
+);
 
 it.each(['http', '', '-1', '80.5', '65536'])('refuses to start on the port "%s"', port => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {

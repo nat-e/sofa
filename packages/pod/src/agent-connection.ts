@@ -9,7 +9,7 @@ import {
   parseJson,
   type Readiness,
   type ReloadAck,
-  type ReloadRequest,
+  type TabDirective,
   type TabState,
 } from './protocol.ts';
 
@@ -18,13 +18,18 @@ const MAX_RETRY_MS = 10_000;
 const REPLY_TIMEOUT_MS = 15_000;
 
 interface AgentConnectionOptions {
+  /**
+   * Gives Pi a message, and returns whether Pi has it, which `sofa-agent` gets as the answer. Without
+   * it, messages have no answer.
+   */
+  onMessage?: (id: string, text: string) => boolean;
   /** The listener for `sofa-agent` asking the tab to reload, which `acknowledgeReload` answers. */
-  onReloadRequest: (syncId: string) => void;
+  onReloadRequest?: (syncId: string) => void;
 }
 
 /**
- * A Pi tab's connection to `sofa-agent`, which carries the tab's state and the requests to reload it.
- * Connects again by itself, and never keeps Pi from exiting.
+ * A Pi tab's connection to `sofa-agent`, which carries the tab's state, messages for Pi and the requests
+ * to reload it. Connects again by itself, and never keeps Pi from exiting.
  */
 export class AgentConnection {
   private readonly socketPath: string;
@@ -36,7 +41,7 @@ export class AgentConnection {
   /** The line with the tab's current state. */
   private line: string;
 
-  constructor(socketPath: string, state: TabState, options: AgentConnectionOptions) {
+  constructor(socketPath: string, state: TabState, options: AgentConnectionOptions = {}) {
     this.socketPath = socketPath;
     this.options = options;
     this.line = encodeMessage({type: 'state', ...state});
@@ -51,9 +56,7 @@ export class AgentConnection {
     }
     this.line = line;
     // A new connection starts with the current state
-    if (this.socket?.readyState === 'open') {
-      this.socket.write(line);
-    }
+    this.write(line);
   }
 
   /** Answers a request to reload, and calls `onSent` once the answer has left this process. */
@@ -79,18 +82,36 @@ export class AgentConnection {
     }
   }
 
+  private receive(directive: TabDirective): void {
+    const {onMessage, onReloadRequest} = this.options;
+    if (directive.type === 'reload') {
+      onReloadRequest?.(directive.syncId);
+    } else if (onMessage) {
+      const {id, text} = directive;
+      // Lost if the connection has just ended: `sofa-agent` then asks again
+      this.write(encodeMessage({type: 'message-ack', id, ok: onMessage(id, text)}));
+    }
+  }
+
+  private write(line: string): void {
+    if (this.socket?.readyState === 'open') {
+      this.socket.write(line);
+    }
+  }
+
   private connect(): void {
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     socket.unref();
+    // Without reading, the end of the connection would go unnoticed too
     const lines = createInterface({input: socket});
     lines.on('line', line => {
-      const message = parseJson(line);
-      if (!this.isClosed && isReloadRequest(message)) {
-        this.options.onReloadRequest(message.syncId);
+      const directive = parseJson(line);
+      if (!this.isClosed && isTabDirective(directive)) {
+        this.receive(directive);
       }
     });
-    // It repeats the errors of the socket
+    // It repeats the errors of the socket, which would end Pi if nothing handled them
     lines.on('error', () => undefined);
     socket.on('connect', () => {
       this.retryMs = MIN_RETRY_MS;
@@ -169,10 +190,17 @@ function parseReply(line: string): GitCredentialReply {
   return reply;
 }
 
-// The messages are checked without Zod, which would end up in the Pi extension
+// The functions below check values without Zod, which would end up in the Pi extension
 
-function isReloadRequest(value: unknown): value is ReloadRequest {
-  return isRecord(value) && value.type === 'reload' && typeof value.syncId === 'string';
+function isTabDirective(value: unknown): value is TabDirective {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return value.type === 'reload'
+    ? typeof value.syncId === 'string'
+    : value.type === 'deliver-message' &&
+        typeof value.id === 'string' &&
+        typeof value.text === 'string';
 }
 
 function isGitCredentialReply(value: unknown): value is GitCredentialReply {

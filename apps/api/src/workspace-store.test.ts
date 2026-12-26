@@ -136,7 +136,6 @@ it('finds a workspace and its previews by its preview token only', async () => {
     name: 'taxes',
     state: 'starting',
     version: starting.version,
-    updatedAt: expect.any(Date),
     previews: [{name: 'web', port: 5173}],
   });
   for (const other of ['', previewToken.slice(1), `${previewToken}0`, '0'.repeat(32)]) {

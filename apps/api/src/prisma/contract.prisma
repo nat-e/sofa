@@ -184,11 +184,14 @@ model Workspace {
   sshHostPublicKey String?
   previewToken     String             @unique
   failureReason    String?
+  /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
+  wakeRequested    Boolean            @default(false)
   lastActiveAt     DateTime
   createdAt        temporal.CreatedAt
   updatedAt        temporal.UpdatedAt
 
   branches WorkspaceBranch[]
+  messages Message[]
 
   @@index([projectId])
   @@index([state, createdAt])
@@ -205,4 +208,17 @@ model WorkspaceBranch {
 
   @@unique([workspaceId, repo])
   @@index([workspaceId])
+}
+
+/// A message to Pi, in the first tab of a workspace. It waits there until the workspace runs.
+model Message {
+  id          Uuid               @id @onCreate(uuid(7))
+  workspaceId Uuid
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  text        String
+  /// When Pi got it. Null while it waits.
+  deliveredAt DateTime?
+  createdAt   temporal.CreatedAt
+
+  @@index([workspaceId, deliveredAt, createdAt])
 }

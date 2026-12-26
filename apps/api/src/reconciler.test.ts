@@ -54,7 +54,15 @@ afterEach(async () => {
 });
 
 function createReconciler(intervalMs = 30 * SECOND): Reconciler {
-  return new Reconciler({database, cluster, onWorkspaceFailed, onSlotsFreed, intervalMs});
+  return new Reconciler({
+    database,
+    cluster,
+    onWorkspaceFailed,
+    onWorkspaceRevoked: () => undefined,
+    onSlotsFreed,
+    intervalMs,
+    idleSleepMs: 30 * MINUTE,
+  });
 }
 
 function ago(milliseconds: number): Date {
@@ -551,6 +559,8 @@ describe('a retried workspace', () => {
 describe('orphans', () => {
   it.each<[WorkspaceState, boolean, boolean]>([
     ['queued', false, true],
+    // The next pass ends its sleep
+    ['sleeping', false, true],
     ['asleep', false, true],
     ['failed', false, true],
     ['archived', false, false],
@@ -567,15 +577,6 @@ describe('orphans', () => {
     expect(cluster.pods.has(`ws-${id}`)).toBe(keepsItsPod);
     expect(cluster.pvcs.has(`ws-${id}`)).toBe(keepsItsVolume);
     expect(cluster.deletions.every(({uid}) => uid !== undefined)).toBe(true);
-  });
-
-  it('keeps the pod and volume of a sleeping workspace', async () => {
-    const id = await addWorkspace('taxes', 'sleeping', {startVersion: START_VERSION - 2});
-
-    await reconciler.reconcileOnce();
-
-    expect(cluster.pods.has(`ws-${id}`)).toBe(true);
-    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
   });
 
   it.each([

@@ -313,6 +313,10 @@ it.each([
   ['POST', 'missing/retry'],
   ['POST', '0197f3a0-0000-7000-8000-000000000000/retry'],
   ['POST', 'foo%00bar/retry'],
+  ['POST', 'missing/sleep'],
+  ['POST', 'foo%00bar/sleep'],
+  ['POST', 'missing/wake'],
+  ['POST', 'foo%00bar/wake'],
 ])('answers %s of the unknown workspace %s with 404', async (method, name) => {
   const response = await request(method, `/v1/workspaces/${name}`);
 
@@ -469,7 +473,8 @@ describe('starting', () => {
     await expect
       .poll(async () => {
         await hurry('workspace.start');
-        return podToken(id);
+        // Without a pod, the last attempt still waits for its time
+        return podToken(id) || 'stale';
       })
       .not.toBe('stale');
 
@@ -1185,7 +1190,7 @@ describe('POST /internal/report', () => {
   it.each([
     ['starting', 200],
     ['running', 200],
-    ['sleeping', 200],
+    ['sleeping', 401],
     ['queued', 401],
     ['proposed', 401],
     ['asleep', 401],

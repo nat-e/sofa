@@ -213,6 +213,8 @@ export function buildPod(
       tolerations: [{key: 'dedicated', operator: 'Equal', value: 'kflix', effect: 'NoSchedule'}],
       priorityClassName: runtime.priorityClass,
       restartPolicy: 'Always',
+      // For Pi to store its session, and for databases to shut down
+      terminationGracePeriodSeconds: 30,
       // Root in the pod is nobody on the server. Without it, a pod could lift its own disk limit
       hostUsers: false,
       shareProcessNamespace: false,

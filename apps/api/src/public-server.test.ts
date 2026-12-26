@@ -1028,7 +1028,7 @@ describe('WebSockets', () => {
     await readAll(connection);
   });
 
-  it('closes those of a workspace that is removed or fails', async () => {
+  it('closes those of a workspace that fails, sleeps or is removed', async () => {
     const manager = createTestManager(database, cluster, {
       onWorkspaceRevoked: workspaceId => {
         publicServer.revokeWorkspace(workspaceId);
@@ -1047,6 +1047,14 @@ describe('WebSockets', () => {
     await expect.poll(() => podSockets.size).toBe(0);
     expect((await send()).status).toBe(503);
 
+    await setState('running');
+    const sleeping = await openWebSocket();
+    await manager.sleep('taxes');
+    await readAll(sleeping);
+    await expect.poll(() => podSockets.size).toBe(0);
+    expect((await send()).status).toBe(503);
+
+    addPod();
     await setState('running');
     const removed = await openWebSocket();
     await manager.remove('taxes');

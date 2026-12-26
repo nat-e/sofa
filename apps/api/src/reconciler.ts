@@ -9,12 +9,15 @@ import type {
 import {log} from './log.ts';
 import {INIT_CONTAINER_NAME, WORKSPACE_CONTAINER_NAME} from './workspace-manifests.ts';
 import {
+  completeSleepingWorkspace,
   type FailableWorkspace,
+  isIdle,
   isPodOfWorkspace,
   keepsVolume,
   listWorkspaceVersions,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
+  sleepIfIdle,
   type WorkspaceSnapshot,
 } from './workspace-store.ts';
 
@@ -26,6 +29,10 @@ const POD_CREATION_TIMEOUT_MS = 180_000;
 const READY_TIMEOUT_MS = 300_000;
 /** The age from which a resource without a workspace is deleted. */
 const UNKNOWN_RESOURCE_GRACE_MS = 60_000;
+/** The longest time between two passes while a workspace is `sleeping`. */
+const SLEEP_POLL_INTERVAL_MS = 3_000;
+/** The time a `sleeping` workspace must not have changed for the lack of a pod to end its sleep. */
+const SLEEPING_GRACE_MS = 2_000;
 /** The time a deletion can take. The next pass repeats one that failed. */
 const DELETE_TIMEOUT_MS = 2_000;
 
@@ -48,22 +55,29 @@ interface ReconcilerOptions {
   cluster: WorkspaceCluster;
   /** The listener for each workspace that a pass finds failed. */
   onWorkspaceFailed: OnWorkspaceFailed;
-  /** The listener for each pass that freed slots. */
+  /** The callback invoked when the token of a workspace that falls asleep stops working. */
+  onWorkspaceRevoked: (workspaceId: string) => void;
+  /** The listener for each pass that freed slots, or that queued a workspace. */
   onSlotsFreed: () => Promise<void>;
-  /** The time between the end of a pass and the next one. */
+  /** The time between the end of a pass and the next one, unless a workspace is `sleeping`. */
   intervalMs: number;
+  /** The time without work or key presses after which a workspace falls asleep. */
+  idleSleepMs: number;
 }
 
 /**
  * A loop that compares the workspaces with their pods and volumes in the cluster. It fails the
- * workspaces whose pod crashed, disappeared or is not ready in time, and deletes the pods and volumes
- * that no workspace needs.
+ * workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to sleep, ends
+ * their sleep once their pod is gone, and deletes the pods and volumes that no workspace needs.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
   private isStarted = false;
   private isStopped = false;
+  /** The timer of the next pass, or undefined while one runs. */
   private timer?: NodeJS.Timeout;
+  /** Whether the next pass must come soon, for a workspace that is `sleeping`. */
+  private fastPollRequested = false;
   private currentPass = Promise.resolve();
 
   constructor(options: ReconcilerOptions) {
@@ -82,19 +96,40 @@ export class Reconciler {
     this.runPass();
   }
 
+  /** Makes the next pass come soon, as a workspace is now `sleeping`, or must wake after that. */
+  onSleepActivity(): void {
+    const isAlreadySoon = this.fastPollRequested;
+    this.fastPollRequested = true;
+    // Without a timer, the pass that runs plans the next one when it ends
+    if (this.timer && !isAlreadySoon) {
+      clearTimeout(this.timer);
+      this.planPass();
+    }
+  }
+
   /** Runs a pass in the background, then plans the next one. */
   private runPass(): void {
+    this.timer = undefined;
     this.currentPass = this.reconcileOnce()
       .catch((error: Error) => {
         log.error('Could not compare the workspaces with the cluster', {error});
       })
       .then(() => {
-        if (!this.isStopped) {
-          this.timer = setTimeout(() => {
-            this.runPass();
-          }, this.options.intervalMs);
-        }
+        this.planPass();
       });
+  }
+
+  private planPass(): void {
+    if (this.isStopped) {
+      return;
+    }
+    const {intervalMs} = this.options;
+    this.timer = setTimeout(
+      () => {
+        this.runPass();
+      },
+      this.fastPollRequested ? Math.min(SLEEP_POLL_INTERVAL_MS, intervalMs) : intervalMs,
+    );
   }
 
   /** Waits for the current pass, which skips the changes it has not begun. */
@@ -109,9 +144,19 @@ export class Reconciler {
    * all the pods and volumes.
    */
   async reconcileOnce(): Promise<void> {
-    await this.options.database.tryWithAdvisoryLock(ADVISORY_LOCKS.reconcile, () =>
-      this.reconcile(),
-    );
+    const wasRequested = this.fastPollRequested;
+    // First, so that a request during the pass, which may miss its reason, counts for the next one
+    this.fastPollRequested = false;
+    let hasRun = false;
+    try {
+      hasRun = await this.options.database.tryWithAdvisoryLock(ADVISORY_LOCKS.reconcile, () =>
+        this.reconcile(),
+      );
+    } finally {
+      if (wasRequested && !hasRun) {
+        this.fastPollRequested = true;
+      }
+    }
   }
 
   private async reconcile(): Promise<void> {
@@ -127,7 +172,7 @@ export class Reconciler {
     const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterResource) =>
       !workspaces.has(workspaceId) && listedAt - createdAt.getTime() < UNKNOWN_RESOURCE_GRACE_MS;
 
-    const hasFailures = await this.failWorkspaces(workspaces, pods, listedAt);
+    const hasFreedSlots = await this.updateWorkspaces(workspaces, pods, listedAt);
 
     await this.deleteOrphans(
       pods.filter(
@@ -144,52 +189,104 @@ export class Reconciler {
       (name, options) => cluster.deletePvc(name, options),
     );
 
-    if (hasFailures) {
+    if (hasFreedSlots) {
       await onSlotsFreed();
     }
   }
 
-  /** Fails the workspaces that lost their pod, and deletes what is left of it. Returns whether any did. */
-  private async failWorkspaces(
+  /**
+   * Brings the state of each workspace that should have a pod in line with that pod. Returns whether
+   * any freed its slot.
+   */
+  private async updateWorkspaces(
     workspaces: Map<string, WorkspaceSnapshot>,
     pods: ClusterPod[],
     listedAt: number,
   ): Promise<boolean> {
     const podsByWorkspace = new Map(pods.map(pod => [pod.workspaceId, pod]));
-    let hasFailures = false;
+    let hasFreedSlots = false;
 
     for (const workspace of workspaces.values()) {
-      const {id, version, state} = workspace;
       if (this.isStopped) {
         break;
       }
-      if (state !== 'starting' && state !== 'running') {
-        continue;
+      const {state} = workspace;
+      const pod = podsByWorkspace.get(workspace.id) ?? null;
+      let hasFreedSlot = false;
+      if (state === 'sleeping') {
+        hasFreedSlot = await this.continueSleep(workspace, pod, listedAt);
+      } else if (state === 'starting' || state === 'running') {
+        hasFreedSlot = await this.checkHealth({...workspace, state}, pod, listedAt);
       }
+      hasFreedSlots ||= hasFreedSlot;
+    }
+    return hasFreedSlots;
+  }
 
-      const namesake = podsByWorkspace.get(id);
-      const pod = namesake && isPodOfWorkspace(workspace, namesake.startVersion) ? namesake : null;
-      const failureReason = pod
-        ? findPodFailure(pod, state, listedAt)
-        : findMissingPodFailure(state, listedAt - workspace.updatedAt.getTime());
-      if (failureReason === null) {
-        continue;
-      }
+  /**
+   * Fails a workspace that lost its pod, and deletes what is left of it, or puts the workspace to
+   * sleep if it is healthy but idle. Returns whether it failed.
+   */
+  private async checkHealth(
+    workspace: WorkspaceSnapshot & FailableWorkspace,
+    namesake: ClusterPod | null,
+    listedAt: number,
+  ): Promise<boolean> {
+    const {database, onWorkspaceFailed, onWorkspaceRevoked, idleSleepMs} = this.options;
+    const {id, version, state} = workspace;
+    const pod = namesake && isPodOfWorkspace(workspace, namesake.startVersion) ? namesake : null;
+    const failureReason = pod
+      ? findPodFailure(pod, state, listedAt)
+      : findMissingPodFailure(state, listedAt - workspace.updatedAt.getTime());
 
+    if (failureReason !== null) {
       const isFailed = await markWorkspaceFailed(
-        this.options.database,
+        database,
         {id, version, state},
         failureReason,
-        this.options.onWorkspaceFailed,
+        onWorkspaceFailed,
       );
-      hasFailures ||= isFailed;
       if (isFailed && pod) {
-        await this.deleteResource(pod, (name, options) =>
-          this.options.cluster.deletePod(name, options),
-        );
+        await this.deletePod(pod);
       }
+      return isFailed;
     }
-    return hasFailures;
+
+    const idleCutoff = new Date(listedAt - idleSleepMs);
+    if (pod && isIdle(workspace, idleCutoff) && (await sleepIfIdle(database, id, idleCutoff))) {
+      log.info('Idle workspace falls asleep', {workspaceId: id});
+      this.fastPollRequested = true;
+      onWorkspaceRevoked(id);
+      await this.deletePod(pod);
+    }
+    return false;
+  }
+
+  /**
+   * Ends the sleep of a `sleeping` workspace if its pod is gone, or else makes sure that the pod
+   * stops. Returns whether the sleep ended.
+   */
+  private async continueSleep(
+    workspace: WorkspaceSnapshot,
+    pod: ClusterPod | null,
+    listedAt: number,
+  ): Promise<boolean> {
+    const isGone = !pod && listedAt - workspace.updatedAt.getTime() > SLEEPING_GRACE_MS;
+    if (isGone && (await completeSleepingWorkspace(this.options.database, workspace))) {
+      return true;
+    }
+    this.fastPollRequested = true;
+    // One of an earlier start is an orphan, which this pass deletes later
+    if (pod?.deletionTimestamp === null && isPodOfWorkspace(workspace, pod.startVersion)) {
+      await this.deletePod(pod);
+    }
+    return false;
+  }
+
+  private async deletePod(pod: ClusterPod): Promise<void> {
+    await this.deleteResource(pod, (name, options) =>
+      this.options.cluster.deletePod(name, options),
+    );
   }
 
   private async deleteOrphans(

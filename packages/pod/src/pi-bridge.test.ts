@@ -8,9 +8,10 @@ import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promise
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {AgentMessageSchema} from './agent.ts';
 import {bridgePi} from './pi-bridge.ts';
+import {encodeMessage, type MessageAck} from './protocol.ts';
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
@@ -30,6 +31,11 @@ class FakePi {
   beforeReload = Promise.resolve();
   mode = 'tui';
   isIdle = true;
+  model: object | undefined = {id: 'fake'};
+  /** The messages so far, with their options. */
+  readonly sent: Array<[text: string, options: unknown]> = [];
+  /** Runs before a message is sent, and makes it fail by throwing. */
+  beforeSend: () => void = () => undefined;
 
   /** Returns this as the API that Pi gives to extensions. */
   asApi(): ExtensionAPI {
@@ -49,8 +55,12 @@ class FakePi {
         this.commands.set(name, handler);
       },
       sendUserMessage: (text: string, options?: {expandPromptTemplates?: boolean}) => {
-        expect(options).toEqual({expandPromptTemplates: true});
-        void this.commands.get(text.slice(1))?.('', {reload: () => this.reload()});
+        if (options?.expandPromptTemplates) {
+          void this.commands.get(text.slice(1))?.('', {reload: () => this.reload()});
+          return;
+        }
+        this.beforeSend();
+        this.sent.push([text, options]);
       },
     };
     // biome-ignore lint/nursery/noUnsafeTypeAssertion: the extension only uses these methods
@@ -58,12 +68,21 @@ class FakePi {
   }
 
   emit(event: string, fields: Record<string, unknown> = {}): void {
-    const ui = {
-      notify: (message: string) => {
-        this.notifications.push(message);
+    // A getter, as in Pi, where the model can change
+    const {mode} = this;
+    const getModel = () => this.model;
+    const ctx = {
+      mode,
+      isIdle: () => this.isIdle,
+      get model() {
+        return getModel();
+      },
+      ui: {
+        notify: (message: string) => {
+          this.notifications.push(message);
+        },
       },
     };
-    const ctx = {mode: this.mode, isIdle: () => this.isIdle, ui};
     this.handlers.get(event)?.({type: event, ...fields}, ctx);
   }
 
@@ -89,26 +108,37 @@ let server: Server;
 let connectionCount: number;
 /** The states received so far, with the question of `waiting` ones. */
 let states: string[];
-/** The connection of the last tab. */
-let tab: Socket | undefined;
+/** The answers to messages so far. */
+let acks: MessageAck[];
+/** The connections of the tabs so far. */
+let sockets: Socket[];
 let pi: FakePi;
 
 beforeEach(async () => {
-  vi.stubEnv('PI_SESSION_ID', undefined);
+  for (const name of ['PI_SESSION_ID', 'SOFA_PRIMARY_TAB', 'SOFA_INITIAL_PROMPT']) {
+    vi.stubEnv(name, undefined);
+  }
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
   instructionsPath = join(directory, 'instructions.md');
   connectionCount = 0;
   // Not shared, as a connection of the last test may close during this one
   const received: string[] = [];
   states = received;
+  const receivedAcks: MessageAck[] = [];
+  acks = receivedAcks;
+  sockets = [];
   server = createServer(socket => {
     connectionCount++;
-    tab = socket;
+    sockets.push(socket);
     socket.on('close', () => {
       received.push('closed');
     });
     createInterface({input: socket}).on('line', line => {
       const message = AgentMessageSchema.parse(JSON.parse(line));
+      if (message.type === 'message-ack') {
+        receivedAcks.push({id: message.id, ok: message.ok});
+        return;
+      }
       if (message.type === 'reload-ack') {
         received.push(`${message.status} ${message.syncId}`);
         return;
@@ -117,8 +147,9 @@ beforeEach(async () => {
         received.push(message.type);
         return;
       }
-      const {state, waitingFor} = message;
-      received.push(waitingFor === undefined ? state : `${state}: ${waitingFor}`);
+      const {state, waitingFor, primary} = message;
+      const question = waitingFor === undefined ? '' : `: ${waitingFor}`;
+      received.push(`${state}${question}${primary ? ' (first tab)' : ''}`);
     });
   });
   const socketPath = join(directory, 'agent.sock');
@@ -138,7 +169,7 @@ afterEach(() => {
 
 /** Starts the session of a tab, and waits until it is connected. */
 async function startSession(): Promise<void> {
-  pi.emit('session_start');
+  pi.emit('session_start', {reason: 'startup'});
   await expect.poll(() => states).toEqual(['idle']);
   states.length = 0;
 }
@@ -292,7 +323,7 @@ describe('in a tab', () => {
 
   describe('when sofa-agent asks to reload', () => {
     function askToReload(syncId = 'a'): void {
-      tab?.write(`${JSON.stringify({type: 'reload', syncId})}\n`);
+      sockets.at(-1)?.write(encodeMessage({type: 'reload', syncId}));
     }
 
     it('answers, then reloads at once if Pi is idle', async () => {
@@ -373,7 +404,7 @@ describe('in a tab', () => {
     });
 
     it('ignores other messages', async () => {
-      tab?.write('invalid\n{"type": "reload"}\n{"ok": false}\n[]\nnull\n');
+      sockets.at(-1)?.write('invalid\n{"type": "reload"}\n{"ok": false}\n[]\nnull\n');
       askToReload();
 
       await expect.poll(() => pi.reloadCount).toBe(1);
@@ -488,4 +519,220 @@ it('adds the instructions of the project to the prompt of each run', async () =>
 
   expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
   expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
+});
+
+it('says in each state that it is the first tab', async () => {
+  vi.stubEnv('SOFA_PRIMARY_TAB', '1');
+
+  pi.emit('session_start', {reason: 'startup'});
+  startRun();
+  pi.emit('ui_prompt_start', {title: 'Deploy?'});
+
+  await expect.poll(() => states.at(-1)).toBe('waiting: Deploy? (first tab)');
+  expect(states.every(state => state.endsWith(' (first tab)'))).toBe(true);
+});
+
+describe('a message', () => {
+  const followUp = {deliverAs: 'followUp'};
+
+  /** Sends a message to the tab, and returns whether it says that Pi has it. */
+  async function deliver(id: string, text = `Do ${id}`): Promise<boolean | undefined> {
+    const {length} = acks;
+    sockets.at(-1)?.write(encodeMessage({type: 'deliver-message', id, text}));
+    await expect.poll(() => acks.length).toBe(length + 1);
+    expect(acks.at(-1)?.id).toBe(id);
+    return acks.at(-1)?.ok;
+  }
+
+  it('is a follow-up for Pi, whether or not it works, and never a command', async () => {
+    await startSession();
+    expect(await deliver('a', '/quit')).toBe(true);
+    startRun();
+    pi.isIdle = false;
+    expect(await deliver('b')).toBe(true);
+
+    expect(pi.sent).toEqual([
+      ['/quit', followUp],
+      ['Do b', followUp],
+    ]);
+  });
+
+  it('is given to Pi once, however often it comes', async () => {
+    await startSession();
+
+    expect(await deliver('a')).toBe(true);
+    pi.model = undefined;
+    expect(await deliver('a')).toBe(true);
+
+    expect(pi.sent).toHaveLength(1);
+  });
+
+  it.each<[string, () => void, () => void]>([
+    [
+      'Pi compacts',
+      () => {
+        pi.isIdle = false;
+      },
+      () => {
+        pi.isIdle = true;
+      },
+    ],
+    [
+      'Pi has no model',
+      () => {
+        pi.model = undefined;
+      },
+      () => {
+        pi.model = {};
+      },
+    ],
+    [
+      'the session is replaced',
+      () => {
+        pi.beforeSend = () => {
+          throw new Error('This extension is no longer active');
+        };
+      },
+      () => {
+        pi.beforeSend = () => undefined;
+      },
+    ],
+  ])('is refused while %s, and accepted later', async (_name, begin, end) => {
+    await startSession();
+    begin();
+    expect(await deliver('a')).toBe(false);
+    expect(pi.sent).toEqual([]);
+
+    end();
+    expect(await deliver('a')).toBe(true);
+    expect(pi.sent).toEqual([['Do a', followUp]]);
+  });
+
+  it('waits until the prompt that Pi was opened with has started', async () => {
+    vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+    await startSession();
+    expect(await deliver('a')).toBe(false);
+
+    startRun();
+    expect(await deliver('a')).toBe(true);
+
+    // Another session of the same Pi has no such prompt
+    pi.emit('session_shutdown');
+    pi.emit('session_start', {reason: 'new'});
+    await expect.poll(() => connectionCount).toBe(2);
+    pi.emit('agent_settled', {aborted: false});
+    expect(await deliver('b')).toBe(true);
+  });
+
+  it('is given to Pi once it has a model, if it had none for the prompt it was opened with', async () => {
+    vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+    pi.model = undefined;
+    await startSession();
+    expect(await deliver('a')).toBe(false);
+
+    pi.model = {id: 'fake'};
+    expect(await deliver('a')).toBe(true);
+  });
+
+  it.each<[string, () => void, number]>([
+    [
+      'fails',
+      () => {
+        pi.emit('input', {source: 'interactive'});
+      },
+      10_000,
+    ],
+    ['is only a command', () => undefined, 30_000],
+  ])(
+    'waits no longer when the prompt that Pi was opened with %s',
+    async (_name, submit, waitMs) => {
+      vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+      onTestFinished(() => {
+        now.mockRestore();
+      });
+      await startSession();
+      submit();
+      now.mockReturnValue(waitMs - 1);
+      expect(await deliver('a')).toBe(false);
+
+      now.mockReturnValue(waitMs);
+      expect(await deliver('a')).toBe(true);
+    },
+  );
+
+  describe('when Pi must reload its config', () => {
+    function askToReload(): void {
+      sockets.at(-1)?.write(encodeMessage({type: 'reload', syncId: 'a'}));
+    }
+
+    it('makes the reload wait for its run', async () => {
+      await startSession();
+      expect(await deliver('a')).toBe(true);
+
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+      startRun();
+      await sleep(50);
+      expect(pi.reloadCount).toBe(0);
+
+      pi.emit('agent_settled', {aborted: false});
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+
+    it('is refused if the reload is about to begin, and accepted after it', async () => {
+      await startSession();
+      const requests = [
+        encodeMessage({type: 'reload', syncId: 'a'}),
+        encodeMessage({type: 'deliver-message', id: 'a', text: 'Do a'}),
+      ];
+      sockets[0]?.write(requests.join(''));
+
+      await expect.poll(() => connectionCount).toBe(2);
+      expect(acks).toEqual([{id: 'a', ok: false}]);
+      expect(pi.reloadCount).toBe(1);
+      expect(await deliver('a')).toBe(true);
+      expect(pi.sent).toEqual([['Do a', followUp]]);
+    });
+
+    it('goes to the first tab, which still says so after the reload', async () => {
+      vi.stubEnv('SOFA_PRIMARY_TAB', '1');
+      pi.emit('session_start', {reason: 'startup'});
+      await expect.poll(() => states).toEqual(['idle (first tab)']);
+
+      askToReload();
+
+      await expect
+        .poll(() => states.filter(state => state.startsWith('idle')))
+        .toEqual(['idle (first tab)', 'idle (first tab)']);
+    });
+
+    it('does not keep the reload waiting when no run starts', async () => {
+      vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+      onTestFinished(() => {
+        now.mockRestore();
+      });
+      await startSession();
+      // Almost the end of the wait for the prompt that Pi was opened with
+      now.mockReturnValue(29_900);
+
+      askToReload();
+      await expect.poll(() => states).toEqual(['deferred a']);
+      expect(pi.reloadCount).toBe(0);
+      now.mockReturnValue(30_000);
+
+      await expect.poll(() => pi.reloadCount).toBe(1);
+    });
+  });
+
+  it('is ignored when it is invalid', async () => {
+    await startSession();
+
+    sockets[0]?.write('invalid\n[]\n{"type": "deliver-message", "id": "a"}\n{"ok": false}\n');
+    expect(await deliver('b')).toBe(true);
+
+    expect(pi.sent).toEqual([['Do b', followUp]]);
+    expect(acks).toHaveLength(1);
+  });
 });
