@@ -32,6 +32,8 @@ The messages of events, `sendMessage` with `source: 'event'`, wake a workspace a
 
 `sofa sync` applies the latest dotfiles to workspaces that run, except jobs. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `bootDotfiles` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
 
+`outpost.ts` is Metorial's Outpost: `/internal/mcp` gives a workspace the tools of the endpoint that `selectToolsUrl` picks for its kind. It uses the `@metorial-outpost/*` packages, but never `instance`, which needs Bun, and their Hono 4 app only through its `fetch`. Metorial's tokens (`METORIAL_*`) stay in the API, and a workspace's token never goes to Metorial. In the pod, `sofa-agent` runs a proxy on `127.0.0.1` (`mcp-proxy.ts`) that adds the workspace's token, and `dotfiles.ts` writes its URL to Pi's `mcp.json`. `private-tools.ts` answers the calls of the tools that Sofa has itself, if the endpoint lists them: register one with `PrivateToolRegistry.register`. If it cannot check that, it refuses the call and never forwards it. Never log the arguments or the result of a tool, a tools URL or an MCP session's ID.
+
 ## Commands
 
 `mise.toml` pins Node, pnpm and Bun, and sets `DATABASE_URL` to the local Postgres: run `mise install` first. After changing a version there, run `mise lock`.

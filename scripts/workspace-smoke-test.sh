@@ -3,7 +3,8 @@
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
 # workspace clones it and becomes ready, with a repo, Pi and the
 # project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
-# Git and gh get their credentials, that Pi loads the extensions of the image, that a sync applies new
+# Git and gh get their credentials, that Pi loads the extensions of the image and lists the tools of the
+# project, that a sync applies new
 # dotfiles, and that it stops cleanly and starts again with its files and chat. Also checks that a
 # scheduled job runs once, reports its result and leaves its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
@@ -100,6 +101,21 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       command = undefined;
       return;
     }
+    // The MCP server with the tools of the project
+    if (request.url === "/internal/mcp") {
+      const {id, method} = body.length > 0 ? JSON.parse(body.join("")) : {};
+      if (id === undefined) {
+        response.writeHead(request.method === "GET" ? 405 : 202).end();
+        return;
+      }
+      const result = method === "initialize"
+        ? {protocolVersion: "2025-06-18", capabilities: {tools: {}},
+          serverInfo: {name: "sofa", version: "1"}}
+        : {tools: [{name: "smoke_tool", description: "A tool", inputSchema: {type: "object"}}]};
+      response.writeHead(200, {"content-type": "application/json"});
+      response.end(JSON.stringify({jsonrpc: "2.0", id, result}));
+      return;
+    }
     if (!request.url.endsWith("/chat/completions")) {
       response.end("{}");
       return;
@@ -173,7 +189,7 @@ boot_config='{
 docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
-  --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles \
+  --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles --env SOFA_MCP_ENABLED=1 \
   --env SOFA_WORKSPACE_NAME=smoke-test --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
   --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
@@ -240,6 +256,16 @@ in_workspace node --eval '
   const loaded = new Set(data.commands.map(({sourceInfo}) => sourceInfo.source));
   deepEqual(packages.filter(source => !loaded.has(source)), []);'
 
+# Pi has the tools of the project, through sofa-agent, which keeps the token
+mcp_config() {
+  in_workspace cat /workspace/home/.pi/agent/mcp.json
+}
+[[ $(mcp_config) =~ \"url\":\ \"http://127\.0\.0\.1:[0-9]+/mcp\" && $(mcp_config) != *secret-token* ]]
+mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
+[[ $mcp_servers == *sofa* && $mcp_servers == *smoke_tool* ]]
+reported 'POST /internal/mcp Bearer secret-token {"'
+tools=$(mcp_config)
+
 # A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
 tmux_option_is() {
   [[ $(in_workspace tmux show-options -gv @dotfiles) == "$1" ]]
@@ -258,7 +284,7 @@ tmux_option_is second
 # The dotfiles cannot read the token of sofa-agent
 [[ $(in_workspace cat /workspace/home/.secrets) == '[]' ]]
 eventually pane_contains pi "Reloaded"
-[[ $(pi_settings) == "$settings" ]]
+[[ $(pi_settings) == "$settings" && $(mcp_config) == "$tools" ]]
 [[ $(in_workspace readlink /workspace/home/.pi/agent/npm) == /opt/pi/npm ]]
 [[ $(in_workspace readlink /workspace/home/.pi/agent/extensions/sofa-bridge.js) == /opt/sofa/pi-bridge/index.js ]]
 
