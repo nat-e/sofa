@@ -65,6 +65,23 @@ describe('CreateWorkspaceRequestSchema', () => {
     expect(CreateWorkspaceRequestSchema.parse(request)).toEqual(request);
   });
 
+  it('makes the links canonical, and refuses one that is there twice', () => {
+    const links = [
+      {source: 'github', externalId: 'Nat-E/App#1'},
+      {source: 'custom', externalId: 'nat-e/app#1'},
+    ];
+    expect(CreateWorkspaceRequestSchema.parse({project: 'life', links}).links).toEqual([
+      {source: 'github', externalId: 'nat-e/app#1'},
+      links[1],
+    ]);
+
+    links.push({source: 'github', externalId: 'nat-e/APP#1'});
+    const {error} = CreateWorkspaceRequestSchema.safeParse({project: 'life', links});
+    expect(error?.issues).toMatchObject([
+      {path: ['links', 2], message: 'Duplicate link github:nat-e/app#1'},
+    ]);
+  });
+
   it('trims the prompt', () => {
     const request = {project: 'life', prompt: ' \nDo it\n'};
 
@@ -79,6 +96,11 @@ describe('CreateWorkspaceRequestSchema', () => {
     {project: 'life', prompt: 'a\0b'},
     {project: 'life', prompt: 'a'.repeat(32_769)},
     {project: 'life', kind: 'desk'},
+    {project: 'life', links: [{source: 'github', externalId: 'INF-75'}]},
+    {
+      project: 'life',
+      links: Array.from({length: 17}, (_, index) => ({source: 'custom', externalId: `${index}`})),
+    },
   ])('rejects %j', request => {
     expect(CreateWorkspaceRequestSchema.safeParse(request).success).toBe(false);
   });
@@ -97,6 +119,8 @@ describe('WorkspaceSchema', () => {
     failureReason: null,
     branches: [{repo: 'notes', branch: 'sofa/taxes'}],
     scheduleId: null,
+    eventRuleId: null,
+    links: [],
     endedAt: null,
     autoWakesInARow: 0,
     autoWakeLimitedAt: null,
@@ -118,6 +142,8 @@ describe('WorkspaceSchema', () => {
   // An older API, or the cache of an older CLI, does not have these
   const {
     scheduleId: _scheduleId,
+    eventRuleId: _eventRuleId,
+    links: _links,
     endedAt: _endedAt,
     autoWakesInARow: _autoWakesInARow,
     autoWakeLimitedAt: _autoWakeLimitedAt,

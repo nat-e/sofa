@@ -45,6 +45,7 @@ import {
 } from './schedule-failures.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
+import {toWorkspaceLink} from './workspace-links.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -1775,9 +1776,15 @@ function selectWorkspaces(client: Client | Transaction) {
     project
       .select('name', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
-  ).include('branches', branches =>
-    branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
-  );
+  )
+    .include('branches', branches =>
+      branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
+    )
+    .include('links', links =>
+      links
+        .where(({closedAt}) => closedAt.isNull())
+        .orderBy([link => link.createdAt.asc(), link => link.id.asc()]),
+    );
 }
 
 type WorkspaceRow = NonNullable<Awaited<ReturnType<ReturnType<typeof selectWorkspaces>['first']>>>;
@@ -1805,6 +1812,8 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     failureReason: row.failureReason,
     branches: row.branches.toSorted((a, b) => position(a.repo) - position(b.repo)),
     scheduleId: row.scheduleId,
+    eventRuleId: row.eventRuleId,
+    links: row.links.map(link => toWorkspaceLink(link)),
     endedAt: row.endedAt?.toISOString() ?? null,
     autoWakesInARow: row.autoWakesInARow,
     autoWakeLimitedAt: row.autoWakeLimitedAt?.toISOString() ?? null,

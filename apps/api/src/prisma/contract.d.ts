@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'1823f8d624f531baf72becab331770ea3d4e1a0296d38ba82969139c608a0cc0'>;
+  StorageHashBase<'6b8e149387cfa60fbdaa342dc4cecabfe288959e52fb5eed72caf9d13711726e'>;
 export type ExecutionHash =
-  ExecutionHashBase<'7790dc0e13229c8f0abdd612377b9d73af89a2bbc0c16fe42a586580f8c0f4a9'>;
+  ExecutionHashBase<'f8fdbcff2d9bb9ea52dddfe398bca8e6a6f176a635ceb8c1df168ac793b98512'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -293,10 +293,22 @@ type ParameterizedOutputTypeFunctions = PgParameterizedOutputTypes;
 type FieldTypeOverrides = {
   readonly public: {
     readonly models: {
+      readonly EventRule: {
+        readonly source: {
+          readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+          readonly input: 'github' | 'linear' | 'sentry' | 'custom';
+        };
+      };
       readonly Project: {
         readonly prepareRequest: {
           readonly output: 'incremental' | 'fresh';
           readonly input: 'incremental' | 'fresh';
+        };
+      };
+      readonly ReceivedEvent: {
+        readonly source: {
+          readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+          readonly input: 'github' | 'linear' | 'sentry' | 'custom';
         };
       };
       readonly Repo: {
@@ -335,6 +347,12 @@ type FieldTypeOverrides = {
             | 'archived';
         };
       };
+      readonly WorkspaceLink: {
+        readonly source: {
+          readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+          readonly input: 'github' | 'linear' | 'sentry' | 'custom';
+        };
+      };
     };
   };
 };
@@ -356,10 +374,22 @@ export type FieldInputTypes = FieldTypesFromDomain<
 >;
 type ColumnTypeOverrides = {
   readonly public: {
+    readonly EventRule: {
+      readonly source: {
+        readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+        readonly input: 'github' | 'linear' | 'sentry' | 'custom';
+      };
+    };
     readonly Project: {
       readonly prepareRequest: {
         readonly output: 'incremental' | 'fresh';
         readonly input: 'incremental' | 'fresh';
+      };
+    };
+    readonly ReceivedEvent: {
+      readonly source: {
+        readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+        readonly input: 'github' | 'linear' | 'sentry' | 'custom';
       };
     };
     readonly Repo: {
@@ -398,6 +428,12 @@ type ColumnTypeOverrides = {
           | 'archived';
       };
     };
+    readonly WorkspaceLink: {
+      readonly source: {
+        readonly output: 'github' | 'linear' | 'sentry' | 'custom';
+        readonly input: 'github' | 'linear' | 'sentry' | 'custom';
+      };
+    };
   };
 };
 export type StorageColumnTypes = ColumnTypesFromStorage<
@@ -416,6 +452,21 @@ export type StorageColumnInputTypes = ColumnTypesFromStorage<
 >;
 
 export namespace Models {
+  export type public_EventRule = {
+    createdAt: FieldOutputTypes['public']['EventRule']['createdAt'];
+    eventType: FieldOutputTypes['public']['EventRule']['eventType'];
+    failuresInARow: FieldOutputTypes['public']['EventRule']['failuresInARow'];
+    id: FieldOutputTypes['public']['EventRule']['id'];
+    label: FieldOutputTypes['public']['EventRule']['label'];
+    paused: FieldOutputTypes['public']['EventRule']['paused'];
+    projectId: FieldOutputTypes['public']['EventRule']['projectId'];
+    prompt: FieldOutputTypes['public']['EventRule']['prompt'];
+    source: FieldOutputTypes['public']['EventRule']['source'];
+    updatedAt: FieldOutputTypes['public']['EventRule']['updatedAt'];
+    project: public_Project;
+    workspaces: public_Workspace[];
+    readonly [RelationKeys]?: 'project' | 'workspaces';
+  };
   export type public_Message = {
     createdAt: FieldOutputTypes['public']['Message']['createdAt'];
     deliveredAt: FieldOutputTypes['public']['Message']['deliveredAt'];
@@ -459,12 +510,14 @@ export namespace Models {
     storage: FieldOutputTypes['public']['Project']['storage'];
     updatedAt: FieldOutputTypes['public']['Project']['updatedAt'];
     writeToolsUrl: FieldOutputTypes['public']['Project']['writeToolsUrl'];
+    eventRules: public_EventRule[];
     previews: public_Preview[];
     repos: public_Repo[];
     schedules: public_Schedule[];
     services: public_Service[];
     workspaces: public_Workspace[];
-    readonly [RelationKeys]?: 'previews' | 'repos' | 'schedules' | 'services' | 'workspaces';
+    readonly [RelationKeys]?:
+      'eventRules' | 'previews' | 'repos' | 'schedules' | 'services' | 'workspaces';
   };
   export type public_ProviderToken = {
     encryptedBlob: FieldOutputTypes['public']['ProviderToken']['encryptedBlob'];
@@ -474,6 +527,14 @@ export namespace Models {
     provider: FieldOutputTypes['public']['ProviderToken']['provider'];
     revision: FieldOutputTypes['public']['ProviderToken']['revision'];
     updatedAt: FieldOutputTypes['public']['ProviderToken']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type public_ReceivedEvent = {
+    dedupKey: FieldOutputTypes['public']['ReceivedEvent']['dedupKey'];
+    eventType: FieldOutputTypes['public']['ReceivedEvent']['eventType'];
+    id: FieldOutputTypes['public']['ReceivedEvent']['id'];
+    receivedAt: FieldOutputTypes['public']['ReceivedEvent']['receivedAt'];
+    source: FieldOutputTypes['public']['ReceivedEvent']['source'];
     readonly [RelationKeys]?: never;
   };
   export type public_Repo = {
@@ -535,6 +596,7 @@ export namespace Models {
     autoWakesInARow: FieldOutputTypes['public']['Workspace']['autoWakesInARow'];
     createdAt: FieldOutputTypes['public']['Workspace']['createdAt'];
     endedAt: FieldOutputTypes['public']['Workspace']['endedAt'];
+    eventRuleId: FieldOutputTypes['public']['Workspace']['eventRuleId'];
     failureReason: FieldOutputTypes['public']['Workspace']['failureReason'];
     firstStartedAt: FieldOutputTypes['public']['Workspace']['firstStartedAt'];
     id: FieldOutputTypes['public']['Workspace']['id'];
@@ -554,10 +616,13 @@ export namespace Models {
     waitingFor: FieldOutputTypes['public']['Workspace']['waitingFor'];
     wakeRequested: FieldOutputTypes['public']['Workspace']['wakeRequested'];
     branches: public_WorkspaceBranch[];
+    eventRule: public_EventRule | null;
+    links: public_WorkspaceLink[];
     messages: public_Message[];
     project: public_Project;
     schedule: public_Schedule | null;
-    readonly [RelationKeys]?: 'branches' | 'messages' | 'project' | 'schedule';
+    readonly [RelationKeys]?:
+      'branches' | 'eventRule' | 'links' | 'messages' | 'project' | 'schedule';
   };
   export type public_WorkspaceBranch = {
     branch: FieldOutputTypes['public']['WorkspaceBranch']['branch'];
@@ -567,14 +632,27 @@ export namespace Models {
     workspace: public_Workspace;
     readonly [RelationKeys]?: 'workspace';
   };
+  export type public_WorkspaceLink = {
+    closedAt: FieldOutputTypes['public']['WorkspaceLink']['closedAt'];
+    createdAt: FieldOutputTypes['public']['WorkspaceLink']['createdAt'];
+    externalId: FieldOutputTypes['public']['WorkspaceLink']['externalId'];
+    id: FieldOutputTypes['public']['WorkspaceLink']['id'];
+    source: FieldOutputTypes['public']['WorkspaceLink']['source'];
+    updatedAt: FieldOutputTypes['public']['WorkspaceLink']['updatedAt'];
+    workspaceId: FieldOutputTypes['public']['WorkspaceLink']['workspaceId'];
+    workspace: public_Workspace;
+    readonly [RelationKeys]?: 'workspace';
+  };
 }
 
 export declare const models: {
   public: {
+    EventRule: Models.public_EventRule;
     Message: Models.public_Message;
     Preview: Models.public_Preview;
     Project: Models.public_Project;
     ProviderToken: Models.public_ProviderToken;
+    ReceivedEvent: Models.public_ReceivedEvent;
     Repo: Models.public_Repo;
     Schedule: Models.public_Schedule;
     Service: Models.public_Service;
@@ -582,6 +660,7 @@ export declare const models: {
     ServiceVariable: Models.public_ServiceVariable;
     Workspace: Models.public_Workspace;
     WorkspaceBranch: Models.public_WorkspaceBranch;
+    WorkspaceLink: Models.public_WorkspaceLink;
   };
 };
 
@@ -603,6 +682,116 @@ type ContractBase = Omit<
         readonly kind: 'postgres-schema';
         readonly entries: {
           readonly table: {
+            readonly EventRule: {
+              columns: {
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly eventType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly failuresInARow: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly label: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly paused: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly projectId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly prompt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly source: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'EventRule_projectId_idx_a96e4d92';
+                  readonly prefix: 'EventRule_projectId_idx';
+                  readonly columns: readonly ['projectId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'EventRule_projectId_source_eventType_idx_e881e17c';
+                  readonly prefix: 'EventRule_projectId_source_eventType_idx';
+                  readonly columns: readonly ['projectId', 'source', 'eventType'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'event_rule_unique_0d44ba76';
+                  readonly prefix: 'event_rule_unique';
+                  readonly expression: '"projectId", source, "eventType", (COALESCE(lower(label), \'\'))';
+                  readonly unique: true;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'EventRule';
+                    readonly columns: readonly ['projectId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Project';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly Message: {
               columns: {
                 readonly createdAt: {
@@ -949,6 +1138,52 @@ type ContractBase = Omit<
               primaryKey: { readonly columns: readonly ['provider'] };
               uniques: readonly [];
               indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly ReceivedEvent: {
+              columns: {
+                readonly dedupKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly eventType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly receivedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly source: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['dedupKey'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'ReceivedEvent_receivedAt_idx_9e532856';
+                  readonly prefix: 'ReceivedEvent_receivedAt_idx';
+                  readonly columns: readonly ['receivedAt'];
+                  readonly unique: false;
+                },
+              ];
               foreignKeys: readonly [];
             };
             readonly Repo: {
@@ -1340,6 +1575,12 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly eventRuleId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly failureReason: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1476,6 +1717,18 @@ type ContractBase = Omit<
               ];
               indexes: readonly [
                 {
+                  readonly name: 'Workspace_eventRuleId_idx_b35b3344';
+                  readonly prefix: 'Workspace_eventRuleId_idx';
+                  readonly columns: readonly ['eventRuleId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Workspace_eventRuleId_state_idx_9f3f1643';
+                  readonly prefix: 'Workspace_eventRuleId_state_idx';
+                  readonly columns: readonly ['eventRuleId', 'state'];
+                  readonly unique: false;
+                },
+                {
                   readonly name: 'Workspace_one_open_desk_per_project_3f9960aa';
                   readonly prefix: 'Workspace_one_open_desk_per_project';
                   readonly columns: readonly ['projectId'];
@@ -1508,6 +1761,18 @@ type ContractBase = Omit<
                 },
               ];
               foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['eventRuleId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'EventRule';
+                    readonly columns: readonly ['id'];
+                  };
+                },
                 {
                   readonly source: {
                     readonly namespaceId: 'public' & NamespaceId;
@@ -1586,6 +1851,92 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly WorkspaceLink: {
+              columns: {
+                readonly closedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly externalId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly source: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly workspaceId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'WorkspaceLink_workspaceId_closedAt_idx_913cfe26';
+                  readonly prefix: 'WorkspaceLink_workspaceId_closedAt_idx';
+                  readonly columns: readonly ['workspaceId', 'closedAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'WorkspaceLink_workspaceId_idx_ba65f874';
+                  readonly prefix: 'WorkspaceLink_workspaceId_idx';
+                  readonly columns: readonly ['workspaceId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'workspace_link_open_a6c92f88';
+                  readonly prefix: 'workspace_link_open';
+                  readonly columns: readonly ['source', 'externalId'];
+                  readonly where: '"closedAt" IS NULL';
+                  readonly unique: true;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'WorkspaceLink';
+                    readonly columns: readonly ['workspaceId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
           };
           readonly valueSet: {
             readonly AgentState: {
@@ -1598,6 +1949,10 @@ type ContractBase = Omit<
                 'done',
                 'error',
               ];
+            };
+            readonly EventSource: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['github', 'linear', 'sentry', 'custom'];
             };
             readonly PrepareMode: {
               readonly kind: 'valueSet';
@@ -1635,12 +1990,17 @@ type ContractBase = Omit<
   readonly target: 'postgres';
   readonly targetFamily: 'sql';
   readonly roots: {
+    readonly EventRule: { readonly namespace: 'public' & NamespaceId; readonly model: 'EventRule' };
     readonly Message: { readonly namespace: 'public' & NamespaceId; readonly model: 'Message' };
     readonly Preview: { readonly namespace: 'public' & NamespaceId; readonly model: 'Preview' };
     readonly Project: { readonly namespace: 'public' & NamespaceId; readonly model: 'Project' };
     readonly ProviderToken: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'ProviderToken';
+    };
+    readonly ReceivedEvent: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'ReceivedEvent';
     };
     readonly Repo: { readonly namespace: 'public' & NamespaceId; readonly model: 'Repo' };
     readonly Schedule: { readonly namespace: 'public' & NamespaceId; readonly model: 'Schedule' };
@@ -1658,11 +2018,108 @@ type ContractBase = Omit<
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'WorkspaceBranch';
     };
+    readonly WorkspaceLink: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'WorkspaceLink';
+    };
   };
   readonly domain: {
     readonly namespaces: {
       readonly public: {
         readonly models: {
+          readonly EventRule: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly eventType: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly failuresInARow: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly label: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly paused: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly projectId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly prompt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly source: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: {
+              readonly project: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Project';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['projectId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly workspaces: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['eventRuleId'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'EventRule';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly eventType: { readonly column: 'eventType' };
+                readonly failuresInARow: { readonly column: 'failuresInARow' };
+                readonly id: { readonly column: 'id' };
+                readonly label: { readonly column: 'label' };
+                readonly paused: { readonly column: 'paused' };
+                readonly projectId: { readonly column: 'projectId' };
+                readonly prompt: { readonly column: 'prompt' };
+                readonly source: { readonly column: 'source' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
           readonly Message: {
             readonly fields: {
               readonly createdAt: {
@@ -1884,6 +2341,17 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly eventRules: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'EventRule';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['projectId'];
+                };
+              };
               readonly previews: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -2020,6 +2488,46 @@ type ContractBase = Omit<
                 readonly provider: { readonly column: 'provider' };
                 readonly revision: { readonly column: 'revision' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly ReceivedEvent: {
+            readonly fields: {
+              readonly dedupKey: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly eventType: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly receivedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly source: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'ReceivedEvent';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly dedupKey: { readonly column: 'dedupKey' };
+                readonly eventType: { readonly column: 'eventType' };
+                readonly id: { readonly column: 'id' };
+                readonly receivedAt: { readonly column: 'receivedAt' };
+                readonly source: { readonly column: 'source' };
               };
             };
           };
@@ -2372,6 +2880,10 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly eventRuleId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
               readonly failureReason: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -2469,6 +2981,29 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['workspaceId'];
                 };
               };
+              readonly eventRule: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'EventRule';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['eventRuleId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly links: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'WorkspaceLink';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['workspaceId'];
+                };
+              };
               readonly messages: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -2514,6 +3049,7 @@ type ContractBase = Omit<
                 readonly autoWakesInARow: { readonly column: 'autoWakesInARow' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly endedAt: { readonly column: 'endedAt' };
+                readonly eventRuleId: { readonly column: 'eventRuleId' };
                 readonly failureReason: { readonly column: 'failureReason' };
                 readonly firstStartedAt: { readonly column: 'firstStartedAt' };
                 readonly id: { readonly column: 'id' };
@@ -2579,6 +3115,77 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly WorkspaceLink: {
+            readonly fields: {
+              readonly closedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly externalId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly source: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly workspaceId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly workspace: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['workspaceId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'WorkspaceLink';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly closedAt: { readonly column: 'closedAt' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly externalId: { readonly column: 'externalId' };
+                readonly id: { readonly column: 'id' };
+                readonly source: { readonly column: 'source' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly workspaceId: { readonly column: 'workspaceId' };
+              };
+            };
+          };
         };
         readonly enum: {
           readonly AgentState: {
@@ -2590,6 +3197,15 @@ type ContractBase = Omit<
               { readonly name: 'waiting'; readonly value: 'waiting' },
               { readonly name: 'done'; readonly value: 'done' },
               { readonly name: 'error'; readonly value: 'error' },
+            ];
+          };
+          readonly EventSource: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'github'; readonly value: 'github' },
+              { readonly name: 'linear'; readonly value: 'linear' },
+              { readonly name: 'sentry'; readonly value: 'sentry' },
+              { readonly name: 'custom'; readonly value: 'custom' },
             ];
           };
           readonly PrepareMode: {
@@ -2638,6 +3254,12 @@ type ContractBase = Omit<
             { readonly name: 'waiting'; readonly value: 'waiting' },
             { readonly name: 'done'; readonly value: 'done' },
             { readonly name: 'error'; readonly value: 'error' },
+          ];
+          readonly EventSource: readonly [
+            { readonly name: 'github'; readonly value: 'github' },
+            { readonly name: 'linear'; readonly value: 'linear' },
+            { readonly name: 'sentry'; readonly value: 'sentry' },
+            { readonly name: 'custom'; readonly value: 'custom' },
           ];
           readonly PrepareMode: readonly [
             { readonly name: 'incremental'; readonly value: 'incremental' },
@@ -2698,6 +3320,43 @@ type ContractBase = Omit<
     readonly executionHash: ExecutionHash;
     readonly mutations: {
       readonly defaults: readonly [
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'EventRule';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'EventRule';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'EventRule';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
         {
           readonly onCreate: {
             readonly id: 'timestampNow';
@@ -2777,6 +3436,26 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'ProviderToken';
             readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'ReceivedEvent';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'ReceivedEvent';
+            readonly field: 'receivedAt';
             readonly namespace: 'public';
           };
         },
@@ -2891,6 +3570,43 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'WorkspaceBranch';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'WorkspaceLink';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'WorkspaceLink';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'WorkspaceLink';
+            readonly field: 'updatedAt';
             readonly namespace: 'public';
           };
         },

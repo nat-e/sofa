@@ -74,6 +74,8 @@ export const WORKSPACE: Workspace = {
     {repo: 'docs', branch: 'main'},
   ],
   scheduleId: null,
+  eventRuleId: null,
+  links: [],
   endedAt: null,
   autoWakesInARow: 0,
   autoWakeLimitedAt: null,
