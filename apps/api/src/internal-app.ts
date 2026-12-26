@@ -22,6 +22,7 @@ import {
   ackMessage,
   authenticateWorkspace,
   listPendingMessages,
+  type OnWorkspaceWaiting,
   recordReport,
 } from './workspace-store.ts';
 
@@ -37,10 +38,17 @@ interface InternalAppOptions {
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
   syncs: WorkspaceSyncCoordinator;
+  /** Does nothing by default. */
+  onWorkspaceWaiting?: OnWorkspaceWaiting;
 }
 
 /** Returns the app that only workspaces' pods reach, each with its own token. */
-export function createInternalApp({database, github, syncs}: InternalAppOptions): Hono {
+export function createInternalApp({
+  database,
+  github,
+  syncs,
+  onWorkspaceWaiting = () => undefined,
+}: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
   routes.use(
@@ -60,7 +68,8 @@ export function createInternalApp({database, github, syncs}: InternalAppOptions)
     if (!body.ok) {
       return invalidBody(c, 'Invalid report', body.errors);
     }
-    const isRecorded = await recordReport(database, c.get('workspace'), body.value);
+    const workspace = c.get('workspace');
+    const isRecorded = await recordReport(database, workspace, body.value, onWorkspaceWaiting);
     return isRecorded ? c.json({ok: true}) : unauthorized(c);
   });
 

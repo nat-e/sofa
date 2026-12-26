@@ -74,7 +74,11 @@ function useTimeouts(timeouts: ConstructorParameters<typeof WorkspaceSyncCoordin
     },
   });
   app = createPrivateApp({database, workspaces: manager, syncs, version: 'dev'});
-  internalApp = createInternalApp({database, github: null, syncs});
+  internalApp = createInternalApp({
+    database,
+    github: null,
+    syncs,
+  });
 }
 
 /** Creates a workspace that runs, without a pod. */

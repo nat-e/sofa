@@ -971,6 +971,7 @@ export interface AuthenticatedWorkspace extends WorkspaceVersion {
   kind: WorkspaceKind;
   state: ServingState;
   tokenHash: string;
+  projectName: string;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -990,14 +991,15 @@ export async function authenticateWorkspace(
       .select('id', 'version', 'kind', 'state', 'tokenHash')
       .include('project', project =>
         project
-          .select('id')
+          .select('name')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
       )
       .first(),
   );
-  if (!row?.tokenHash || !isSameToken(row.tokenHash, hash)) {
+  // Postgres does not allow a missing project, which the types cannot tell
+  if (!row?.tokenHash || !row.project || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);
@@ -1005,19 +1007,31 @@ export async function authenticateWorkspace(
     return null;
   }
   const {id, version, kind, tokenHash, project} = row;
-  return {id, version, kind, state, tokenHash, repos: project?.repos ?? []};
+  const {name: projectName, repos} = project;
+  return {id, version, kind, state, tokenHash, projectName, repos};
 }
+
+/** The start of a wait for the user, in a workspace that runs. */
+export interface WorkspaceWaitingEvent {
+  workspaceId: string;
+  workspaceName: string;
+  projectName: string;
+}
+
+/** A listener that alerts the user to a wait. Called once for each, however many questions it has. */
+export type OnWorkspaceWaiting = (event: WorkspaceWaitingEvent) => Promise<void> | void;
 
 /**
  * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`, and
- * active.
+ * active. Tells `onWorkspaceWaiting` if the workspace runs and has just begun to wait for the user. An
+ * error of `onWorkspaceWaiting` is only logged.
  * Returns false if its token was revoked since it authenticated.
  *
  * @throws {DatabaseUnavailableError}
  */
-export function recordReport(
+export async function recordReport(
   database: Database,
-  {id, version, state, tokenHash}: AuthenticatedWorkspace,
+  {id, tokenHash, projectName}: AuthenticatedWorkspace,
   {
     ready = false,
     agentState,
@@ -1025,30 +1039,49 @@ export function recordReport(
     activity = false,
     sshHostPublicKey,
   }: WorkspaceReport,
+  onWorkspaceWaiting: OnWorkspaceWaiting,
 ): Promise<boolean> {
-  return database.run(client =>
+  const recorded = await database.run(client =>
     client.transaction(async tx => {
       const workspaces = tx.orm.public.Workspace.where({id, tokenHash});
-      const previous = await workspaces.select('agentState').forNoKeyUpdate().first();
+      // The lock makes concurrent reports see each other's change, so only one begins a wait
+      const previous = await workspaces
+        .where(({state}) => state.in(SERVING_STATES))
+        .select('name', 'version', 'state', 'agentState')
+        .forNoKeyUpdate()
+        .first();
       if (!previous) {
-        return false;
+        return null;
       }
 
-      const isActive = activity || agentState !== previous.agentState;
+      const wasRunning = previous.state === 'running';
+      const isStarted = ready && !wasRunning;
+      const isActive = activity || isStarted || agentState !== previous.agentState;
       await workspaces.updateAndCount({
         agentState,
         waitingFor: agentState === 'waiting' ? waitingFor : null,
         ...(isActive ? {lastActiveAt: new Date()} : {}),
         ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
+        ...(isStarted ? {state: 'running', version: previous.version + 1} : {}),
       });
-      if (ready && state === 'starting') {
-        await workspaces
-          .where({state, version})
-          .updateAndCount({state: 'running', version: version + 1, lastActiveAt: new Date()});
-      }
-      return true;
+
+      const wasWaiting = wasRunning && previous.agentState === 'waiting';
+      const isWaiting = (wasRunning || isStarted) && agentState === 'waiting';
+      return {name: previous.name, hasBegunToWait: isWaiting && !wasWaiting};
     }),
   );
+  if (!recorded) {
+    return false;
+  }
+
+  if (recorded.hasBegunToWait) {
+    try {
+      await onWorkspaceWaiting({workspaceId: id, workspaceName: recorded.name, projectName});
+    } catch (error) {
+      log.error('Workspace wait not announced', {workspaceId: id, error});
+    }
+  }
+  return true;
 }
 
 function hashToken(token: string): string {

@@ -103,7 +103,11 @@ async function requestAsPod(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  return createInternalApp({database, github: null, syncs}).request(`/internal/${path}`, {
+  return createInternalApp({
+    database,
+    github: null,
+    syncs,
+  }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},
     body: JSON.stringify(body),
