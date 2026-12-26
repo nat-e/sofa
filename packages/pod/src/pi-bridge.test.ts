@@ -341,6 +341,19 @@ describe('in a tab', () => {
       await expect.poll(() => states).toContain('reloading b');
     });
 
+    it('tries again once Pi is idle after it refused to reload', async () => {
+      pi.acceptsReload = false;
+      askToReload();
+      await expect.poll(() => states).toHaveLength(3);
+      expect(pi.reloadCount).toBe(1);
+
+      pi.acceptsReload = true;
+      startRun();
+      pi.emit('agent_settled', {aborted: false});
+
+      await expect.poll(() => pi.reloadCount).toBe(2);
+    });
+
     it.each(['ends', 'is aborted'])('waits for a branch summary that %s', async end => {
       const controller = new AbortController();
       pi.isIdle = false;

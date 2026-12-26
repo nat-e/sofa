@@ -22,6 +22,9 @@ const BakedPackagesSchema = z.object({
   uiOnlyPackages: z.array(z.string()),
 });
 
+/** The key in the clone's Git config with the URL it was made from, as chezmoi can change `origin`'s. */
+const REPO_URL_KEY = 'sofa.repoUrl';
+
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 const execFileAsync = promisify(execFile);
@@ -105,6 +108,7 @@ async function applyLatest(home: string, repoUrl: string, timeoutMs: number): Pr
       rmSync(source, {recursive: true, force: true});
       const args = ['init', '--depth=1', '--apply', ...CHEZMOI_OPTIONS, '--', repoUrl];
       await run('chezmoi', args, options);
+      await git('config', '--local', REPO_URL_KEY, repoUrl);
     }
   } catch (error) {
     if (timeout.aborted) {
@@ -121,6 +125,10 @@ async function isCloneOf(
 ): Promise<boolean> {
   try {
     await git('rev-parse', '--verify', '--quiet', 'HEAD');
+    const recordedUrl = await git('config', '--local', '--default', '', '--get', REPO_URL_KEY);
+    if (recordedUrl.trim() === repoUrl) {
+      return true;
+    }
     // Not `git remote get-url`, which gives the URL that `insteadOf` makes of it
     return (await git('config', '--get', 'remote.origin.url')).trim() === repoUrl;
   } catch {

@@ -40,7 +40,8 @@ async function sync(chezmoiRepo?: string) {
 
 it('applies the dotfiles, then makes tmux and Pi load them', async () => {
   const order: string[] = [];
-  const chezmoiCalls = fakeCommand(bin, 'chezmoi');
+  // The real one always leaves a repo
+  const chezmoiCalls = fakeCommand(bin, 'chezmoi', 'git init --quiet "$HOME/.local/share/chezmoi"');
   reloadTabs.mockImplementation(async () => {
     order.push(`chezmoi: ${chezmoiCalls().length}, tmux: ${tmuxCalls().length}`);
     return TABS;

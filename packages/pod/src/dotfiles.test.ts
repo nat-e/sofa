@@ -178,6 +178,21 @@ describe.each([
     expect(chezmoiCalls().at(-1)).toEqual(['apply', ...OPTIONS]);
   });
 
+  it('does not clone again when chezmoi adds .git to the URL', async () => {
+    fakeChezmoi(
+      `[ "$1" != init ] || git -C "$HOME/.local/share/chezmoi" config remote.origin.url '${repoUrl}.git'`,
+    );
+    symlinkSync(origin, `${origin}.git`);
+    await apply({home, repoUrl, bakedPiPath});
+    expect(git(source, 'config', 'remote.origin.url')).toBe(`${repoUrl}.git`);
+    commit('third');
+
+    await apply({home, repoUrl, bakedPiPath});
+
+    expect(chezmoiCalls()).toEqual([expect.arrayContaining(['init']), ['apply', ...OPTIONS]]);
+    expect(applied()).toBe('third');
+  });
+
   it('restores the extension that the dotfiles delete', async () => {
     fakeChezmoi('rm -rf "$HOME/.pi/agent/extensions"');
 

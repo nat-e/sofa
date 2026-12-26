@@ -100,6 +100,8 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
         // Pi refused, as the end of the session would have cleared it
         if (isReloading) {
           isReloading = false;
+          // Tries again once Pi is idle
+          isReloadPending = true;
           connect();
         }
       }
@@ -201,7 +203,8 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
 
   pi.on('session_compact', reloadSoon);
   pi.on('session_compact_failed', reloadSoon);
-  // Pi is not idle either while it summarizes the branch that `/tree` leaves
+  // Pi is not idle either while it summarizes the branch that `/tree` leaves.
+  // If `/tree` fails or an extension cancels it, Pi emits no event: the next idle one reloads
   pi.on('session_tree', reloadSoon);
   pi.on('session_before_tree', ({signal}) => {
     signal.addEventListener('abort', reloadSoon, {once: true});
