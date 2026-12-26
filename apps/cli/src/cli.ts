@@ -1,11 +1,14 @@
 import {parseArgs} from 'node:util';
 import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
 import {
+  changeEventRulePause,
   changeProjectPause,
   changeSchedulePause,
   createWorkspace,
+  deleteEventRule,
   deleteProviderLogin,
   deleteSchedule,
+  fetchEventRules,
   fetchInbox,
   fetchProject,
   fetchProjects,
@@ -17,6 +20,7 @@ import {
   removeWorkspace,
   retryWorkspace,
   runSchedule,
+  sendEvent,
   sleepWorkspace,
   wakeWorkspace,
 } from './api.ts';
@@ -25,21 +29,29 @@ import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} fro
 import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {describeEventResult, readLinkOption} from './events.ts';
 import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {formatLogin, formatProviders, logInToProvider, parseProvider} from './providers.ts';
 import {
+  createEventRuleWithPrompt,
+  describeEventRule,
+  editEventRule,
+  formatEventRules,
+  parseEventSource,
+} from './rules.ts';
+import {
   createScheduleWithPrompt,
   editSchedule,
   formatSchedules,
-  readPromptOptions,
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
+import {readText, readTextOptions} from './text-source.ts';
 import {
   formatDesk,
   formatNewWorkspace,
@@ -66,7 +78,7 @@ Commands:
   prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
-      [--name <name>] [--json]
+      [--name <name>] [--link <link>] [--json]
   desk <project> [--ssh]               Open the desk of a project, for questions and planning, or
       [--no-attach] [--json]           create it
   ls [--all] [--live]                  List the workspaces
@@ -91,17 +103,42 @@ Commands:
       [--json]
   schedules rm <schedule> [--json]     Delete a schedule
   schedules run <schedule> [--json]    Start a job of a schedule now
+  rules [--project <name>] [--json]    List the event rules, for events that no workspace is about
+  rules new <project>                  Create an event rule, with its prompt from your editor if
+      --source <source> --event <type> missing
+      [--label <label>]
+      [--prompt <text> | --file <path>] [--json]
+  rules edit <rule>                    Change an event rule, in your editor without options
+      [--source <source>] [--event <type>] [--label <label> | --clear-label]
+      [--prompt <text> | --file <path>] [--json]
+  rules pause <rule> [--json]          Keep an event rule from matching events
+  rules resume <rule> [--json]         Let an event rule match again, and forget its failures
+  rules rm <rule> [--json]             Delete an event rule
+  event <source> <type>                Send an event, to the workspace with its link or to the rules
+      --title <text> [--link <ID>]
+      [--project <name>] [--label <label>] [--body <text> | --file <path>]
+      [--url <url>] [--author <name>] [--id <ID>] [--json]
 
 A <provider> is anthropic, openai or google.
 
 A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 
+A <rule> is its ID. A <source> is github, linear, sentry or custom. The <type> of an event is such as
+issue.created.
+
+A <link> is the URL of a pull request or issue on GitHub or Linear, or <source>:<ID>. The events about
+it go to the workspace.
+
 Options:
       --name <name>     Name the workspace, instead of after its brief, or rename the schedule
       --cron <expr>     Start a job at these times: 5 numeric fields, such as "0 9 * * 1-5"
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
-      --prompt <text>   Give Pi this text in each job
-      --project <name>  List only the schedules of this project
+      --prompt <text>   Give Pi this text in each job, or for each event
+      --project <name>  List only the schedules or rules of this project, or only use its rules
+      --link <link>     Send the events about this to the workspace. Can be repeated
+      --label <label>   Only match events with this label, or send one. An event can have several
+      --clear-label     Match events whatever their labels
+      --id <ID>         Count events with the same ID once
       --all             List the removed workspaces too, or sync all that run
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
@@ -111,7 +148,8 @@ Options:
       --json            Print JSON
       --tsv             Print a line for each workspace with tabs between fields, most urgent first
       --live            Wait for the API, instead of printing its last known answer
-  -f, --file <path>     Read the project's YAML or the prompt from a file, or from stdin with -
+  -f, --file <path>     Read the project's YAML, the prompt or the body from a file, or from stdin
+                        with -
   -V, --version         Print the CLI's version
   -h, --help            Print this help
 
@@ -215,14 +253,16 @@ export async function runCli(
       });
     }
     case 'new': {
-      allowOptions(values, 'name', 'json');
+      allowOptions(values, 'name', 'json', 'link');
       const [name, ...brief] = rest;
       const project = requireName(name, 'project');
+      const links = values.link?.map(ref => readLinkOption(ref));
       const apiUrl = await loadApiUrl();
       const workspace = await createWorkspace(apiUrl, {
         project,
         name: values.name,
         prompt: brief.join(' ').trim() || undefined,
+        links,
       });
       await workspacesCache.upsert(apiUrl, workspace);
       return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
@@ -372,6 +412,10 @@ export async function runCli(
       return runProjectCommand(rest, values, terminal);
     case 'schedules':
       return runSchedulesCommand(rest, values, terminal);
+    case 'rules':
+      return runRulesCommand(rest, values, terminal);
+    case 'event':
+      return runEventCommand(rest, values, terminal);
     case undefined:
       throw new CliError(HELP);
     default:
@@ -440,11 +484,11 @@ async function runSchedulesCommand(
       const project = requireName(projectName, 'project');
       const name = requireName(scheduleName, 'schedule');
       rejectArguments(rest);
-      const {cron, tz: timeZone = 'UTC'} = options;
+      const {cron, tz: timeZone = 'UTC', prompt, file} = options;
       if (cron === undefined) {
         throw new CliError('Say when to run it with --cron, such as --cron "0 9 * * *"');
       }
-      const promptSource = readPromptOptions(options);
+      const promptSource = readTextOptions('prompt', prompt, file);
       const schedule = await createScheduleWithPrompt(
         await loadApiUrl(),
         {project, name, cron, timeZone},
@@ -457,7 +501,7 @@ async function runSchedulesCommand(
     }
     case 'edit': {
       allowOptions(options, 'cron', 'file', 'json', 'name', 'prompt', 'tz');
-      const promptSource = readPromptOptions(options);
+      const promptSource = readTextOptions('prompt', options.prompt, options.file);
       const [apiUrl, id] = await requireSchedule();
       const {name, cron, tz: timeZone} = options;
       const schedule = await editSchedule(
@@ -499,6 +543,143 @@ async function runSchedulesCommand(
   }
 }
 
+/** Runs the `sofa rules` command with this action and arguments, and returns what to print. */
+async function runRulesCommand(
+  [action = 'list', ...args]: string[],
+  options: CliOptions,
+  terminal: Terminal,
+): Promise<string> {
+  const print = (value: object, text: string) =>
+    options.json ? JSON.stringify(value, null, 2) : text;
+  /** Returns the only argument, the ID of a rule. */
+  const requireRuleId = () => {
+    const [id, ...rest] = args;
+    const required = requireName(id, 'rule');
+    rejectArguments(rest);
+    return required;
+  };
+
+  switch (action) {
+    case 'list': {
+      allowOptions(options, 'json', 'project');
+      rejectArguments(args);
+      const rules = await fetchEventRules(await loadApiUrl(), options.project);
+      return print(rules, formatEventRules(rules));
+    }
+    case 'new': {
+      allowOptions(options, 'event', 'file', 'json', 'label', 'prompt', 'source');
+      const [projectName, ...rest] = args;
+      const project = requireName(projectName, 'project');
+      rejectArguments(rest);
+      const {source, event: eventType, prompt, file} = options;
+      if (source === undefined || eventType === undefined) {
+        throw new CliError(
+          'Say which events it matches, such as --source linear --event issue.created',
+        );
+      }
+      const rule = await createEventRuleWithPrompt(
+        await loadApiUrl(),
+        {
+          project,
+          source: parseEventSource(source),
+          eventType,
+          label: onlyValue('label', options.label) ?? null,
+        },
+        readTextOptions('prompt', prompt, file),
+        terminal,
+      );
+      return rule
+        ? print(rule, `Created ${describeEventRule(rule)}`)
+        : 'Aborted; no event rule created.';
+    }
+    case 'edit': {
+      allowOptions(
+        options,
+        ...(['clear-label', 'event', 'file', 'json', 'label', 'prompt', 'source'] as const),
+      );
+      const id = requireRuleId();
+      const {source, event: eventType, prompt, file} = options;
+      const label = onlyValue('label', options.label);
+      if (label !== undefined && options['clear-label']) {
+        throw new CliError('Choose --label or --clear-label. See sofa --help');
+      }
+      const rule = await editEventRule(
+        await loadApiUrl(),
+        id,
+        {
+          source: source === undefined ? undefined : parseEventSource(source),
+          eventType,
+          label: options['clear-label'] ? null : label,
+        },
+        readTextOptions('prompt', prompt, file),
+        terminal,
+      );
+      return rule ? print(rule, `Updated ${describeEventRule(rule)}`) : 'No changes made.';
+    }
+    case 'pause':
+    case 'resume': {
+      allowOptions(options, 'json');
+      const rule = await changeEventRulePause(await loadApiUrl(), requireRuleId(), action);
+      const verb = action === 'pause' ? 'Paused' : 'Resumed';
+      return print(rule, `${verb} ${describeEventRule(rule)}`);
+    }
+    case 'rm': {
+      allowOptions(options, 'json');
+      const rule = await deleteEventRule(await loadApiUrl(), requireRuleId());
+      return print(rule, `Removed ${describeEventRule(rule)}`);
+    }
+    default:
+      throw unknownCommand(`rules ${action}`);
+  }
+}
+
+/** Runs the `sofa event` command with this source and type, and returns what to print. */
+async function runEventCommand(
+  [sourceName, eventType, ...rest]: string[],
+  options: CliOptions,
+  terminal: Terminal,
+): Promise<string> {
+  allowOptions(
+    options,
+    ...(['author', 'body', 'file', 'id', 'json', 'label', 'link', 'project'] as const),
+    ...(['title', 'url'] as const),
+  );
+  if (!sourceName || !eventType) {
+    throw new CliError('Give the source and type of the event, such as custom backup.failed');
+  }
+  const source = parseEventSource(sourceName);
+  rejectArguments(rest);
+  const {title, body, file, project, url, author, id: eventId} = options;
+  if (title === undefined) {
+    throw new CliError('Say what happened with --title <text>');
+  }
+  const bodySource = readTextOptions('body', body, file);
+  const externalId = onlyValue('link', options.link);
+
+  const apiUrl = await loadApiUrl();
+  const result = await sendEvent(apiUrl, {
+    source,
+    eventType,
+    eventId,
+    project,
+    externalId,
+    labels: options.label ?? [],
+    title,
+    body: bodySource ? await readText(bodySource, terminal) : undefined,
+    url,
+    author,
+  });
+  return options.json ? JSON.stringify(result, null, 2) : describeEventResult(apiUrl, result);
+}
+
+/** Returns the value of an option that only some commands take several times. */
+function onlyValue(option: 'label' | 'link', values: string[] = []): string | undefined {
+  if (values.length > 1) {
+    throw new CliError(`This command takes --${option} only once. See sofa --help`);
+  }
+  return values[0];
+}
+
 function unknownCommand(command: string): CliError {
   return new CliError(`Unknown command: ${command}. See sofa --help`);
 }
@@ -521,10 +702,12 @@ function rejectArguments(rest: string[]): void {
 
 function requireName(
   name: string | undefined,
-  resource: 'project' | 'schedule' | 'workspace',
+  resource: 'project' | 'rule' | 'schedule' | 'workspace',
 ): string {
   if (!name) {
-    throw new CliError(`Give the name of a ${resource}. See sofa --help`);
+    // Rules have no name
+    const property = resource === 'rule' ? 'ID' : 'name';
+    throw new CliError(`Give the ${property} of a ${resource}. See sofa --help`);
   }
   return name;
 }
@@ -536,20 +719,30 @@ function parseCliArgs(args: string[]) {
       allowPositionals: true,
       options: {
         'all': {type: 'boolean'},
+        'author': {type: 'string'},
+        'body': {type: 'string'},
+        'clear-label': {type: 'boolean'},
         'cron': {type: 'string'},
+        'event': {type: 'string'},
         'file': {type: 'string', short: 'f'},
         'fresh': {type: 'boolean'},
         'help': {type: 'boolean', short: 'h'},
+        'id': {type: 'string'},
         'json': {type: 'boolean'},
+        'label': {type: 'string', multiple: true},
+        'link': {type: 'string', multiple: true},
         'live': {type: 'boolean'},
         'name': {type: 'string'},
         'no-attach': {type: 'boolean'},
         'no-browser': {type: 'boolean'},
         'project': {type: 'string'},
         'prompt': {type: 'string'},
+        'source': {type: 'string'},
         'ssh': {type: 'boolean'},
+        'title': {type: 'string'},
         'tsv': {type: 'boolean'},
         'tz': {type: 'string'},
+        'url': {type: 'string'},
         'version': {type: 'boolean', short: 'V'},
         'wait': {type: 'boolean'},
       },

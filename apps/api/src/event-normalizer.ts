@@ -91,7 +91,7 @@ const EnvelopeSchema = z.object({
     /** The name that the provider gives the event, such as `issue_comment`. */
     trigger: z.string().min(1),
     /** The headers of the provider's own webhook, in lowercase. */
-    headers: z.record(z.string(), z.string()).optional(),
+    headers: z.record(z.string(), z.string()).optional().catch(undefined),
     payload: z.record(z.string(), z.unknown()),
   }),
 });

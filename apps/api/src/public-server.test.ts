@@ -1101,6 +1101,54 @@ describe('other hosts', () => {
   });
 });
 
+describe('with a host for webhooks under the domain of previews', () => {
+  const webhookHost = `sofa.${DOMAIN}`;
+
+  beforeEach(() => startServer({webhookHost}));
+
+  it('gives its requests to the app, whatever the case, port and dot of the host', async () => {
+    for (const hostHeader of [webhookHost, webhookHost.toUpperCase(), `${webhookHost}.:443`]) {
+      const {body} = await send({method: 'POST', path: '/webhook', headers: {host: hostHeader}});
+      expect(body).toBe('webhook');
+    }
+  });
+
+  it('still shows previews', async () => {
+    expect((await send()).body).toBe('hello');
+    await openWebSocket();
+  });
+
+  it('refuses all other hosts like a preview that is missing', async () => {
+    for (const hostHeader of [
+      DOMAIN,
+      `web.${DOMAIN}`,
+      `a.${webhookHost}`,
+      `web-${'0'.repeat(32)}.${DOMAIN}`,
+      'sofa.example',
+      'localhost',
+    ]) {
+      logs = '';
+      const {status, headers, body} = await send({path: '/webhook', headers: {host: hostHeader}});
+
+      expect({status, body}).toEqual({status: 404, body: 'Not found\n'});
+      expect(headers).toMatchObject({
+        'referrer-policy': 'no-referrer',
+        'x-robots-tag': 'noindex, nofollow',
+      });
+      await expect.poll(() => logs).toContain('"kind":"preview"');
+      expect(JSON.parse(logs)).toMatchObject({message: 'Request', path: '/webhook', status: 404});
+    }
+  });
+
+  it('refuses a WebSocket on its host', async () => {
+    const answer = await readAll(sendUpgrade({hostHeader: webhookHost}));
+
+    expect(answer).toMatch(/^HTTP\/1\.1 404 .*\r\nreferrer-policy: no-referrer\r\n/s);
+    expect(answer.toLowerCase()).toContain('\r\nconnection: close\r\n');
+    expect(logs).toContain('"kind":"preview_ws"');
+  });
+});
+
 describe('close', () => {
   it('ends WebSockets at once, lets requests finish, then ends streams', async () => {
     await startServer({drainTimeoutMs: 500});

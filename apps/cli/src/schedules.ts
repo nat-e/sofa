@@ -9,7 +9,8 @@ import {createSchedule, fetchSchedule, fetchSchedules, updateSchedule} from './a
 import {CliError, formatDetails} from './cli-error.ts';
 import {editText} from './editor.ts';
 import {formatTable} from './table.ts';
-import {readTextFile, type Terminal} from './terminal.ts';
+import type {Terminal} from './terminal.ts';
+import {readText, requireInteractive, type TextSource} from './text-source.ts';
 
 /** Returns a table of schedules, with the times of their last jobs in UTC. */
 export function formatSchedules({schedules}: ScheduleListResponse): string {
@@ -61,35 +62,6 @@ export async function resolveScheduleId(apiUrl: string, ref: string): Promise<st
   return schedule.id;
 }
 
-/** The place that a prompt comes from: an option or a file. */
-type PromptSource = {text: string} | {file: string};
-
-/**
- * Returns where the options say that the prompt is, or null if they do not.
- *
- * @throws {CliError} If they name two places.
- */
-export function readPromptOptions({
-  prompt,
-  file,
-}: {
-  prompt?: string;
-  file?: string;
-}): PromptSource | null {
-  if (prompt !== undefined && file !== undefined) {
-    throw new CliError('Choose --prompt or --file. See sofa --help');
-  }
-  if (prompt !== undefined) {
-    return {text: prompt};
-  }
-  return file === undefined ? null : {file};
-}
-
-/** Returns the prompt that an option has or refers to. */
-async function readPrompt(source: PromptSource, terminal: Terminal): Promise<string> {
-  return 'text' in source ? source.text : readTextFile(source.file, terminal);
-}
-
 /** The fields of a new schedule, besides its prompt. */
 interface NewScheduleFields {
   project: string;
@@ -107,11 +79,11 @@ interface NewScheduleFields {
 export async function createScheduleWithPrompt(
   apiUrl: string,
   fields: NewScheduleFields,
-  promptSource: PromptSource | null,
+  promptSource: TextSource | null,
   terminal: Terminal,
 ): Promise<Schedule | null> {
   if (promptSource) {
-    const prompt = await readPrompt(promptSource, terminal);
+    const prompt = await readText(promptSource, terminal);
     return createSchedule(apiUrl, {...fields, prompt});
   }
   requireInteractive(terminal, 'Pass the prompt with --prompt <text> or --file <path>');
@@ -140,11 +112,11 @@ export async function editSchedule(
   apiUrl: string,
   id: string,
   fields: ScheduleFieldChanges,
-  promptSource: PromptSource | null,
+  promptSource: TextSource | null,
   terminal: Terminal,
 ): Promise<Schedule | null> {
   if (promptSource || Object.values(fields).some(value => value !== undefined)) {
-    const prompt = promptSource ? await readPrompt(promptSource, terminal) : undefined;
+    const prompt = promptSource ? await readText(promptSource, terminal) : undefined;
     return updateSchedule(apiUrl, id, {...fields, prompt});
   }
   requireInteractive(terminal, 'Pass the changes as options. See sofa --help');
@@ -160,10 +132,4 @@ export async function editSchedule(
     },
     terminal,
   );
-}
-
-function requireInteractive(terminal: Terminal, alternative: string): void {
-  if (!terminal.isInteractive) {
-    throw new CliError(`Editing needs a terminal. ${alternative}`);
-  }
 }

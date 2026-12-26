@@ -15,7 +15,7 @@ import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createOutpost} from './outpost.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
-import {parsePreviewDomain} from './preview-url.ts';
+import {parsePreviewDomain, parseWebhookHost} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {parseTokenEncryptionKey} from './provider-crypto.ts';
@@ -26,6 +26,7 @@ import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
@@ -48,6 +49,7 @@ const {
   SOFA_CHEZMOI_REPO,
   SOFA_GATEWAY_SSH_PUBLIC_KEY,
   SOFA_PREVIEW_DOMAIN,
+  SOFA_WEBHOOK_HOST,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
   SOFA_JOB_TIMEOUT_MS = '7200000',
@@ -113,6 +115,8 @@ function closeServer(server: Server): Promise<void> {
 }
 
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
+const webhookHost = parseWebhookHost(SOFA_WEBHOOK_HOST, previewDomain);
+const webhookSecret = parseWebhookSecret(process.env);
 const github = createGitHubApp(process.env);
 const selfIdentity = parseSelfIdentity(process.env);
 const alerter = createAlerter(process.env);
@@ -132,11 +136,13 @@ const cluster = createKubernetesCluster({
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const publicApp = createApp('public');
 const publicServer = createPublicServer({
   database,
   cluster,
   previewDomain,
-  fallbackApp: createApp('public'),
+  webhookHost,
+  fallbackApp: publicApp,
 });
 const syncs = new WorkspaceSyncCoordinator();
 const providerTokens =
@@ -220,6 +226,8 @@ const schedules = new ScheduleManager({
   onWorkspaceQueued: () => workspaces.requestSchedule(),
 });
 const events = new EventRouter({database, workspaces, self: selfIdentity});
+// Here, as the server must exist before the manager of workspaces, which the events need
+publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
 registerWorkspaceTools(privateTools, {database, workspaces, schedules});
 const reconciler = new Reconciler({
   database,
