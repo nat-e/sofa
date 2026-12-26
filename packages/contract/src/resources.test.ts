@@ -171,4 +171,12 @@ describe('fitsResources', () => {
 
     expect(fitsResources(needed, available)).toBe(fits);
   });
+
+  it.each([
+    {...available, storage: '5GB'},
+    {...available, limits: {cpu: null, memory: 'lots'}},
+  ])('never fits an invalid quantity, on either side: %j', invalid => {
+    expect(fitsResources(invalid, available)).toBe(false);
+    expect(fitsResources(available, invalid)).toBe(false);
+  });
 });
