@@ -3,9 +3,15 @@ import {createServer, type Server, type ServerResponse} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {getRequestListener} from '@hono/node-server';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {createCredential, FakeMetorial, type RpcMessage, sendJson} from '../test/fake-metorial.ts';
+import {
+  createCredential,
+  FakeMetorial,
+  type MetorialRequest,
+  type RpcMessage,
+  sendJson,
+} from '../test/fake-metorial.ts';
 import {createOutpost, type Outpost, selectToolsUrl, ToolsRefusalError} from './outpost.ts';
-import {PrivateToolRegistry} from './private-tools.ts';
+import {type PrivateToolDefinition, PrivateToolRegistry} from './private-tools.ts';
 import {hashToken} from './token.ts';
 import type {AuthenticatedWorkspace} from './workspace-store.ts';
 
@@ -420,6 +426,22 @@ describe('a request', () => {
     expect(metorial.requests).toEqual([]);
   });
 
+  it.each([
+    [401, 'a notification', PING],
+    [403, 'a notification', PING],
+    [500, 'a notification', PING],
+    [500, 'a reply', {jsonrpc: '2.0', id: 1, result: {}}],
+  ])('is refused when Metorial answers HTTP %i to %s', async (status, _name, message) => {
+    metorial.handler = (_request, response) => {
+      response.writeHead(status).end('secret');
+    };
+    expect(await refusalOf(send(message))).toBe('TOOLS_UPSTREAM_ERROR');
+  });
+
+  it('gets HTTP 202 for a notification', async () => {
+    expect(await refusalOf(send(PING))).toBe(202);
+  });
+
   it('gets only the headers of MCP back', async () => {
     metorial.handler = ({message}, response) => {
       const headers = {'metorial-connection-token': 'secret', 'mcp-session-id': 's'};
@@ -646,6 +668,82 @@ it('refuses requests once it closed', async () => {
 
   expect(outpost.isClosed).toBe(true);
   expect(await refusalOf(send(LIST))).toBe('TOOLS_UNAVAILABLE');
+});
+
+describe('a call of a private tool that was not listed yet', () => {
+  const listed = 'sofa_workspaces_workspace_list';
+  const call = {...CALL, params: {name: listed}};
+  const execute = vi.fn<PrivateToolDefinition['execute']>();
+  let isListClosed: boolean;
+
+  /** Makes Metorial begin a stream for `tools/list`, which it never ends itself. */
+  function streamList(write: (request: MetorialRequest, response: ServerResponse) => void): void {
+    metorial.handler = (request, response) => {
+      response.on('close', () => {
+        isListClosed = true;
+      });
+      startEvents(response);
+      write(request, response);
+    };
+  }
+
+  beforeEach(async () => {
+    isListClosed = false;
+    execute.mockReset().mockResolvedValue({content: []});
+    registry = new PrivateToolRegistry({listMs: 200});
+    registry.register({name: 'workspace_list', providerSlug: 'sofa-workspaces', execute});
+    await outpost.close();
+    logs.length = 0;
+    outpost = create();
+    await start();
+  });
+
+  it('gets no events of the list, whose stream ends before the tool runs', async () => {
+    streamList(({message}, response) => {
+      response.write(event(PING));
+      const result = {tools: [{name: listed}]};
+      response.write(event({jsonrpc: '2.0', id: message?.id, result}));
+    });
+    execute.mockImplementation(async () => {
+      await vi.waitFor(() => {
+        expect(isListClosed).toBe(true);
+      });
+      return {content: []};
+    });
+
+    const answer = await send(call);
+
+    expect(answer.headers.get('content-type')).toBe('application/json');
+    expect(await answer.json()).toEqual({jsonrpc: '2.0', id: 7, result: {content: []}});
+  });
+
+  it('ends the request for the list when it takes too long', async () => {
+    streamList((_request, response) => {
+      response.write(event(PING));
+    });
+
+    // Its body is not read yet, which would end all requests of the call
+    const answer = await send(call);
+    await vi.waitFor(() => {
+      expect(isListClosed).toBe(true);
+    });
+
+    expect(await answer.json()).toMatchObject({id: 7, result: {isError: true}});
+    expect(metorial.requestsOf('tools/call')).toEqual([]);
+  });
+
+  it('tells the client that its session has ended', async () => {
+    metorial.handler = (_request, response) => {
+      response.writeHead(404).end();
+    };
+
+    const answer = send(call, {headers: {'mcp-session-id': 'session-1'}});
+
+    expect(await refusalOf(answer)).toBe('NOT_FOUND');
+    expect(metorial.requestsOf('tools/list')).toHaveLength(1);
+    expect(metorial.requestsOf('tools/call')).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+  });
 });
 
 it('lets a private tool answer its call, and knows who called', async () => {

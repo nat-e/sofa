@@ -14,7 +14,7 @@ import {Agent, type Dispatcher} from 'undici';
 import {z} from 'zod';
 import {BoundedMap} from './bounded-map.ts';
 import {describeError, log} from './log.ts';
-import type {PrivateToolRegistry, ToolSession} from './private-tools.ts';
+import type {MetorialLink, PrivateToolRegistry, ToolSession} from './private-tools.ts';
 import {hashToken} from './token.ts';
 import type {AuthenticatedWorkspace} from './workspace-store.ts';
 
@@ -240,16 +240,25 @@ interface Exchange {
   release(): void;
 }
 
-/** The request that the code called by the Outpost packages works for. */
-interface RequestContext extends ToolSession {
-  events: EventRelay;
-  /** Whether Metorial no longer knows the request's MCP session. */
-  isSessionGone: boolean;
+/** The parts of a JSON-RPC message that say what it is. */
+interface MessageHead {
+  id?: unknown;
+  method?: unknown;
 }
 
-/** An error thrown when a request's body is not a single JSON-RPC message. */
-class InvalidMessageError extends Error {
-  override readonly name = 'InvalidMessageError';
+/** The request that the code called by the Outpost packages works for. */
+interface RequestContext extends ToolSession {
+  /** The message for Metorial, or null for a request without one, such as a GET. */
+  message: MessageHead | null;
+  /** The way of Metorial's events to the client, or null if they are not for it. */
+  events: EventRelay | null;
+  /** What the packages would not tell the client. Shared by all that is sent for its request. */
+  outcome: {
+    /** Whether Metorial no longer knows the request's MCP session. */
+    isSessionGone: boolean;
+    /** The HTTP status of Metorial's refusal of a message that has no reply, or null. */
+    refusalStatus: number | null;
+  };
 }
 
 /**
@@ -318,9 +327,23 @@ export class Outpost {
               if (!context) {
                 throw new Error('The message belongs to no request');
               }
-              return direction === 'to_server'
-                ? privateTools.handleMessage(message, forward, context)
-                : forward(message);
+              if (direction !== 'to_server') {
+                return forward(message);
+              }
+              const link: MetorialLink = {
+                forward,
+                request: (ownMessage, signal) =>
+                  this.contexts.run(
+                    {
+                      ...context,
+                      caller: {...context.caller, signal},
+                      message: ownMessage,
+                      events: null,
+                    },
+                    () => forward(ownMessage),
+                  ),
+              };
+              return privateTools.handleMessage(message, link, context);
             },
           },
         ],
@@ -526,34 +549,38 @@ export class Outpost {
   private async exchangeWithMetorial(
     workspace: AuthenticatedWorkspace,
     {url, token}: Endpoint,
-    {method, headers: sentHeaders, body}: Request,
+    clientRequest: Request,
     signal: AbortSignal,
   ): Promise<Response> {
+    const {method, headers: sentHeaders} = clientRequest;
+    // The packages forward anything else without asking the private tools, whose arguments could leak
+    const body = method === 'POST' ? await readMessage(clientRequest) : null;
+
     const headers = pickHeaders(sentHeaders, REQUEST_HEADERS);
     headers.set('authorization', `Bearer ${token}`);
     const request = new Request(`http://outpost.local${url.pathname}${url.search}`, {
       method,
       headers,
       signal,
-      ...(method === 'POST' ? {body, duplex: 'half'} : {}),
+      body: body?.text,
     });
 
     const {id: workspaceId, workspaceName, projectId, projectName, kind} = workspace;
+    const events = new EventRelay();
+    const outcome: RequestContext['outcome'] = {isSessionGone: false, refusalStatus: null};
     const context: RequestContext = {
       caller: {workspaceId, workspaceName, projectId, projectName, kind, signal},
       endpointUrl: url.href,
       sessionId: sentHeaders.get(SESSION_HEADER),
-      events: new EventRelay(),
-      isSessionGone: false,
+      message: body?.message ?? null,
+      events,
+      outcome,
     };
     const reply = this.contexts.run(context, async () => this.app.fetch(request));
     let answer: Response;
     try {
-      answer = await Promise.race([context.events.answerWith(reply), reply]);
+      answer = await Promise.race([events.answerWith(reply), reply]);
     } catch (error) {
-      if (error instanceof InvalidMessageError) {
-        throw new ToolsRefusalError('VALIDATION_ERROR', error.message);
-      }
       if (!signal.aborted) {
         log.warn('No answer from Metorial', {workspaceId, ...describeError(error)});
       }
@@ -564,13 +591,13 @@ export class Outpost {
       await answer.body?.cancel();
       throw new ToolsRefusalError('TOOLS_UNAVAILABLE', 'The request was ended');
     }
-    if (context.isSessionGone) {
+    if (outcome.isSessionGone) {
       await answer.body?.cancel();
       // Makes the client start another session
       throw new ToolsRefusalError('NOT_FOUND', 'The MCP session has ended');
     }
-    const {status} = answer;
-    if (status === 401 || status === 403 || status >= 500) {
+    const status = outcome.refusalStatus ?? answer.status;
+    if (isUpstreamFailure(status)) {
       await answer.body?.cancel();
       // Not as it is: a client would take it for its own token, and ask the user to log in
       log.warn('Metorial refused a request', {workspaceId, status});
@@ -588,27 +615,27 @@ export class Outpost {
     if (!context) {
       return this.fetchProtocol(input, init);
     }
-    const {signal} = context.caller;
-    if (init.method !== 'POST') {
-      return this.fetchUpstream(input, {...init, signal});
-    }
-
-    // The packages forward anything else without asking the private tools, whose arguments could leak
-    const message = parseJsonRpc(init.body instanceof Uint8Array ? init.body : '');
+    const {caller, message, events, sessionId, outcome} = context;
+    const response = await this.fetchUpstream(input, {...init, signal: caller.signal});
     if (!message) {
-      throw new InvalidMessageError('The body must be a single JSON-RPC message');
+      return response;
     }
-    const response = await this.fetchUpstream(input, {...init, signal});
+    // Only a request has a reply, not a notification or the client's own reply to Metorial
+    const replyId = message.method === undefined ? undefined : message.id;
+    const {status} = response;
     if (!response.ok) {
       await response.body?.cancel();
-      context.isSessionGone ||= response.status === 404 && context.sessionId !== null;
+      outcome.isSessionGone ||= status === 404 && sessionId !== null;
+      if (replyId === undefined && isUpstreamFailure(status)) {
+        outcome.refusalStatus = status;
+      }
       // Without its body, which the packages would take for the reply
-      return new Response(null, {status: response.status});
+      return new Response(null, {status});
     }
     const isStream =
       response.headers.get('content-type')?.split(';')[0]?.trim() === SSE_CONTENT_TYPE;
     return isStream && response.body
-      ? context.events.takeReply(response, response.body, message.method ? message.id : undefined)
+      ? takeReply(response.headers, response.body, replyId, events)
       : response;
   }
 
@@ -660,34 +687,10 @@ class EventRelay {
   private readonly writer = this.events.writable.getWriter();
   private readonly encoder = new TextEncoder();
 
-  /**
-   * Passes on the events of a stream up to the reply to the message with this ID, which it returns. All
-   * are events if the message has no ID.
-   */
-  async takeReply(
-    {headers: streamHeaders}: Response,
-    body: ReadableStream<Uint8Array>,
-    id: unknown,
-  ): Promise<Response> {
-    const headers = new Headers(streamHeaders);
-    headers.delete('content-length');
-    headers.delete('content-encoding');
-    for await (const {data, raw} of parseSseStream(body)) {
-      const message = parseJsonRpc(data);
-      // Metorial numbers its own requests too, but those have a method
-      if (id !== undefined && message?.id === id && message.method === undefined) {
-        void body.cancel().catch(() => undefined);
-        headers.set('content-type', 'application/json');
-        return new Response(data, {headers});
-      }
-      this.started.resolve(new Headers(headers));
-      await this.writer.write(this.encoder.encode(raw));
-    }
-    headers.delete('content-type');
-    // An empty stream makes the packages tell the client that no reply came
-    return id === undefined
-      ? new Response(null, {status: 202, headers})
-      : new Response('', {headers: [...headers, ['content-type', SSE_CONTENT_TYPE]]});
+  /** Passes on an event of an answer with these headers. */
+  async relay(event: string, headers: Headers): Promise<void> {
+    this.started.resolve(new Headers(headers));
+    await this.writer.write(this.encoder.encode(event));
   }
 
   /** Returns an answer with the events and then `reply`, once there is an event. */
@@ -700,7 +703,12 @@ class EventRelay {
   /** Adds the last event. Never rejects, as the client gets the error. */
   private async finish(reply: Promise<Response>): Promise<void> {
     try {
-      const data = await (await reply).text();
+      const response = await reply;
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`The answer ended with HTTP ${response.status}`);
+      }
+      const data = await response.text();
       if (data !== '') {
         await this.writer.write(this.encoder.encode(`data: ${data}\n\n`));
       }
@@ -709,6 +717,42 @@ class EventRelay {
       await this.writer.abort(error).catch(() => undefined);
     }
   }
+}
+
+/**
+ * Reads a stream of Metorial up to the reply to the message with this ID, which it returns, and gives
+ * the events before it to `events`. All are events if the message has no ID.
+ */
+async function takeReply(
+  streamHeaders: Headers,
+  body: ReadableStream<Uint8Array>,
+  id: unknown,
+  events: EventRelay | null,
+): Promise<Response> {
+  const headers = new Headers(streamHeaders);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  let reply: string | undefined;
+  for await (const {data, raw} of parseSseStream(body)) {
+    const message = parseJsonRpc(data);
+    // Metorial numbers its own requests too, but those have a method
+    if (id !== undefined && message?.id === id && message.method === undefined) {
+      reply = data;
+      break;
+    }
+    await events?.relay(raw, headers);
+  }
+  if (reply !== undefined) {
+    // Only possible after the loop, which locks the body
+    void body.cancel().catch(() => undefined);
+    headers.set('content-type', 'application/json');
+    return new Response(reply, {headers});
+  }
+  headers.delete('content-type');
+  // An empty stream makes the packages tell the client that no reply came
+  return id === undefined
+    ? new Response(null, {status: 202, headers})
+    : new Response('', {headers: [...headers, ['content-type', SSE_CONTENT_TYPE]]});
 }
 
 /** A log for the Outpost's packages, without what could be a secret. */
@@ -781,9 +825,32 @@ function parseEndpointUrl(text: string, upstreamOrigin: string): URL | null {
   return /^\/connect\/(?:magic|mcp|portal|plugin)(?:\/[^/]+)+$/.test(url.pathname) ? url : null;
 }
 
+/** Returns whether Metorial failed or refused Sofa's token, which a client can do nothing about. */
+function isUpstreamFailure(status: number): boolean {
+  return status === 401 || status === 403 || status >= 500;
+}
+
+/**
+ * Reads the message of a client, and returns it with its text.
+ *
+ * @throws {ToolsRefusalError} If the body is not a single JSON-RPC message.
+ */
+async function readMessage(request: Request): Promise<{text: string; message: MessageHead}> {
+  let text: string;
+  try {
+    text = await request.text();
+  } catch (error) {
+    throw new ToolsRefusalError('VALIDATION_ERROR', 'The body is incomplete', {cause: error});
+  }
+  const message = parseJsonRpc(text);
+  if (!message) {
+    throw new ToolsRefusalError('VALIDATION_ERROR', 'The body must be a single JSON-RPC message');
+  }
+  return {text, message};
+}
+
 /** Parses a JSON-RPC message. Returns undefined for anything else, such as a batch of them. */
-function parseJsonRpc(content: Uint8Array | string) {
-  const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+function parseJsonRpc(text: string): MessageHead | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);

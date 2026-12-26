@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  type MetorialLink,
   type PrivateToolDefinition,
   PrivateToolRegistry,
   type ToolSession,
@@ -19,6 +20,7 @@ let logs: string[];
 let pages: string[][];
 const execute = vi.fn<PrivateToolDefinition['execute']>();
 const forward = vi.fn<(message: Message) => Promise<Message | null>>();
+const link: MetorialLink = {forward, request: message => forward(message)};
 
 beforeEach(() => {
   logs = [];
@@ -83,7 +85,7 @@ async function call(
     method: 'tools/call',
     params: {name, ...params},
   };
-  const reply = await registry.handleMessage(message, forward, session);
+  const reply = await registry.handleMessage(message, link, session);
   expect(reply).toMatchObject({jsonrpc: '2.0', id: 7});
   return reply && 'result' in reply ? reply.result : reply;
 }
@@ -92,7 +94,7 @@ async function list(session = createSession(), cursor?: string): Promise<void> {
   const params = cursor === undefined ? {} : {cursor};
   await registry.handleMessage(
     {jsonrpc: '2.0', id: 1, method: 'tools/list', params},
-    forward,
+    link,
     session,
   );
 }
@@ -171,7 +173,7 @@ describe('a listed private tool', () => {
 
   it('never reaches Metorial without an ID either', async () => {
     const message: Message = {jsonrpc: '2.0', method: 'tools/call', params: {name: LISTED}};
-    expect(await registry.handleMessage(message, forward, createSession())).toBeNull();
+    expect(await registry.handleMessage(message, link, createSession())).toBeNull();
     expect(forward).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });

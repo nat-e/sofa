@@ -65,6 +65,14 @@ export interface ToolSession {
 
 type JsonRpcMessage = Parameters<McpForward>[0];
 
+/** The way to Metorial for a message of a client. */
+export interface MetorialLink {
+  /** Sends the client's message on. The client also gets the events that come before the reply. */
+  forward: McpForward;
+  /** Sends a request of Sofa's own, whose events nobody gets, and ends it once `signal` aborts. */
+  request(message: JsonRpcMessage, signal: AbortSignal): Promise<JsonRpcMessage | null>;
+}
+
 /** The private tools that an endpoint lists, by their listed names. */
 type ListedTools = Map<string, PrivateToolDefinition>;
 
@@ -128,13 +136,14 @@ export class PrivateToolRegistry {
 
   /**
    * Answers a message of a workspace if it calls a private tool that its endpoint lists, or else with
-   * what `forward` gets from Metorial. A call that cannot be checked is refused, never forwarded.
+   * what Metorial replies. A call that cannot be checked is refused, never forwarded.
    */
   async handleMessage(
     message: JsonRpcMessage,
-    forward: McpForward,
+    link: MetorialLink,
     session: ToolSession,
   ): Promise<JsonRpcMessage | null> {
+    const {forward} = link;
     if (!('method' in message)) {
       return forward(message);
     }
@@ -154,7 +163,7 @@ export class PrivateToolRegistry {
     }
     let tools: ListedTools;
     try {
-      tools = this.findList(session) ?? (await this.fetchList(forward, session));
+      tools = this.findList(session) ?? (await this.fetchList(link, session));
     } catch (error) {
       log.warn('Private tools not listed', {
         workspaceId: session.caller.workspaceId,
@@ -192,7 +201,7 @@ export class PrivateToolRegistry {
    *
    * @throws {Error} If Metorial does not give it in time, or in too many pages.
    */
-  private async fetchList(forward: McpForward, session: ToolSession): Promise<ListedTools> {
+  private async fetchList(link: MetorialLink, session: ToolSession): Promise<ListedTools> {
     const signal = AbortSignal.any([session.caller.signal, AbortSignal.timeout(this.listMs)]);
     const tools: ListedTools = new Map();
     let cursor: string | undefined;
@@ -203,7 +212,7 @@ export class PrivateToolRegistry {
         method: 'tools/list',
         params: cursor === undefined ? {} : {cursor},
       };
-      const reply = await rejectOnAbort(forward(request), signal);
+      const reply = await rejectOnAbort(link.request(request, signal), signal);
       const {result} = ToolListReplySchema.parse(reply);
       this.addListed(tools, result.tools);
       if (!result.nextCursor) {

@@ -142,8 +142,9 @@ Because `@metorial-outpost/proxy@0.1.1` and `@metorial-outpost/mcp-adapter@0.1.1
 3. **Outbound `fetch` wrapper (streaming, SSRF, & token guard):**
    - Wraps `globalThis.fetch` passed to `OutpostAuth`, `createOutpostFetch`, and `OutpostMcpAdapter`:
      - Uses a dedicated `undici` `Agent({ bodyTimeout: 0, headersTimeout: 120_000 })` (or a `node:http`/`node:https` `timeout: 0` streaming transport for SSE) so idle SSE `GET` streams to Metorial Cloud do not drop after Node 26's 5-minute default `bodyTimeout`.
-     - **Relays the events of a `POST` SSE answer as they come**, around `OutpostMcpAdapter`, which keeps them until the reply, and passes the request's abort signal upstream, which the adapter doesn't do for a `POST`.
-     - **Refuses a `POST` body that is not a single JSON-RPC message** (a batch or malformed JSON) with `400 VALIDATION_ERROR`: the adapter would forward it without asking the middleware, and leak the arguments of private tools.
+     - **Relays the events of a `POST` SSE answer as they come**, around `OutpostMcpAdapter`, which keeps them until the reply, and passes the request's abort signal upstream, which the adapter doesn't do for a `POST`. The events of Sofa's own cold-cache `tools/list` never reach the client.
+     - **Reports a refused message that has no reply:** if Metorial answers a notification with `401`, `403` or `5xx`, the client gets `502 TOOLS_UPSTREAM_ERROR`, where the adapter would answer `202`.
+     - **Refuses a `POST` body that is not a single JSON-RPC message** (a batch or malformed JSON) with `400 VALIDATION_ERROR`, before the adapter gets it: the adapter would forward it without asking the middleware, and leak the arguments of private tools.
      - Passes `redirect: 'error'` on every outbound request so an upstream `3xx` cannot redirect a Metorial bearer token to another host.
      - Strips every `x-sofa-*` header before any request leaves `sofa-api`.
      - **Hashed workspace-token guard (zero plaintext storage):** tracks active in-flight workspace `tokenHash`es (`Map<string, number>` reference count using `workspace.tokenHash`). On every outbound request, if `authorization` carries `Bearer <value>`, computes `hashToken(value)` and refuses/throws if it matches any active in-flight workspace `tokenHash`.
@@ -286,7 +287,7 @@ sequenceDiagram
   - **Cache empty maps:** if an endpoint lists zero private tools, still store an empty `Map` for 60 s so subsequent calls don't trigger repeated `tools/list` refreshes.
   - **Concurrent-tab isolation:** cold-cache synthetic `tools/list` pagination accumulates into a local `Map` scoped strictly to that invocation and commits atomically on completion (`!nextCursor`). Passive client-paginated `tools/list` accumulates per `(workspaceId, endpointUrl, sessionId)` (or commits immediately when `!cursor && !nextCursor`), preventing interleaved tabs from corrupting each other's tool list.
 - **Fail-closed cold-cache refresh:**
-  - When `tools/call` arrives with no fresh cache entry AND `params.name` is a candidate private tool (matches any registered `${normalizeProviderSlug(def.providerSlug)}_${def.name}` or unambiguous `def.name`), middleware runs a synthetic paginated `tools/list` into an isolated local `Map` (safety cap: 10 pages).
+  - When `tools/call` arrives with no fresh cache entry AND `params.name` is a candidate private tool (matches any registered `${normalizeProviderSlug(def.providerSlug)}_${def.name}` or unambiguous `def.name`), middleware runs a synthetic paginated `tools/list` into an isolated local `Map` (safety cap: 10 pages). Its 10 s limit also ends the request to Metorial.
   - If that `tools/list` fails (5xx, timeout, network/transport error, malformed response) OR exceeds 10 pages -> **fail closed**: return a local MCP error (`{ content: [{ type: 'text', text: 'Unable to verify tool permissions' }], isError: true }`) and **never** forward the candidate private tool call (or its arguments) to Metorial Cloud.
   - Non-candidate external tool names (`github_*`, etc.) skip the refresh and forward directly.
 - **Input hygiene, abort re-check, & audit logging:**
