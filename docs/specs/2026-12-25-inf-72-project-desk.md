@@ -4,6 +4,8 @@
 **Date:** 2026-12-25  
 **Ticket:** [INF-72](https://linear.app/kotor/issue/INF-72/give-each-project-a-desk-that-can-start-and-follow-work)
 
+Revised while it was built, as [INF-81](2026-12-26-inf-81-project-resources.md) removed the sizes of projects and the pause of all of Sofa.
+
 ## Goal & Outcome
 
 Give every project one long-lived **desk** workspace (`kind: 'desk'`) on its default branch for questions, planning, and life projects—opened, created, or woken in a single command (`sofa desk <project>`). From a desk, Pi can list and inspect workspaces in its own project (including their latest assistant reply and message history), start new task workspaces on their own branches, wake sleeping tasks, and send follow-up messages even while a target workspace is asleep—through MCP tools that Metorial gives to it like any other tool, and without touching another project, deleting workspaces, or editing project settings.
@@ -16,15 +18,16 @@ Give every project one long-lived **desk** workspace (`kind: 'desk'`) on its def
     - Add nullable `Project.deskToolsUrl` (`String?`).
     - Add nullable `Workspace.lastOutput` (`String?`) so interactive workspaces report their latest settled assistant reply excerpt (<= `4_000` chars) for desks to inspect even after a task falls asleep.
   - **Shared contract (`packages/contract`):**
+    - Add `fitsResources()` to `resources.ts`, the only module that parses quantities.
     - Add `MAX_LAST_OUTPUT_LENGTH = 4_000` to `limits.ts` (keeping `pi-bridge` and `agent-connection.ts` Zod-free).
     - Add optional `lastOutput` (`TextSchema.trim().min(1).max(MAX_LAST_OUTPUT_LENGTH).optional()`, non-nullable) to `WorkspaceReportSchema` (`workspace.ts`).
     - Add `workspace-tools.ts`: the name, description and Zod input of each workspace tool, shared by the Outpost and the provider in Metorial.
     - Add an optional `deskToolsUrl` to the project's config, answer, YAML and template (`project.ts`, `project-yaml.ts`) and to `project-store.ts`, wherever `writeToolsUrl` is. Raise `MIN_CLI_VERSION`: an older `sofa project edit` would erase it.
   - **Control plane (`apps/api`):**
     - Private `:8081` endpoint `POST /v1/projects/:name/desk` (no request body, matching `/wake` and `/sleep`; atomic get-or-create-or-wake for the project's single open desk, with `branch: repo.defaultBranch` on every repo and `<project>-desk` naming with collision fallback).
-    - Desk resource sizing & isolation in `workspace-store.ts` and `workspace-manifests.ts`: `desk` always runs as `small` (`1Gi` RAM, `5Gi` PVC, zero `large` slot consumption, exempt from `project.maxWorkspaces`), skips `preparedRunId`, omits service containers, `devCommand`, and preview URLs (enforced centrally in `selectPreviews()` for both `/urls` and `public-server.ts`), strips `setupCommand` on `large` projects while keeping `setupCommand` on `small` projects, exposes `SOFA_WORKSPACE_KIND` on all workspace pods, and labels pods/PVCs with `sofa.k-labs.io/kind`.
+    - Desk resource sizing & isolation in `workspace-store.ts` and `workspace-manifests.ts`: a `desk` always gets the same small resources (requests `100m` CPU and `128Mi`, limit `1Gi`, disk `5Gi`), whatever `project.resources` says, is exempt from `project.maxWorkspaces`, skips `preparedRunId`, omits service containers, `devCommand`, and preview URLs (enforced centrally in `previewsOf()` for both `/urls` and `public-server.ts`), keeps `setupCommand` only for projects that fit in a desk, exposes `SOFA_WORKSPACE_KIND` on all workspace pods, and labels pods/PVCs with `sofa.k-labs.io/kind`.
     - MCP tools (`apps/api/src/workspace-tools.ts`), which the Outpost of `INF-70` answers itself: `workspace_list`, `workspace_read`, `workspace_start`, `workspace_message` and `workspace_wake`, and five `schedule_*` tools for the schedules of `INF-73`. Each is scoped to the caller's project in SQL, and logged without its content. None starts a task in a project with `10` open ones (`DESK_TASK_LIMIT_REACHED`).
-    - Their definition in Metorial: a custom provider called `sofa-workspaces`, which a script publishes from `packages/contract`.
+    - Their definition in Metorial: a custom provider called `sofa-workspaces`, which a script in `packages/metorial` publishes from `packages/contract`.
     - The Outpost picks a workspace's endpoint in Metorial from its kind: `triage` uses `readToolsUrl`; a `desk` uses `deskToolsUrl`, else `writeToolsUrl`, else `readToolsUrl`; the other kinds use `writeToolsUrl`, else `readToolsUrl`. Pods still only connect to the Outpost.
     - Update `recordReport()` to persist `lastOutput` only when supplied on a report (never overwriting on heartbeats where it is omitted).
   - **Pod runtime (`packages/pod`):**
@@ -61,7 +64,7 @@ flowchart LR
   PG[("Postgres 18\nWorkspace (partial unique desk)\nWorkspaceBranch · Message")]
   K8S["K8s API\nns: sofa-workspaces"]
 
-  subgraph desk_pod ["Desk Pod ws-&lt;id&gt; (kind: desk, small 1Gi, 0 services, default branch)"]
+  subgraph desk_pod ["Desk Pod ws-&lt;id&gt; (kind: desk, 1Gi, 0 services, default branch)"]
     PI["Pi TUI (pi-bridge)"]
     AGENT["sofa-agent\n(/tmp/sofa-agent.sock 0600)"]
     PI <-->|"tab state, output"| AGENT
@@ -85,10 +88,11 @@ flowchart LR
 | Module / Path | Owns | Must not |
 | --- | --- | --- |
 | `packages/contract` (`workspace-tools.ts`, `workspace.ts`, `project.ts`, `limits.ts`) | Definitions of the tools, `deskToolsUrl`, `MAX_LAST_OUTPUT_LENGTH`, optional non-nullable `lastOutput` on `WorkspaceReportSchema` | Accept a `project` or `kind` in a tool's input; import Node/HTTP/Prisma |
-| `apps/api/src/workspace-store.ts` & `workspace-manager.ts` | Atomic `openDesk()` (`Project FOR NO KEY UPDATE` + open desk `FOR UPDATE` + partial unique index), `effectiveSize()`, `selectPreviews()` zero-preview rule for desks, `findProjectWorkspaceDetail()`, `changeWorkspace()` with SQL `projectId` filter before `FOR UPDATE`, desk open-task cap (`10`), `lastOutput` persistence in `recordReport()` | Expose cross-project rows, `tokenHash`, or `previewToken`; lock cross-project rows; let a desk consume a `large` slot or `project.maxWorkspaces` |
+| `apps/api/src/workspace-store.ts` & `workspace-manager.ts` | Atomic `openDesk()` (`Project FOR NO KEY UPDATE` + open desk `FOR UPDATE` + partial unique index), `previewsOf()` zero-preview rule for desks, `findProjectWorkspaceDetail()`, `changeWorkspace()` with SQL `projectId` filter before `FOR UPDATE`, desk open-task cap (`10`), `lastOutput` persistence in `recordReport()` | Expose cross-project rows, `tokenHash`, or `previewToken`; lock cross-project rows; let a desk consume `project.maxWorkspaces` |
 | Metorial | Which agents get `sofa-workspaces`, and which of its tools | See a call or its answer |
 | `apps/api/src/workspace-tools.ts` | Answering the tools' calls for the workspace that the Outpost identified, bounded text answers, one log line per call | Log prompts, message text, `lastOutput` or tokens; offer deletion, project edits, settings or pauses |
-| `apps/api/src/workspace-manifests.ts` | Setting `SOFA_WORKSPACE_KIND` & `sofa.k-labs.io/kind`, enforcing `effectiveSize()` and `preparedRunId = null` in `buildPvc()`/`buildPod()`, building `desk` pods as `small` with 0 services, no `devCommand`, no preview URLs, and keeping `setupCommand` only for `small` projects | Clone prepared copies into a `5Gi` desk PVC, start project services on a desk, or run `setupCommand` on a `large` project desk |
+| `apps/api/src/workspace-manifests.ts` | Setting `SOFA_WORKSPACE_KIND` & `sofa.k-labs.io/kind`, `projectOfKind()`, which gives `buildPvc()` and `buildPod()` the project as a desk gets it: `DESK_RESOURCES`, 0 services, no `devCommand`, no preview URLs, and `setupCommand` only if the project fits in a desk | Clone prepared copies into a `5Gi` desk PVC, start project services on a desk, or run the `setupCommand` of a project that needs more than a desk has |
+| `packages/metorial` | The function that lists the tools in Metorial, and the script that publishes it | Answer a call, or run in Sofa
 | `packages/pod` (`protocol.ts`, `agent.ts`, `agent-connection.ts`, `pi-bridge.ts`) | One-shot `output` messages in `sofa-agent`, `lastOutput` capture on non-aborted `agent_settled`, the desk's prompt section | Register tools; bundle Zod into `pi-bridge`/`agent-connection` |
 | `apps/cli` (`cli.ts`, `api.ts`, `workspaces.ts`) | `sofa desk <project> [--ssh] [--no-attach] [--json]`, flag validation, cache upsert, neutral `--no-attach` output, handoff to `attachWorkspace()` | Talk to Kubernetes directly or auto-retry a failed desk silently |
 
@@ -119,7 +123,7 @@ erDiagram
 ```mermaid
 stateDiagram-v2
   [*] --> queued: POST /v1/projects/:name/desk\n(no open desk, !paused)
-  queued --> starting: slot free\n(small 1Gi, 0 services, no prepared copy)
+  queued --> starting: slot free\n(1Gi, 0 services, no prepared copy)
   starting --> running: ready=true (Pi TUI)
   running --> sleeping: 30m idle or sofa sleep
   sleeping --> asleep: pod gone (PVC kept)
@@ -163,19 +167,14 @@ Additive, with a higher `MIN_CLI_VERSION`:
 - **`packages/contract/src/workspace-tools.ts`** (re-exported from `index.ts`): the tools of section 4, each with a name, a description and one of these inputs, which `apps/api` checks on each call. None takes a project or a kind.
 
 ```ts
-const Reference = z.strictObject({workspace: WorkspaceRefSchema});
-const LongText = TextSchema.trim().min(1).max(32_768);
-
-export const WORKSPACE_TOOL_INPUTS = {
-  workspace_list: z.strictObject({
-    includeArchived: z.boolean().default(false),
-    limit: z.int().min(1).max(100).default(50),
-  }),
-  workspace_read: Reference,
-  workspace_start: z.strictObject({prompt: LongText, name: WorkspaceNameSchema.optional()}),
-  workspace_message: z.strictObject({workspace: WorkspaceRefSchema, text: LongText}),
-  workspace_wake: Reference,
-};
+export const WORKSPACE_TOOLS = {
+  workspaceStart: {
+    name: 'workspace_start',
+    description: 'Start a new task in this project, …',
+    input: z.strictObject({prompt: LongTextSchema, name: WorkspaceNameSchema.optional()}),
+  },
+  // …and the 9 others of section 4
+} as const satisfies Record<string, ToolDefinition>;
 ```
 
 ### 3. Control Plane Private API, Sizing & Manifests (`apps/api`)
@@ -184,7 +183,7 @@ export const WORKSPACE_TOOL_INPUTS = {
 
 | Method & Path | Request | Success | Error codes |
 | --- | --- | --- | --- |
-| `POST /v1/projects/:name/desk` | No request body (matches `/wake` and `/sleep`) | `201` `Workspace` + `Location` (created), or `200` `Workspace` (existing/woken) | `404 NOT_FOUND`, `409 SOFA_PAUSED \| PROJECT_PAUSED` |
+| `POST /v1/projects/:name/desk` | No request body (matches `/wake` and `/sleep`) | `201` `Workspace` + `Location` (created), or `200` `Workspace` (existing/woken) | `404 NOT_FOUND`, `409 PROJECT_PAUSED` |
 
 **Atomic `openDesk(database, projectName)` (`workspace-store.ts` & `workspace-manager.ts`):**
 1. Validate `projectName` (`ProjectNameSchema`, invalid -> `null` -> `404`).
@@ -193,9 +192,9 @@ export const WORKSPACE_TOOL_INPUTS = {
    - Query and lock the existing open desk in one step: `WHERE projectId = project.id AND kind = 'desk' AND state <> 'archived'` with `.forUpdate()`.
    - **If found** (explicit handling of every non-`archived` `WorkspaceState`):
      - `running | starting | queued | failed | proposed`: return `{ workspace, created: false }` unchanged (a `running` desk still opens when paused; a `failed` desk is returned with its `failureReason` so the CLI tells Nathan to run `sofa retry` or `sofa rm` instead of silently hiding crash reasons).
-     - `asleep | sleeping`: run `wakeLocked(tx, locked)` on the already-locked desk row (enforcing `Settings.paused` / `Project.paused` -> `409`), returning `{ workspace, created: false }`.
+     - `asleep | sleeping`: run `wakeLocked(tx, locked)` on the already-locked desk row (enforcing `Project.paused` -> `409`), returning `{ workspace, created: false }`.
    - **If not found:**
-     - Enforce `findPause(settings, project)` (`409 SOFA_PAUSED | PROJECT_PAUSED`).
+     - Enforce `findPause(project)` (`409 PROJECT_PAUSED`).
      - Derive desk name: `deriveDeskName(project.name, attempt)` — base `<slug(project.name, max 25)>-desk` on attempt 1 (e.g., `watch-club-desk`, `life-desk`), or `<slug(project.name, max 20)>-desk-<4hex>` on subsequent attempts (always valid `WorkspaceNameSchema`, `<= 30` chars).
      - Insert `Workspace` (`kind: 'desk'`, `state: 'queued'`, `prompt: null`, `previewToken: randomBytes(16).toString('hex')`, `lastActiveAt: now()`).
      - Insert `WorkspaceBranch` rows for every `project.repos[]` with **`branch: repo.defaultBranch`** (preserving `direct` commit workflow for life projects and `branches` `pre-push` guardrail for code projects).
@@ -208,22 +207,22 @@ export const WORKSPACE_TOOL_INPUTS = {
 - `listProjectWorkspaces(projectId, {includeArchived, limit})` returns `{workspaces, total}`, latest first. `findProjectWorkspaceDetail(projectId, idOrName)` returns the workspace, `lastOutput`, its 20 latest messages, oldest first, and how many it has, or `null`.
 - Thread optional `{ projectId?: string }` into `changeWorkspace()` (filtering `projectId` in the SQL `WHERE` clause *before* `.forUpdate()`, so cross-project targets are never locked and immediately return `null`).
 - Thread optional `{ projectId?: string; senderWorkspaceId?: string }` into `createMessage()` and `{ projectId?: string }` into `wakeWorkspace()`:
-  - In `createMessage()`: reject `locked.id === senderWorkspaceId` with `CANNOT_MESSAGE_SELF`, and reject `locked.kind === 'job' || locked.kind === 'triage'` or `!canRun(locked.state)` with `WORKSPACE_NOT_MESSAGEABLE` **before** checking `Settings.paused` / `Project.paused`.
+  - In `createMessage()`: reject `locked.id === senderWorkspaceId` with `CANNOT_MESSAGE_SELF`, and reject `locked.kind === 'job' || locked.kind === 'triage'` or `!canRun(locked.state)` with `WORKSPACE_NOT_MESSAGEABLE` **before** checking `Project.paused`.
   - In `wakeWorkspace()`: reject `locked.kind === 'job' || locked.kind === 'triage'` or `!canRun(locked.state)` with `WORKSPACE_NOT_WAKEABLE` **before** checking pauses.
 - In `createWorkspace()`: accept optional `{ maxOpenTasks?: number }`. When set (by `workspace_start` with `MAX_DESK_OPEN_TASKS = 10`), lock the `Project` row with `.forNoKeyUpdate()` inside the insert transaction and count `WHERE projectId = project.id AND kind = 'task' AND state <> 'archived'`; if `>= maxOpenTasks`, throw `WorkspaceRefusalError('DESK_TASK_LIMIT_REACHED', ...)`.
 
 **Desk sizing, slots, previews & pod manifests (`workspace-store.ts`, `workspace-manifests.ts`):**
-- Pure helper `effectiveSize(kind: WorkspaceKind, projectSize: Project['size']): Project['size']` returns `'small'` when `kind === 'desk'`, else `projectSize`.
+- `projectOfKind(project, kind)` in `workspace-manifests.ts` returns the project as it is, or for a desk with `DESK_RESOURCES` and without what a desk does not run. `buildPvc()` and `buildPod()` both start from it.
   - Used in `toWorkspace()`, `fillSlots()`, and enforced defensively inside both `buildPvc()` (`5Gi`) and `buildPod()` (`1Gi` memory limit, `100m` CPU / `128Mi` memory request).
-  - In `fillSlots()`: `kind === 'desk'` neither consumes a `large` slot nor counts against `project.maxWorkspaces` (both when tallying active pods and when checking slots for queued workspaces—at most 1 open desk per project exists, and a project with `maxWorkspaces: 1` must still be able to run a task alongside its running desk). `Settings.paused` and `Project.paused` still gate desk scheduling identically to all other workspaces.
-- In `selectPreviews()` (`workspace-store.ts`): select `kind` alongside `id`, `name`, `state`, `version`, `previewToken`, and return `previews: row.kind === 'desk' ? [] : (project?.previews ?? [])` in both `findWorkspacePreviews()` and `findWorkspaceByPreviewToken()` so BOTH `GET /v1/workspaces/:idOrName/urls` and `public-server.ts` enforce zero desk previews from a single place.
+  - In `fillSlots()`: `kind === 'desk'` neither needs a slot of nor counts against `project.maxWorkspaces` (both when tallying active pods and when checking slots for queued workspaces—at most 1 open desk per project exists, and a project with `maxWorkspaces: 1` must still be able to run a task alongside its running desk). `Project.paused` still gates desk scheduling identically to all other workspaces.
+- `previewsOf()` (`workspace-store.ts`) decides the previews of a workspace. Select `kind` alongside `id`, `name`, `state`, `version`, `previewToken`, and return `previews: row.kind === 'desk' ? [] : (project?.previews ?? [])` in both `findWorkspacePreviews()` and `findWorkspaceByPreviewToken()` so BOTH `GET /v1/workspaces/:idOrName/urls` and `public-server.ts` enforce zero desk previews from a single place.
 - In `findStartingWorkspace()` **and** defensively inside `buildPod()`: desks always use `effectivePreparedRunId = null` (never clones a multi-GB prepared copy into a `5Gi` desk PVC).
 - In `buildPod()`:
   - Add `SOFA_WORKSPACE_KIND: workspace.kind` to `workspace` container env (for all workspace kinds) and `'sofa.k-labs.io/kind': workspace.kind` to pod/PVC metadata labels.
   - When `workspace.kind === 'desk'`:
-    - Always enforce `effectiveSize(workspace.kind, workspace.size)` (`'small'`) and `effectivePreparedRunId = null`.
+    - Always use `DESK_RESOURCES` and `preparedRunId = null`.
     - Pass empty `services` to `buildInitContainer` (creates only `/workspace/home` and `/workspace/repos`) and `buildServiceContainers` (0 service containers), and omit `SOFA_PREVIEW_URL_*`.
-    - In `buildBootConfig()`: always set `devCommand: null`. For **`large` projects**, also set `setupCommand: null` (keeping planning desks fast and lightweight without heavy build/DB setup). For **`small` projects**, keep `project.setupCommand` so life projects can initialize notes/tools at their desk.
+    - In `buildBootConfig()`: always set `devCommand: null`. Keep `project.setupCommand` only if `fitsResources(project.resources, DESK_RESOURCES)`: the memory limit and the disk of the project are at most those of a desk. So life projects can initialize notes/tools at their desk, and desks of code projects start without a heavy build or database.
   - Keeps `project.secretName` (`envFrom`), `SOFA_CHEZMOI_REPO`, `SOFA_GATEWAY_SSH_PUBLIC_KEY`, SSH port `2222`, `restartPolicy: 'Always'`, `terminationGracePeriodSeconds: 30`, `hostUsers: false`, and `restricted` PSS.
 - In `apps/api/src/github.ts`: no changes needed (`kind === 'desk'` already receives `write` for `branches`/`direct` repos and `read` for `read` repos, with `klabs` unconditionally denied; `boot.ts` already installs the `pre-push` guardrail on `branches` repos and leaves `direct` repos free to push to `defaultBranch`).
 
@@ -232,7 +231,7 @@ export const WORKSPACE_TOOL_INPUTS = {
 **A tool has two halves**, as in [INF-79](2026-12-26-inf-79-phones-from-a-mac.md). Metorial holds its definition, in the custom provider `sofa-workspaces`, so a project's endpoint and its filters decide which agents get it. The Outpost in `sofa-api` answers its calls, so they never reach Metorial.
 
 - **The Outpost only answers a tool that Metorial listed for that connection**, under the name it was listed with, as Metorial can add a prefix. It keeps that list for a minute, and gets it first if a call comes without one. Any other call goes to Metorial. `INF-72` and `INF-79` share this: whichever comes first builds it.
-- **The provider in Metorial** is a hosted function that lists the tools, and answers a call with an error that says to connect through Sofa. A script publishes a new version when a definition changes.
+- **The provider in Metorial** is a hosted function that lists the tools, and answers a call with an error that says to connect through Sofa. `METORIAL_API_KEY=… pnpm --filter @sofa/metorial publish-tools` publishes a new version after a change of a definition.
 - **Which agents:** those whose endpoint has the provider: `triage` uses `readToolsUrl`; a `desk` uses `deskToolsUrl`, else `writeToolsUrl`, else `readToolsUrl`; the other kinds use `writeToolsUrl`, else `readToolsUrl`. No endpoint, no tools from Metorial. `INF-70`'s setup of a pod uses the same rule, so that a project with only `deskToolsUrl` still gives its desk tools. The tokens of the endpoints are in `Secret/sofa-metorial` (namespace `sofa`), which only `sofa-api` gets, and never in `project.secretName`.
 
 ```mermaid
@@ -256,7 +255,7 @@ sequenceDiagram
 | `workspace_wake` | `{ workspace }` | Wakes it without a message |
 
 - **Only the caller's project**, in the SQL and before any lock. A workspace of another project is "not found", as one that doesn't exist.
-- **Refusals** are tool errors with a code and a reason: `SOFA_PAUSED`, `PROJECT_PAUSED`, `DESK_TASK_LIMIT_REACHED`, `NOT_FOUND`, `WORKSPACE_ALREADY_EXISTS`, `CANNOT_MESSAGE_SELF`, `WORKSPACE_NOT_MESSAGEABLE`, `WORKSPACE_NOT_WAKEABLE`. The last three come before the check for pauses.
+- **Refusals** are tool errors with a code and a reason: `VALIDATION_ERROR`, `PROJECT_PAUSED`, `DESK_TASK_LIMIT_REACHED`, `NOT_FOUND`, `WORKSPACE_ALREADY_EXISTS`, `CANNOT_MESSAGE_SELF`, `WORKSPACE_NOT_MESSAGEABLE`, `WORKSPACE_NOT_WAKEABLE`. The last three come before the check for pauses.
 - **Answers are bounded text:** `1_000` characters per prompt or message, `16_000` in all, with a mark where text was cut.
 - **Logs** have the IDs, the tool and the outcome, and never a prompt, a message, `lastOutput` or a token.
 - **No tool** deletes a workspace, changes a project or its settings, or pauses anything.
@@ -271,7 +270,7 @@ sequenceDiagram
 | `schedule_control` | `{ schedule, action: pause, resume or run }` | |
 | `schedule_delete` | `{ schedule }` | |
 
-They answer with the refusals of `ScheduleManager`, as tool errors.
+`schedule` is a name or an ID. They answer with the refusals of `ScheduleManager`, as tool errors.
 
 ### 5. Pod Runtime & Desk Prompt (`packages/pod`)
 
@@ -282,8 +281,8 @@ They answer with the refusals of `ScheduleManager`, as tool errors.
   - On `message_end` (`event.message.role === 'assistant'`), extract concatenated text blocks from `event.message.content`, strip `\0`, trim, and cap with `.slice(0, MAX_LAST_OUTPUT_LENGTH).replace(/[\uD800-\uDBFF]$/, '').trimEnd()`.
   - On `agent_settled`: if `!event.aborted && lastAssistantText`, emit one-shot `connection?.sendOutput(lastAssistantText, isPrimary)` and clear `lastAssistantText` (not sent on aborted turns or intermediate tool-calling turns).
 - In `agent.ts`:
-  - On receiving `{ type: 'output', text, primary }`: accept when `primary === true` OR when no connected tab in `this.tabs` has `primary === true`. Store `this.latestOutput = text`, increment `this.outputSeq`, and call `this.wait.abort()` immediately so `reportForever` sends the update right away (after `debounceMs`, never waiting 60 s for the next heartbeat).
-  - Include `lastOutput` in `POST /internal/report` ONLY while `outputSeq > reportedOutputSeq`, advancing `reportedOutputSeq` after `sendReport` succeeds so subsequent 60 s heartbeats omit `lastOutput`.
+  - On receiving `{ type: 'output', text, primary }`: accept when `primary === true` OR when no connected tab in `this.tabs` has `primary === true`. Store `this.unreportedOutput = text`, and call `this.wait.abort()` immediately so `reportForever` sends the update right away (after `debounceMs`, never waiting 60 s for the next heartbeat).
+  - Include `lastOutput` in `POST /internal/report` ONLY while `unreportedOutput` is set. Forget it after `sendReport` succeeds, unless a newer one replaced it meanwhile, so subsequent 60 s heartbeats omit `lastOutput`. Also forget it when the API answers `400`, as an API older than the pod does: the states must still arrive.
 - In `recordReport()` (`workspace-store.ts`): update `Workspace.lastOutput` only when `report.lastOutput !== undefined`.
 - Non-interactive `job`/`triage` pods (`pi --print`) do not run `pi-bridge` in TUI mode and leave `Workspace.lastOutput` as `null`.
 
@@ -308,12 +307,12 @@ They answer with the refusals of `ScheduleManager`, as tool errors.
 | Desk tries to delete a workspace, edit project YAML, change settings, or reach `:8081` | No tool does it; `CiliumNetworkPolicy/sofa-workspaces` blocks `:8081`. |
 | Desk tries to message itself | `workspace_message` answers `CANNOT_MESSAGE_SELF`, before pause checks. |
 | Desk tries to message or wake a `job` or `triage` workspace | `WORKSPACE_NOT_MESSAGEABLE` or `WORKSPACE_NOT_WAKEABLE`, before pause checks. `workspace_list` and `workspace_read` still work (`lastOutput: null` for `pi --print` pods). |
-| Global or project pause (`INF-78`) is active | `sofa desk` still attaches to an already-`running` desk, but creating/waking a desk, `workspace_start`, `workspace_wake`, and `workspace_message` to an `asleep`/`sleeping` target answer `SOFA_PAUSED` or `PROJECT_PAUSED`. |
+| The project is paused (`INF-78`) | `sofa desk` still attaches to an already-`running` desk, but creating/waking a desk, `workspace_start`, `workspace_wake`, and `workspace_message` to an `asleep`/`sleeping` target answer `PROJECT_PAUSED`. |
 | Two concurrent `sofa desk <project>` calls when no desk exists | `Project FOR NO KEY UPDATE` + `Workspace_one_open_desk_per_project` partial unique index guarantee one desk row; both callers receive the same desk (`201` + `200`). |
 | Desk archived (`sofa rm`), then `sofa desk <project>` called again | Partial unique index allows the new desk; name collision with archived `<project>-desk` automatically suffixes `-<4hex>`. |
 | Desk token revoked mid-tool-call (sleep, crash, or `rm`) | The Outpost refuses the token with `401`, and Pi gets a tool error. |
 | Desk pod pushes on `access: 'branches'` vs `access: 'direct'` | `branches`: `boot.ts` installs `pre-push` hook blocking `defaultBranch` (GitHub branch protection enforces server-side). `direct`: commits/pushes to `defaultBranch` allowed (life project notes). `read`: read-only GitHub token. |
-| Preview request hits a desk's `previewToken` or `/urls` | `selectPreviews()` returns `previews: []` for `kind === 'desk'`, blocking both `/urls` and `public-server.ts` from one place. |
+| Preview request hits a desk's `previewToken` or `/urls` | `previewsOf()` returns `[]` for `kind === 'desk'`, blocking both `/urls` and `public-server.ts` from one place. |
 
 ## Key Decisions & Assumed Defaults
 
@@ -321,10 +320,10 @@ They answer with the refusals of `ScheduleManager`, as tool errors.
 - **MCP tools defined in Metorial, not tools built into Pi** (changed on 2026-12-26): all agents get their tools in one way, and a project's Metorial configuration decides who gets which. The Outpost answers them, so prompts and answers stay in the cluster. The cost is waiting for `INF-70`.
 - **An endpoint of its own for desks (`deskToolsUrl`)**: tasks and desks would otherwise share `writeToolsUrl`, and Metorial couldn't give the tools to desks only. It's optional: a life project's desk can use the same endpoint as its other workspaces.
 - **No request body on `POST /v1/projects/:name/desk`:** Matches `/wake` and `/sleep` cleanly without a one-off `OpenDeskRequestSchema`.
-- **Small vs large project desks:** Every desk runs as `small` (`1Gi` RAM, `5Gi` PVC, 0 services, 0 previews, `devCommand: null`, `preparedRunId: null`) and is exempt from `maxLargeWorkspaces` and `project.maxWorkspaces`. **`large` project desks** also strip `setupCommand` so code/app desks stay fast (~3 s boot) planning pods that never burn 1 of `kflix`'s 4 `large` slots. **`small` project desks** keep `setupCommand` so life projects can initialize notes/tools at their desk.
-- **Desk spawn safety cap (`10` open tasks per project):** Caps `workspace_start` at `10` open (`state <> 'archived'`) tasks per project (`DESK_TASK_LIMIT_REACHED`) so a prompt-injected or looping desk can never spawn unbounded task pods even on `small` projects with `maxWorkspaces: null`.
+- **The same small resources for every desk:** `1Gi` RAM, `5Gi` PVC, 0 services, 0 previews, `devCommand: null`, `preparedRunId: null`, and exempt from `project.maxWorkspaces`. A desk whose project needs more memory or disk than that also has no `setupCommand`, so code/app desks stay fast (~3 s boot) planning pods. The others keep it, so life projects can initialize notes/tools at their desk.
+- **Desk spawn safety cap (`10` open tasks per project):** Caps `workspace_start` at `10` open (`state <> 'archived'`) tasks per project (`DESK_TASK_LIMIT_REACHED`) so a prompt-injected or looping desk can never spawn unbounded task pods even on projects with `maxWorkspaces: null`.
 - **Inspecting workspaces via DB `lastOutput` (one-shot `output` message <= `4_000` chars on non-aborted `agent_settled`) + recent `messages` instead of Kubernetes `pods/log`:** Interactive `task` pods run Pi inside tmux (so `pods/log` doesn't contain Pi's chat anyway), works for `asleep` and 0-repo workspaces, and requires zero new Kubernetes RBAC (`pods/log`). Non-interactive `job`/`triage` pods (`pi --print`) leave `lastOutput: null`.
-- **Desk-created/woken work respects `Settings.paused` & `Project.paused`, and desk messages use `source: 'user'`:** Matches `INF-78` (pause is a single global/project stop switch) while keeping human-directed desk messages separate from unattended webhook wake loops (`autoWakesInARow`).
+- **Desk-created/woken work respects `Project.paused`, and desk messages use `source: 'user'`:** Matches `INF-78` (a pause stops all new work of a project) while keeping human-directed desk messages separate from unattended webhook wake loops (`autoWakesInARow`).
 - **`sofa desk <project>` does not auto-retry a `failed` desk:** Surfaces `failureReason` clearly so Nathan chooses `sofa retry` (preserving PVC) or `sofa rm` (fresh desk).
 - **Metorial decides, not the kind of workspace:** if a task's endpoint has these tools, it can use them within its project. The cap on open tasks holds for all.
 
@@ -337,11 +336,11 @@ They answer with the refusals of `ScheduleManager`, as tool errors.
 **Automated checks & Vitest + Postgres 18 tests (`nat-e/sofa`, `pnpm check`, `pnpm test`, `pnpm build`):**
 - [ ] **Migration & schema:** `prisma db migrate --no-advance-ref` and `prisma db verify` pass on Postgres 18 using wire naming (`name: "Workspace_one_open_desk_per_project"`); SQL test confirms the partial unique index rejects a second open `kind = 'desk'` row for the same `projectId`, permits multiple `task`/`job` rows, and permits a new `desk` after the prior one is `archived`.
 - [ ] **Private `POST /v1/projects/:name/desk` & lifecycle (Postgres 18 + fake `WorkspaceCluster`):**
-  - Creates a `desk` (`201`, no request body) with `branch = repo.defaultBranch` on every repo, `size = 'small'` even for `large` projects, and `<project>-desk` naming; concurrent calls return the single desk (`201` + `200`).
+  - Creates a `desk` (`201`, no request body) with `branch = repo.defaultBranch` on every repo and `<project>-desk` naming; concurrent calls return the single desk (`201` + `200`).
   - Re-calling returns `200` on `running`/`queued`/`starting`/`failed`/`proposed` (preserving `running` even while paused; not auto-retrying `failed`), wakes `asleep`/`sleeping` (`200`, or `409` when paused), and after `DELETE` creates a fresh desk with `-<4hex>` fallback on name collision.
-  - `fillSlots()` starts a `desk` for a `large` project even when `large` slots are at `4/4` and `project.maxWorkspaces` is reached, **and** a running `desk` does NOT consume `project.maxWorkspaces` for a queued `task` (e.g., `maxWorkspaces: 1` with a running `desk` still promotes a queued `task` to `starting`).
-  - `selectPreviews()` returns `previews: []` for `kind === 'desk'` in both `findWorkspacePreviews()` (`/urls`) and `findWorkspaceByPreviewToken()` (`public-server.ts`).
-  - `findStartingWorkspace()` returns `preparedRunId: null`; `buildPvc()` and `buildPod()` defensively enforce `effectiveSize()` (`small`) and `preparedRunId = null`, set `SOFA_WORKSPACE_KIND` and `sofa.k-labs.io/kind`, omit services/`devCommand`/preview URLs, strip `setupCommand` on `large` projects, and keep `setupCommand` on `small` projects.
+  - `fillSlots()` starts a `desk` even when `project.maxWorkspaces` is reached, **and** a running `desk` does NOT consume `project.maxWorkspaces` for a queued `task` (e.g., `maxWorkspaces: 1` with a running `desk` still promotes a queued `task` to `starting`).
+  - `previewsOf()` returns `[]` for `kind === 'desk'` in both `findWorkspacePreviews()` (`/urls`) and `findWorkspaceByPreviewToken()` (`public-server.ts`).
+  - `findStartingWorkspace()` returns `preparedRunId: null`; `buildPvc()` and `buildPod()` defensively enforce `DESK_RESOURCES` and `preparedRunId = null`, set `SOFA_WORKSPACE_KIND` and `sofa.k-labs.io/kind`, omit services/`devCommand`/preview URLs, and keep `setupCommand` only for projects that fit in a desk.
 - [ ] **Workspace tools (Postgres 18, with a fake Metorial that lists tools):**
   - The Outpost answers a listed tool itself, also with a prefix in its name, and on the first call after `sofa-api` restarts. The fake Metorial never sees these calls. It does get a call to a tool it didn't list.
   - A revoked token, or one of a `sleeping` workspace, gets `401`.
@@ -358,7 +357,7 @@ They answer with the refusals of `ScheduleManager`, as tool errors.
 
 **Live end-to-end verification on `klabs-kflix-2770800`:**
 - [ ] **Metorial:** adding `sofa-workspaces` to a project's desk endpoint gives its desk the tools, without a change in Sofa, and filtering one out takes it away. Metorial's trace of the session shows none of their calls.
-- [ ] **Live project desk & follow-up E2E:** run `sofa desk watch_club` -> attaches to `watch-club-desk` (`small` pod, 0 services, on `main`, `pre-push` hook protecting `main`); ask Pi to start a task -> `workspace_start` creates a `task` workspace on `sofa/<name>`; wait for it to finish and sleep -> ask desk how it went (`workspace_read` shows `lastOutput` and status) and ask desk to send a follow-up (`workspace_message` wakes the sleeping task and delivers the message to its first Pi tab).
+- [ ] **Live project desk & follow-up E2E:** run `sofa desk watch_club` -> attaches to `watch-club-desk` (`1Gi` pod, 0 services, on `main`, `pre-push` hook protecting `main`); ask Pi to start a task -> `workspace_start` creates a `task` workspace on `sofa/<name>`; wait for it to finish and sleep -> ask desk how it went (`workspace_read` shows `lastOutput` and status) and ask desk to send a follow-up (`workspace_message` wakes the sleeping task and delivers the message to its first Pi tab).
 - [ ] **Cross-project check:** from inside `watch-club-desk`, the tools can't see or touch a second project's workspaces, and a `task` whose endpoint lacks them has none.
 
 **High-risk areas (human diff check required):** which calls the Outpost answers or forwards, SQL `projectId` scoping in `apps/api/src/workspace-tools.ts` and `workspace-store.ts`, wire-named partial unique index migration SQL, `openDesk()` and `maxOpenTasks` concurrency/locking, and logs never having prompts, message text, or `lastOutput`.

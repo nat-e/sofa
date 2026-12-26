@@ -30,8 +30,7 @@ resources:
   - Any limit of Sofa's own on total CPU, memory or disk. `maxWorkspaces` and the pauses of projects and schedules stay as they are.
   - Changing the disk of a workspace that exists. The storage class sets the quota once and has `allowVolumeExpansion: false`.
   - Different values per service, workspace, job or prepare.
-- **To revise before they are built:**
-  - [INF-72](2026-12-25-inf-72-project-desk.md) gives desks the `small` size, runs the setup command only for `small` projects, and checks the global pause.
+- **To revise before it is built:**
   - [INF-79](2026-12-26-inf-79-phones-from-a-mac.md) keeps the CPU of the last connected Mac in `Settings`.
 
 ## Architecture & Boundaries

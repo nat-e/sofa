@@ -128,10 +128,16 @@ stateDiagram-v2
 ```
 
 - **What Pi is doing** is a second, separate value: `idle`, `working`, `background`, `waiting`, `done` or `error`, the same as in `agent-tmux`. `sofa-agent` watches every tab and reports only the most urgent, so the database doesn't know about tabs.
-- **Slots** are counted from the database, for each project's `maxWorkspaces`: `starting`, `running` and `sleeping` hold one.
+- **Slots** are counted from the database, for each project's `maxWorkspaces`: `starting`, `running` and `sleeping` hold one. A desk needs none.
 - **Kubernetes decides whether a workspace fits** on a server, from the CPU and memory its project requests ([INF-81](specs/2026-12-26-inf-81-project-resources.md)). One that finds no room for 5 minutes is `failed`, with the reason.
 - **A message or attach while `sleeping`** is stored, and the workspace goes back to `queued` as soon as the pod has stopped. Nothing is lost.
 - **A loop compares the database with the cluster** every 30 seconds. A pod that disappeared makes its workspace `failed`, frees the slot and alerts me. Pods and volumes without a workspace are deleted. Names come from the workspace's ID, so repeating a step is safe.
+
+### Desks
+
+`sofa desk <project>` opens the project's desk, and creates or wakes it if needed. A desk only runs Pi: it has no services, dev stack, previews or prepared copy, and always the same small resources ([INF-72](specs/2026-12-25-inf-72-project-desk.md)). It only runs the setup command of a project that needs no more than that.
+
+It can read what other workspaces of its project last said, also while they sleep: `sofa-agent` reports the start of Pi's last answer after each run.
 
 ### Starting
 
@@ -270,6 +276,7 @@ erDiagram
     enum state
     enum agentState
     string waitingFor
+    string lastOutput "the start of Pi's last answer"
     string prompt "first message to Pi"
     int version "stops two changes at once"
     string tokenHash
@@ -346,7 +353,7 @@ JSON. `/v1` changes only add fields: the CLI ignores those it doesn't know, and 
 
 | Port | Routes |
 | --- | --- |
-| **Private**, through the gateway | `projects`, `projects/:name/{prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
+| **Private**, through the gateway | `projects`, `projects/:name/{desk,prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
 | **Internal**, workspace pods with their own token | `report`, `messages`, `provider-tokens`, `git-credential`, `mcp` |
 | **Public** | `POST /webhooks/metorial` on `sofa.k-labs.io`, and previews on `<preview-domain>` |
 
@@ -392,7 +399,9 @@ Pi has one MCP server configured: the Outpost, in the control plane. Metorial's 
 | `schedule_*` | Manage the caller's project's schedules | Desks |
 | `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md)) | Test mobile apps on phones that a Mac lends | Projects with a mobile app |
 
-A tool only ever acts in the project of the workspace that calls it.
+A tool only ever acts in the project of the workspace that calls it. None starts a task in a project that has 10 open ones.
+
+Their definitions are in `packages/contract`, and `METORIAL_API_KEY=… pnpm --filter @sofa/metorial publish-tools` publishes them to Metorial.
 
 An agent can never change a project's settings: a desk reads outside text too, and the settings decide repos, commands and secrets. Private tool calls are written to the logs, which the cluster already collects.
 
