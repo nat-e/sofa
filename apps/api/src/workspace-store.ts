@@ -1663,9 +1663,9 @@ export type OnWorkspaceWaiting = (event: WorkspaceWaitingEvent) => Promise<void>
 /**
  * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`, and
  * active. After a key press, events can wake it again. Keeps the last output of an earlier report if this
- * one has none. Tells `onWorkspaceWaiting` if the workspace runs
- * and has just begun to wait for the user. An error of `onWorkspaceWaiting` is only logged.
- * Returns false if its token was revoked since it authenticated.
+ * one has none. Tells `onWorkspaceWaiting` if the workspace runs and has just begun to wait for the user.
+ * An error of `onWorkspaceWaiting` is only logged. Returns false if its token was revoked since it
+ * authenticated.
  *
  * @throws {DatabaseUnavailableError}
  */
