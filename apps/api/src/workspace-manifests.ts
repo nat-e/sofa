@@ -315,13 +315,14 @@ interface PodParts {
 /** Returns a pod with everything that those of workspaces and prepares share, such as its isolation. */
 function assemblePod({
   metadata,
-  resources: {requests, limits},
+  resources,
   preparedRunId,
   lifecycle,
   initContainers,
   containers,
   runtime,
 }: PodParts) {
+  const {requests, limits} = resources;
   const volumes: Volume[] = [
     {name: 'workspace', persistentVolumeClaim: {claimName: metadata.name}},
     ...(preparedRunId === null

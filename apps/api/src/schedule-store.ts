@@ -15,8 +15,8 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {WorkspaceRefusalError} from './refusal.ts';
-import {createJobWorkspaceTx, findPauseOf} from './workspace-store.ts';
+import {findPause, WorkspaceRefusalError} from './refusal.ts';
+import {createJobWorkspaceTx} from './workspace-store.ts';
 
 /** The states of a job that has not ended. */
 const UNFINISHED_STATES: WorkspaceState[] = ['queued', 'starting', 'running', 'sleeping'];
@@ -192,7 +192,7 @@ export async function spawnScheduledWorkspace(
         const project =
           found &&
           (await tx.orm.public.Project.where({id: found.projectId})
-            .select('id')
+            .select('id', 'name', 'paused')
             .forKeyShare()
             .first());
         const schedule =
@@ -205,7 +205,7 @@ export async function spawnScheduledWorkspace(
           return null;
         }
 
-        const pause = await findPauseOf(tx, {projectId: project.id});
+        const pause = findPause(project);
         if (pause) {
           throw pause;
         }

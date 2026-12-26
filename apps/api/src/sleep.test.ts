@@ -1,6 +1,7 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
+  type Resources,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   WorkspaceMessageSchema,
@@ -550,7 +551,7 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
     await post('taxes/sleep');
     await finishStopping(id);
     await reconciler.reconcileOnce();
-    const resources = {
+    const resources: Resources = {
       requests: {cpu: '1', memory: '4Gi'},
       limits: {cpu: '2', memory: '16Gi'},
       storage: '50Gi',

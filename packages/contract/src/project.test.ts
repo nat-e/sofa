@@ -6,10 +6,11 @@ import {
   ProjectSchema,
   parseProjectConfig,
 } from './project.ts';
+import type {Resources} from './resources.ts';
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
-const RESOURCES = {
+const RESOURCES: Resources = {
   requests: {cpu: '250m', memory: '3Gi'},
   limits: {cpu: null, memory: '8Gi'},
   storage: '25Gi',

@@ -926,7 +926,7 @@ export async function recordConnection(database: Database, id: string): Promise<
 }
 
 /** Returns the error that keeps a workspace of a project from starting now, or null. */
-export async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
+async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
   const project = await tx.orm.public.Project.where({id: projectId})
     .select('name', 'paused')
     .first();
@@ -1265,16 +1265,9 @@ export async function fillSlots(
         }
       }
 
-      const preparing = await tx.orm.public.Project.where(({preparingRunId}) =>
-        preparingRunId.isNotNull(),
-      )
-        .select('id')
-        .first();
-      if (onPreparing && !preparing) {
-        const prepare = await takePrepareSlot(tx);
-        if (prepare) {
-          await onPreparing(sqlExecutor(tx), prepare);
-        }
+      const prepare = onPreparing && (await takePrepareSlot(tx));
+      if (prepare) {
+        await onPreparing(sqlExecutor(tx), prepare);
       }
     }),
   );

@@ -1,13 +1,13 @@
 import {z} from 'zod';
 
-/** Returns the millicores of a CPU quantity such as `250m` or `0.5`, or null if it is not one. */
+/** Returns the millicores of a CPU quantity above 0 such as `250m` or `0.5`, or else null. */
 function parseCpu(quantity: string): bigint | null {
   const match = /^(?:(?<millicores>\d+)m|(?<cores>\d+)(?:\.(?<decimals>\d{1,3}))?)$/.exec(quantity);
   if (!match) {
     return null;
   }
   const {millicores, cores = '', decimals = ''} = match.groups ?? {};
-  return BigInt(millicores ?? cores + decimals.padEnd(3, '0'));
+  return BigInt(millicores ?? cores + decimals.padEnd(3, '0')) || null;
 }
 
 const BYTES_PER_UNIT = new Map([
@@ -16,25 +16,25 @@ const BYTES_PER_UNIT = new Map([
   ['Ti', 2n ** 40n],
 ]);
 
-/** Returns the bytes of a quantity of memory or storage such as `3Gi`, or null if it is not one. */
+/** Returns the bytes of a quantity of memory or storage above 0 such as `3Gi`, or else null. */
 function parseBytes(quantity: string): bigint | null {
   const [, amount = '', unit = ''] = /^(\d+)([MGT]i)$/.exec(quantity) ?? [];
   const bytesPerUnit = BYTES_PER_UNIT.get(unit);
-  return bytesPerUnit === undefined ? null : BigInt(amount) * bytesPerUnit;
+  return bytesPerUnit === undefined ? null : BigInt(amount) * bytesPerUnit || null;
 }
 
-/** Quantities are kept as the user wrote them. YAML reads one like `4` as a number. */
+// Quantities are kept as the user wrote them. YAML reads one like `4` as a number
 const CpuSchema = z.preprocess(
   value => (typeof value === 'number' ? `${value}` : value),
   z
     .string()
-    .refine(value => (parseCpu(value) ?? 0n) > 0n, 'Must be CPU cores above 0, such as 250m or 4'),
+    .refine(value => parseCpu(value) !== null, 'Must be CPU cores above 0, such as 250m or 4'),
 );
 
 const BytesSchema = z
   .string()
   .refine(
-    value => (parseBytes(value) ?? 0n) > 0n,
+    value => parseBytes(value) !== null,
     'Must be a whole number above 0 with Mi, Gi or Ti, such as 512Mi',
   );
 
@@ -64,7 +64,7 @@ export const ResourcesConfigSchema = z
 
 /** The resources of each workspace of a stored project. */
 export const ResourcesSchema = z.object({
-  /** What Kubernetes reserves for a workspace, services included. */
+  /** The CPU and memory that Kubernetes reserves for a workspace, services included. */
   requests: z.object({cpu: z.string(), memory: z.string()}),
   /** The most a workspace can use. Without a limit of CPU, `cpu` is null. */
   limits: z.object({cpu: z.string().nullable(), memory: z.string()}),

@@ -9,7 +9,7 @@ interface Changes {
 }
 
 /** Returns valid resources, except for these changes. */
-function resources({requests, limits, storage = '5Gi'}: Changes = {}) {
+function resources({requests = {}, limits = {}, storage = '5Gi'}: Changes = {}) {
   return {
     requests: {cpu: '100m', memory: '128Mi', ...requests},
     limits: {memory: '1Gi', ...limits},
@@ -140,8 +140,12 @@ describe('a request', () => {
     expect(invalidPaths(value)).toEqual([`requests.${resource}`]);
   });
 
-  it('is not compared with an invalid limit', () => {
-    expect(invalidPaths(resources({limits: {cpu: '1x', memory: '1GB'}}))).toEqual([
+  it.each([
+    ['1x', '1GB'],
+    ['0', '0Gi'],
+    ['0m', '0Mi'],
+  ])('is not compared with the invalid limits %s and %s', (cpu, memory) => {
+    expect(invalidPaths(resources({limits: {cpu, memory}}))).toEqual([
       'limits.cpu',
       'limits.memory',
     ]);

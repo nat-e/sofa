@@ -97,10 +97,19 @@ export async function requestNightlyPrepares(database: Database): Promise<void> 
 
 /**
  * Starts the requested prepare of the project whose copy is the oldest, in a transaction that holds
- * the lock of `fillSlots`. Returns null if none is requested.
+ * the lock of `fillSlots`. Returns null if none is requested, or if another one runs.
  */
 export async function takePrepareSlot(tx: Transaction): Promise<StartingPrepare | null> {
-  const requested = await tx.orm.public.Project.where({paused: false, preparingRunId: null})
+  const running = await tx.orm.public.Project.where(({preparingRunId}) =>
+    preparingRunId.isNotNull(),
+  )
+    .select('id')
+    .first();
+  if (running) {
+    return null;
+  }
+
+  const requested = await tx.orm.public.Project.where({paused: false})
     .where(({prepareRequest}) => prepareRequest.isNotNull())
     .select('id', 'setupCommand', 'prepareRequest')
     .include('repos', repos => repos.select('id'))
