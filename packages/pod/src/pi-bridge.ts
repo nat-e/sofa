@@ -1,8 +1,17 @@
 import {readFileSync} from 'node:fs';
-import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  NormalizedBuildSystemPromptOptions,
+} from '@earendil-works/pi-coding-agent';
 import type {AgentState} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
+import {
+  READ_METORIAL_SKILL_SNIPPET,
+  READ_METORIAL_SKILL_TOOL,
+  SkillStore,
+} from './metorial-skills.ts';
 import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE, type TabState} from './protocol.ts';
 
 /** The file with the project's instructions, which only exists when there are some. */
@@ -24,14 +33,28 @@ const RUN_START_TIMEOUT_MS = 10_000;
 interface BridgeOptions {
   socketPath: string;
   instructionsPath: string;
+  /** The file with the URL of `sofa-agent`'s MCP server, which only exists when the project has tools. */
+  mcpUrlPath: string;
+}
+
+/** The Metorial skills of a session of Pi. */
+interface SkillSession {
+  store: SkillStore;
+  /** Aborted at the end of the session, after which Pi's API throws. */
+  abort: AbortController;
+  /** The tools that Pi had at the start of the session. */
+  initialTools: string[];
 }
 
 /**
  * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, reloads Pi's config when it asks,
- * and adds the project's instructions to its prompt. Does nothing in a Pi that is not a tab, such as a
- * subagent.
+ * and adds the project's instructions to its prompt. Also gives Pi the project's Metorial skills, which
+ * is all it does in a Pi that is not a tab, such as that of a job or a subagent.
  */
-export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
+export function bridgePi(
+  pi: ExtensionAPI,
+  {socketPath, instructionsPath, mcpUrlPath}: BridgeOptions,
+): void {
   let connection: AgentConnection | undefined;
   let context: ExtensionContext | undefined;
   let isPrimary = false;
@@ -52,6 +75,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   let tabState: TabState = {state: 'idle'};
   const subagents = new Set<string>();
   const unsubscribe: Array<() => void> = [];
+  let skillSession: SkillSession | undefined;
 
   function connect(): void {
     connection = new AgentConnection(socketPath, tabState, {onMessage: deliver, onReloadRequest});
@@ -160,6 +184,69 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     connection?.acknowledgeReload({syncId, status}, reloadIfIdle);
   }
 
+  /** Starts to look for the Metorial skills, without waiting for them. */
+  function startSkills(ctx: ExtensionContext): void {
+    skillSession?.abort.abort();
+    const abort = new AbortController();
+    const store = new SkillStore({
+      mcpUrlPath,
+      signal: abort.signal,
+      onSkills() {
+        pi.registerTool(store.createReadTool());
+      },
+      onWarning(message) {
+        if (ctx.mode === 'tui') {
+          ctx.ui.notify(`Sofa: ${message}`, 'warning');
+        } else if (!process.stderr.isTTY) {
+          // On a terminal, this is a subagent in the process of a tab, whose screen it would break
+          console.error(message);
+        }
+      },
+    });
+    skillSession = {store, abort, initialTools: pi.getActiveTools()};
+    void store.discover();
+  }
+
+  /** Lists the Metorial skills in the prompt of the run that starts, if Pi has them in time. */
+  async function addSkills(
+    {store, abort, initialTools}: SkillSession,
+    options: NormalizedBuildSystemPromptOptions,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    await store.waitForDiscovery(signal);
+    if (abort.signal.aborted) {
+      return;
+    }
+    const section = store.renderPromptSection();
+    if (section === undefined || !canReadSkills(options, initialTools)) {
+      return;
+    }
+    // Missing if Pi got the tool after it had made these options
+    options.toolSnippets[READ_METORIAL_SKILL_TOOL] ??= READ_METORIAL_SKILL_SNIPPET;
+    options.sections.metorial_skills = section;
+  }
+
+  /** Returns whether the run that starts has the tool that reads skills. */
+  function canReadSkills(
+    {selectedTools, toolSnippets}: NormalizedBuildSystemPromptOptions,
+    initialTools: string[],
+  ): boolean {
+    const activeTools = pi.getActiveTools();
+    if (!activeTools.includes(READ_METORIAL_SKILL_TOOL)) {
+      return false;
+    }
+    if (selectedTools.includes(READ_METORIAL_SKILL_TOOL)) {
+      return true;
+    }
+    // Pi made the list before it got the tool, and then uses the active tools instead, unless an
+    // extension changed the list. Never add the tool here, as this would be such a change
+    const wasRegistered = toolSnippets[READ_METORIAL_SKILL_TOOL] !== undefined;
+    const isNarrowed = initialTools.some(
+      name => activeTools.includes(name) && !selectedTools.includes(name),
+    );
+    return !wasRegistered && !isNarrowed;
+  }
+
   pi.registerCommand(RELOAD_COMMAND, {
     description: "Reload Pi's config, as sofa sync does",
     async handler(_args, ctx) {
@@ -178,6 +265,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   });
 
   pi.on('session_start', (event, ctx) => {
+    startSkills(ctx);
     // Subagents in this process have another mode. Pi started by one of Pi's tools has the variable
     const {env} = process;
     if (ctx.mode !== 'tui' || env.PI_SESSION_ID) {
@@ -232,17 +320,20 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       openingPromptDeadline = Math.min(openingPromptDeadline, Date.now() + RUN_START_TIMEOUT_MS);
     }
   });
-  pi.on('before_agent_start', event => {
-    if (!connection) {
-      return;
+  pi.on('before_agent_start', async ({systemPromptOptions}, ctx) => {
+    // First, as `sofa-agent` must know at once that Pi works
+    if (connection) {
+      isBusy = true;
+      openingPromptDeadline = 0;
+      messageRunDeadline = 0;
+      hasFailed = false;
+      report('working');
+      if (instructions !== undefined) {
+        systemPromptOptions.sections.project_instructions = instructions;
+      }
     }
-    isBusy = true;
-    openingPromptDeadline = 0;
-    messageRunDeadline = 0;
-    hasFailed = false;
-    report('working');
-    if (instructions !== undefined) {
-      event.systemPromptOptions.sections.project_instructions = instructions;
+    if (skillSession) {
+      await addSkills(skillSession, systemPromptOptions, ctx.signal);
     }
   });
   pi.on('agent_start', () => {
@@ -292,7 +383,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     signal.addEventListener('abort', reloadSoon, {once: true});
   });
 
-  pi.on('session_shutdown', () => {
+  pi.on('session_shutdown', async () => {
     for (const stop of unsubscribe.splice(0)) {
       stop();
     }
@@ -302,6 +393,11 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     context = undefined;
     connection?.close();
     connection = undefined;
+
+    const ended = skillSession;
+    skillSession = undefined;
+    ended?.abort.abort();
+    await ended?.store.close();
   });
 }
 
