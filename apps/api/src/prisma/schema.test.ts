@@ -58,6 +58,7 @@ const WORKSPACE = {
   updatedAt: NOW,
 };
 const OTHER_WORKSPACE = {...WORKSPACE, name: 'a', tokenHash: null, previewToken: 'a'};
+const DESK = {...OTHER_WORKSPACE, kind: 'desk'};
 const BRANCH = {workspaceId: WORKSPACE_ID, repo: 'app', branch: 'sofa/fix'};
 const PROVIDER_TOKEN = {
   provider: 'openai',
@@ -126,6 +127,20 @@ it.each([
 
 it('stores a mount without a folder', async () => {
   await insert('ServiceMount', {...MOUNT, path: '/run', folder: null});
+});
+
+it('has one open desk for each project, and any number of other workspaces', async () => {
+  await insert('Workspace', DESK);
+  const another = {...DESK, name: 'b', previewToken: 'b'};
+  await expect(insert('Workspace', another)).rejects.toThrow(
+    'Workspace_one_open_desk_per_project_',
+  );
+
+  await insert('Workspace', {...another, name: 'c', previewToken: 'c', kind: 'task'});
+  await insert('Workspace', {...another, name: 'd', previewToken: 'd', kind: 'job'});
+  await insert('Workspace', {...another, name: 'e', previewToken: 'e', state: 'archived'});
+  await sql.query(`UPDATE "Workspace" SET state = 'archived' WHERE name = 'a'`);
+  await insert('Workspace', another);
 });
 
 it('creates a workspace that is queued', async () => {

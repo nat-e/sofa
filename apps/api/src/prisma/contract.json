@@ -350,6 +350,13 @@
                   }
                 }
               },
+              "deskToolsUrl": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "devCommand": {
                 "nullable": true,
                 "type": {
@@ -600,6 +607,9 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "deskToolsUrl": {
+                  "column": "deskToolsUrl"
                 },
                 "devCommand": {
                   "column": "devCommand"
@@ -1355,6 +1365,13 @@
                   }
                 }
               },
+              "lastOutput": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "name": {
                 "nullable": false,
                 "type": {
@@ -1544,6 +1561,9 @@
                 },
                 "lastActiveAt": {
                   "column": "lastActiveAt"
+                },
+                "lastOutput": {
+                  "column": "lastOutput"
                 },
                 "name": {
                   "column": "name"
@@ -1859,6 +1879,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "deskToolsUrl": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "devCommand": {
                   "codecId": "pg/text@1",
@@ -2652,6 +2677,11 @@
                     "precision": 3
                   }
                 },
+                "lastOutput": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "name": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -2777,6 +2807,15 @@
                 }
               ],
               "indexes": [
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "Workspace_one_open_desk_per_project_3f9960aa",
+                  "prefix": "Workspace_one_open_desk_per_project",
+                  "unique": true,
+                  "where": "kind = 'desk' AND state <> 'archived'"
+                },
                 {
                   "columns": [
                     "projectId"
@@ -2960,7 +2999,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "09094bdf94ce077c3fed70554a19c9c2c7dcc900aaf643675105df4928f31bd1"
+    "storageHash": "1823f8d624f531baf72becab331770ea3d4e1a0296d38ba82969139c608a0cc0"
   },
   "execution": {
     "executionHash": "7790dc0e13229c8f0abdd612377b9d73af89a2bbc0c16fe42a586580f8c0f4a9",

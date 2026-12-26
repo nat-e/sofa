@@ -39,6 +39,8 @@ model Project {
   secretName         String?
   readToolsUrl       String?
   writeToolsUrl      String?
+  /// The tools of its desk, or the write tools when null.
+  deskToolsUrl       String?
   /// No limit of its own when null.
   maxWorkspaces      Int?
   /// When its files were last prepared for new workspaces.
@@ -231,6 +233,8 @@ model Workspace {
   /// When it failed or was removed. The volume of a failed job is deleted 7 days later.
   endedAt           DateTime?
   lastActiveAt      DateTime
+  /// The end of Pi's last answer that it finished, for a desk to read.
+  lastOutput        String?
   createdAt         temporal.CreatedAt
   updatedAt         temporal.UpdatedAt
 
@@ -240,6 +244,7 @@ model Workspace {
   @@index([projectId])
   @@index([state, createdAt])
   @@index([scheduleId, state])
+  @@index([projectId], unique: true, where: sql`kind = 'desk' AND state <> 'archived'`, name: "Workspace_one_open_desk_per_project")
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
   @@check(expression: sql`"autoWakesInARow" >= 0`, name: "workspace_auto_wakes_non_negative")
 }
