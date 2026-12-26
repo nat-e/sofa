@@ -24,6 +24,7 @@ const URGENCY: Record<InboxItemKind, number> = {
  * needs its query here.
  */
 const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
+  listProviderLoginNeeded,
   listWaitingWorkspaces,
   listFailedWorkspaces,
   listProposedWorkspaces,
@@ -47,6 +48,21 @@ export async function listInbox(database: Database): Promise<InboxItem[]> {
         Date.parse(b.since) - Date.parse(a.since) ||
         (a.id < b.id ? -1 : 1),
     );
+}
+
+async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
+  const rows = await client.orm.public.ProviderToken.where({needsLogin: true})
+    .select('provider', 'lastError', 'updatedAt')
+    .all();
+  return rows.map(({provider, lastError, updatedAt}) => ({
+    kind: 'provider_login',
+    id: provider,
+    name: provider,
+    project: null,
+    workspaceKind: null,
+    detail: toDetail(lastError) ?? 'Login expired',
+    since: updatedAt.toISOString(),
+  }));
 }
 
 async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {

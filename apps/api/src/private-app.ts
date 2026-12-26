@@ -11,6 +11,8 @@ import type {Database} from './database.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
+import {createProviderRoutes} from './provider-routes.ts';
+import type {ProviderTokenManager} from './provider-tokens.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
@@ -22,6 +24,8 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   syncs: WorkspaceSyncCoordinator;
+  /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
+  providerTokens?: ProviderTokenManager | null;
   /** The domain that previews are under. Without it, workspaces have no preview URLs. */
   previewDomain?: string;
   /** The control plane's own version. */
@@ -34,6 +38,7 @@ export function createPrivateApp({
   workspaces,
   schedules,
   syncs,
+  providerTokens = null,
   previewDomain,
   version,
 }: PrivateAppOptions): Hono {
@@ -69,6 +74,7 @@ export function createPrivateApp({
     c.json({items: await listInbox(database)} satisfies InboxResponse),
   );
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
+  app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
 

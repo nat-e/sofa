@@ -17,6 +17,9 @@ import {createProject} from './project-store.ts';
 import {createSchedule, spawnScheduledWorkspace} from './schedule-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
+/** A valid key for the provider logins. */
+const ENCRYPTION_KEY = 'ab'.repeat(32);
+
 type Listener = 'public' | 'private' | 'internal';
 
 interface Api {
@@ -25,6 +28,8 @@ interface Api {
   get(listener: Listener, path: string, cliVersion?: string | null): Promise<Response>;
   /** Asks for a command, as the pod with this token. */
   pollCommands(token: string): Promise<Response>;
+  /** Waits for other tokens than those with this `ETag`, as the pod with this token. */
+  pollProviderTokens(token: string, etag?: string): Promise<Response>;
   /** Sends a request to the project's tools, as the pod with this token. */
   requestTools(token: string, init?: RequestInit): Promise<Response>;
   /** Reports a state of Pi, as the pod with this token. */
@@ -90,6 +95,10 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
     pollCommands(token) {
       const url = `http://localhost:${ports.get('internal')}/internal/commands`;
       return fetch(url, {headers: {authorization: `Bearer ${token}`}});
+    },
+    pollProviderTokens(token, etag = '') {
+      const url = `http://localhost:${ports.get('internal')}/internal/provider-tokens?wait=1`;
+      return fetch(url, {headers: {'authorization': `Bearer ${token}`, 'if-none-match': etag}});
     },
     requestTools(token, init) {
       const url = `http://localhost:${ports.get('internal')}/internal/mcp`;
@@ -247,6 +256,8 @@ describe('with Postgres', () => {
         '/v1/projects',
         '/v1/schedules',
         '/v1/inbox',
+        '/v1/providers',
+        '/v1/providers/openai',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
       ]) {
@@ -339,6 +350,40 @@ describe('with Postgres', () => {
     expect(performance.now() - startedAt).toBeLessThan(15_000);
   });
 
+  it('exits at once although a pod waits for provider tokens', async () => {
+    api = await startApi({SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY});
+    const token = await createStartingWorkspace();
+    const etag = (await api.pollProviderTokens(token)).headers.get('etag') ?? '';
+    const waiting = api.pollProviderTokens(token, etag);
+    expect(await Promise.race([waiting, sleep(500)])).toBeUndefined();
+
+    const startedAt = performance.now();
+    api.process.kill('SIGTERM');
+
+    const response = await waiting;
+    expect(response.status).toBe(304);
+    expect(response.headers.get('connection')).toBe('close');
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    expect(performance.now() - startedAt).toBeLessThan(15_000);
+    expect(api.logs.join('')).not.toContain(ENCRYPTION_KEY);
+  });
+
+  it('has no provider logins without a key', async () => {
+    api = await startApi({SOFA_TOKEN_ENCRYPTION_KEY: ''});
+    const token = await createStartingWorkspace();
+
+    const responses = [
+      await api.get('private', '/v1/providers'),
+      await api.pollProviderTokens(token),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: {code: 'PROVIDER_TOKENS_NOT_CONFIGURED'},
+      });
+    }
+  });
+
   it('exits at once although pods use the tools of Metorial, without a home to write to', async () => {
     const metorial = await FakeMetorial.start();
     onTestFinished(() => {
@@ -426,6 +471,7 @@ it.each([
   '/internal/git-credential',
   '/internal/commands',
   '/internal/mcp',
+  '/internal/provider-tokens',
 ])('only serves %s on the internal listener', async path => {
   api = await startApi();
 
@@ -461,6 +507,20 @@ it.each([
   expect(stdout + stderr).not.toMatch(/secret[- ]t/);
 });
 
+it.each(['secret', 'secret'.repeat(11).slice(0, 64)])(
+  'refuses to start with the invalid encryption key "%s", without showing it',
+  key => {
+    const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+      env: {...process.env, SOFA_TOKEN_ENCRYPTION_KEY: key},
+      encoding: 'utf8',
+    });
+
+    expect(status).toBe(1);
+    expect(stderr).toContain('Invalid SOFA_TOKEN_ENCRYPTION_KEY');
+    expect(stdout + stderr).not.toContain('secret');
+  },
+);
+
 it('refuses to start with half of the Metorial settings, without showing them', () => {
   const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {...process.env, METORIAL_MCP_TOKENS: '{"life":"secret-token"}'},
@@ -490,7 +550,11 @@ it('refuses to start with dotfiles that no workspace may have', () => {
   expect(stderr).toContain('Invalid SOFA_CHEZMOI_REPO');
 });
 
-describe.each(['SOFA_RECONCILE_INTERVAL_MS', 'SOFA_JOB_TIMEOUT_MS'])('%s', variable => {
+describe.each([
+  'SOFA_RECONCILE_INTERVAL_MS',
+  'SOFA_JOB_TIMEOUT_MS',
+  'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
+])('%s', variable => {
   it.each(['30s', '0', '-1', '2147483648'])('refuses to start with "%s"', milliseconds => {
     const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
       env: {...process.env, [variable]: milliseconds},

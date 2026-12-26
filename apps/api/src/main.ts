@@ -16,6 +16,8 @@ import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
+import {parseTokenEncryptionKey} from './provider-crypto.ts';
+import {ProviderTokenManager} from './provider-tokens.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
@@ -23,6 +25,9 @@ import {ScheduleManager} from './schedule-manager.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
+
+/** The time a refresh of a provider's login has to end when the API stops. */
+const PROVIDER_REFRESH_STOP_MS = 15_000;
 
 const {
   PUBLIC_PORT = '8080',
@@ -44,6 +49,8 @@ const {
   SOFA_JOB_TIMEOUT_MS = '7200000',
   SOFA_PREPARE_CRON = '0 3 * * *',
   SOFA_PREPARE_TIMEZONE = 'UTC',
+  SOFA_TOKEN_ENCRYPTION_KEY,
+  SOFA_PROVIDER_REFRESH_INTERVAL_MS = '300000',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -105,6 +112,11 @@ const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 const alerter = createAlerter(process.env);
 const outpost = createOutpost(process.env, new PrivateToolRegistry());
+const encryptionKey = parseTokenEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
+const providerRefreshIntervalMs = parseMilliseconds(
+  'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
+  SOFA_PROVIDER_REFRESH_INTERVAL_MS,
+);
 const jobTimeoutMs = parseMilliseconds('SOFA_JOB_TIMEOUT_MS', SOFA_JOB_TIMEOUT_MS);
 
 const database = new Database(databaseUrl());
@@ -121,12 +133,23 @@ const publicServer = createPublicServer({
   fallbackApp: createApp('public'),
 });
 const syncs = new WorkspaceSyncCoordinator();
+const providerTokens =
+  encryptionKey &&
+  new ProviderTokenManager({
+    database,
+    encryptionKey,
+    intervalMs: providerRefreshIntervalMs,
+    onProviderLoginNeeded({provider}) {
+      alerter.notify({kind: 'provider_login', provider});
+    },
+  });
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
   outpost?.revokeWorkspace(workspaceId);
   syncs.revokeWorkspace(workspaceId);
+  providerTokens?.revokeWorkspace(workspaceId);
   publicServer.revokeWorkspace(workspaceId);
 }
 
@@ -198,13 +221,22 @@ const reconciler = new Reconciler({
   jobTimeoutMs,
 });
 const privateServer = createAppServer(
-  createPrivateApp({database, workspaces, schedules, syncs, previewDomain, version: SOFA_VERSION}),
+  createPrivateApp({
+    database,
+    workspaces,
+    schedules,
+    syncs,
+    providerTokens,
+    previewDomain,
+    version: SOFA_VERSION,
+  }),
 );
 const internalServer = createAppServer(
   createInternalApp({
     database,
     github,
     outpost,
+    providerTokens,
     syncs,
     workspaces,
     onWorkspaceWaiting(event) {
@@ -223,9 +255,9 @@ outpost?.start();
 let isShuttingDown = false;
 
 /**
- * Lets running requests, then the reconciler and running jobs, then alerts finish, and closes the
- * database. Node then exits by itself. Does nothing when a shutdown is already running, as when both
- * signals arrive.
+ * Lets running requests, then the reconciler and running jobs, then refreshes of provider logins, then
+ * alerts finish, and closes the database. Node then exits by itself. Does nothing when a shutdown is
+ * already running, as when both signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
   if (isShuttingDown) {
@@ -234,8 +266,10 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
-  // The servers wait for all requests, and those of the pods for commands and tools stay open
+  // The servers wait for all requests, and those of the pods for commands, tokens and tools stay
+  // open
   syncs.close();
+  providerTokens?.closeWaiters();
   const outpostClosed = outpost?.close();
   try {
     await Promise.all([
@@ -246,6 +280,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     ]);
     await reconciler.stop();
     await stopJobQueue(boss);
+    // Only the answer of a provider has the new refresh token
+    await providerTokens?.stop(PROVIDER_REFRESH_STOP_MS);
     // Comes after all that can send alerts
     await alerter.drain();
     await database.close();
@@ -258,6 +294,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
 /** Starts what works in the background, once Postgres answers. */
 async function startJobs(): Promise<void> {
   await startJobQueue(boss);
+  providerTokens?.start();
   await workspaces.start();
   await schedules.start();
   // Needs the jobs, to give the slots it frees to queued workspaces
