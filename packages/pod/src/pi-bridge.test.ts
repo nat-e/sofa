@@ -26,7 +26,7 @@ class FakePi {
   reloadCount = 0;
   /** Whether Pi reloads when asked to, or refuses like while it works. */
   acceptsReload = true;
-  /** What a reload waits for before it ends the session. */
+  /** The promise a reload waits for before it ends the session. */
   beforeReload = Promise.resolve();
   mode = 'tui';
   isIdle = true;
