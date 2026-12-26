@@ -289,7 +289,7 @@ erDiagram
     string branch }
   Message { string text
     datetime deliveredAt }
-  WorkspaceLink { enum source "github, linear, sentry"
+  WorkspaceLink { enum source "github, linear, sentry, custom"
     string externalId "nat-e/watch_club#42"
     datetime closedAt }
   Schedule { string name
@@ -353,7 +353,7 @@ JSON. `/v1` changes only add fields: the CLI ignores those it doesn't know, and 
 
 | Port | Routes |
 | --- | --- |
-| **Private**, through the gateway | `projects`, `projects/:name/{desk,prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
+| **Private**, through the gateway | `projects`, `projects/:name/{desk,prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages,links}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
 | **Internal**, workspace pods with their own token | `report`, `messages`, `provider-tokens`, `git-credential`, `mcp` |
 | **Public** | `POST /webhooks/metorial` on `sofa.k-labs.io`, and previews on `<preview-domain>` |
 
@@ -409,7 +409,9 @@ An agent can never change a project's settings: a desk reads outside text too, a
 
 ### Events
 
-GitHub, Linear and Sentry events reach Metorial, which posts them to the webhook. My own scripts call `events` on the private API: Metorial's custom providers can't receive webhooks.
+GitHub, Linear and Sentry events reach Metorial, which posts them to the webhook. My own scripts call `events` on the private API, or `sofa event`: Metorial's custom providers can't receive webhooks.
+
+A workspace gets its links from `sofa new --link`, or when a pull request opens from its branch. `sofa rules` manages the rules of projects ([INF-75](specs/2026-12-26-inf-75-events-and-webhooks.md)).
 
 ```mermaid
 flowchart TD
@@ -426,7 +428,7 @@ flowchart TD
   P -->|sofa approve| S[Task, draft pull request]
 ```
 
-CI results are used only once the whole run is complete.
+CI results are used only once the whole run is complete, and only if it failed.
 
 **Limits**, enforced by the control plane:
 

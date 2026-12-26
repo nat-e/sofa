@@ -57,6 +57,7 @@ beforeEach(async () => {
     syncs: new WorkspaceSyncCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     version: 'dev',
   });
   await createProject(database, WATCH_CLUB);

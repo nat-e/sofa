@@ -1,13 +1,16 @@
 import type {AutonomousKind} from '@sofa/contract';
 
-/** The reasons to refuse to create or change a workspace or a schedule, or to connect to one. */
+/** The reasons to refuse to create or change a workspace, schedule or event rule, or to connect to one. */
 export type WorkspaceRefusalCode =
   | 'CANNOT_MESSAGE_SELF'
   | 'DESK_TASK_LIMIT_REACHED'
+  | 'EVENT_RULE_ALREADY_EXISTS'
   | 'PROJECT_PAUSED'
   | 'SCHEDULE_ALREADY_EXISTS'
   | 'SCHEDULE_ALREADY_RUNNING'
   | 'WORKSPACE_ALREADY_EXISTS'
+  | 'WORKSPACE_ARCHIVED'
+  | 'WORKSPACE_LINK_ALREADY_OPEN'
   | 'WORKSPACE_NOT_ATTACHABLE'
   | 'WORKSPACE_NOT_FAILED'
   | 'WORKSPACE_NOT_MESSAGEABLE'
@@ -16,7 +19,7 @@ export type WorkspaceRefusalCode =
   | 'WORKSPACE_NOT_SYNCABLE'
   | 'WORKSPACE_NOT_WAKEABLE';
 
-/** An error thrown when the state of a workspace, schedule or project does not allow a request. */
+/** An error thrown when the state of a workspace, schedule, rule or project does not allow a request. */
 export class WorkspaceRefusalError extends Error {
   override readonly name = 'WorkspaceRefusalError';
   readonly code: WorkspaceRefusalCode;

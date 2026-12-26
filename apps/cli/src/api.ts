@@ -1,10 +1,18 @@
 import {
   API_VERSION_HEADER,
+  type CreateEventRuleRequest,
   type CreateScheduleRequest,
   type CreateWorkspaceRequest,
   ErrorEnvelopeSchema,
+  type EventRule,
+  type EventRuleListResponse,
+  EventRuleListResponseSchema,
+  EventRuleSchema,
   type InboxResponse,
   InboxResponseSchema,
+  type IngestEventRequest,
+  type IngestEventResponse,
+  IngestEventResponseSchema,
   type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
@@ -22,6 +30,7 @@ import {
   ScheduleSchema,
   type StatusResponse,
   StatusResponseSchema,
+  type UpdateEventRuleRequest,
   type UpdateScheduleRequest,
   type UpsertProviderCredentialsRequest,
   type Workspace,
@@ -341,6 +350,78 @@ export function runSchedule(apiUrl: string, id: string): Promise<Workspace> {
 }
 
 /**
+ * Returns the event rules in order, only those of the project called `project` if it is given.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchEventRules(apiUrl: string, project?: string): Promise<EventRuleListResponse> {
+  const query = project === undefined ? '' : `?${new URLSearchParams({project})}`;
+  return request(EventRuleListResponseSchema, 'GET', `${apiUrl}/v1/event-rules${query}`);
+}
+
+/**
+ * Returns the event rule with this ID.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchEventRule(apiUrl: string, id: string): Promise<EventRule> {
+  return request(EventRuleSchema, 'GET', resourceUrl(apiUrl, 'event-rules', id));
+}
+
+/**
+ * Creates an event rule.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function createEventRule(apiUrl: string, rule: CreateEventRuleRequest): Promise<EventRule> {
+  return request(EventRuleSchema, 'POST', `${apiUrl}/v1/event-rules`, {body: rule});
+}
+
+/**
+ * Changes the given fields of the event rule with this ID, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function updateEventRule(
+  apiUrl: string,
+  id: string,
+  changes: UpdateEventRuleRequest,
+): Promise<EventRule> {
+  return request(EventRuleSchema, 'PUT', resourceUrl(apiUrl, 'event-rules', id), {body: changes});
+}
+
+/**
+ * Pauses the event rule with this ID, or ends its pause and forgets its failures, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function changeEventRulePause(
+  apiUrl: string,
+  id: string,
+  action: 'pause' | 'resume',
+): Promise<EventRule> {
+  return request(EventRuleSchema, 'POST', `${resourceUrl(apiUrl, 'event-rules', id)}/${action}`);
+}
+
+/**
+ * Deletes the event rule with this ID, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function deleteEventRule(apiUrl: string, id: string): Promise<EventRule> {
+  return request(EventRuleSchema, 'DELETE', resourceUrl(apiUrl, 'event-rules', id));
+}
+
+/**
+ * Sends an event to the control plane, and returns what became of it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function sendEvent(apiUrl: string, event: IngestEventRequest): Promise<IngestEventResponse> {
+  return request(IngestEventResponseSchema, 'POST', `${apiUrl}/v1/events`, {body: event});
+}
+
+/**
  * Returns the state of the login to each model subscription.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
@@ -374,7 +455,7 @@ export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promi
 
 function resourceUrl(
   apiUrl: string,
-  collection: 'projects' | 'providers' | 'schedules' | 'workspaces',
+  collection: 'event-rules' | 'projects' | 'providers' | 'schedules' | 'workspaces',
   name: string,
 ): string {
   // `fetch` resolves these even when encoded, which would request another path

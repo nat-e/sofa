@@ -67,6 +67,8 @@ export const WORKSPACE: Workspace = {
   failureReason: null,
   branches: [{repo: 'notes', branch: 'sofa/taxes'}],
   scheduleId: null,
+  eventRuleId: null,
+  links: [],
   endedAt: null,
   autoWakesInARow: 0,
   autoWakeLimitedAt: null,

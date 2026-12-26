@@ -8,6 +8,9 @@ import {
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DOMAIN_PATTERN = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})+$`);
 
+/** The most characters of the name of a host. */
+const MAX_HOST_LENGTH = 253;
+
 /** The most characters of a domain that leave room for a label of 63 in a name of 253. */
 const MAX_DOMAIN_LENGTH = 189;
 
@@ -39,6 +42,28 @@ export function parsePreviewDomain(value?: string): string | undefined {
     );
   }
   return domain;
+}
+
+/**
+ * Returns the host that webhooks come to, in the form of `normalizeHost`, or undefined if there is none.
+ * It can be under the domain of previews, but not look like one.
+ *
+ * @throws {Error} If it is not a host, or is that of previews.
+ */
+export function parseWebhookHost(value?: string, previewDomain?: string): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const host = value.trim().toLowerCase().replace(/\.$/, '');
+  if (host.length > MAX_HOST_LENGTH || !DOMAIN_PATTERN.test(host)) {
+    throw new Error(
+      `Invalid SOFA_WEBHOOK_HOST "${value}": it must be a host such as sofa.example, without a scheme, port or path`,
+    );
+  }
+  if (host === previewDomain || matchPreviewHost(host, previewDomain).host !== null) {
+    throw new Error(`Invalid SOFA_WEBHOOK_HOST "${value}": previews use this host`);
+  }
+  return host;
 }
 
 /** Returns the secret addresses of a workspace's previews, without those on a port that is refused. */
@@ -73,6 +98,6 @@ export function matchPreviewHost(hostHeader = '', previewDomain?: string): Previ
 }
 
 /** Returns a `Host` header in lowercase, without its port and then a trailing dot. */
-function normalizeHost(hostHeader: string): string {
+export function normalizeHost(hostHeader: string): string {
   return hostHeader.replace(/:\d*$/, '').replace(/\.$/, '').toLowerCase();
 }

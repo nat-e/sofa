@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {WorkspaceLinkInputSchema, WorkspaceLinkSchema} from './events.ts';
 import {
   MAX_JOB_FAILURE_REASON_LENGTH,
   MAX_LAST_OUTPUT_LENGTH,
@@ -63,11 +64,27 @@ export const WorkspaceIdSchema = z.uuid();
 /** The name or ID of a workspace, as the API's paths and the CLI accept it. */
 export const WorkspaceRefSchema = z.union([WorkspaceNameSchema, WorkspaceIdSchema]);
 
+const NewWorkspaceLinksSchema = z
+  .array(WorkspaceLinkInputSchema)
+  .max(16)
+  .superRefine((links, context) => {
+    const seenRefs = new Set<string>();
+    for (const [index, {source, externalId}] of links.entries()) {
+      const ref = `${source}:${externalId}`;
+      if (seenRefs.has(ref)) {
+        context.addIssue({code: 'custom', path: [index], message: `Duplicate link ${ref}`});
+      }
+      seenRefs.add(ref);
+    }
+  });
+
 /** The body of `POST /v1/workspaces`. The API derives the name from the prompt when missing. */
 export const CreateWorkspaceRequestSchema = z.strictObject({
   project: ProjectNameSchema,
   name: WorkspaceNameSchema.optional(),
   prompt: TextSchema.trim().min(1).max(32_768).optional(),
+  /** The pull requests, issues and alerts that it is about, whose events then go to it. */
+  links: NewWorkspaceLinksSchema.optional(),
 });
 /** The workspace to create: its project, and its first message to Pi. */
 export type CreateWorkspaceRequest = z.infer<typeof CreateWorkspaceRequestSchema>;
@@ -94,6 +111,10 @@ export const WorkspaceSchema = z.object({
   branches: z.array(WorkspaceBranchSchema),
   /** The ID of the schedule that started it, or null if there is none or it was deleted. */
   scheduleId: z.string().nullable().default(null),
+  /** The ID of the event rule that started it, or null if there is none or it was deleted. */
+  eventRuleId: z.string().nullable().default(null),
+  /** The open links to what it is about, oldest first. */
+  links: z.array(WorkspaceLinkSchema).default([]),
   /** The time at which it failed or was removed, or null while it can still run. */
   endedAt: z.iso.datetime().nullable().default(null),
   /** The times that events woke it since the user last used it. */

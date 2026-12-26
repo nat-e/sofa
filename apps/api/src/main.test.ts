@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
-import {generateKeyPairSync} from 'node:crypto';
+import {createHmac, generateKeyPairSync} from 'node:crypto';
 import {once} from 'node:events';
 import {type IncomingMessage, request as sendRequest} from 'node:http';
 import {createInterface} from 'node:readline';
@@ -12,6 +12,7 @@ import {createCredential, FakeMetorial} from '../test/fake-metorial.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {createEventRule} from './event-rule-store.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import {encryptCredential} from './provider-crypto.ts';
@@ -176,6 +177,34 @@ async function createThirdJob(): Promise<string> {
   }
 }
 
+/**
+ * Creates an event rule whose workspace, after two that failed, waits for its pod. Returns the pod's
+ * token. The workspace is a job, the only kind that can report its end.
+ */
+async function createThirdWorkspaceOfRule(): Promise<string> {
+  const database = new Database(databaseUrl());
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    await createProject(database, projectConfig({name: 'life'}));
+    const rule = await createEventRule(database, {
+      project: 'life',
+      source: 'linear',
+      eventType: 'issue.created',
+      label: null,
+      prompt: 'secret prompt',
+    });
+    const workspace = await createWorkspace(database, {project: 'life', name: 'look'});
+    await sql.query('UPDATE "EventRule" SET "failuresInARow" = 2');
+    await sql.query(`UPDATE "Workspace" SET kind = 'job', "eventRuleId" = $1`, [rule?.id]);
+    await fillSlots(database, async () => undefined);
+    return (await issueToken(database, {id: workspace?.id ?? '', version: 2})) ?? '';
+  } finally {
+    await sql.end();
+    await database.close();
+  }
+}
+
 /** Stores a login to `openai` whose access token has expired. */
 async function createExpiredLogin(): Promise<void> {
   const credential = {access: 'secret-access', refresh: 'secret-refresh', clientId: 'app_1'};
@@ -279,6 +308,9 @@ describe('with Postgres', () => {
         '/v1/projects',
         '/v1/schedules',
         '/v1/inbox',
+        '/v1/events',
+        '/v1/event-rules',
+        '/webhooks/metorial',
         '/v1/providers',
         '/v1/providers/openai',
         '/v1/projects/life/pause',
@@ -326,6 +358,46 @@ describe('with Postgres', () => {
       },
       {...alert, kind: 'schedule_paused', subject: 'taxes (life)'},
     ]);
+  });
+
+  it('alerts the user to the pause of an event rule, without its prompt or the reason', async () => {
+    api = await startApi();
+    const token = await createThirdWorkspaceOfRule();
+
+    const jobResult = {status: 'failed', reason: 'secret reason'} as const;
+    await api.report(token, {agentState: 'error', jobResult});
+
+    await expect
+      .poll(loggedAlerts)
+      .toMatchObject([
+        {kind: 'workspace_failed'},
+        {kind: 'rule_paused', subject: 'linear/issue.created (life)'},
+      ]);
+    expect(JSON.stringify(loggedAlerts())).not.toContain('secret');
+  });
+
+  it('takes the webhooks of Metorial on their own host, next to previews', async () => {
+    api = await startApi({
+      SOFA_PREVIEW_DOMAIN: 'preview.example',
+      SOFA_WEBHOOK_HOST: 'sofa.preview.example',
+      SOFA_METORIAL_WEBHOOK_SECRET: 'secret',
+    });
+    const {hostname, port} = new URL((await api.get('public', '/')).url);
+    const body = '{"type":"ping"}';
+    const time = Math.floor(Date.now() / 1000);
+    const signature = createHmac('sha256', 'secret').update(`${time}.${body}`).digest('hex');
+    const send = async (host: string, signatures: string) => {
+      const headers = {host, 'metorial-signature': signatures};
+      const path = '/webhooks/metorial';
+      const request = sendRequest({hostname, port, method: 'POST', path, headers}).end(body);
+      const [response]: IncomingMessage[] = await once(request, 'response');
+      response?.resume();
+      return response?.statusCode;
+    };
+
+    expect(await send('sofa.preview.example', `t=${time},v1=${signature}`)).toBe(200);
+    expect(await send('sofa.preview.example', '')).toBe(401);
+    expect(await send('preview.example', `t=${time},v1=${signature}`)).toBe(404);
   });
 
   it('alerts the user to a prepare that fails, without its error', async () => {
@@ -574,15 +646,48 @@ it('refuses to start with half of the Metorial settings, without showing them', 
   expect(stdout + stderr).not.toContain('secret-token');
 });
 
-it('refuses to start with dotfiles that no workspace may have', () => {
+it.each([
+  [{SOFA_METORIAL_WEBHOOK_SECRET: 'secret with spaces'}, 'Invalid SOFA_METORIAL_WEBHOOK_SECRET'],
+  [{SOFA_GITHUB_APP_SLUG: 'sofa[bot]'}, 'Invalid SOFA_GITHUB_APP_SLUG'],
+  [{SOFA_WEBHOOK_HOST: 'https://sofa.example'}, 'Invalid SOFA_WEBHOOK_HOST'],
+])('refuses to start with the webhook settings %j', (env, problem) => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, ...env},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain(problem);
+  expect(stdout + stderr).not.toContain('secret');
+});
+
+/** Returns the settings of a complete GitHub App, except for its slug. */
+function gitHubAppEnv(): NodeJS.ProcessEnv {
   const {privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
+  return {
+    SOFA_GITHUB_APP_ID: '1',
+    SOFA_GITHUB_INSTALLATION_ID: '2',
+    SOFA_GITHUB_OWNER: 'nat-e',
+    SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+  };
+}
+
+it('refuses to start with webhooks and a GitHub App without its slug', () => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, ...gitHubAppEnv(), SOFA_METORIAL_WEBHOOK_SECRET: 'secret'},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('the GitHub App need SOFA_GITHUB_APP_SLUG');
+  expect(stdout + stderr).not.toContain('secret');
+});
+
+it('refuses to start with dotfiles that no workspace may have', () => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {
       ...process.env,
-      SOFA_GITHUB_APP_ID: '1',
-      SOFA_GITHUB_INSTALLATION_ID: '2',
-      SOFA_GITHUB_OWNER: 'nat-e',
-      SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+      ...gitHubAppEnv(),
       SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/klabs.git',
     },
     encoding: 'utf8',

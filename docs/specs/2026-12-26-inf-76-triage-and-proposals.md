@@ -367,9 +367,9 @@ Implements `INF-75`'s `EventRuleHandler`:
 - **`completeAutonomousWorkspace(database, credential)`** (replaces `completeJob`):
   - Single transaction following **`Project (FOR KEY SHARE) -> Schedule -> EventRule -> Workspace -> WorkspaceLink -> EventCooldown`**:
     1. Look up `projectId` for `credential.id` and lock `Project` (`FOR KEY SHARE`).
-    2. Lock `Schedule` (`lockScheduleOfWorkspaceTx`) and `EventRule` (`lockEventRuleOfWorkspaceTx`, mutually exclusive per `workspace_single_trigger`).
+    2. Lock the `Schedule` or `EventRule` (`lockTriggerOfWorkspaceTx`, mutually exclusive per `workspace_single_trigger`).
     3. Lock serving `Workspace` (`lockServingWorkspace`). If null -> return `false`.
-    4. Reset `failuresInARow = 0` on `Schedule` (if present) or `EventRule` (`resetEventRuleFailuresTx`, if present).
+    4. Reset `failuresInARow = 0` on the `Schedule` or `EventRule` (`resetTriggerFailuresTx`), if present.
     5. Transition `Workspace` to `state: 'archived'`, `agentState: 'done'`, `...STOPPED_AGENT`, `endedAt: now()`, `version: version + 1`.
     6. If `running.kind === 'triage'`:
        - Check whether a proposal exists for this triage (`SELECT id FROM "Workspace" WHERE "proposedByWorkspaceId" = running.id LIMIT 1`).

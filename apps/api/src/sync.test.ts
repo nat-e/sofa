@@ -76,6 +76,7 @@ function useTimeouts(timeouts: ConstructorParameters<typeof WorkspaceSyncCoordin
     database,
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     syncs,
     version: 'dev',
   });

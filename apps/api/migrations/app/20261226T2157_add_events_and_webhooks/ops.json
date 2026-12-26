@@ -1,0 +1,899 @@
+[
+  {
+    "id": "table.EventRule",
+    "label": "Create table \"EventRule\"",
+    "summary": "Creates table \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"EventRule\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"EventRule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"EventRule\"",
+        "sql": "CREATE TABLE \"public\".\"EventRule\" (\n  \"createdAt\" timestamptz(3) NOT NULL,\n  \"eventType\" text NOT NULL,\n  \"failuresInARow\" int4 DEFAULT 0 NOT NULL,\n  \"id\" uuid NOT NULL,\n  \"label\" text,\n  \"paused\" bool DEFAULT false NOT NULL,\n  \"projectId\" uuid NOT NULL,\n  \"prompt\" text NOT NULL,\n  \"source\" text NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"EventRule_source_check_109e250a\" CHECK (\"source\" IN ('github', 'linear', 'sentry', 'custom')),\n  CONSTRAINT \"event_rule_failures_non_negative_6468139a\" CHECK (\"failuresInARow\" >= 0)\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"EventRule\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"EventRule\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "table.ReceivedEvent",
+    "label": "Create table \"ReceivedEvent\"",
+    "summary": "Creates table \"ReceivedEvent\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "ReceivedEvent"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"ReceivedEvent\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"ReceivedEvent\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"ReceivedEvent\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"ReceivedEvent\"",
+        "sql": "CREATE TABLE \"public\".\"ReceivedEvent\" (\n  \"dedupKey\" text NOT NULL,\n  \"eventType\" text NOT NULL,\n  \"id\" uuid NOT NULL,\n  \"receivedAt\" timestamptz(3) NOT NULL,\n  \"source\" text NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"ReceivedEvent_source_check_109e250a\" CHECK (\"source\" IN ('github', 'linear', 'sentry', 'custom'))\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"ReceivedEvent\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"ReceivedEvent\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"ReceivedEvent\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "table.WorkspaceLink",
+    "label": "Create table \"WorkspaceLink\"",
+    "summary": "Creates table \"WorkspaceLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "WorkspaceLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"WorkspaceLink\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"WorkspaceLink\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"WorkspaceLink\"",
+        "sql": "CREATE TABLE \"public\".\"WorkspaceLink\" (\n  \"closedAt\" timestamptz(3),\n  \"createdAt\" timestamptz(3) NOT NULL,\n  \"externalId\" text NOT NULL,\n  \"id\" uuid NOT NULL,\n  \"source\" text NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  \"workspaceId\" uuid NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"WorkspaceLink_source_check_109e250a\" CHECK (\"source\" IN ('github', 'linear', 'sentry', 'custom'))\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"WorkspaceLink\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"WorkspaceLink\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "column.public.Workspace.eventRuleId",
+    "label": "Add column \"eventRuleId\" to \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "eventRuleId",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"eventRuleId\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "eventRuleId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"eventRuleId\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"eventRuleId\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" ADD COLUMN \"eventRuleId\" uuid"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"eventRuleId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "eventRuleId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"eventRuleId\" on \"Workspace\""
+        }
+      },
+      {
+        "description": "verify column \"eventRuleId\" has type \"uuid\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "eventRuleId",
+          "uuid"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.ReceivedEvent.ReceivedEvent_dedupKey_key",
+    "label": "Add unique constraint on \"ReceivedEvent\" (dedupKey)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "ReceivedEvent_dedupKey_key",
+        "table": "ReceivedEvent"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"ReceivedEvent_dedupKey_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "ReceivedEvent_dedupKey_key",
+          "public",
+          "\"public\".\"ReceivedEvent\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"ReceivedEvent_dedupKey_key\" on \"ReceivedEvent\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"ReceivedEvent_dedupKey_key\"",
+        "sql": "ALTER TABLE \"public\".\"ReceivedEvent\" ADD CONSTRAINT \"ReceivedEvent_dedupKey_key\" UNIQUE (\"dedupKey\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"ReceivedEvent_dedupKey_key\" exists on (dedupKey)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "ReceivedEvent_dedupKey_key",
+          "public",
+          "\"public\".\"ReceivedEvent\"",
+          "u",
+          "[\"dedupKey\"]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.Workspace.workspace_single_trigger_6c68fd02",
+    "label": "Add check constraint \"workspace_single_trigger_6c68fd02\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "workspace_single_trigger_6c68fd02",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"workspace_single_trigger_6c68fd02\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "workspace_single_trigger_6c68fd02",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"workspace_single_trigger_6c68fd02\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"workspace_single_trigger_6c68fd02\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" ADD CONSTRAINT \"workspace_single_trigger_6c68fd02\" CHECK (\"scheduleId\" IS NULL OR \"eventRuleId\" IS NULL)"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify check constraint \"workspace_single_trigger_6c68fd02\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4)) AS \"result\"",
+        "params": [
+          "workspace_single_trigger_6c68fd02",
+          "public",
+          "\"public\".\"Workspace\"",
+          "c"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.EventRule.EventRule_projectId_idx_a96e4d92",
+    "label": "Create index \"EventRule_projectId_idx_a96e4d92\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "EventRule_projectId_idx_a96e4d92",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"EventRule_projectId_idx_a96e4d92\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_projectId_idx_a96e4d92\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"EventRule_projectId_idx_a96e4d92\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"EventRule_projectId_idx_a96e4d92\"",
+        "sql": "CREATE INDEX \"EventRule_projectId_idx_a96e4d92\" ON \"public\".\"EventRule\" (\"projectId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"EventRule_projectId_idx_a96e4d92\" exists on \"EventRule\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_projectId_idx_a96e4d92\"",
+          "i",
+          "I",
+          "\"public\".\"EventRule\"",
+          "btree",
+          "[\"projectId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.EventRule.EventRule_projectId_source_eventType_idx_e881e17c",
+    "label": "Create index \"EventRule_projectId_source_eventType_idx_e881e17c\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "EventRule_projectId_source_eventType_idx_e881e17c",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"EventRule_projectId_source_eventType_idx_e881e17c\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_projectId_source_eventType_idx_e881e17c\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"EventRule_projectId_source_eventType_idx_e881e17c\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"EventRule_projectId_source_eventType_idx_e881e17c\"",
+        "sql": "CREATE INDEX \"EventRule_projectId_source_eventType_idx_e881e17c\" ON \"public\".\"EventRule\" (\"projectId\", \"source\", \"eventType\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"EventRule_projectId_source_eventType_idx_e881e17c\" exists on \"EventRule\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_projectId_source_eventType_idx_e881e17c\"",
+          "i",
+          "I",
+          "\"public\".\"EventRule\"",
+          "btree",
+          "[\"projectId\",\"source\",\"eventType\"]",
+          "[0,0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.EventRule.event_rule_unique_0d44ba76",
+    "label": "Create index \"event_rule_unique_0d44ba76\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "event_rule_unique_0d44ba76",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"event_rule_unique_0d44ba76\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"event_rule_unique_0d44ba76\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"event_rule_unique_0d44ba76\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"event_rule_unique_0d44ba76\"",
+        "sql": "CREATE UNIQUE INDEX \"event_rule_unique_0d44ba76\" ON \"public\".\"EventRule\" (\"projectId\", source, \"eventType\", (COALESCE(lower(label), '')))",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"event_rule_unique_0d44ba76\" exists on \"EventRule\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND \"i\".\"indisunique\" AND \"m\".\"amname\" = $5 AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"event_rule_unique_0d44ba76\"",
+          "i",
+          "I",
+          "\"public\".\"EventRule\"",
+          "btree"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.ReceivedEvent.ReceivedEvent_receivedAt_idx_9e532856",
+    "label": "Create index \"ReceivedEvent_receivedAt_idx_9e532856\" on \"ReceivedEvent\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "ReceivedEvent_receivedAt_idx_9e532856",
+        "table": "ReceivedEvent"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"ReceivedEvent_receivedAt_idx_9e532856\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"ReceivedEvent_receivedAt_idx_9e532856\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"ReceivedEvent_receivedAt_idx_9e532856\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"ReceivedEvent_receivedAt_idx_9e532856\"",
+        "sql": "CREATE INDEX \"ReceivedEvent_receivedAt_idx_9e532856\" ON \"public\".\"ReceivedEvent\" (\"receivedAt\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"ReceivedEvent_receivedAt_idx_9e532856\" exists on \"ReceivedEvent\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"ReceivedEvent_receivedAt_idx_9e532856\"",
+          "i",
+          "I",
+          "\"public\".\"ReceivedEvent\"",
+          "btree",
+          "[\"receivedAt\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.Workspace.Workspace_eventRuleId_idx_b35b3344",
+    "label": "Create index \"Workspace_eventRuleId_idx_b35b3344\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_eventRuleId_idx_b35b3344",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_eventRuleId_idx_b35b3344\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_idx_b35b3344\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_eventRuleId_idx_b35b3344\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"Workspace_eventRuleId_idx_b35b3344\"",
+        "sql": "CREATE INDEX \"Workspace_eventRuleId_idx_b35b3344\" ON \"public\".\"Workspace\" (\"eventRuleId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_eventRuleId_idx_b35b3344\" exists on \"Workspace\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_idx_b35b3344\"",
+          "i",
+          "I",
+          "\"public\".\"Workspace\"",
+          "btree",
+          "[\"eventRuleId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.Workspace.Workspace_eventRuleId_state_idx_9f3f1643",
+    "label": "Create index \"Workspace_eventRuleId_state_idx_9f3f1643\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_eventRuleId_state_idx_9f3f1643",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_eventRuleId_state_idx_9f3f1643\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_state_idx_9f3f1643\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_eventRuleId_state_idx_9f3f1643\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"Workspace_eventRuleId_state_idx_9f3f1643\"",
+        "sql": "CREATE INDEX \"Workspace_eventRuleId_state_idx_9f3f1643\" ON \"public\".\"Workspace\" (\"eventRuleId\", \"state\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_eventRuleId_state_idx_9f3f1643\" exists on \"Workspace\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_state_idx_9f3f1643\"",
+          "i",
+          "I",
+          "\"public\".\"Workspace\"",
+          "btree",
+          "[\"eventRuleId\",\"state\"]",
+          "[0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.WorkspaceLink.WorkspaceLink_workspaceId_closedAt_idx_913cfe26",
+    "label": "Create index \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\" on \"WorkspaceLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "WorkspaceLink_workspaceId_closedAt_idx_913cfe26",
+        "table": "WorkspaceLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\"",
+        "sql": "CREATE INDEX \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\" ON \"public\".\"WorkspaceLink\" (\"workspaceId\", \"closedAt\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\" exists on \"WorkspaceLink\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink_workspaceId_closedAt_idx_913cfe26\"",
+          "i",
+          "I",
+          "\"public\".\"WorkspaceLink\"",
+          "btree",
+          "[\"workspaceId\",\"closedAt\"]",
+          "[0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.WorkspaceLink.WorkspaceLink_workspaceId_idx_ba65f874",
+    "label": "Create index \"WorkspaceLink_workspaceId_idx_ba65f874\" on \"WorkspaceLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "WorkspaceLink_workspaceId_idx_ba65f874",
+        "table": "WorkspaceLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"WorkspaceLink_workspaceId_idx_ba65f874\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink_workspaceId_idx_ba65f874\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"WorkspaceLink_workspaceId_idx_ba65f874\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"WorkspaceLink_workspaceId_idx_ba65f874\"",
+        "sql": "CREATE INDEX \"WorkspaceLink_workspaceId_idx_ba65f874\" ON \"public\".\"WorkspaceLink\" (\"workspaceId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"WorkspaceLink_workspaceId_idx_ba65f874\" exists on \"WorkspaceLink\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"WorkspaceLink_workspaceId_idx_ba65f874\"",
+          "i",
+          "I",
+          "\"public\".\"WorkspaceLink\"",
+          "btree",
+          "[\"workspaceId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.WorkspaceLink.workspace_link_open_a6c92f88",
+    "label": "Create index \"workspace_link_open_a6c92f88\" on \"WorkspaceLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "workspace_link_open_a6c92f88",
+        "table": "WorkspaceLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"workspace_link_open_a6c92f88\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"workspace_link_open_a6c92f88\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"workspace_link_open_a6c92f88\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"workspace_link_open_a6c92f88\"",
+        "sql": "CREATE UNIQUE INDEX \"workspace_link_open_a6c92f88\" ON \"public\".\"WorkspaceLink\" (\"source\", \"externalId\") WHERE (\"closedAt\" IS NULL)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"workspace_link_open_a6c92f88\" exists on \"WorkspaceLink\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND \"i\".\"indisunique\" AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NOT NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"workspace_link_open_a6c92f88\"",
+          "i",
+          "I",
+          "\"public\".\"WorkspaceLink\"",
+          "btree",
+          "[\"source\",\"externalId\"]",
+          "[0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.EventRule.EventRule_projectId_fkey",
+    "label": "Add foreign key \"EventRule_projectId_fkey\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "EventRule_projectId_fkey",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"EventRule_projectId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "EventRule_projectId_fkey",
+          "public",
+          "\"public\".\"EventRule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"EventRule_projectId_fkey\" on \"EventRule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"EventRule_projectId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"EventRule\"\nADD CONSTRAINT \"EventRule_projectId_fkey\"\nFOREIGN KEY (\"projectId\")\nREFERENCES \"public\".\"Project\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"EventRule_projectId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "EventRule_projectId_fkey",
+          "public",
+          "\"public\".\"EventRule\"",
+          "f",
+          "[\"projectId\"]",
+          "\"public\".\"Project\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.Workspace.Workspace_eventRuleId_fkey",
+    "label": "Add foreign key \"Workspace_eventRuleId_fkey\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_eventRuleId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"Workspace_eventRuleId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_eventRuleId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"Workspace_eventRuleId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"Workspace_eventRuleId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\"\nADD CONSTRAINT \"Workspace_eventRuleId_fkey\"\nFOREIGN KEY (\"eventRuleId\")\nREFERENCES \"public\".\"EventRule\" (\"id\")\nON DELETE SET NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"Workspace_eventRuleId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "Workspace_eventRuleId_fkey",
+          "public",
+          "\"public\".\"Workspace\"",
+          "f",
+          "[\"eventRuleId\"]",
+          "\"public\".\"EventRule\"",
+          "[\"id\"]",
+          "n",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.WorkspaceLink.WorkspaceLink_workspaceId_fkey",
+    "label": "Add foreign key \"WorkspaceLink_workspaceId_fkey\" on \"WorkspaceLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "WorkspaceLink_workspaceId_fkey",
+        "table": "WorkspaceLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"WorkspaceLink_workspaceId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "WorkspaceLink_workspaceId_fkey",
+          "public",
+          "\"public\".\"WorkspaceLink\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"WorkspaceLink_workspaceId_fkey\" on \"WorkspaceLink\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"WorkspaceLink_workspaceId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"WorkspaceLink\"\nADD CONSTRAINT \"WorkspaceLink_workspaceId_fkey\"\nFOREIGN KEY (\"workspaceId\")\nREFERENCES \"public\".\"Workspace\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"WorkspaceLink_workspaceId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "WorkspaceLink_workspaceId_fkey",
+          "public",
+          "\"public\".\"WorkspaceLink\"",
+          "f",
+          "[\"workspaceId\"]",
+          "\"public\".\"Workspace\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  }
+]

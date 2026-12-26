@@ -48,6 +48,16 @@ const SCHEDULE = {
   createdAt: NOW,
   updatedAt: NOW,
 };
+const EVENT_RULE_ID = '0197f3a0-0000-7000-8000-000000000007';
+const EVENT_RULE = {
+  projectId: PROJECT_ID,
+  source: 'linear',
+  eventType: 'issue.created',
+  label: 'Bug',
+  prompt: 'Look',
+  createdAt: NOW,
+  updatedAt: NOW,
+};
 const WORKSPACE = {
   projectId: PROJECT_ID,
   name: 'fix',
@@ -67,6 +77,14 @@ const PROVIDER_TOKEN = {
   revision: RUN_ID,
   updatedAt: NOW,
 };
+const LINK = {
+  workspaceId: WORKSPACE_ID,
+  source: 'github',
+  externalId: 'nat-e/app#1',
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+const EVENT = {dedupKey: 'private:1', source: 'custom', eventType: 'a', receivedAt: NOW};
 const MESSAGE = {workspaceId: WORKSPACE_ID, text: 'Do it', createdAt: NOW};
 
 beforeEach(async () => {
@@ -80,9 +98,12 @@ beforeEach(async () => {
   await insert('ServiceMount', MOUNT);
   await insert('Preview', PREVIEW);
   await insert('Schedule', {id: SCHEDULE_ID, ...SCHEDULE});
+  await insert('EventRule', {id: EVENT_RULE_ID, ...EVENT_RULE});
   await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE, scheduleId: SCHEDULE_ID});
   await insert('WorkspaceBranch', BRANCH);
+  await insert('WorkspaceLink', LINK);
   await insert('Message', MESSAGE);
+  await insert('ReceivedEvent', EVENT);
 });
 
 afterEach(() => sql.end());
@@ -120,6 +141,20 @@ it.each([
   ['Workspace', {...OTHER_WORKSPACE, projectId: SERVICE_ID}, 'Workspace_projectId_fkey'],
   ['WorkspaceBranch', BRANCH, 'WorkspaceBranch_workspaceId_repo_key'],
   ['Message', {...MESSAGE, workspaceId: SERVICE_ID}, 'Message_workspaceId_fkey'],
+  ['EventRule', {...EVENT_RULE, label: 'bug'}, 'event_rule_unique_'],
+  ['EventRule', {...EVENT_RULE, label: 'a', source: 'gitlab'}, 'EventRule_source_check'],
+  ['EventRule', {...EVENT_RULE, label: 'a', projectId: SERVICE_ID}, 'EventRule_projectId_fkey'],
+  ['EventRule', {...EVENT_RULE, label: 'a', failuresInARow: -1}, 'event_rule_failures_non_neg'],
+  ['WorkspaceLink', LINK, 'workspace_link_open_'],
+  ['WorkspaceLink', {...LINK, source: 'gitlab'}, 'WorkspaceLink_source_check'],
+  ['WorkspaceLink', {...LINK, workspaceId: SERVICE_ID, externalId: 'a'}, 'workspaceId_fkey'],
+  ['ReceivedEvent', EVENT, 'ReceivedEvent_dedupKey_key'],
+  ['Workspace', {...OTHER_WORKSPACE, eventRuleId: SERVICE_ID}, 'Workspace_eventRuleId_fkey'],
+  [
+    'Workspace',
+    {...OTHER_WORKSPACE, scheduleId: SCHEDULE_ID, eventRuleId: EVENT_RULE_ID},
+    'workspace_single_trigger',
+  ],
   ['ProviderToken', {...PROVIDER_TOKEN, provider: 'mistral'}, 'provider_token_provider_valid'],
 ])('refuses the %s %j', async (table, row, constraint) => {
   await expect(insert(table, row)).rejects.toThrow(constraint);
@@ -185,6 +220,35 @@ it('keeps the workspaces of a schedule that is deleted', async () => {
   expect(rows).toEqual([{id: WORKSPACE_ID, scheduleId: null}]);
 });
 
+it('has one rule without a label for the same events, next to those with one', async () => {
+  const unlabeled = {...EVENT_RULE, label: null};
+  await insert('EventRule', unlabeled);
+  await insert('EventRule', {...EVENT_RULE, label: 'chore'});
+
+  await expect(insert('EventRule', unlabeled)).rejects.toThrow('event_rule_unique_');
+  await insert('EventRule', {...unlabeled, eventType: 'issue.updated'});
+  const projectId = '0197f3a0-0000-7000-8000-000000000006';
+  await insert('Project', {...PROJECT, id: projectId, name: 'media'});
+  await insert('EventRule', {...unlabeled, projectId});
+});
+
+it('keeps the workspaces of an event rule that is deleted', async () => {
+  await insert('Workspace', {...OTHER_WORKSPACE, eventRuleId: EVENT_RULE_ID});
+
+  await sql.query('DELETE FROM "EventRule"');
+
+  const {rows} = await sql.query(`SELECT "eventRuleId" FROM "Workspace" WHERE name = 'a'`);
+  expect(rows).toEqual([{eventRuleId: null}]);
+});
+
+it('links a thing again once its link is closed', async () => {
+  await sql.query('UPDATE "WorkspaceLink" SET "closedAt" = now()');
+
+  await insert('WorkspaceLink', LINK);
+  await insert('WorkspaceLink', {...LINK, source: 'custom'});
+  await expect(insert('WorkspaceLink', LINK)).rejects.toThrow('workspace_link_open_');
+});
+
 it('creates a message that waits', async () => {
   const {rows} = await sql.query('SELECT text, "deliveredAt" FROM "Message"');
 
@@ -195,7 +259,7 @@ it('keeps a project that has a workspace', async () => {
   await expect(sql.query('DELETE FROM "Project"')).rejects.toThrow('Workspace_projectId_fkey');
 });
 
-it.each(['WorkspaceBranch', 'Message'])(
+it.each(['WorkspaceBranch', 'WorkspaceLink', 'Message'])(
   'deletes the rows of %s with their workspace',
   async table => {
     expect((await sql.query(`SELECT FROM "${table}"`)).rowCount).toBe(1);
@@ -210,7 +274,15 @@ it('deletes the config of a project with it', async () => {
   await sql.query('DELETE FROM "Workspace"');
   await sql.query('DELETE FROM "Project"');
 
-  const tables = ['Repo', 'Service', 'ServiceVariable', 'ServiceMount', 'Preview', 'Schedule'];
+  const tables = [
+    'Repo',
+    'Service',
+    'ServiceVariable',
+    'ServiceMount',
+    'Preview',
+    'Schedule',
+    'EventRule',
+  ];
   for (const table of tables) {
     const {rowCount} = await sql.query(`SELECT FROM "${table}"`);
     expect(rowCount, table).toBe(0);

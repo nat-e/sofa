@@ -68,12 +68,13 @@ export function formatDesk(desk: Workspace): string {
   return formatSummary(`Desk ${desk.name}`, desk);
 }
 
-function formatSummary(title: string, {state, project, branches}: Workspace): string {
+function formatSummary(title: string, {state, project, branches, links}: Workspace): string {
   return [
     title,
     `State:    ${state}`,
     `Project:  ${project}`,
     ...branches.map(({repo, branch}) => `Branch:   ${branch} (${repo})`),
+    ...links.map(({source, externalId}) => `Link:     ${externalId} (${source})`),
   ].join('\n');
 }
 

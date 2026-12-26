@@ -93,7 +93,7 @@ beforeEach(async () => {
     database,
     cluster,
     onWorkspaceFailed: () => undefined,
-    onSchedulePaused: () => undefined,
+    onTriggerPaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked,
     onPrepareFailed,
@@ -120,6 +120,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     database,
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });

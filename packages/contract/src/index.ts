@@ -9,6 +9,37 @@ export {
   validationDetails,
 } from './error.ts';
 export {
+  formatEventRuleYaml,
+  type ParseEventRuleResult,
+  parseEventRuleYaml,
+} from './event-rule-yaml.ts';
+export {
+  type CreateEventRuleRequest,
+  CreateEventRuleRequestSchema,
+  canonicalizeExternalId,
+  EventLabelSchema,
+  type EventRule,
+  EventRuleIdSchema,
+  type EventRuleListResponse,
+  EventRuleListResponseSchema,
+  EventRuleSchema,
+  type EventSource,
+  EventSourceSchema,
+  EventTypeSchema,
+  type IngestEventRequest,
+  IngestEventRequestSchema,
+  type IngestEventResponse,
+  IngestEventResponseSchema,
+  parseLinkRef,
+  type UpdateEventRuleRequest,
+  UpdateEventRuleRequestSchema,
+  type WorkspaceLink,
+  WorkspaceLinkIdSchema,
+  type WorkspaceLinkInput,
+  WorkspaceLinkInputSchema,
+  WorkspaceLinkSchema,
+} from './events.ts';
+export {
   type GitCredentialRequest,
   GitCredentialRequestSchema,
   type GitCredentialResponse,

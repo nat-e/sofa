@@ -16,7 +16,7 @@ import type {Hono} from 'hono';
 import type {Database} from './database.ts';
 import type {WorkspaceCluster} from './k8s.ts';
 import {log} from './log.ts';
-import {matchPreviewHost, type PreviewHost} from './preview-url.ts';
+import {matchPreviewHost, normalizeHost, type PreviewHost} from './preview-url.ts';
 import {resourceName} from './workspace-manifests.ts';
 import {
   findWorkspaceByPreviewToken,
@@ -84,9 +84,14 @@ const DEFAULT_LIMITS: PreviewLimits = {
 interface PublicServerOptions {
   database: Database;
   cluster: WorkspaceCluster;
-  /** The domain that previews are under. Without it, all requests go to `fallbackApp`. */
+  /** The domain that previews are under. Without it, there are none. */
   previewDomain?: string;
-  /** The app that answers on the hosts that are not for previews. */
+  /**
+   * The only host that `fallbackApp` answers on, from `parseWebhookHost`. It can be under
+   * `previewDomain`. Without it, `fallbackApp` answers on all hosts that are not under that domain.
+   */
+  webhookHost?: string;
+  /** The app that answers the requests that are not for previews. */
   fallbackApp: Hono;
   /** The limits of previews to change, in tests. */
   previewLimits?: Partial<PreviewLimits>;
@@ -106,11 +111,12 @@ export interface PublicServer {
   close(): Promise<void>;
 }
 
-/** Returns a server for the previews of workspaces, and an app on all other hosts. */
+/** Returns a server for the previews of workspaces, and for an app on another host. */
 export function createPublicServer({
   database,
   cluster,
   previewDomain,
+  webhookHost,
   fallbackApp,
   previewLimits,
   drainTimeoutMs = DRAIN_TIMEOUT_MS,
@@ -122,11 +128,16 @@ export function createPublicServer({
   const server = createServer({requestTimeout: 0, headersTimeout: 15_000});
   server.on('request', (request, response) => {
     const {isUnderDomain, host} = matchPreviewHost(request.headers.host, previewDomain);
-    void (isUnderDomain
-      ? proxy.handleRequest(request, response, host)
-      : handleFallback(request, response));
+    const isForFallback =
+      webhookHost === undefined
+        ? !isUnderDomain
+        : normalizeHost(request.headers.host ?? '') === webhookHost;
+    // The proxy also refuses the hosts that nothing uses
+    void (isForFallback
+      ? handleFallback(request, response)
+      : proxy.handleRequest(request, response, host));
   });
-  // Only previews have WebSockets
+  // Only previews have WebSockets. No other host has a `host` here, which the proxy refuses
   server.on('upgrade', (request, _socket, head) => {
     const {host} = matchPreviewHost(request.headers.host, previewDomain);
     void proxy.handleUpgrade(request, head, host);

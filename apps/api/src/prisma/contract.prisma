@@ -64,6 +64,7 @@ model Project {
   services           Service[]
   previews           Preview[]
   schedules          Schedule[]
+  eventRules         EventRule[]
   workspaces         Workspace[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
@@ -165,6 +166,51 @@ model Schedule {
   @@check(expression: sql`"failuresInARow" >= 0`, name: "schedule_failures_non_negative")
 }
 
+/// Where an event comes from, and the thing that a workspace is about. `custom` is for the user's scripts.
+enum EventSource {
+  @@type("pg/text@1")
+  github
+  linear
+  sentry
+  custom
+}
+
+/// The events of a project to look at, when no open workspace is about the same thing.
+model EventRule {
+  id             Uuid               @id @onCreate(uuid(7))
+  projectId      Uuid
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  source         EventSource
+  /// Such as `issue.created`.
+  eventType      String
+  /// Only matches events with this label, in any case. Null for all events.
+  label          String?
+  prompt         String
+  paused         Boolean            @default(false)
+  /// The third one pauses the rule. A success or a resume resets it.
+  failuresInARow Int                @default(0)
+  createdAt      temporal.CreatedAt
+  updatedAt      temporal.UpdatedAt
+
+  workspaces     Workspace[]
+
+  @@index([projectId, source, eventType])
+  @@index(expression: sql`"projectId", source, "eventType", (COALESCE(lower(label), ''))`, unique: true, name: "event_rule_unique")
+  @@check(expression: sql`"failuresInARow" >= 0`, name: "event_rule_failures_non_negative")
+}
+
+/// An event that Sofa has handled, kept for 30 days to ignore its repeats.
+model ReceivedEvent {
+  id         Uuid               @id @onCreate(uuid(7))
+  /// `metorial:<event ID>` or `private:<event ID>`.
+  dedupKey   String             @unique
+  source     EventSource
+  eventType  String
+  receivedAt temporal.CreatedAt
+
+  @@index([receivedAt])
+}
+
 /// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.
 enum WorkspaceKind {
   @@type("pg/text@1")
@@ -221,6 +267,9 @@ model Workspace {
   /// The schedule that started a job. Null once it is deleted.
   scheduleId        Uuid?
   schedule          Schedule?          @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  /// The rule that started a triage. Null once it is deleted.
+  eventRuleId       Uuid?
+  eventRule         EventRule?         @relation(fields: [eventRuleId], references: [id], onDelete: SetNull)
   failureReason     String?
   /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
   wakeRequested     Boolean            @default(false)
@@ -240,13 +289,33 @@ model Workspace {
 
   branches          WorkspaceBranch[]
   messages          Message[]
+  links             WorkspaceLink[]
 
   @@index([projectId])
   @@index([state, createdAt])
   @@index([scheduleId, state])
+  @@index([eventRuleId, state])
   @@index([projectId], unique: true, where: sql`kind = 'desk' AND state <> 'archived'`, name: "Workspace_one_open_desk_per_project")
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
   @@check(expression: sql`"autoWakesInARow" >= 0`, name: "workspace_auto_wakes_non_negative")
+  @@check(expression: sql`"scheduleId" IS NULL OR "eventRuleId" IS NULL`, name: "workspace_single_trigger")
+}
+
+/// A pull request, issue or alert that a workspace is about, whose events go to it.
+model WorkspaceLink {
+  id          Uuid               @id @onCreate(uuid(7))
+  workspaceId Uuid
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source      EventSource
+  /// Such as `nat-e/watch_club#42`, in the form that `canonicalizeExternalId` returns.
+  externalId  String
+  /// Null while open. Only one workspace at a time has an open link to a thing.
+  closedAt    DateTime?
+  createdAt   temporal.CreatedAt
+  updatedAt   temporal.UpdatedAt
+
+  @@index([source, externalId], unique: true, where: sql`"closedAt" IS NULL`, name: "workspace_link_open")
+  @@index([workspaceId, closedAt])
 }
 
 /// The branch a workspace works on in one of its repos.

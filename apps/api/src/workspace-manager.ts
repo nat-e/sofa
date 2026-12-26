@@ -61,6 +61,7 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
+  type MessageDelivery,
   type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceWakeLimit,
@@ -159,7 +160,7 @@ export class WorkspaceManager {
     runtime,
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
-    onSchedulePaused,
+    onTriggerPaused,
     onSleepActivity = () => undefined,
     onWorkspaceWakeLimit,
     prepareSchedule,
@@ -171,7 +172,7 @@ export class WorkspaceManager {
     this.cluster = cluster;
     this.runtime = runtime;
     this.onWorkspaceRevoked = onWorkspaceRevoked;
-    this.failureListeners = {onWorkspaceFailed, onSchedulePaused};
+    this.failureListeners = {onWorkspaceFailed, onTriggerPaused};
     this.onSleepActivity = onSleepActivity;
     this.onWorkspaceWakeLimit = onWorkspaceWakeLimit;
     this.prepareSchedule = prepareSchedule;
@@ -343,21 +344,28 @@ export class WorkspaceManager {
     text: string,
     options: MessageOptions,
   ): Promise<WorkspaceMessage | null> {
-    const result = await createMessage(
-      this.database,
-      idOrName,
-      text,
-      options,
-      this.onWorkspaceWakeLimit,
-    );
-    if (!result) {
-      return null;
+    const delivery = await createMessage(this.database, idOrName, text, options);
+    if (delivery) {
+      await this.finishDelivery(delivery);
     }
+    return delivery?.message ?? null;
+  }
 
-    if (result.wakeState !== null) {
-      await this.continueWaking(result.wakeState);
+  /**
+   * Does what must follow the commit of a message that `createMessageTx` stored: triggers the wake of the
+   * workspace, or tells `onWorkspaceWakeLimit` that it stays asleep. Its errors are only logged.
+   */
+  async finishDelivery({message, wakeState, wakeLimit}: MessageDelivery): Promise<void> {
+    if (wakeLimit) {
+      try {
+        await this.onWorkspaceWakeLimit(wakeLimit);
+      } catch (error) {
+        log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
+      }
     }
-    return result.message;
+    if (wakeState !== null) {
+      await this.continueWaking(wakeState);
+    }
   }
 
   /** Triggers what a workspace that must wake waits for in this state. */

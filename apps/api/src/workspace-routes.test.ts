@@ -66,6 +66,7 @@ beforeEach(async () => {
     syncs: new WorkspaceSyncCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     version: 'dev',
   });
   internalApp = createInternalApp({
@@ -192,6 +193,8 @@ describe('POST /v1/workspaces', () => {
         {repo: 'docs', branch: 'main'},
       ],
       scheduleId: null,
+      eventRuleId: null,
+      links: [],
       endedAt: null,
       autoWakesInARow: 0,
       autoWakeLimitedAt: null,
@@ -352,6 +355,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
     database: unreachable,
     workspaces: manager,
     schedules: manager.schedules,
+    events: manager.events,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });
@@ -821,6 +825,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       database,
       workspaces: manager,
       schedules: manager.schedules,
+      events: manager.events,
       syncs: new WorkspaceSyncCoordinator(),
       previewDomain: 'preview.example',
       version: 'dev',
@@ -862,6 +867,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       database,
       workspaces: manager,
       schedules: manager.schedules,
+      events: manager.events,
       syncs: new WorkspaceSyncCoordinator(),
       version: 'dev',
     });

@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest';
 import {PREVIEW_TOKEN} from '../test/fixtures.ts';
-import {buildPreviewUrls, matchPreviewHost, parsePreviewDomain} from './preview-url.ts';
+import {
+  buildPreviewUrls,
+  matchPreviewHost,
+  parsePreviewDomain,
+  parseWebhookHost,
+} from './preview-url.ts';
 
 const DOMAIN = 'preview.example';
 /** The longest domain with room for the label of a preview. */
@@ -35,6 +40,34 @@ describe('parsePreviewDomain', () => {
     `${LONG_DOMAIN}c`,
   ])('rejects %j', value => {
     expect(() => parsePreviewDomain(value)).toThrow('Invalid SOFA_PREVIEW_DOMAIN');
+  });
+});
+
+describe('parseWebhookHost', () => {
+  it.each([
+    [undefined, undefined],
+    [' Sofa.Preview.Example.\n', 'sofa.preview.example'],
+    ['web-1.preview.example', 'web-1.preview.example'],
+    ['sofa.other.example', 'sofa.other.example'],
+  ])('accepts %j', (value, host) => {
+    expect(parseWebhookHost(value, DOMAIN)).toBe(host);
+    expect(parseWebhookHost(value)).toBe(host);
+  });
+
+  it.each([
+    '',
+    'sofa',
+    '*.example',
+    'https://sofa.example',
+    'sofa.example:443',
+    'sofa.example/webhooks',
+    `${'a.'.repeat(127)}example`,
+  ])('rejects %j', value => {
+    expect(() => parseWebhookHost(value, DOMAIN)).toThrow('Invalid SOFA_WEBHOOK_HOST');
+  });
+
+  it.each([DOMAIN, `Web-${PREVIEW_TOKEN}.${DOMAIN}`])('rejects %s, for previews', value => {
+    expect(() => parseWebhookHost(value, DOMAIN)).toThrow('previews use this host');
   });
 });
 

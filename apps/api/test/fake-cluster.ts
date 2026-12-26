@@ -1,5 +1,6 @@
 import type {PgBoss} from 'pg-boss';
 import type {Database} from '../src/database.ts';
+import {EventRouter} from '../src/event-router.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from '../src/job-queue.ts';
 import {
   type ClusterContainerStatus,
@@ -12,8 +13,8 @@ import {
   type WorkspaceCluster,
 } from '../src/k8s.ts';
 import type {OnPrepareFailed} from '../src/prepare-store.ts';
-import type {OnSchedulePaused} from '../src/schedule-failures.ts';
 import {ScheduleManager} from '../src/schedule-manager.ts';
+import type {OnTriggerPaused} from '../src/trigger-failures.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -24,7 +25,7 @@ import {
   WORKSPACE_ID_LABEL,
 } from '../src/workspace-manifests.ts';
 import type {OnWorkspaceFailed, OnWorkspaceWakeLimit} from '../src/workspace-store.ts';
-import {RUNTIME} from './fixtures.ts';
+import {RUNTIME, SELF} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
 
@@ -237,16 +238,17 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
-  onSchedulePaused?: OnSchedulePaused;
+  onTriggerPaused?: OnTriggerPaused;
   onSleepActivity?: () => void;
   onWorkspaceWakeLimit?: OnWorkspaceWakeLimit;
   onPrepareRevoked?: (runId: string) => void;
   onPrepareFailed?: OnPrepareFailed;
 }
 
-/** A manager of workspaces with queues and schedules of its own, which start and stop with it. */
+/** A manager of workspaces with queues, schedules and a router of events of its own, which start and stop with it. */
 export class TestManager extends WorkspaceManager {
   readonly schedules: ScheduleManager;
+  readonly events: EventRouter;
   readonly queues: PgBoss;
 
   constructor(options: ConstructorParameters<typeof WorkspaceManager>[0]) {
@@ -258,6 +260,7 @@ export class TestManager extends WorkspaceManager {
       boss,
       onWorkspaceQueued: () => this.requestSchedule(),
     });
+    this.events = new EventRouter({database, workspaces: this, self: SELF});
   }
 
   override async start(): Promise<void> {
@@ -278,7 +281,7 @@ export function createTestManager(
   {
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
-    onSchedulePaused = () => undefined,
+    onTriggerPaused = () => undefined,
     onSleepActivity,
     onWorkspaceWakeLimit = () => undefined,
     onPrepareRevoked,
@@ -292,7 +295,7 @@ export function createTestManager(
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
-    onSchedulePaused,
+    onTriggerPaused,
     onSleepActivity,
     onWorkspaceWakeLimit,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},

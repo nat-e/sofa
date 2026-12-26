@@ -13,6 +13,9 @@ import {
   type Workspace,
   WorkspaceIdSchema,
   type WorkspaceKind,
+  type WorkspaceLink,
+  WorkspaceLinkIdSchema,
+  type WorkspaceLinkInput,
   type WorkspaceMessage,
   WorkspaceMessageIdSchema,
   WorkspaceRefSchema,
@@ -35,16 +38,17 @@ import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {describeAutonomousKind, findPause, WorkspaceRefusalError} from './refusal.ts';
-import {
-  type LockedSchedule,
-  lockScheduleOfWorkspaceTx,
-  type OnSchedulePaused,
-  recordScheduleFailureTx,
-  resetScheduleFailuresTx,
-  type SchedulePausedEvent,
-} from './schedule-failures.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
+import {
+  type LockedTrigger,
+  lockTriggerOfWorkspaceTx,
+  type OnTriggerPaused,
+  recordTriggerFailureTx,
+  resetTriggerFailuresTx,
+  type TriggerPausedEvent,
+} from './trigger-failures.ts';
+import {closeLinksOfTx, closeLinkTx, insertLinksTx, toWorkspaceLink} from './workspace-links.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -418,13 +422,13 @@ export interface CreateWorkspaceOptions extends WorkspaceScope {
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist, or is not the one of the scope.
  *
- * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused or has too many open
- *     tasks.
+ * @throws {WorkspaceRefusalError} If its name is taken, another open workspace has one of its links, or
+ *     its project is paused or has too many open tasks.
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
   database: Database,
-  {project: projectName, name, prompt}: CreateWorkspaceRequest,
+  {project: projectName, name, ...content}: CreateWorkspaceRequest,
   options: CreateWorkspaceOptions = {},
 ): Promise<Workspace | null> {
   const project = await findProject(database, projectName);
@@ -437,12 +441,12 @@ export async function createWorkspace(
   }
 
   if (name !== undefined) {
-    return insertTask(database, project, {name, prompt}, options);
+    return insertTask(database, project, {name, ...content}, options);
   }
-  const derivedName = deriveName(prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
+  const derivedName = deriveName(content.prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
   return insertUnderFreeName(
     attempt => (attempt === 1 ? derivedName : `${derivedName}-${randomBytes(2).toString('hex')}`),
-    freeName => insertTask(database, project, {name: freeName, prompt}, options),
+    freeName => insertTask(database, project, {name: freeName, ...content}, options),
   );
 }
 
@@ -603,11 +607,18 @@ function deriveName(text: string, maxLength: number): string {
   return name || 'ws';
 }
 
+/** The fields of a new task. */
+interface NewTask {
+  name: string;
+  prompt?: string;
+  links?: WorkspaceLinkInput[];
+}
+
 /** Stores a new task and returns it, or null if its project was deleted or renamed meanwhile. */
 async function insertTask(
   database: Database,
   project: Project,
-  {name, prompt}: {name: string; prompt?: string},
+  {name, prompt, links}: NewTask,
   {projectId, maxOpenTasks}: CreateWorkspaceOptions,
 ): Promise<Workspace | null> {
   try {
@@ -631,6 +642,7 @@ async function insertTask(
           prompt: prompt ?? null,
           kind: 'task',
           scheduleId: null,
+          links,
         });
       }),
     );
@@ -686,18 +698,20 @@ interface NewWorkspace {
   kind: WorkspaceKind;
   /** The schedule that starts it, if there is one. */
   scheduleId: string | null;
+  /** The things that it is about. None by default. */
+  links?: readonly WorkspaceLinkInput[];
 }
 
 /**
  * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it. A
  * desk works on the default branches.
  *
- * @throws {WorkspaceRefusalError} If its name is taken.
+ * @throws {WorkspaceRefusalError} If its name is taken, or another open workspace has one of its links.
  */
 async function insertWorkspaceTx(
   tx: Transaction,
   {id: projectId, repos}: {id: string; repos: BranchedRepo[]},
-  {name, prompt, kind, scheduleId}: NewWorkspace,
+  {name, prompt, kind, scheduleId, links = []}: NewWorkspace,
 ): Promise<Workspace> {
   let id: string;
   try {
@@ -731,6 +745,7 @@ async function insertWorkspaceTx(
       branch: repo.access === 'read' || kind === 'desk' ? repo.defaultBranch : `sofa/${name}`,
     })),
   );
+  await insertLinksTx(tx, id, links);
   return readWorkspace(tx, id);
 }
 
@@ -916,12 +931,26 @@ export interface WorkspaceWakeLimitEvent {
 /** A listener that alerts the user to a workspace that stays asleep. Called once until they use it. */
 export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<void> | void;
 
+/** The effect of a message on its workspace. `WorkspaceManager.finishDelivery` acts on it. */
+interface WakeResult {
+  /** The state that the workspace is now in, or null if it stays asleep. */
+  wakeState: WorkspaceState | null;
+  /** Whether this woke it. Not if it already runs, or something else woke it before. */
+  didWake: boolean;
+  /** Whether it stays asleep, as events woke it too often without the user. */
+  wakeLimited: boolean;
+  /** The event to announce after the commit, only the first time that it stays asleep. */
+  wakeLimit: WorkspaceWakeLimitEvent | null;
+}
+
+/** A message that was stored, and its effect on the workspace. */
+export interface MessageDelivery extends WakeResult {
+  message: WorkspaceMessage;
+}
+
 /**
- * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. One from an event leaves the
- * workspace asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it: the
- * message then waits, and the first such message tells `onWorkspaceWakeLimit`, whose errors are only
- * logged. Returns the message and the state of the workspace, which is null if it stays asleep, or null
- * if there is none with this ID or name.
+ * Stores a message to Pi, and wakes its workspace like `createMessageTx`. Returns null if there is no
+ * workspace with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is the sender, a job or a triage, can no longer or not yet run,
  *     or must start while its project is paused.
@@ -932,49 +961,64 @@ export async function createMessage(
   idOrName: string,
   text: string,
   {source, senderWorkspaceId, ...scope}: MessageOptions,
-  onWorkspaceWakeLimit: OnWorkspaceWakeLimit,
-): Promise<{message: WorkspaceMessage; wakeState: WorkspaceState | null} | null> {
-  const result = await changeWorkspace(database, idOrName, scope, async (tx, locked) => {
-    const {id, name, kind} = locked;
-    if (id === senderWorkspaceId) {
+): Promise<MessageDelivery | null> {
+  return changeWorkspace(database, idOrName, scope, (tx, locked) => {
+    if (locked.id === senderWorkspaceId) {
       throw new WorkspaceRefusalError(
         'CANNOT_MESSAGE_SELF',
         'A workspace cannot send a message to itself',
       );
     }
-    if (isAutonomousKind(kind)) {
-      throw new WorkspaceRefusalError(
-        'WORKSPACE_NOT_MESSAGEABLE',
-        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get messages`,
-      );
-    }
-    if (!canRun(locked.state)) {
-      throw new WorkspaceRefusalError(
-        'WORKSPACE_NOT_MESSAGEABLE',
-        `Workspace ${name} is ${locked.state}, so it cannot get messages`,
-      );
-    }
-    const wake = await wakeLocked(tx, locked, source);
-    // Otherwise, it could fall asleep before its pod gets the message
-    if (!isAsleep(locked.state)) {
-      await updateLocked(tx, locked, {lastActiveAt: new Date()});
-    }
-    const message = await tx.orm.public.Message.create({workspaceId: id, text});
-    return {message: toMessage(message), ...wake};
+    return createMessageTx(tx, locked, text, source);
   });
-  if (!result) {
-    return null;
-  }
+}
 
-  const {message, wakeState, wakeLimit} = result;
-  if (wakeLimit) {
-    try {
-      await onWorkspaceWakeLimit(wakeLimit);
-    } catch (error) {
-      log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
-    }
+/**
+ * Stores a message to the Pi of a locked workspace, and wakes the workspace if it sleeps. One from an
+ * event leaves it asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it:
+ * the message then waits. The caller must pass the result to `WorkspaceManager.finishDelivery` after the
+ * commit.
+ *
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must start
+ *     while its project is paused. Nothing has changed then.
+ */
+export async function createMessageTx(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  text: string,
+  source: MessageSource,
+): Promise<MessageDelivery> {
+  const {id, name, kind, state} = locked;
+  if (isAutonomousKind(kind)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_MESSAGEABLE',
+      `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get messages`,
+    );
   }
-  return {message, wakeState};
+  if (!canRun(state)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_MESSAGEABLE',
+      `Workspace ${name} is ${state}, so it cannot get messages`,
+    );
+  }
+  const wake = await wakeLocked(tx, locked, source);
+  // Otherwise, it could fall asleep before its pod gets the message
+  if (!isAsleep(state)) {
+    await updateLocked(tx, locked, {lastActiveAt: new Date()});
+  }
+  const message = await tx.orm.public.Message.create({workspaceId: id, text});
+  return {message: toMessage(message), ...wake};
+}
+
+/** Returns whether a workspace can get messages, now or once something wakes it. */
+export function isMessageable({
+  kind,
+  state,
+}: {
+  kind: WorkspaceKind;
+  state: WorkspaceState;
+}): boolean {
+  return !isAutonomousKind(kind) && canRun(state);
 }
 
 /**
@@ -1055,6 +1099,11 @@ async function changeWorkspace<Result>(
   );
 }
 
+/** Locks the workspace with this ID, a UUID, and returns it, or null if there is none. */
+export function lockWorkspaceTx(tx: Transaction, id: string): Promise<LockedWorkspace | null> {
+  return lockFirst(tx.orm.public.Workspace.where({id}));
+}
+
 type WorkspaceQuery = ReturnType<Transaction['orm']['public']['Workspace']['where']>;
 
 /** Locks the first of these workspaces with `FOR UPDATE`, and returns it, or null if there is none. */
@@ -1104,15 +1153,13 @@ function fallAsleep(
 
 /**
  * Wakes a workspace if it is `asleep` or `sleeping`, unless its project is paused. An event only does
- * so a few times in a row, which the user ends. Returns the state it is then in, or null if it stays
- * asleep as events woke it too often, and the event to announce after the commit if this is the first
- * time.
+ * so a few times in a row, which the user ends.
  */
 async function wakeLocked(
   tx: Transaction,
   locked: LockedWorkspace,
   source: MessageSource,
-): Promise<{wakeState: WorkspaceState | null; wakeLimit: WorkspaceWakeLimitEvent | null}> {
+): Promise<WakeResult> {
   const {state, version, wakeRequested, autoWakesInARow} = locked;
   const pause = isAsleep(state) ? await findPauseOf(tx, locked) : null;
   if (pause) {
@@ -1123,10 +1170,11 @@ async function wakeLocked(
     if (source === 'user') {
       await resetAutoWakes(tx, locked);
     }
-    return {wakeState: state, wakeLimit: null};
+    return {wakeState: state, didWake: false, wakeLimited: false, wakeLimit: null};
   }
   if (source === 'event' && autoWakesInARow >= MAX_AUTO_WAKES_IN_A_ROW) {
-    return {wakeState: null, wakeLimit: await limitAutoWakes(tx, locked)};
+    const wakeLimit = await limitAutoWakes(tx, locked);
+    return {wakeState: null, didWake: false, wakeLimited: true, wakeLimit};
   }
 
   const autoWakes = source === 'event' ? {autoWakesInARow: autoWakesInARow + 1} : NO_AUTO_WAKES;
@@ -1138,10 +1186,10 @@ async function wakeLocked(
       lastActiveAt: new Date(),
       version: version + 1,
     });
-    return {wakeState: 'queued', wakeLimit: null};
+    return {wakeState: 'queued', didWake: true, wakeLimited: false, wakeLimit: null};
   }
   await updateLocked(tx, locked, {...autoWakes, wakeRequested: true});
-  return {wakeState: state, wakeLimit: null};
+  return {wakeState: state, didWake: true, wakeLimited: false, wakeLimit: null};
 }
 
 /**
@@ -1234,21 +1282,21 @@ export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> |
 /** The listeners for what the failure of a workspace causes. */
 export interface FailureListeners {
   onWorkspaceFailed: OnWorkspaceFailed;
-  onSchedulePaused: OnSchedulePaused;
+  onTriggerPaused: OnTriggerPaused;
 }
 
 /** The events to announce once the failure of a workspace is committed. */
 interface FailureEvents {
   workspaceFailed: WorkspaceFailedEvent;
-  /** The pause of the job's schedule, or null if the failure did not cause one. */
-  schedulePaused: SchedulePausedEvent | null;
+  /** The pause of the schedule or event rule that started it, or null if there was none. */
+  triggerPaused: TriggerPausedEvent | null;
 }
 
 /**
  * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells the
  * listeners. Its volume stays, for a retry or, after a job, to find out why. The third failure in a
- * row of a schedule's jobs pauses the schedule. Returns false, and does nothing, if the workspace's
- * state or version has changed. An error of a listener is only logged.
+ * row of the workspaces of a schedule or an event rule pauses it. Returns false, and does nothing, if
+ * the workspace's state or version has changed. An error of a listener is only logged.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -1260,8 +1308,8 @@ export async function markWorkspaceFailed(
 ): Promise<boolean> {
   const events = await database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, workspace.id);
-      return markWorkspaceFailedTx(tx, workspace, failureReason, schedule);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, workspace.id);
+      return markWorkspaceFailedTx(tx, workspace, failureReason, trigger);
     }),
   );
   if (events) {
@@ -1271,15 +1319,15 @@ export async function markWorkspaceFailed(
 }
 
 /**
- * Does the part of `markWorkspaceFailed` that must be all or nothing. Takes the schedule that started
- * the workspace, or null if none did, as it must be locked before the workspace. Returns what to
- * announce once it is committed, or null if the workspace's state or version has changed.
+ * Does the part of `markWorkspaceFailed` that must be all or nothing. Takes what started the
+ * workspace, as it must be locked before the workspace. Returns what to announce once it is committed,
+ * or null if the workspace's state or version has changed.
  */
 async function markWorkspaceFailedTx(
   tx: Transaction,
   {id, version, state}: FailableWorkspace,
   failureReason: string,
-  schedule: LockedSchedule | null,
+  trigger: LockedTrigger | null,
 ): Promise<FailureEvents | null> {
   const reason = toSingleLine(failureReason);
   const occurredAt = new Date();
@@ -1307,13 +1355,13 @@ async function markWorkspaceFailedTx(
       failureReason: reason,
       occurredAt,
     },
-    schedulePaused: schedule && (await recordScheduleFailureTx(tx, schedule, reason)),
+    triggerPaused: trigger && (await recordTriggerFailureTx(tx, trigger, reason)),
   };
 }
 
 async function announceFailure(
-  {workspaceFailed, schedulePaused}: FailureEvents,
-  {onWorkspaceFailed, onSchedulePaused}: FailureListeners,
+  {workspaceFailed, triggerPaused}: FailureEvents,
+  {onWorkspaceFailed, onTriggerPaused}: FailureListeners,
 ): Promise<void> {
   const {workspaceId} = workspaceFailed;
   try {
@@ -1321,13 +1369,13 @@ async function announceFailure(
   } catch (error) {
     log.error('Workspace failure not announced', {workspaceId, error});
   }
-  if (!schedulePaused) {
-    return;
-  }
-  try {
-    await onSchedulePaused(schedulePaused);
-  } catch (error) {
-    log.error('Schedule pause not announced', {scheduleId: schedulePaused.scheduleId, error});
+  if (triggerPaused) {
+    const {kind, triggerId} = triggerPaused;
+    try {
+      await onTriggerPaused(triggerPaused);
+    } catch (error) {
+      log.error('Pause not announced', {kind, triggerId, error});
+    }
   }
 }
 
@@ -1339,15 +1387,15 @@ interface PodCredential {
 }
 
 /**
- * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of its
- * schedule. Returns false, and does nothing, if its token was revoked, as when it has ended already.
+ * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of what
+ * started it. Returns false, and does nothing, if its token was revoked, as when it has ended already.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function completeJob(database: Database, credential: PodCredential): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
       if (!running) {
         return false;
@@ -1359,8 +1407,9 @@ export function completeJob(database: Database, credential: PodCredential): Prom
         endedAt: new Date(),
         version: running.version + 1,
       });
-      if (schedule) {
-        await resetScheduleFailuresTx(tx, schedule);
+      await closeLinksOfTx(tx, running.id);
+      if (trigger) {
+        await resetTriggerFailuresTx(tx, trigger);
       }
       return true;
     }),
@@ -1381,9 +1430,9 @@ export async function failJob(
 ): Promise<boolean> {
   const events = await database.run(client =>
     client.transaction(async tx => {
-      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const trigger = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
-      return running && markWorkspaceFailedTx(tx, running, failureReason, schedule);
+      return running && markWorkspaceFailedTx(tx, running, failureReason, trigger);
     }),
   );
   if (events) {
@@ -1418,13 +1467,67 @@ export async function archiveFailedJob(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<boolean> {
-  const count = await database.run(client =>
-    client.orm.public.Workspace.where({id, version, kind: 'job', state: 'failed'}).updateAndCount({
-      state: 'archived',
-      version: version + 1,
+  return database.run(client =>
+    client.transaction(async tx => {
+      const count = await tx.orm.public.Workspace.where({
+        id,
+        version,
+        kind: 'job',
+        state: 'failed',
+      }).updateAndCount({state: 'archived', version: version + 1});
+      if (count > 0) {
+        await closeLinksOfTx(tx, id);
+      }
+      return count > 0;
     }),
   );
-  return count > 0;
+}
+
+/**
+ * Links a workspace to a thing, whose events then go to it. Returns the link, or null if there is no
+ * workspace with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If the workspace was removed, is a job or a triage, or another open
+ *     workspace or this one has such a link.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function linkWorkspace(
+  database: Database,
+  idOrName: string,
+  link: WorkspaceLinkInput,
+): Promise<WorkspaceLink | null> {
+  return changeWorkspace(database, idOrName, {}, async (tx, {id, name, kind, state}) => {
+    if (state === 'archived') {
+      throw new WorkspaceRefusalError('WORKSPACE_ARCHIVED', `Workspace ${name} was removed`);
+    }
+    if (isAutonomousKind(kind)) {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_MESSAGEABLE',
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get events`,
+      );
+    }
+    const [created] = await insertLinksTx(tx, id, [link]);
+    return created ?? null;
+  });
+}
+
+/**
+ * Closes a link of a workspace, whose events then no longer go to it, and returns the link. Keeps the
+ * time at which it was closed before. Returns null if there is no such workspace, or it has no such
+ * link.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function unlinkWorkspace(
+  database: Database,
+  idOrName: string,
+  linkId: string,
+): Promise<WorkspaceLink | null> {
+  // Postgres refuses to compare it
+  if (!WorkspaceLinkIdSchema.safeParse(linkId).success) {
+    return null;
+  }
+  return changeWorkspace(database, idOrName, {}, (tx, {id}) => closeLinkTx(tx, id, linkId));
 }
 
 /** Logs the failure of a workspace. */
@@ -1438,7 +1541,7 @@ export function logWorkspaceFailure({
 }
 
 /**
- * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this
+ * Archives a workspace, which revokes its token and host key, and closes its links. Returns the workspace and whether this
  * call archived it, or null if there is none with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
@@ -1466,6 +1569,9 @@ export async function archiveWorkspace(
           endedAt: fns.raw`COALESCE(${workspace.endedAt}, now())`.returns('pg/timestamptz-date@1'),
           version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
         }));
+      if (archived) {
+        await closeLinksOfTx(tx, archived.id);
+      }
       const row = await selectWorkspaces(tx).where(key).first();
       return row && {workspace: toWorkspace(row), isChanged: archived !== null};
     }),
@@ -1775,9 +1881,15 @@ function selectWorkspaces(client: Client | Transaction) {
     project
       .select('name', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
-  ).include('branches', branches =>
-    branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
-  );
+  )
+    .include('branches', branches =>
+      branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
+    )
+    .include('links', links =>
+      links
+        .where(({closedAt}) => closedAt.isNull())
+        .orderBy([link => link.createdAt.asc(), link => link.id.asc()]),
+    );
 }
 
 type WorkspaceRow = NonNullable<Awaited<ReturnType<ReturnType<typeof selectWorkspaces>['first']>>>;
@@ -1805,6 +1917,8 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     failureReason: row.failureReason,
     branches: row.branches.toSorted((a, b) => position(a.repo) - position(b.repo)),
     scheduleId: row.scheduleId,
+    eventRuleId: row.eventRuleId,
+    links: row.links.map(link => toWorkspaceLink(link)),
     endedAt: row.endedAt?.toISOString() ?? null,
     autoWakesInARow: row.autoWakesInARow,
     autoWakeLimitedAt: row.autoWakeLimitedAt?.toISOString() ?? null,

@@ -2,6 +2,7 @@ import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
   isAutonomousKind,
+  WorkspaceLinkInputSchema,
   type WorkspaceListResponse,
   type WorkspaceUrlsResponse,
 } from '@sofa/contract';
@@ -18,11 +19,17 @@ import {
   WorkspaceSyncTimeoutError,
 } from './sync.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
-import {findWorkspace, findWorkspacePreviews, listWorkspaces} from './workspace-store.ts';
+import {
+  findWorkspace,
+  findWorkspacePreviews,
+  linkWorkspace,
+  listWorkspaces,
+  unlinkWorkspace,
+} from './workspace-store.ts';
 
 /**
- * Returns the routes that read workspaces, change their state, sync them, send them messages, and
- * return the URLs of their previews under `previewDomain`.
+ * Returns the routes that read workspaces, change their state, sync them, send them messages, link them
+ * to what they are about, and return the URLs of their previews under `previewDomain`.
  */
 export function createWorkspaceRoutes(
   database: Database,
@@ -118,6 +125,24 @@ export function createWorkspaceRoutes(
     const idOrName = c.req.param('idOrName');
     const message = await manager.sendMessage(idOrName, body.value.text, {source: 'user'});
     return message ? c.json(message, 201) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/links', async c => {
+    const body = await readBody(c, WorkspaceLinkInputSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid link', body.errors);
+    }
+    const idOrName = c.req.param('idOrName');
+    const link = await linkWorkspace(database, idOrName, body.value);
+    return link ? c.json(link, 201) : workspaceNotFound(c, idOrName);
+  });
+
+  app.delete('/:idOrName/links/:linkId', async c => {
+    const {idOrName, linkId} = c.req.param();
+    const link = await unlinkWorkspace(database, idOrName, linkId);
+    return link
+      ? c.json(link)
+      : c.json(errorEnvelope('NOT_FOUND', `Link ${linkId} of ${idOrName} not found`), 404);
   });
 
   app.post('/:idOrName/sync', async c => {

@@ -2,7 +2,7 @@ import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import type {InboxItem, InboxItemKind, WorkspaceKind} from '@sofa/contract';
 import type {Database} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {MAX_FAILURES_IN_A_ROW} from './schedule-failures.ts';
+import {eventRuleName, MAX_FAILURES_IN_A_ROW} from './trigger-failures.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -30,6 +30,7 @@ const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
   listProposedWorkspaces,
   listFailedPrepares,
   listPausedSchedules,
+  listPausedRules,
 ];
 
 /**
@@ -128,6 +129,24 @@ async function listPausedSchedules(client: Client): Promise<InboxItem[]> {
     kind: 'schedule_paused',
     id,
     name,
+    project: project?.name ?? null,
+    workspaceKind: null,
+    detail: `${failuresInARow} failures in a row`,
+    since: updatedAt.toISOString(),
+  }));
+}
+
+/** Returns the event rules that failures paused, like `listPausedSchedules`. */
+async function listPausedRules(client: Client): Promise<InboxItem[]> {
+  const rows = await client.orm.public.EventRule.where({paused: true})
+    .where(({failuresInARow}) => failuresInARow.gte(MAX_FAILURES_IN_A_ROW))
+    .select('id', 'source', 'eventType', 'label', 'failuresInARow', 'updatedAt')
+    .include('project', project => project.select('name'))
+    .all();
+  return rows.map(({failuresInARow, updatedAt, project, ...rule}) => ({
+    kind: 'rule_paused',
+    id: rule.id,
+    name: eventRuleName(rule),
     project: project?.name ?? null,
     workspaceKind: null,
     detail: `${failuresInARow} failures in a row`,

@@ -7,10 +7,12 @@ set -euo pipefail
 image=$1
 sofa="$(dirname "$0")/../apps/cli/dist/sofa"
 container="sofa-smoke-test-$$"
+webhook_secret=smoke-test-secret
 options=(
   --network host --read-only --tmpfs /tmp --user 1000:1000
   --env PGHOST=localhost --env PGPORT=5454 --env PGDATABASE=sofa
   --env PGUSER=postgres --env PGPASSWORD=postgres --env SOFA_PREVIEW_DOMAIN=preview.example
+  --env SOFA_WEBHOOK_HOST=sofa.preview.example --env SOFA_METORIAL_WEBHOOK_SECRET="$webhook_secret"
   --env SOFA_TOKEN_ENCRYPTION_KEY="$(printf 'ab%.0s' {1..32})"
 )
 export SOFA_API_URL=http://localhost:8081
@@ -87,6 +89,22 @@ job=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{prin
 "$sofa" schedules rm "$project/morning"
 [[ $("$sofa" schedules --project "$project") == "No schedules." ]]
 
+# An event rule, and the events of a script
+rule=$("$sofa" rules new "$project" --source custom --event backup.failed --label nas --prompt "Look" |
+  awk '/^Created rule /{print $3}')
+"$sofa" rules --project "$project" | grep "^$rule  $project  custom  backup.failed  nas  *0  *no$"
+event=("$sofa" event custom backup.failed --title "The backup failed" --project "$project")
+[[ $("${event[@]}" --label NAS --id "$project") == "Matched rule $rule" ]]
+[[ $("${event[@]}" --label NAS --id "$project") == "Ignored (deduped)" ]]
+"$sofa" rules pause "$rule"
+[[ $("${event[@]}" --label NAS) == "No open workspace or rule matches" ]]
+"$sofa" rules rm "$rule"
+"$sofa" new "$project" --name "$project-pr" --link "https://github.com/nat-e/app/pull/$$" |
+  grep "^Link:     nat-e/app#$$ (github)$"
+[[ $("$sofa" event github pull_request.comment --title Hi --link "nat-e/app#$$") == \
+  "Messaged workspace $project-pr" ]]
+"$sofa" rm "$project-pr"
+
 # The pause of a project
 "$sofa" pause "$project"
 "$sofa" projects | grep --quiet "^$project .* yes "
@@ -104,6 +122,17 @@ status() {
 }
 [[ $(status "${url#https://}") == 503 ]]
 [[ $(status preview.example) == 404 ]]
+
+# Webhooks have a host of their own under the domain of previews, and need a signature
+webhook() {
+  curl --silent --output /dev/null --write-out '%{http_code}' --header "Host: $1" "${@:2}" \
+    --data '{"type":"ping"}' http://localhost:8080/webhooks/metorial
+}
+time=$(date +%s)
+signature=$(printf '%s.{"type":"ping"}' "$time" | openssl dgst -sha256 -hmac "$webhook_secret" -r | cut -d ' ' -f 1)
+[[ $(webhook sofa.preview.example --header "metorial-signature: t=$time,v1=$signature") == 200 ]]
+[[ $(webhook sofa.preview.example) == 401 ]]
+[[ $(webhook preview.example --header "metorial-signature: t=$time,v1=$signature") == 404 ]]
 
 "$sofa" rm "$project-hi"
 [[ -z $("$sofa" ls --tsv) ]]
