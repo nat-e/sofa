@@ -21,12 +21,12 @@ export async function recordEventTx(
 }
 
 /**
- * Forgets the events that came before `cutoff`, whose repeats would then count again. Returns how many.
+ * Forgets the events that came before `cutoff`, whose repeats would then count again.
  *
  * @throws {DatabaseUnavailableError}
  */
-export function pruneReceivedEvents(database: Database, cutoff: Date): Promise<number> {
-  return database.run(client =>
+export async function pruneReceivedEvents(database: Database, cutoff: Date): Promise<void> {
+  await database.run(client =>
     client.orm.public.ReceivedEvent.where(({receivedAt}) => receivedAt.lt(cutoff)).deleteAndCount(),
   );
 }

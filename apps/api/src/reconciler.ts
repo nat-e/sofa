@@ -1,5 +1,6 @@
 import {type AutonomousKind, isAutonomousKind, type WorkspaceKind} from '@sofa/contract';
 import {ADVISORY_LOCKS, type Database} from './database.ts';
+import {pruneReceivedEvents} from './event-store.ts';
 import {
   type ClusterContainerStatus,
   type ClusterPod,
@@ -60,6 +61,11 @@ const DELETE_TIMEOUT_MS = 2_000;
 /** The time that the volume of a failed job stays, for the user to find out why it failed. */
 const FAILED_JOB_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
+/** The time that an event is remembered: longer than its sender repeats it. */
+const RECEIVED_EVENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+/** The time between two deletions of old events. */
+const PRUNE_INTERVAL_MS = 60 * 60_000;
+
 type FailableState = FailableWorkspace['state'];
 
 interface ReconcilerOptions extends FailureListeners {
@@ -86,7 +92,7 @@ interface ReconcilerOptions extends FailureListeners {
  * fails the workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to
  * sleep, and ends their sleep once their pod is gone. It ends each prepare, whose copy new workspaces
  * then clone if it succeeded. It archives failed jobs after 7 days, and deletes the pods and volumes
- * that nothing needs.
+ * that nothing needs. Each hour, it also forgets the events of more than 30 days ago.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
@@ -97,6 +103,8 @@ export class Reconciler {
   /** Whether the next pass must come soon, for a workspace that is `sleeping`. */
   private fastPollRequested = false;
   private currentPass = Promise.resolve();
+  /** When old events were last deleted, in milliseconds since 1970. */
+  private lastPrunedAt = 0;
 
   constructor(options: ReconcilerOptions) {
     this.options = options;
@@ -225,6 +233,21 @@ export class Reconciler {
 
     if (hasStoppedWorkspaces || endedPrepares.length > 0) {
       await onSlotsFreed();
+    }
+    await this.pruneEvents(listedAt);
+  }
+
+  /** Deletes the old events, at most once an hour. The next pass tries again after a failure. */
+  private async pruneEvents(now: number): Promise<void> {
+    if (now - this.lastPrunedAt < PRUNE_INTERVAL_MS) {
+      return;
+    }
+    const cutoff = new Date(now - RECEIVED_EVENT_RETENTION_MS);
+    try {
+      await pruneReceivedEvents(this.options.database, cutoff);
+      this.lastPrunedAt = now;
+    } catch (error) {
+      log.warn('Old events not deleted yet', {error});
     }
   }
 

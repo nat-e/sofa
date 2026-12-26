@@ -720,6 +720,60 @@ it.each(['listPods', 'listPvcs'] as const)('changes nothing when %s fails', asyn
   expect(await stateOf(lost)).toBe('failed');
 });
 
+describe('the received events', () => {
+  const DAY = 24 * 60 * MINUTE;
+
+  async function addEvent(dedupKey: string, receivedAt: Date): Promise<void> {
+    await sql.query(
+      `INSERT INTO "ReceivedEvent" (id, "dedupKey", source, "eventType", "receivedAt")
+       VALUES (gen_random_uuid(), $1, 'custom', 'a', $2)`,
+      [dedupKey, receivedAt],
+    );
+  }
+
+  async function listEvents(): Promise<string[]> {
+    const {rows} = await sql.query<{dedupKey: string}>(
+      'SELECT "dedupKey" FROM "ReceivedEvent" ORDER BY "dedupKey"',
+    );
+    return rows.map(({dedupKey}) => dedupKey);
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('are deleted after 30 days, with a look once an hour', async () => {
+    await addEvent('old', ago(30 * DAY + MINUTE));
+    await addEvent('recent', ago(30 * DAY - MINUTE));
+
+    await reconciler.reconcileOnce();
+    expect(await listEvents()).toEqual(['recent']);
+
+    await addEvent('old', ago(31 * DAY));
+    vi.useFakeTimers({now: Date.now() + 59 * MINUTE, toFake: ['Date']});
+    await reconciler.reconcileOnce();
+    expect(await listEvents()).toEqual(['old', 'recent']);
+
+    vi.setSystemTime(Date.now() + 2 * MINUTE);
+    await reconciler.reconcileOnce();
+    expect(await listEvents()).toEqual([]);
+  });
+
+  it('do not end a pass when they cannot be deleted, which the next one tries again', async () => {
+    await addEvent('old', ago(31 * DAY));
+    await sql.query('ALTER TABLE "ReceivedEvent" RENAME TO "Renamed"');
+    try {
+      await reconciler.reconcileOnce();
+    } finally {
+      await sql.query('ALTER TABLE "Renamed" RENAME TO "ReceivedEvent"');
+    }
+
+    await reconciler.reconcileOnce();
+
+    expect(await listEvents()).toEqual([]);
+  });
+});
+
 describe('passes', () => {
   /** Makes the next pass wait after it began, until `finish` is called. */
   function holdPass(): {begun: Promise<void>; finish: () => void} {
