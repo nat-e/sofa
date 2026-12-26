@@ -2,6 +2,7 @@ import {parseArgs} from 'node:util';
 import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
 import {
   createWorkspace,
+  fetchInbox,
   fetchProject,
   fetchProjects,
   fetchWorkspaces,
@@ -15,6 +16,7 @@ import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} fro
 import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {formatInbox} from './inbox.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
@@ -24,6 +26,7 @@ const HELP = `Usage: sofa <command>
 
 Commands:
   status [--live] [--json]             Show the control plane's status
+  inbox [--json]                       List what needs you, most urgent first
   projects [--json]                    List the projects
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
@@ -90,6 +93,12 @@ export async function runCli(
       }
       const status = await statusCache.fetch(apiUrl);
       return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
+    }
+    case 'inbox': {
+      allowOptions(values, 'json');
+      rejectArguments(rest);
+      const inbox = await fetchInbox(await loadApiUrl());
+      return values.json ? JSON.stringify(inbox, null, 2) : formatInbox(inbox);
     }
     case 'projects': {
       allowOptions(values, 'json');
