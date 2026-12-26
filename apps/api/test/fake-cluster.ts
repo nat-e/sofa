@@ -79,6 +79,7 @@ export class FakeCluster implements WorkspaceCluster {
       podIp: '10.0.0.1',
       reason: null,
       message: null,
+      unschedulableMessage: null,
       initContainers: manifest.spec.initContainers.map(container =>
         containerStatus(
           container.name,

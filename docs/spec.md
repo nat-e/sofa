@@ -128,7 +128,8 @@ stateDiagram-v2
 ```
 
 - **What Pi is doing** is a second, separate value: `idle`, `working`, `background`, `waiting`, `done` or `error`, the same as in `agent-tmux`. `sofa-agent` watches every tab and reports only the most urgent, so the database doesn't know about tabs.
-- **Slots** are counted from the database: `starting`, `running` and `sleeping` hold one.
+- **Slots** are counted from the database, for each project's `maxWorkspaces`: `starting`, `running` and `sleeping` hold one.
+- **Kubernetes decides whether a workspace fits** on a server, from the CPU and memory its project requests ([INF-81](specs/2026-12-26-inf-81-project-resources.md)). One that finds no room for 5 minutes is `failed`, with the reason.
 - **A message or attach while `sleeping`** is stored, and the workspace goes back to `queued` as soon as the pod has stopped. Nothing is lost.
 - **A loop compares the database with the cluster** every 30 seconds. A pod that disappeared makes its workspace `failed`, frees the slot and alerts me. Pods and volumes without a workspace are deleted. Names come from the workspace's ID, so repeating a step is safe.
 
@@ -210,7 +211,11 @@ erDiagram
 
   Project { string id PK
     string name
-    enum size "small 1 GB, large 8 GB, services included"
+    string cpuRequest "reserved, services included"
+    string memoryRequest
+    string cpuLimit "null: no limit"
+    string memoryLimit
+    string storage "a hard limit"
     string setupCommand
     string devCommand
     string instructions
@@ -295,10 +300,9 @@ erDiagram
     boolean paused }
 ```
 
-Three tables stand alone:
+Two tables stand alone:
 
 - **`ProviderToken`** (phase 1): provider, encrypted access and refresh tokens, expiry, and whether it needs a new login.
-- **`Settings`** (phase 1): one row, with the global pause and limits.
 - **`ReceivedEvent`** (phase 4): the sender's event ID and when it came, to ignore repeats.
 
 **Why `Message`:** a workspace may be asleep when something is sent to it, such as a review comment or a note from a desk. The message is stored, the workspace wakes, and Pi gets it. Messages go to the first tab.
@@ -315,9 +319,13 @@ Three tables stand alone:
 
 ### Example
 
-Watch Club's services, as `sofa project edit` shows them:
+Watch Club's resources and services, as `sofa project edit` takes them:
 
 ```yaml
+resources:
+  requests: {cpu: 250m, memory: 3Gi}
+  limits: {memory: 8Gi}
+  storage: 25Gi
 services:
   - name: db
     image: postgres:18.3-trixie
@@ -338,7 +346,7 @@ JSON. `/v1` changes only add fields: the CLI ignores those it doesn't know, and 
 
 | Port | Routes |
 | --- | --- |
-| **Private**, through the gateway | `projects`, `projects/:name/{prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers/:id/login`, `settings` |
+| **Private**, through the gateway | `projects`, `projects/:name/{prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers/:id/login` |
 | **Internal**, workspace pods with their own token | `report`, `messages`, `provider-tokens`, `git-credential`, `mcp` |
 | **Public** | `POST /webhooks/metorial` on `sofa.k-labs.io`, and previews on `<preview-domain>` |
 
@@ -346,7 +354,7 @@ A workspace's token is created when its pod starts and stops working when it sle
 
 ### CLI
 
-`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `approve`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause [project]`, `resume [project]`, `settings`, `login <provider>`. Picking uses `fzf`.
+`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `approve`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause <project>`, `resume <project>`, `login <provider>`. Picking uses `fzf`.
 
 ## Model subscriptions
 
@@ -367,7 +375,7 @@ sequenceDiagram
   Pi->>A: next request reads the new file
 ```
 
-- Pi reads `auth.json` again when it changes, so a workspace can run for weeks. Access tokens last about 1 hour (Gemini), 8 hours (Claude) and several days (Codex).
+- Pi reads `auth.json` again when it changes, so a workspace can run for weeks. Access tokens last about 1 hour (Gemini and OpenAI OAuth) and 8 hours (Claude).
 - `auth.json` in a pod has no usable refresh token. If `sofa-agent` stops, Pi fails with an error rather than breaking the login for every workspace.
 - If the control plane dies between the provider's answer and the save, that login may be lost. It can't be fully prevented, so it must be cheap: a refused refresh stops retrying, alerts me once, and `sofa login` repairs every running workspace.
 
@@ -413,11 +421,11 @@ CI results are used only once the whole run is complete.
 
 **Limits**, enforced by the control plane:
 
-- 4 large workspaces at once; the rest wait in a queue
+- `maxWorkspaces` of a project; the rest wait in a queue
 - 2 hours for a triage or job
 - 5 wake-ups in a row by events, without me, then the workspace stays asleep and alerts me
 - 3 failures in a row pause a schedule or rule
-- One pause switch per project, and one for everything
+- One pause switch per project
 
 **Alerts.** Anything new in the inbox sends a push notification through `ntfy`, with the workspace's name but no content.
 
@@ -427,7 +435,7 @@ Code and text in a workspace are untrusted.
 
 - **Network:** workspace pods reach the internet, DNS and the control plane's internal port. Nothing reaches a pod except the gateway and the preview proxy, so a service with a weak password is only exposed to its own workspace. Private addresses, other apps and the cluster's own machines are blocked, their public addresses included: the Kubernetes and Talos APIs listen there.
 - **Isolation:** own namespace, normal user, no added rights, no cluster token. The 60 TB array is never mounted.
-- **Memory:** a low memory request and the lowest priority, so workspaces are stopped first. The `kflix` Postgres has no memory request today, which makes it an early target for the kernel: it gets one.
+- **Memory:** each project sets the request and limit of its workspaces. They have the lowest priority, so they are stopped first. Only realistic requests keep the server from running out. The `kflix` Postgres has no memory request today, which makes it an early target for the kernel: it gets one.
 - **Disk:** a hard limit per workspace. Workspace volumes go on the server's system partition (`/var`, about 190 GB), which has XFS quotas on. The apps' partition has them off, doesn't let programs run, and holds the `kflix` Postgres.
 - **GitHub:** a GitHub App installed on chosen repos, never `klabs`, whose CI is cluster admin. Workspaces get one-hour tokens for their project's writable repos. Triage gets read-only ones.
 - **The Mac that lends phones** runs the apps and builds of projects whose agents have those tools, as my laptop does today. It calls out to the cluster, which has no route to it.
@@ -492,14 +500,14 @@ Only what could change the design. In this order, as a failure early on makes la
 | **2** | **Disk limit** on the system partition | A pod that fills its share gets an error, others don't notice, and programs run from it | Turn quotas on for the apps' partition, which changes the server's setup. **No workspace runs without a hard limit** | **PASS** (2026-12-25) |
 | **3** | **Prepared copy:** clone a ready Watch Club, services' data included | Pi can be typed in within 20 seconds, and the clone takes little disk | Copy only the big folders, or accept a slower start | **PASS** (2026-12-25) |
 | **4** | **Outpost:** Pi lists one private tool, defined as a custom provider in Metorial, next to other tools and calls it, under the name Metorial gives it; skills load | The private call never reaches Metorial | Two MCP servers in Pi's settings instead of one | **PASS** (2026-12-26) |
-| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | Pending |
+| **5** | **Second login** for Claude, Codex and Gemini | My Mac stays signed in, and a pod keeps answering across a token refresh | Share one login, refreshed by Sofa for the Mac too | **PASS** (2026-12-26) |
 | **6** | **Expo** on my phone through an HTTPS address | The app opens and reloads on change | Previews for Expo over Tailscale | Pending |
 
 Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Tests 4 to 6 need me: a Metorial credential, three sign-ins and my phone. While doing 5, I note what Claude charges.
 
 **Already known:**
 
-- The server has 64 GB, of which about 41 are free without `kflix-llm`: room for 4 large workspaces.
+- The server has 64 GB, of which about 41 are free without `kflix-llm`: room for 4 workspaces that each use 8 GB.
 - **Test 1 (`INF-48`, 2026-12-25):** All 5 Watch Club services + 16-CPU Rust build + Vite + sandboxed headless Chromium run in one pod on `kflix` as UID `1000` under `restricted` PodSecurity and a pod-level `8Gi` memory limit (`spec.resources` works natively in K8s 1.35): 2.11 GiB peak anon / 3.19 GiB working set during `cargo build`, 1.62 GiB anon / 3.30 GiB working set all live, 0 OOMs/restarts. Postgres 18 needs a writable `/var/run/postgresql`; Radarr and Sonarr (`s6-overlay`) need `/run` owned by UID `1000` mode `0755` (created by a non-root `initContainer` on a shared `emptyDir` mounted with `subPath`).
 - **Test 2 (`INF-49`, 2026-12-25):** `/var` (`/dev/dm-1`, 200 GiB XFS) has `prjquota`, `exec`, `projid32bit=1`, and `reflink=1` enabled. XFS project quotas enforce exact hard caps with immediate `ENOSPC`, isolate sibling pods, and allow executing binaries/scripts. Reflinks from a read-only prepared copy into a quota-limited workspace share physical blocks (0 extra host disk) while charging logical size against the workspace's project quota (so PVC size must cover prepared copy + headroom). On Talos, kubelet only stats `hostPath` paths under kubelet-visible mounts (e.g. `/var/mnt/...` or `machine.kubelet.extraMounts`). **Quota escape note (verified in INF-55):** a non-root UID 1000 pod without a user namespace can clear its own project ID via `chproj 0`; setting `hostUsers: false` on workspace pods (INF-57) blocks `chproj` with `EINVAL` while preserving quotas and reflinks.
 - **Test 3 (`INF-50`, 2026-12-25):** Cloning a 3.7 GiB / 130k-file prepared Watch Club copy (with `node_modules`, Rust `target/`, and shut-down PG 18 data) via parallelized `cp -a --reflink=always` takes 4.6s (14.5s single-threaded) and adds 76 MB physical disk (2%). Boot from clone: ~5–7s to Pi ready (< 20s), ~9–11s to ready dev stack (< 60s).
@@ -509,6 +517,10 @@ Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Te
   - Returning a JSON-RPC result from `mcpMiddleware` without calling `call(message)` answers private tool calls 100% locally (zero requests sent upstream to Metorial), while non-private tools forward normally to Metorial Cloud.
   - A thin front-door auth proxy in front of `McpProxy` must **stream** responses (never buffer SSE `GET` streams) and strip workspace/internal headers in `McpProxy.create({ fetch })` before forwarding to Metorial (`SOFA_WORKSPACE_TOKEN` never leaves `sofa-api`, and Metorial's Magic MCP token never enters workspace pods).
   - Real `pi mcp list` connects cleanly to the single Outpost endpoint, lists both private and Metorial Cloud tools together (including `metorial_skills`), and sees `offers resources` (for `INF-71`'s `--enable-skill-resources` `skill://` resources + `skills/list`/`skills/get`).
+- **Test 5 (`INF-52`, 2026-12-26):** Verified live with isolated second logins for `anthropic` (`@gotgenes/pi-anthropic-auth`), `openai` (Pi OAuth for `gpt-6.2-sol`/`gpt-6.3-astra`), and `google` (`@cortexkit/pi-antigravity-auth@3.2.14` for `antigravity-gemini-4-neon`):
+  - Second logins and forced OAuth refreshes (`expires: 1`) succeed on all 3 providers without signing out Nathan's Mac (`~/.pi/agent`).
+  - Measured lifetimes and refresh rotation: `anthropic` ~8 h (`475m`, rotates refresh token), `openai` ~1 h (`57m`, rotates refresh token, carries `clientId` + `scopes`), `google` ~1 h (`60m`, reuses refresh token).
+  - Live `pi --mode rpc` proved Pi re-reads atomically replaced `auth.json` on every request with `refresh: ""` (recovering from an invalid access token to a fresh one in the same Pi process with zero restart), fails cleanly if `expires` lapses with `refresh: ""` (never corrupting the shared login), and answers across all 3 providers with access-only credentials.
 - Mosh works from my Mac into a pod, with Pi. The gateway's extra hop is tested when it's built, in phase 1.
 
 ## Acceptance Criteria (Test Gate)
@@ -546,6 +558,6 @@ Tests 1 to 3 share one pod and need no login, as Watch Club's repo is public. Te
 - [ ] Triage can't start a workspace or push to a repo, even if the event's text asks for it. A desk can't change its project's settings.
 - [ ] The same event sent twice counts once. Fifty Sentry alerts at the same time start one triage. An ignored issue doesn't start another for 7 days.
 - [ ] An unsigned webhook, or one over 5 minutes old, gets 401 and starts nothing.
-- [ ] Each limit works: the fifth large workspace waits, a job stops at 2 hours, the third failure pauses a schedule, and the global pause stops new workspaces.
+- [ ] Each limit works: a workspace above its project's `maxWorkspaces` waits, one that no server has room for fails with the reason, a job stops at 2 hours, the third failure pauses a schedule, and the pause of a project stops its new workspaces.
 
 **High-risk areas (human diff check required):** token refresh and storage, network policy, permission table, disk limits on the production server, deletion of volumes, `klabs` Terraform.

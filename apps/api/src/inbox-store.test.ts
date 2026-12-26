@@ -3,7 +3,6 @@ import {
   type InboxItem,
   InboxResponseSchema,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type WorkspaceKind,
   type WorkspaceState,
 } from '@sofa/contract';
@@ -11,6 +10,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -39,7 +39,7 @@ beforeEach(async () => {
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+  await createProject(database, projectConfig({name: 'life'}));
 });
 
 afterEach(async () => {
@@ -106,7 +106,7 @@ it('is empty when nothing needs the user', async () => {
 });
 
 it('has the most urgent kind first, then the newest, then the lowest ID', async () => {
-  const broken = await createProject(database, ProjectConfigSchema.parse({name: 'broken'}));
+  const broken = await createProject(database, projectConfig({name: 'broken'}));
   await update('Project', broken.id, {prepareError: 'npm failed', updatedAt: at(23)});
   const proposed = await addWorkspace('proposed', {
     state: 'proposed',
@@ -232,7 +232,7 @@ it('shows the schedules that failures paused, but not those that the user did', 
 });
 
 it('forgets an item once its cause is gone', async () => {
-  const broken = await createProject(database, ProjectConfigSchema.parse({name: 'broken'}));
+  const broken = await createProject(database, projectConfig({name: 'broken'}));
   await update('Project', broken.id, {prepareError: 'npm failed'});
   const waiting = await addWorkspace('waiting', {state: 'running', agentState: 'waiting'});
   await addWorkspace('retried', {state: 'failed'});

@@ -1,12 +1,10 @@
-import {ProjectConfigSchema, type Settings} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, type Transaction, withSavepoint} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createProject} from './project-store.ts';
-import {getOrCreateSettings} from './settings-store.ts';
+import {createProject, listProjects} from './project-store.ts';
 
-const DEFAULT_SETTINGS: Settings = {paused: false, maxLargeWorkspaces: 4};
 const LOCK_KEY = 1234;
 
 let database: Database;
@@ -31,44 +29,42 @@ afterEach(async () => {
 });
 
 it('reconnects after Postgres closes its connections', async () => {
-  await getOrCreateSettings(database);
+  await listProjects(database);
 
   await sql.query(
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
      WHERE datname = current_database() AND pid <> pg_backend_pid()`,
   );
 
-  await expect
-    .poll(() => getOrCreateSettings(database).catch(() => null))
-    .toEqual(DEFAULT_SETTINGS);
+  await expect.poll(() => listProjects(database).catch(() => null)).toEqual([]);
 });
 
 describe('when a query waits for a lock', () => {
   beforeEach(async () => {
     await sql.query('BEGIN');
-    await sql.query('LOCK TABLE "Settings"');
+    await sql.query('LOCK TABLE "Project"');
   });
 
   it('reports the timeout of Postgres', async () => {
     const impatient = databaseWithTimeouts({statement_timeout: '200', query_timeout: '5000'});
     onTestFinished(() => impatient.close());
 
-    await expect(getOrCreateSettings(impatient)).rejects.toThrow(DatabaseUnavailableError);
+    await expect(listProjects(impatient)).rejects.toThrow(DatabaseUnavailableError);
 
     await sql.query('ROLLBACK');
-    expect(await getOrCreateSettings(impatient)).toEqual(DEFAULT_SETTINGS);
+    expect(await listProjects(impatient)).toEqual([]);
   });
 
   it('reports its own timeout, and does not reuse the stuck connection', async () => {
     const impatient = databaseWithTimeouts({statement_timeout: '0', query_timeout: '500'});
     onTestFinished(() => impatient.close());
 
-    await expect(getOrCreateSettings(impatient)).rejects.toThrow(DatabaseUnavailableError);
+    await expect(listProjects(impatient)).rejects.toThrow(DatabaseUnavailableError);
 
     // The lock still blocks the first connection
     await impatient.ping();
     await sql.query('ROLLBACK');
-    expect(await getOrCreateSettings(impatient)).toEqual(DEFAULT_SETTINGS);
+    expect(await listProjects(impatient)).toEqual([]);
   });
 });
 
@@ -155,7 +151,7 @@ describe('tryWithAdvisoryLock', () => {
 
 describe('withSavepoint', () => {
   beforeEach(async () => {
-    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    await createProject(database, projectConfig({name: 'life'}));
   });
 
   /** Changes the instructions of the project, then fails if asked to. */
@@ -210,7 +206,7 @@ it('does not report a missing table as an unreachable Postgres', async () => {
   const unmigrated = new Database(url.href);
   onTestFinished(() => unmigrated.close());
 
-  await expect(getOrCreateSettings(unmigrated)).rejects.toMatchObject({sqlState: '42P01'});
+  await expect(listProjects(unmigrated)).rejects.toMatchObject({sqlState: '42P01'});
 });
 
 it('closes once', async () => {
@@ -223,5 +219,5 @@ it('reports an unreachable Postgres', async () => {
   const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
 
   await expect(unreachable.ping()).rejects.toThrow(DatabaseUnavailableError);
-  await expect(getOrCreateSettings(unreachable)).rejects.toThrow(DatabaseUnavailableError);
+  await expect(listProjects(unreachable)).rejects.toThrow(DatabaseUnavailableError);
 });

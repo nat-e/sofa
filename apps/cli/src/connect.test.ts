@@ -248,15 +248,15 @@ describe('before it connects', () => {
   });
 
   it.each(['asleep', 'sleeping'])(
-    'waits for a key when the workspace is %s and Sofa is paused',
+    'waits for a key when the workspace is %s and its project is paused',
     async state => {
       workspaces = [inState(state)];
-      wake = refusal(409, 'Sofa is paused');
+      wake = refusal(409, 'Project life is paused');
       keys = [true, false];
 
-      await expect(connect()).rejects.toThrow('Sofa is paused');
+      await expect(connect()).rejects.toThrow('Project life is paused');
 
-      const prompt = [expect.stringContaining('Sofa is paused'), 'reconnect'];
+      const prompt = [expect.stringContaining('Project life is paused'), 'reconnect'];
       expect(prompts).toEqual([prompt, prompt]);
       expect(wakeRequests()).toHaveLength(2);
     },

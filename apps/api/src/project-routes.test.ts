@@ -3,13 +3,13 @@ import {
   MIN_CLI_VERSION,
   type Project,
   type ProjectConfig,
-  ProjectConfigSchema,
   ProjectSchema,
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {projectConfig, RESOURCES} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -19,7 +19,11 @@ import {WorkspaceSyncCoordinator} from './sync.ts';
 
 const WATCH_CLUB: ProjectConfig = {
   name: 'watch_club',
-  size: 'large',
+  resources: {
+    requests: {cpu: '0.5', memory: '3Gi'},
+    limits: {cpu: '4', memory: '8Gi'},
+    storage: '25Gi',
+  },
   setupCommand: './scripts/sofa-setup.sh',
   devCommand: 'process-compose up',
   instructions: 'Two\nlines\n',
@@ -51,7 +55,7 @@ const WATCH_CLUB: ProjectConfig = {
     {name: 'web', port: 5173},
   ],
 };
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 let database: Database;
 let sql: Client;
@@ -121,7 +125,10 @@ describe('POST /v1/projects', () => {
   });
 
   it('fills in the defaults', async () => {
-    const response = await request('POST', '/v1/projects', {name: 'life'});
+    const response = await request('POST', '/v1/projects', {
+      name: 'life',
+      resources: RESOURCES,
+    });
 
     expect(await response.json()).toMatchObject(LIFE);
   });
@@ -155,10 +162,10 @@ describe('GET /v1/projects', () => {
     const response = await request('GET', '/v1/projects');
 
     expect(response.status).toBe(200);
-    const summary = ({id, name, size, paused, createdAt, updatedAt}: Project) => ({
+    const summary = ({id, name, resources, paused, createdAt, updatedAt}: Project) => ({
       id,
       name,
-      size,
+      resources,
       paused,
       preparedAt: null,
       prepareError: null,
@@ -369,7 +376,7 @@ describe.each([
 
   it('reports every invalid field', async () => {
     const response = await request(method, path, {
-      name: 'life',
+      ...LIFE,
       servcies: [],
       previews: [{name: 'web', port: 0}],
     });

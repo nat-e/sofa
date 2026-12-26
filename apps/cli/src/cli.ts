@@ -34,7 +34,6 @@ import {
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
-import {changeSettings, formatSettings, parseMaxLarge, readSettings} from './settings.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {
@@ -49,9 +48,8 @@ const HELP = `Usage: sofa <command>
 Commands:
   status [--live] [--json]             Show the control plane's status
   inbox [--json]                       List what needs you, most urgent first
-  pause [project] [--json]             Keep a project, or all of Sofa, from starting workspaces
-  resume [project] [--json]            Let a project, or all of Sofa, start workspaces again
-  settings [--max-large <n>] [--json]  Show the settings, or change them
+  pause <project> [--json]             Keep a project from starting workspaces
+  resume <project> [--json]            Let a project start workspaces again
   projects [--json]                    List the projects
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
@@ -91,7 +89,6 @@ Options:
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
       --prompt <text>   Give Pi this text in each job
       --project <name>  List only the schedules of this project
-      --max-large <n>   Run at most this many large workspaces at the same time
       --all             List the removed workspaces too, or sync all that run
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
@@ -153,30 +150,12 @@ export async function runCli(
     case 'pause':
     case 'resume': {
       allowOptions(values, 'json');
-      const [given, ...others] = rest;
-      // An empty name, as from an unset variable, must not pause everything
-      const name = given === undefined ? null : requireName(given, 'project');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'project');
       rejectArguments(others);
-      const apiUrl = await loadApiUrl();
       const verb = command === 'pause' ? 'Paused' : 'Resumed';
-      if (name === null) {
-        const settings = await changeSettings(apiUrl, {paused: command === 'pause'});
-        return values.json ? JSON.stringify(settings, null, 2) : `${verb} Sofa`;
-      }
-      const project = await changeProjectPause(apiUrl, name, command);
+      const project = await changeProjectPause(await loadApiUrl(), required, command);
       return values.json ? JSON.stringify(project, null, 2) : `${verb} project ${project.name}`;
-    }
-    case 'settings': {
-      allowOptions(values, 'json', 'max-large');
-      rejectArguments(rest);
-      const maxLarge = values['max-large'];
-      const maxLargeWorkspaces = maxLarge === undefined ? null : parseMaxLarge(maxLarge);
-      const apiUrl = await loadApiUrl();
-      const settings =
-        maxLargeWorkspaces === null
-          ? await readSettings(apiUrl)
-          : await changeSettings(apiUrl, {maxLargeWorkspaces});
-      return values.json ? JSON.stringify(settings, null, 2) : formatSettings(settings);
     }
     case 'projects': {
       allowOptions(values, 'json');
@@ -505,7 +484,6 @@ function parseCliArgs(args: string[]) {
         'help': {type: 'boolean', short: 'h'},
         'json': {type: 'boolean'},
         'live': {type: 'boolean'},
-        'max-large': {type: 'string'},
         'name': {type: 'string'},
         'project': {type: 'string'},
         'prompt': {type: 'string'},
@@ -531,7 +509,6 @@ function formatStatus(status: StatusResponse, fetchedAt?: string): string {
     `Version:               ${status.version}`,
     `Minimum CLI version:   ${status.minCliVersion}`,
     `Database:              ${status.database}`,
-    formatSettings(status),
     ...(fetchedAt === undefined ? [] : [`Cached:                ${fetchedAt}`]),
   ].join('\n');
 }

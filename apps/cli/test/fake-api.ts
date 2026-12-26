@@ -59,7 +59,6 @@ export const WORKSPACE: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000000',
   name: 'taxes',
   project: 'life',
-  size: 'small',
   kind: 'task',
   state: 'running',
   agentState: 'working',

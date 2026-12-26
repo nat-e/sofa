@@ -9,7 +9,6 @@ import {
   STOPPED_PREPARE,
 } from './project-store.ts';
 import {findPause} from './refusal.ts';
-import {getOrCreateSettings} from './settings-store.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
 
@@ -31,7 +30,7 @@ export interface StartingPrepare extends PrepareRun {
  * name. While another one runs, it is queued to follow that one. A `fresh` request stays so if a
  * later one is not.
  *
- * @throws {WorkspaceRefusalError} If Sofa or the project is paused.
+ * @throws {WorkspaceRefusalError} If the project is paused.
  * @throws {ProjectNotPreparableError} If a copy of the project would be empty.
  * @throws {DatabaseUnavailableError}
  */
@@ -44,7 +43,6 @@ export async function requestPrepare(
   if (!ProjectNameSchema.safeParse(name).success) {
     return null;
   }
-  const settings = await getOrCreateSettings(database);
   return database.run(client =>
     client.transaction(async tx => {
       const locked = await tx.orm.public.Project.where({name})
@@ -55,7 +53,7 @@ export async function requestPrepare(
       if (!project) {
         return null;
       }
-      const pause = findPause(settings, project);
+      const pause = findPause(project);
       if (pause) {
         throw pause;
       }
@@ -75,14 +73,11 @@ export async function requestPrepare(
 
 /**
  * Queues a prepare of every project that has something to prepare, unless one runs or is queued, or
- * the project or Sofa is paused.
+ * the project is paused.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function requestNightlyPrepares(database: Database): Promise<void> {
-  if ((await getOrCreateSettings(database)).paused) {
-    return;
-  }
   await database.run(async client => {
     const idle = {paused: false, prepareRequest: null, preparingRunId: null};
     const projects = await client.orm.public.Project.where(idle)
@@ -102,23 +97,26 @@ export async function requestNightlyPrepares(database: Database): Promise<void> 
 
 /**
  * Starts the requested prepare of the project whose copy is the oldest, in a transaction that holds
- * the lock of `fillSlots`. Returns null if there is none, or only large ones while `canBeLarge` is
- * false.
+ * the lock of `fillSlots`. Returns null if none is requested, or if another one runs.
  */
-export async function takePrepareSlot(
-  tx: Transaction,
-  {canBeLarge}: {canBeLarge: boolean},
-): Promise<StartingPrepare | null> {
-  const requested = await tx.orm.public.Project.where({paused: false, preparingRunId: null})
+export async function takePrepareSlot(tx: Transaction): Promise<StartingPrepare | null> {
+  const running = await tx.orm.public.Project.where(({preparingRunId}) =>
+    preparingRunId.isNotNull(),
+  )
+    .select('id')
+    .first();
+  if (running) {
+    return null;
+  }
+
+  const requested = await tx.orm.public.Project.where({paused: false})
     .where(({prepareRequest}) => prepareRequest.isNotNull())
-    .select('id', 'size', 'setupCommand', 'prepareRequest')
+    .select('id', 'setupCommand', 'prepareRequest')
     .include('repos', repos => repos.select('id'))
     .include('services', services => services.select('id'))
     .orderBy([project => project.preparedAt.asc({nulls: 'first'}), project => project.name.asc()])
     .all();
-  const next = requested.find(
-    project => isPreparable(project) && (project.size !== 'large' || canBeLarge),
-  );
+  const next = requested.find(project => isPreparable(project));
   if (!next) {
     return null;
   }

@@ -1,14 +1,31 @@
-import {type Project, ProjectConfigSchema, type Workspace} from '@sofa/contract';
+import {
+  type Project,
+  type ProjectConfig,
+  ProjectConfigSchema,
+  type Resources,
+  type Workspace,
+} from '@sofa/contract';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
 import type {FailureListeners} from '../src/workspace-store.ts';
 
 const DATES = {createdAt: '2026-12-25T10:00:00.000Z', updatedAt: '2026-12-25T10:00:00.000Z'};
 
+/** The resources of the projects in tests. */
+export const RESOURCES: Resources = {
+  requests: {cpu: '250m', memory: '3Gi'},
+  limits: {cpu: null, memory: '8Gi'},
+  storage: '25Gi',
+};
+
+/** Returns the config of a project with these fields, the resources above and the other defaults. */
+export function projectConfig(fields: {name: string; [field: string]: unknown}): ProjectConfig {
+  return ProjectConfigSchema.parse({resources: RESOURCES, ...fields});
+}
+
 /** A stored project with every kind of mount, and two repos. */
 export const PROJECT: Project = {
-  ...ProjectConfigSchema.parse({
+  ...projectConfig({
     name: 'watch_club',
-    size: 'large',
     setupCommand: './setup.sh',
     devCommand: 'pnpm dev',
     instructions: 'Be brief.\n',
@@ -46,7 +63,6 @@ export const WORKSPACE: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000002',
   name: 'fix-login',
   project: 'watch_club',
-  size: 'large',
   kind: 'task',
   state: 'starting',
   agentState: 'idle',
@@ -77,7 +93,6 @@ export const RUNTIME: WorkspaceRuntime = {
   image: 'ghcr.io/nat-e/sofa-workspace:sha-1234567',
   storageClass: 'sofa-workspace',
   priorityClass: 'sofa-workspace',
-  volumeSizes: {small: '5Gi', large: '25Gi'},
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   jobTimeoutMs: 7_200_000,
   outpostEnabled: false,

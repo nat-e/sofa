@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {type ValidationDetail, validationDetails} from './error.ts';
 import {PrepareStateSchema} from './prepare.ts';
+import {ResourcesConfigSchema, ResourcesSchema} from './resources.ts';
 
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DNS_LABEL_PATTERN = new RegExp(`^${DNS_LABEL}$`);
@@ -91,9 +92,6 @@ const OptionalToolsUrlSchema = z
   )
   .nullable()
   .default(null);
-
-/** The size of a project, which sets the memory and disk of its workspaces. */
-export const ProjectSizeSchema = z.enum(['small', 'large']);
 
 /** The accesses a project's workspaces can have to a repo. */
 export const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
@@ -208,7 +206,7 @@ const PreviewConfigSchema = z.strictObject({
  */
 export const ProjectConfigSchema = z.strictObject({
   name: ProjectNameSchema,
-  size: ProjectSizeSchema.default('small'),
+  resources: ResourcesConfigSchema,
   setupCommand: OptionalTextSchema,
   devCommand: OptionalTextSchema,
   instructions: OptionalTextSchema,
@@ -254,7 +252,7 @@ export type Preview = z.infer<typeof PreviewSchema>;
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
-  size: ProjectSizeSchema,
+  resources: ResourcesSchema,
   setupCommand: z.string().nullable(),
   devCommand: z.string().nullable(),
   instructions: z.string().nullable(),
@@ -293,7 +291,7 @@ export type Project = z.infer<typeof ProjectSchema>;
 export const ProjectSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
-  size: ProjectSizeSchema,
+  resources: ResourcesSchema,
   paused: z.boolean(),
   repoCount: z.number(),
   serviceCount: z.number(),

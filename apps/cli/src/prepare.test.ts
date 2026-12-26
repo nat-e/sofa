@@ -1,6 +1,7 @@
-import {type Project, ProjectConfigSchema} from '@sofa/contract';
+import type {Project} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type Answer, type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 import {PartialFailureError} from './cli-error.ts';
 
@@ -10,7 +11,7 @@ vi.mock('node:timers/promises', () => ({setTimeout: sleep}));
 const BEFORE = '2026-12-24T03:10:00.000Z';
 const AFTER = '2026-12-25T03:10:00.000Z';
 const QUEUED: Project = {
-  ...ProjectConfigSchema.parse({name: 'watch_club', setupCommand: 'make'}),
+  ...projectConfig({name: 'watch_club', setupCommand: 'make'}),
   id: '0197f3a0-0000-7000-8000-000000000000',
   preparedAt: BEFORE,
   prepareError: 'Failed last night',

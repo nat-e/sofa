@@ -4,13 +4,12 @@ import {
   MIN_CLI_VERSION,
   type Project,
   type ProjectConfig,
-  ProjectConfigSchema,
   ProjectSchema,
 } from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createGitHubApp, type GitHubApp, prepareUser} from './github.ts';
@@ -40,15 +39,14 @@ const REPOS = [
   {name: 'infra', url: 'https://github.com/nat-e/klabs.git', access: 'direct'},
   {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
 ] as const;
-const WATCH_CLUB = ProjectConfigSchema.parse({
+const WATCH_CLUB = projectConfig({
   name: 'watch_club',
-  size: 'large',
   setupCommand: './setup.sh',
   repos: REPOS,
   services: PROJECT.services,
 });
 /** A project with nothing to prepare. */
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
   .privateKey.export({type: 'pkcs8', format: 'pem'})
@@ -263,7 +261,6 @@ describe('POST /v1/projects/:name/prepare', () => {
   });
 
   it.each([
-    ['SOFA_PAUSED', 'INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())'],
     ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
     ['PROJECT_NOT_PREPARABLE', 'SELECT 1'],
   ])('refuses with %s', async (code, statement) => {
@@ -281,7 +278,7 @@ describe('POST /v1/projects/:name/prepare', () => {
     ['services', {services: PROJECT.services}],
     ['a setup command', {setupCommand: 'make'}],
   ])('accepts a project that only has %s', async (_name, fields) => {
-    await request('PUT', 'life', {name: 'life', ...fields});
+    await request('PUT', 'life', {...LIFE, ...fields});
 
     expect((await request('POST', 'life/prepare')).status).toBe(202);
   });
@@ -431,14 +428,6 @@ describe('each night', () => {
     ]);
   });
 
-  it('does nothing while Sofa is paused', async () => {
-    await sql.query('INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())');
-
-    await requestNightlyPrepares(database);
-
-    expect(await readRow()).toMatchObject({prepareRequest: null});
-  });
-
   it('runs as a job on a schedule', async () => {
     await manager.start();
     const {rows} = await sql.query(
@@ -466,11 +455,11 @@ describe('the slots', () => {
   }
 
   it('go to one prepare at a time, never prepared ones first, then the oldest', async () => {
-    await add('b-new', {size: 'small'});
-    await add('a-new', {size: 'small'});
-    await add('old', {size: 'small'}, ago(2 * MINUTE));
-    await add('recent', {size: 'small'}, ago(MINUTE));
-    await add('paused', {size: 'small', paused: true});
+    await add('b-new', {});
+    await add('a-new', {});
+    await add('old', {}, ago(2 * MINUTE));
+    await add('recent', {}, ago(MINUTE));
+    await add('paused', {paused: true});
 
     const names: string[] = [];
     for (;;) {
@@ -516,31 +505,16 @@ describe('the slots', () => {
     expect(results.flatMap(({prepares}) => prepares)).toHaveLength(1);
   });
 
-  it('go to large workspaces first, and are shared with large prepares', async () => {
-    await sql.query('INSERT INTO "Settings" ("maxLargeWorkspaces", "updatedAt") VALUES (1, now())');
+  it('go to every workspace and a prepare next to them', async () => {
     await requestPrepare(database, 'watch_club', {fresh: false});
-    await createWorkspace(database, {project: 'watch_club', name: 'first'});
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      await createWorkspace(database, {project: 'watch_club', name});
+    }
 
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 1});
+    const {prepares, workspaceCount} = await fill();
 
-    // A small one does not wait for the large one
-    await add('small', {size: 'small'});
-    expect((await fill()).prepares).toHaveLength(1);
-    await finish();
-
-    await sql.query(`UPDATE "Workspace" SET state = 'asleep'`);
-    expect((await fill()).prepares).toHaveLength(1);
-    await createWorkspace(database, {project: 'watch_club', name: 'second'});
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 0});
-    await finish();
-    expect(await fill()).toEqual({prepares: [], workspaceCount: 1});
-  });
-
-  it('go to no prepare while Sofa is paused', async () => {
-    await requestPrepare(database, 'watch_club', {fresh: false});
-    await sql.query('UPDATE "Settings" SET paused = true');
-
-    expect((await fill()).prepares).toEqual([]);
+    expect(workspaceCount).toBe(5);
+    expect(prepares).toHaveLength(1);
   });
 });
 
@@ -879,6 +853,52 @@ describe('a prepare that ends', () => {
     expect(cluster.pods.size).toBe(0);
   });
 
+  describe('after its pod has waited for a server for over 31 minutes', () => {
+    beforeEach(async () => {
+      await setColumns({preparingStartedAt: ago(45 * MINUTE)});
+      cluster.changePod(`prep-${runId}`, {
+        createdAt: ago(45 * MINUTE),
+        phase: 'Pending',
+        unschedulableMessage: '0/3 nodes are available: 1 Insufficient memory.',
+      });
+      await reconciler.reconcileOnce();
+      expect(await readProject()).toMatchObject({prepareState: 'running'});
+    });
+
+    it('succeeds once it got one', async () => {
+      cluster.changePod(`prep-${runId}`, {phase: 'Running', unschedulableMessage: null});
+      await finishSetup(runId);
+
+      await reconciler.reconcileOnce();
+
+      expect(await readRow()).toMatchObject({preparedRunId: runId, prepareError: null});
+    });
+
+    it('ends when the project is edited, and another one starts', async () => {
+      await createProject(database, {...WATCH_CLUB, name: 'other'});
+      await requestPrepare(database, 'other', {fresh: false});
+      expect((await fill()).prepares).toEqual([]);
+
+      await request('PUT', 'watch_club', WATCH_CLUB);
+
+      expect(cluster.pods.has(`prep-${runId}`)).toBe(false);
+      expect((await fill()).prepares).toHaveLength(1);
+      expect(onPrepareFailed).not.toHaveBeenCalled();
+    });
+  });
+
+  it('fails when Kubernetes stops its pod at the limit, and keeps the previous copy', async () => {
+    cluster.changePod(`prep-${runId}`, {phase: 'Failed', reason: 'DeadlineExceeded'});
+
+    await reconciler.reconcileOnce();
+
+    expect(await readRow()).toMatchObject({
+      preparedRunId: OLD_RUN_ID,
+      preparedAt,
+      prepareError: 'Prepare did not finish within 30 minutes',
+    });
+  });
+
   it('fails when its pod is missing for 3 minutes', async () => {
     cluster.losePod(`prep-${runId}`);
     await reconciler.reconcileOnce();
@@ -964,7 +984,7 @@ describe('the copies that were replaced', () => {
       preparedRunId: OLD_RUN_ID,
     };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
-    cluster.addPvc(buildPvc({...WORKSPACE, id}, RUNTIME));
+    cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME));
     expect(await survives()).toBe(true);
 
     await sql.query(`UPDATE "Workspace" SET state = 'asleep'`);

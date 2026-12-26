@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {MAX_JOB_FAILURE_REASON_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
-import {ProjectNameSchema, ProjectSizeSchema, TextSchema} from './project.ts';
+import {ProjectNameSchema, TextSchema} from './project.ts';
 
 /** The kinds of workspaces. */
 export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
@@ -79,7 +79,6 @@ export const WorkspaceSchema = z.object({
   name: z.string(),
   /** The project's name. */
   project: z.string(),
-  size: ProjectSizeSchema,
   kind: WorkspaceKindSchema,
   state: WorkspaceStateSchema,
   agentState: AgentStateSchema,

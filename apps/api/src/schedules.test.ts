@@ -3,7 +3,6 @@ import {
   type CreateScheduleRequest,
   type JobResult,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type Schedule,
   ScheduleListResponseSchema,
   ScheduleSchema,
@@ -20,7 +19,7 @@ import {
   FakeCluster,
   type TestManager,
 } from '../test/fake-cluster.ts';
-import {PUBLIC_KEY} from '../test/fixtures.ts';
+import {PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -38,7 +37,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
-const MEDIA = ProjectConfigSchema.parse({
+const MEDIA = projectConfig({
   name: 'media',
   setupCommand: 'make',
   repos: [
@@ -47,7 +46,7 @@ const MEDIA = ProjectConfigSchema.parse({
   ],
   services: [{name: 'db', image: 'postgres:18.3-trixie'}],
 });
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 const STUCK: CreateScheduleRequest = {
   project: 'media',
   name: 'stuck-downloads',
@@ -644,19 +643,15 @@ describe('a job', () => {
     expect(await jobCount()).toBe(1);
   });
 
-  it.each([
-    ['SOFA_PAUSED', 'INSERT INTO "Settings" (id, paused, "updatedAt") VALUES (1, true, now())'],
-    ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
-  ])('does not start with %s', async (code, statement) => {
+  it('does not start while its project is paused', async () => {
     const {id} = await create();
-    await sql.query('DELETE FROM "Settings"');
-    await sql.query(statement);
+    await sql.query('UPDATE "Project" SET paused = true');
 
     await trigger(id);
     const response = await request('POST', `schedules/${id}/run`);
 
     expect(response.status).toBe(409);
-    expect((await errorOf(response)).code).toBe(code);
+    expect((await errorOf(response)).code).toBe('PROJECT_PAUSED');
     expect(await jobCount()).toBe(0);
     expect((await read(id)).lastRunAt).toBeNull();
   });
