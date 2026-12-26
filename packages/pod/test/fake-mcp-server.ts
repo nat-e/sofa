@@ -78,7 +78,7 @@ export class FakeMcpServer {
       capabilities: this.capabilities,
       serverInfo: {name: 'fake', version: '1'},
     }));
-    this.handlers.set('skills/list', () => ({skills: this.skills.map(skillEntry)}));
+    this.handlers.set('skills/list', () => ({skills: this.skills.map(skill => skillEntry(skill))}));
     this.handlers.set('skills/get', ({uri}) => {
       const skill = this.skills.find(candidate => candidate.uri === uri);
       if (!skill) {
