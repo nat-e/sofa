@@ -8,7 +8,9 @@ import {z} from 'zod';
 import {
   MANAGED_BY_LABEL,
   type PodManifest,
+  PREPARE_RUN_ID_LABEL,
   type PvcManifest,
+  prepareResourceName,
   resourceName,
   START_VERSION_LABEL,
   WORKSPACE_ID_LABEL,
@@ -42,24 +44,18 @@ export interface DeleteResourceOptions extends RequestOptions {
   uid?: string;
 }
 
-/** A pod or volume claim of a workspace, as it is in the cluster. */
+/** A pod or volume claim, as it is in the cluster. */
 export interface ClusterResource {
   /** The ID that Kubernetes gave it, which no other resource ever has. */
   uid: string;
   name: string;
-  workspaceId: string;
   createdAt: Date;
   /** The time at which Kubernetes was asked to delete it, or null. */
   deletionTimestamp: Date | null;
 }
 
-/** The volume claim of a workspace, as it is in the cluster. */
-export type ClusterPvc = ClusterResource;
-
-/** The pod of a workspace, as it is in the cluster. */
-export interface ClusterPod extends ClusterResource {
-  /** The version of the workspace it was created for, or null if it does not say. */
-  startVersion: number | null;
+/** The state of a pod, whatever it is for. */
+export interface PodStatus {
   phase: PodPhase;
   podIp: string | null;
   /** Kubernetes's word for the failure of the whole pod, such as `Evicted`. */
@@ -67,6 +63,32 @@ export interface ClusterPod extends ClusterResource {
   message: string | null;
   initContainers: ClusterContainerStatus[];
   containers: ClusterContainerStatus[];
+  /** The names of all the volume claims it uses, which must not be deleted before it is gone. */
+  pvcClaimNames: string[];
+}
+
+/** The volume claim of a workspace, as it is in the cluster. */
+export interface ClusterPvc extends ClusterResource {
+  workspaceId: string;
+}
+
+/** The pod of a workspace, as it is in the cluster. */
+export interface ClusterPod extends ClusterResource, PodStatus {
+  workspaceId: string;
+  /** The version of the workspace it was created for, or null if it does not say. */
+  startVersion: number | null;
+}
+
+/** The volume claim that a prepare fills or has filled, as it is in the cluster. */
+export interface ClusterPreparePvc extends ClusterResource {
+  /** The ID of the prepare. */
+  runId: string;
+}
+
+/** The pod of a prepare, as it is in the cluster. */
+export interface ClusterPreparePod extends ClusterResource, PodStatus {
+  /** The ID of the prepare. */
+  runId: string;
 }
 
 /** The state of a container, and how it last stopped if Kubernetes restarted it since. */
@@ -81,8 +103,31 @@ export interface ClusterContainerStatus {
   lastTerminatedExitCode: number | null;
 }
 
+/** Returns whether Kubernetes ever killed a container because its pod ran out of memory. */
+export function ranOutOfMemory(container: ClusterContainerStatus): boolean {
+  return [container.terminatedReason, container.lastTerminatedReason].includes('OOMKilled');
+}
+
 /**
- * The volumes and pods of workspaces in the cluster, by name. Creating a volume that exists and
+ * The reasons for which a container cannot start without a change to its project. `ErrImagePull` is
+ * not one: Kubernetes tries again, then says `ImagePullBackOff`.
+ */
+const START_FAILURES = new Set([
+  'ImagePullBackOff',
+  'InvalidImageName',
+  'CreateContainerConfigError',
+  'CreateContainerError',
+  'RunContainerError',
+]);
+
+/** Returns whether a container cannot start, which Kubernetes says as its `waitingReason`. */
+export function cannotStart({waitingReason}: ClusterContainerStatus): boolean {
+  return START_FAILURES.has(waitingReason ?? '');
+}
+
+/**
+ * The volumes and pods of workspaces and prepares in the cluster. Those of a workspace go by their
+ * name, and those of a prepare by its ID, so that neither is taken for the other. Creating a volume that exists and
  * deleting what is missing both succeed. Every method throws an `Error` when Kubernetes does not
  * answer or fails.
  */
@@ -103,6 +148,17 @@ export interface WorkspaceCluster {
   listPods(): Promise<ClusterPod[]>;
   /** Returns the volume claims of all workspaces, and nothing else that is in the namespace. */
   listPvcs(): Promise<ClusterPvc[]>;
+
+  /** Returns the pod of a prepare, or null if there is none. */
+  getPreparePod(runId: string, options?: RequestOptions): Promise<ClusterPreparePod | null>;
+  /** Asks the containers of a prepare's pod to stop. It exists until they have, for up to 2 minutes. */
+  deletePreparePod(runId: string, options?: DeleteResourceOptions): Promise<void>;
+  /** Deletes the volume claim of a prepare, whose copy is then lost. */
+  deletePreparePvc(runId: string, options?: DeleteResourceOptions): Promise<void>;
+  /** Returns the pods of all prepares, and nothing else that is in the namespace. */
+  listPreparePods(): Promise<ClusterPreparePod[]>;
+  /** Returns the volume claims of all prepares, and nothing else that is in the namespace. */
+  listPreparePvcs(): Promise<ClusterPreparePvc[]>;
 }
 
 interface KubernetesOptions {
@@ -189,17 +245,32 @@ export function createKubernetesCluster({
     });
   }
 
-  /** Returns all the resources of a collection that belong to workspaces. */
+  /** Returns a pod, or null if there is none. */
+  async function getPod<Pod>(
+    name: string,
+    schema: z.ZodType<Pod>,
+    {timeoutMs}: RequestOptions = {},
+  ): Promise<Pod | null> {
+    const {status, answer} = await send('GET', `pods/${name}`, {
+      expectedStatuses: [404],
+      timeoutMs,
+    });
+    return status === 404 ? null : schema.parse(answer);
+  }
+
+  /** Returns all the resources of a collection that have a label, and the name `nameOf` expects. */
   async function listResources<Resource extends ClusterResource>(
-    collection: string,
+    collection: 'pods' | 'persistentvolumeclaims',
+    label: string,
     itemSchema: z.ZodType<Resource>,
+    nameOf: (resource: Resource) => string,
   ): Promise<Resource[]> {
     const pageSchema = z.object({
       metadata: z.object({continue: z.string().optional()}),
       items: z.array(itemSchema),
     });
     const query = new URLSearchParams({
-      labelSelector: `${MANAGED_BY_LABEL}=sofa,${WORKSPACE_ID_LABEL}`,
+      labelSelector: `${MANAGED_BY_LABEL}=sofa,${label}`,
       limit: `${LIST_PAGE_SIZE}`,
     });
 
@@ -213,9 +284,7 @@ export function createKubernetesCluster({
       next = page.metadata.continue;
       query.set('continue', next ?? '');
     } while (next);
-    return resources.filter(
-      ({name, workspaceId}) => workspaceId !== '' && name === resourceName(workspaceId),
-    );
+    return resources.filter(resource => resource.name === nameOf(resource));
   }
 
   return {
@@ -234,18 +303,44 @@ export function createKubernetesCluster({
     async deletePod(name, options) {
       await deleteResource(`pods/${name}`, options);
     },
-    async getPod(name, {timeoutMs} = {}) {
-      const {status, answer} = await send('GET', `pods/${name}`, {
-        expectedStatuses: [404],
-        timeoutMs,
-      });
-      return status === 404 ? null : PodSchema.parse(answer);
+    getPod(name, options) {
+      return getPod(name, PodSchema, options);
     },
     listPods() {
-      return listResources('pods', PodSchema);
+      return listResources('pods', WORKSPACE_ID_LABEL, PodSchema, ({workspaceId}) =>
+        resourceName(workspaceId),
+      );
     },
     listPvcs() {
-      return listResources('persistentvolumeclaims', PvcSchema);
+      return listResources(
+        'persistentvolumeclaims',
+        WORKSPACE_ID_LABEL,
+        PvcSchema,
+        ({workspaceId}) => resourceName(workspaceId),
+      );
+    },
+
+    getPreparePod(runId, options) {
+      return getPod(prepareResourceName(runId), PreparePodSchema, options);
+    },
+    async deletePreparePod(runId, options) {
+      await deleteResource(`pods/${prepareResourceName(runId)}`, options);
+    },
+    async deletePreparePvc(runId, options) {
+      await deleteResource(`persistentvolumeclaims/${prepareResourceName(runId)}`, options);
+    },
+    listPreparePods() {
+      return listResources('pods', PREPARE_RUN_ID_LABEL, PreparePodSchema, ({runId}) =>
+        prepareResourceName(runId),
+      );
+    },
+    listPreparePvcs() {
+      return listResources(
+        'persistentvolumeclaims',
+        PREPARE_RUN_ID_LABEL,
+        PreparePvcSchema,
+        ({runId}) => prepareResourceName(runId),
+      );
     },
   };
 }
@@ -277,15 +372,24 @@ function toClusterResource(metadata: z.infer<typeof MetadataSchema>): ClusterRes
   return {
     uid: metadata.uid,
     name: metadata.name,
-    workspaceId: metadata.labels[WORKSPACE_ID_LABEL] ?? '',
     createdAt: metadata.creationTimestamp,
     deletionTimestamp: metadata.deletionTimestamp ?? null,
   };
 }
 
-const PvcSchema = z
-  .object({metadata: MetadataSchema})
-  .transform(({metadata}): ClusterPvc => toClusterResource(metadata));
+const PvcSchema = z.object({metadata: MetadataSchema}).transform(
+  ({metadata}): ClusterPvc => ({
+    ...toClusterResource(metadata),
+    workspaceId: metadata.labels[WORKSPACE_ID_LABEL] ?? '',
+  }),
+);
+
+const PreparePvcSchema = z.object({metadata: MetadataSchema}).transform(
+  ({metadata}): ClusterPreparePvc => ({
+    ...toClusterResource(metadata),
+    runId: metadata.labels[PREPARE_RUN_ID_LABEL] ?? '',
+  }),
+);
 
 const ContainerStateSchema = z.object({
   waiting: z.object({reason: z.string().optional(), message: z.string().optional()}).optional(),
@@ -315,28 +419,53 @@ const ContainerStatusSchema = z
 const PodPhaseSchema = z.enum(['Pending', 'Running', 'Succeeded', 'Failed', 'Unknown']);
 type PodPhase = z.infer<typeof PodPhaseSchema>;
 
-const PodSchema = z
-  .object({
-    metadata: MetadataSchema,
-    status: z.object({
-      phase: PodPhaseSchema,
-      podIP: z.string().optional(),
-      reason: z.string().optional(),
-      message: z.string().optional(),
-      initContainerStatuses: z.array(ContainerStatusSchema).default([]),
-      containerStatuses: z.array(ContainerStatusSchema).default([]),
-    }),
-  })
-  .transform(({metadata, status}): ClusterPod => {
-    const startVersion = metadata.labels[START_VERSION_LABEL] ?? '';
-    return {
-      ...toClusterResource(metadata),
-      startVersion: /^\d+$/.test(startVersion) ? Number(startVersion) : null,
-      phase: status.phase,
-      podIp: status.podIP ?? null,
-      reason: status.reason ?? null,
-      message: status.message ?? null,
-      initContainers: status.initContainerStatuses,
-      containers: status.containerStatuses,
-    };
-  });
+const VolumeSchema = z.object({
+  persistentVolumeClaim: z.object({claimName: z.string()}).optional(),
+});
+
+const RawPodSchema = z.object({
+  metadata: MetadataSchema,
+  // Required, as a volume claim that seems unused could be deleted
+  spec: z.object({volumes: z.array(VolumeSchema).default([])}),
+  status: z.object({
+    phase: PodPhaseSchema,
+    podIP: z.string().optional(),
+    reason: z.string().optional(),
+    message: z.string().optional(),
+    initContainerStatuses: z.array(ContainerStatusSchema).default([]),
+    containerStatuses: z.array(ContainerStatusSchema).default([]),
+  }),
+});
+
+function toPodStatus({spec, status}: z.infer<typeof RawPodSchema>): PodStatus {
+  return {
+    phase: status.phase,
+    podIp: status.podIP ?? null,
+    reason: status.reason ?? null,
+    message: status.message ?? null,
+    initContainers: status.initContainerStatuses,
+    containers: status.containerStatuses,
+    pvcClaimNames: spec.volumes.flatMap(({persistentVolumeClaim}) =>
+      persistentVolumeClaim ? [persistentVolumeClaim.claimName] : [],
+    ),
+  };
+}
+
+const PodSchema = RawPodSchema.transform((pod): ClusterPod => {
+  const {labels} = pod.metadata;
+  const startVersion = labels[START_VERSION_LABEL] ?? '';
+  return {
+    ...toClusterResource(pod.metadata),
+    ...toPodStatus(pod),
+    workspaceId: labels[WORKSPACE_ID_LABEL] ?? '',
+    startVersion: /^\d+$/.test(startVersion) ? Number(startVersion) : null,
+  };
+});
+
+const PreparePodSchema = RawPodSchema.transform(
+  (pod): ClusterPreparePod => ({
+    ...toClusterResource(pod.metadata),
+    ...toPodStatus(pod),
+    runId: pod.metadata.labels[PREPARE_RUN_ID_LABEL] ?? '',
+  }),
+);

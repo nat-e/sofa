@@ -1,10 +1,13 @@
 import {ADVISORY_LOCKS, type Database} from './database.ts';
-import type {
-  ClusterContainerStatus,
-  ClusterPod,
-  ClusterResource,
-  DeleteResourceOptions,
-  WorkspaceCluster,
+import {
+  type ClusterContainerStatus,
+  type ClusterPod,
+  type ClusterPvc,
+  type ClusterResource,
+  cannotStart,
+  type DeleteResourceOptions,
+  ranOutOfMemory,
+  type WorkspaceCluster,
 } from './k8s.ts';
 import {log} from './log.ts';
 import {INIT_CONTAINER_NAME, WORKSPACE_CONTAINER_NAME} from './workspace-manifests.ts';
@@ -35,18 +38,6 @@ const SLEEP_POLL_INTERVAL_MS = 3_000;
 const SLEEPING_GRACE_MS = 2_000;
 /** The time a deletion can take. The next pass repeats one that failed. */
 const DELETE_TIMEOUT_MS = 2_000;
-
-/**
- * The reasons for which a container cannot start without a change to its project. `ErrImagePull` is
- * not one: Kubernetes tries again, then says `ImagePullBackOff`.
- */
-const START_FAILURES = new Set([
-  'ImagePullBackOff',
-  'InvalidImageName',
-  'CreateContainerConfigError',
-  'CreateContainerError',
-  'RunContainerError',
-]);
 
 type FailableState = FailableWorkspace['state'];
 
@@ -169,7 +160,7 @@ export class Reconciler {
     const workspaces = new Map(
       (await listWorkspaceVersions(database)).map(workspace => [workspace.id, workspace]),
     );
-    const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterResource) =>
+    const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterPod | ClusterPvc) =>
       !workspaces.has(workspaceId) && listedAt - createdAt.getTime() < UNKNOWN_RESOURCE_GRACE_MS;
 
     const hasFreedSlots = await this.updateWorkspaces(workspaces, pods, listedAt);
@@ -353,10 +344,7 @@ export function classifyPodFailure(pod: ClusterPod, state: FailableState): strin
   const init = pod.initContainers.find(({name}) => name === INIT_CONTAINER_NAME);
   const main = pod.containers.find(({name}) => name === WORKSPACE_CONTAINER_NAME);
 
-  const outOfMemory = containers.find(
-    ({terminatedReason, lastTerminatedReason}) =>
-      terminatedReason === 'OOMKilled' || lastTerminatedReason === 'OOMKilled',
-  );
+  const outOfMemory = containers.find(container => ranOutOfMemory(container));
   if (outOfMemory) {
     return `Out of memory (container: ${outOfMemory.name})`;
   }
@@ -377,7 +365,7 @@ export function classifyPodFailure(pod: ClusterPod, state: FailableState): strin
   if (crashing) {
     return `Container ${crashing.name} crashed repeatedly (CrashLoopBackOff)`;
   }
-  const blocked = containers.find(({waitingReason}) => START_FAILURES.has(waitingReason ?? ''));
+  const blocked = containers.find(container => cannotStart(container));
   if (state === 'starting' && blocked) {
     return `Container ${blocked.name} failed to start (${blocked.waitingReason})`;
   }

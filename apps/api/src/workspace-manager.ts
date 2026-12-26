@@ -30,6 +30,7 @@ import {
   createMessage,
   createWorkspace,
   fillSlots,
+  findPreparedRun,
   findSshHost,
   findStartingWorkspace,
   findWorkspace,
@@ -384,7 +385,9 @@ export class WorkspaceManager {
     if (token === null) {
       return;
     }
-    const pod = buildPod(workspace, project, {version: version.version, token}, this.runtime);
+    const preparedRunId = await findPreparedRun(this.database, version.id);
+    const start = {version: version.version, token, preparedRunId};
+    const pod = buildPod(workspace, project, start, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, this.runtime));
     try {
       await this.cluster.createPod(pod);

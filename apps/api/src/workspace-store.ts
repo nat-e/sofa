@@ -863,6 +863,25 @@ export function findStartingWorkspace(
 }
 
 /**
+ * Returns the prepare whose copy a workspace starts from: the latest of its project, until the
+ * workspace has run once. Returns null if it must keep its files, or if there is no copy.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findPreparedRun(
+  database: Database,
+  workspaceId: string,
+): Promise<string | null> {
+  const workspace = await database.run(client =>
+    client.orm.public.Workspace.where({id: workspaceId, firstStartedAt: null})
+      .select('id')
+      .include('project', project => project.select('preparedRunId'))
+      .first(),
+  );
+  return workspace?.project?.preparedRunId ?? null;
+}
+
+/**
  * Gives a workspace that is still `starting` in this version a new token, which replaces any earlier
  * one. Returns the token, which is not stored, or null if the workspace's state has changed since.
  *

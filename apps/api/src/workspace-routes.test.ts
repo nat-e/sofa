@@ -361,6 +361,49 @@ it.each(['public', 'internal'])('is not served on the %s listener', async listen
   expect((await other.request('/v1/workspaces', {headers})).status).toBe(404);
 });
 
+describe('the prepared copy of a project', () => {
+  const RUN_ID = '0197f3a0-0000-7000-8000-000000000009';
+
+  /** Returns the name of the copy that a workspace's pod clones, if any. */
+  function clonedCopy(id: string): string | undefined {
+    const {volumes = []} = cluster.pods.get(`ws-${id}`)?.spec ?? {};
+    return volumes.find(({name}) => name === 'prepared')?.persistentVolumeClaim?.claimName;
+  }
+
+  it('is cloned until the workspace has run, and never after that', async () => {
+    await sql.query(`UPDATE "Project" SET "preparedRunId" = $1 WHERE name = 'life'`, [RUN_ID]);
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    const token = await waitForToken('taxes');
+    expect(clonedCopy(id)).toBe(`prep-${RUN_ID}`);
+
+    // It failed before it ran, so its volume may still lack the copy
+    const {rows} = await sql.query('SELECT version FROM "Workspace"');
+    const failable = {id, version: rows[0].version, state: 'starting'} as const;
+    await markWorkspaceFailed(database, failable, 'Failed', () => undefined);
+    cluster.losePod(`ws-${id}`);
+    await manager.retry('taxes');
+    const secondToken = await waitForToken('taxes');
+    expect(secondToken).not.toBe(token);
+    expect(clonedCopy(id)).toBe(`prep-${RUN_ID}`);
+
+    await report(secondToken, {ready: true, agentState: 'idle'});
+    await sql.query(`UPDATE "Workspace" SET state = 'failed'`);
+    cluster.losePod(`ws-${id}`);
+    await manager.retry('taxes');
+    await waitForToken('taxes');
+    expect(clonedCopy(id)).toBeUndefined();
+  });
+
+  it('is not needed to start', async () => {
+    await manager.start();
+    const {id} = await create({project: 'life', name: 'taxes'});
+    await waitForToken('taxes');
+
+    expect(clonedCopy(id)).toBeUndefined();
+  });
+});
+
 describe('starting', () => {
   it('creates the volume and the pod, and runs once the pod is ready', async () => {
     await manager.start();
@@ -461,7 +504,7 @@ describe('starting', () => {
       if (method === 'createPod' && staleToken === '') {
         const [{id}] = (await sql.query('SELECT id FROM "Workspace"')).rows;
         staleToken = 'stale';
-        const start = {version: 2, token: staleToken};
+        const start = {version: 2, token: staleToken, preparedRunId: null};
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
       }
@@ -499,7 +542,9 @@ describe('starting', () => {
       let id = '';
       let newerPod: ClusterPod | undefined;
       const addPod = (start: {version: number; token: string}) =>
-        cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
+        cluster.addPod(
+          buildPod({...WORKSPACE, id}, PROJECT, {...start, preparedRunId: null}, RUNTIME),
+        );
       cluster.before = async method => {
         if (newerPod) {
           return;

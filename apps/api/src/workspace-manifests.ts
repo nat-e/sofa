@@ -1,14 +1,19 @@
-import {type BootConfig, type Project, WORKSPACE_SSH_PORT, type Workspace} from '@sofa/contract';
+import {
+  type BootConfig,
+  type PrepareConfig,
+  type Project,
+  WORKSPACE_SSH_PORT,
+  type Workspace,
+} from '@sofa/contract';
 
-/** The most bytes of a boot config: half of what Linux allows a variable, for the escaping. */
-const MAX_BOOT_CONFIG_BYTES = 64 * 1024;
+/** The most bytes of a pod's config: half of what Linux allows a variable, for the escaping. */
+const MAX_CONFIG_BYTES = 64 * 1024;
 
-/**
- * The script that creates every folder it is given. The volume's group makes new folders `2775`,
- * which s6-overlay refuses for `/run`, so those outside the workspace's volume become `0755`.
- */
-const INIT_SCRIPT = `mkdir -p -- "$@"
-find /runtime -mindepth 1 -type d -exec chmod 00755 -- {} +`;
+/** The time a prepare can take, from the start of its pod. */
+const PREPARE_DEADLINE_SECONDS = 1_800;
+
+/** The folder where a pod sees the prepared copy to clone. */
+const PREPARED_PATH = '/prepared';
 
 /** The label that marks what Sofa manages. */
 export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by';
@@ -17,17 +22,30 @@ export const WORKSPACE_ID_LABEL = 'sofa.k-labs.io/workspace-id';
 /** The label with the version of the workspace that a pod was created for. */
 export const START_VERSION_LABEL = 'sofa.k-labs.io/start-version';
 
-/** The name of the container that prepares a pod's volumes. */
+/** The label with the ID of the prepare that a pod or volume claim belongs to. */
+export const PREPARE_RUN_ID_LABEL = 'sofa.k-labs.io/prepare-run-id';
+
+/** The name of the container that fills a workspace's volume. */
 export const INIT_CONTAINER_NAME = 'init-workspace';
 /** The name of the container that Pi runs in. */
 export const WORKSPACE_CONTAINER_NAME = 'workspace';
+/** The name of the container that fills the volume of a prepare. */
+export const PREPARE_INIT_CONTAINER_NAME = 'init-prepare';
+/** The name of the container that prepares a project's copy. No service can have it. */
+export const PREPARE_CONTAINER_NAME = 'sofa-prepare';
 
 const CONTAINER_SECURITY = {
   allowPrivilegeEscalation: false,
   capabilities: {drop: ['ALL']},
 };
 
-/** An error thrown when a workspace's repos, commands and texts are too long for its pod. */
+/** The volumes that the container which runs the project's commands sees. */
+const MAIN_VOLUME_MOUNTS: VolumeMount[] = [
+  {name: 'workspace', mountPath: '/workspace'},
+  {name: 'dshm', mountPath: '/dev/shm'},
+];
+
+/** An error thrown when repos, commands and texts are too long for the pod that needs them. */
 export class BootConfigTooLargeError extends Error {
   override readonly name = 'BootConfigTooLargeError';
 }
@@ -57,12 +75,21 @@ interface VolumeMount {
   name: string;
   mountPath: string;
   subPath?: string;
+  readOnly?: true;
+}
+
+interface Volume {
+  name: string;
+  persistentVolumeClaim?: {claimName: string; readOnly?: true};
+  emptyDir?: {medium: 'Memory'; sizeLimit: string};
 }
 
 interface Container {
   name: string;
   image: string;
   imagePullPolicy?: 'Always';
+  /** Makes an init container a sidecar: it runs next to the containers, and stops after them. */
+  restartPolicy?: 'Always';
   command?: string[];
   env?: EnvironmentVariable[];
   envFrom?: Array<{secretRef: {name: string}}>;
@@ -82,71 +109,75 @@ interface WorkspaceStart {
   version: number;
   /** The token that the pod authenticates with. */
   token: string;
+  /** The prepare whose copy fills the volume first, or null for an empty one. */
+  preparedRunId: string | null;
 }
 
-/** The volume claim of a workspace, as the Kubernetes API takes it. */
-export type PvcManifest = ReturnType<typeof buildPvc>;
+/** One prepare of a project's copy. */
+interface PrepareStart {
+  /** The ID of the prepare, and of the copy it makes. */
+  runId: string;
+  /** The token that the pod gets GitHub credentials with. */
+  token: string;
+  /** The prepare whose copy to start from, or null to start from nothing. */
+  preparedRunId: string | null;
+}
 
-/** The pod of a workspace, as the Kubernetes API takes it. */
-export type PodManifest = ReturnType<typeof buildPod>;
+/** The volume claim of a workspace or a prepare, as the Kubernetes API takes it. */
+export type PvcManifest = ReturnType<typeof buildVolumeClaim>;
+
+/** The pod of a workspace or a prepare, as the Kubernetes API takes it. */
+export type PodManifest = ReturnType<typeof assemblePod>;
 
 /** Returns the name of a workspace's pod and volume claim. */
 export function resourceName(workspaceId: string): string {
   return `ws-${workspaceId}`;
 }
 
+/** Returns the name of a prepare's pod and volume claim. */
+export function prepareResourceName(runId: string): string {
+  return `prep-${runId}`;
+}
+
 /** Returns the volume claim of a workspace, which holds its repos, home and services' data. */
-export function buildPvc(workspace: Workspace, runtime: WorkspaceRuntime) {
+export function buildPvc(workspace: Workspace, runtime: WorkspaceRuntime): PvcManifest {
+  return buildVolumeClaim(buildMetadata(workspace), workspace.size, runtime);
+}
+
+/** Returns the volume claim that a prepare fills, and that new workspaces then clone. */
+export function buildPreparePvc(
+  project: Project,
+  runId: string,
+  runtime: WorkspaceRuntime,
+): PvcManifest {
+  return buildVolumeClaim(buildPrepareMetadata(project, runId), project.size, runtime);
+}
+
+function buildVolumeClaim(metadata: Metadata, size: Project['size'], runtime: WorkspaceRuntime) {
   return {
     apiVersion: 'v1',
     kind: 'PersistentVolumeClaim',
-    metadata: buildMetadata(workspace),
+    metadata,
     spec: {
       storageClassName: runtime.storageClass,
       accessModes: ['ReadWriteOnce'],
-      resources: {requests: {storage: runtime.volumeSizes[workspace.size]}},
+      resources: {requests: {storage: runtime.volumeSizes[size]}},
     },
   };
 }
 
 /**
- * Returns the pod of a workspace: its own container, and one for each of the project's services.
+ * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
+ * volume starts as a clone of the prepared copy, if there is one.
  *
  * @throws {BootConfigTooLargeError}
  */
 export function buildPod(
   workspace: Workspace,
   project: Project,
-  {version, token}: WorkspaceStart,
+  {version, token, preparedRunId}: WorkspaceStart,
   runtime: WorkspaceRuntime,
-) {
-  const mounts = project.services.flatMap(service =>
-    service.mounts.map(({path, folder}, index) => ({service: service.name, path, folder, index})),
-  );
-  const folders = mounts.map(({service, folder, index}) =>
-    folder === null ? `/runtime/${service}/${index}` : `/workspace/${folder}`,
-  );
-
-  const initContainer: Container = {
-    name: INIT_CONTAINER_NAME,
-    image: runtime.image,
-    imagePullPolicy: 'Always',
-    command: [
-      '/bin/sh',
-      '-ec',
-      INIT_SCRIPT,
-      INIT_CONTAINER_NAME,
-      '/workspace/home',
-      '/workspace/repos',
-      ...folders,
-    ].map(argument => escapeExpansions(argument)),
-    volumeMounts: [
-      {name: 'workspace', mountPath: '/workspace'},
-      {name: 'runtime', mountPath: '/runtime'},
-    ],
-    securityContext: CONTAINER_SECURITY,
-  };
-
+): PodManifest {
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
@@ -169,44 +200,131 @@ export function buildPod(
         : {}),
     }),
     ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
-    ...(project.secretName ? {envFrom: [{secretRef: {name: project.secretName}}]} : {}),
-    volumeMounts: [
-      {name: 'workspace', mountPath: '/workspace'},
-      {name: 'dshm', mountPath: '/dev/shm'},
-    ],
+    ...buildSecretEnv(project),
+    volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
   };
 
-  const serviceContainers = project.services.map(
-    ({name, image, variables}): Container => ({
-      name,
-      image,
-      env: buildEnv(variables),
-      volumeMounts: [
-        {name: 'dshm', mountPath: '/dev/shm'},
-        ...mounts
-          .filter(({service}) => service === name)
-          .map(({path, folder, index}) =>
-            folder === null
-              ? {name: 'runtime', mountPath: path, subPath: `${name}/${index}`}
-              : {name: 'workspace', mountPath: path, subPath: folder},
-          ),
-      ],
-      securityContext: CONTAINER_SECURITY,
+  return assemblePod({
+    metadata: buildMetadata(workspace, {[START_VERSION_LABEL]: `${version}`}),
+    size: workspace.size,
+    preparedRunId,
+    lifecycle: {
+      restartPolicy: 'Always',
+      // For Pi to store its session, and for databases to shut down
+      terminationGracePeriodSeconds: 30,
+    },
+    initContainers: [
+      buildInitContainer(INIT_CONTAINER_NAME, 'workspace', project, preparedRunId, runtime),
+    ],
+    containers: [workspaceContainer, ...buildServiceContainers(project)],
+    runtime,
+  });
+}
+
+/**
+ * Returns the pod that prepares a project's copy. It runs the project's setup command next to its
+ * services, and succeeds once the command has and the services have stopped.
+ *
+ * @throws {BootConfigTooLargeError}
+ */
+export function buildPreparePod(
+  project: Project,
+  {runId, token, preparedRunId}: PrepareStart,
+  runtime: WorkspaceRuntime,
+): PodManifest {
+  const prepareContainer: Container = {
+    name: PREPARE_CONTAINER_NAME,
+    image: runtime.image,
+    imagePullPolicy: 'Always',
+    command: ['tini', '--', 'node', '/opt/sofa/prepare.js'],
+    env: buildEnv({
+      HOME: '/workspace/home',
+      GIT_TERMINAL_PROMPT: '0',
+      SOFA_WORKSPACE: '1',
+      SOFA_PREPARE: '1',
+      SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
+      SOFA_PREPARE_TOKEN: token,
+      SOFA_PREPARE_CONFIG: buildPrepareConfig(project),
     }),
-  );
+    ...buildSecretEnv(project),
+    volumeMounts: MAIN_VOLUME_MOUNTS,
+    securityContext: CONTAINER_SECURITY,
+  };
+
+  return assemblePod({
+    metadata: buildPrepareMetadata(project, runId),
+    size: project.size,
+    preparedRunId,
+    lifecycle: {
+      restartPolicy: 'Never',
+      activeDeadlineSeconds: PREPARE_DEADLINE_SECONDS,
+      // A service that is killed leaves data that is not safe to copy
+      terminationGracePeriodSeconds: 120,
+    },
+    initContainers: [
+      buildInitContainer(PREPARE_INIT_CONTAINER_NAME, 'prepare', project, preparedRunId, runtime),
+      // As sidecars, which Kubernetes stops once the setup is done
+      ...buildServiceContainers(project).map(
+        (service): Container => ({...service, restartPolicy: 'Always'}),
+      ),
+    ],
+    containers: [prepareContainer],
+    runtime,
+  });
+}
+
+interface PodParts {
+  /** Its name is also that of the volume claim the pod works in. */
+  metadata: Metadata;
+  size: Project['size'];
+  preparedRunId: string | null;
+  lifecycle: {
+    restartPolicy: 'Always' | 'Never';
+    activeDeadlineSeconds?: number;
+    terminationGracePeriodSeconds: number;
+  };
+  initContainers: Container[];
+  containers: Container[];
+  runtime: WorkspaceRuntime;
+}
+
+/** Returns a pod with everything that those of workspaces and prepares share, such as its isolation. */
+function assemblePod({
+  metadata,
+  size,
+  preparedRunId,
+  lifecycle,
+  initContainers,
+  containers,
+  runtime,
+}: PodParts) {
+  const volumes: Volume[] = [
+    {name: 'workspace', persistentVolumeClaim: {claimName: metadata.name}},
+    ...(preparedRunId === null
+      ? []
+      : [
+          {
+            name: 'prepared',
+            persistentVolumeClaim: {
+              claimName: prepareResourceName(preparedRunId),
+              readOnly: true as const,
+            },
+          },
+        ]),
+    {name: 'runtime', emptyDir: {medium: 'Memory', sizeLimit: '64Mi'}},
+    {name: 'dshm', emptyDir: {medium: 'Memory', sizeLimit: '512Mi'}},
+  ];
 
   return {
     apiVersion: 'v1',
     kind: 'Pod',
-    metadata: buildMetadata(workspace, {[START_VERSION_LABEL]: `${version}`}),
+    metadata,
     spec: {
       nodeSelector: {nodepool: 'kflix'},
       tolerations: [{key: 'dedicated', operator: 'Equal', value: 'kflix', effect: 'NoSchedule'}],
       priorityClassName: runtime.priorityClass,
-      restartPolicy: 'Always',
-      // For Pi to store its session, and for databases to shut down
-      terminationGracePeriodSeconds: 30,
+      ...lifecycle,
       // Root in the pod is nobody on the server. Without it, a pod could lift its own disk limit
       hostUsers: false,
       shareProcessNamespace: false,
@@ -222,18 +340,76 @@ export function buildPod(
       },
       // Shared by all the containers
       resources:
-        workspace.size === 'large'
+        size === 'large'
           ? {requests: {cpu: '250m', memory: '256Mi'}, limits: {memory: '8Gi'}}
           : {requests: {cpu: '100m', memory: '128Mi'}, limits: {memory: '1Gi'}},
-      initContainers: [initContainer],
-      containers: [workspaceContainer, ...serviceContainers],
-      volumes: [
-        {name: 'workspace', persistentVolumeClaim: {claimName: resourceName(workspace.id)}},
-        {name: 'runtime', emptyDir: {medium: 'Memory', sizeLimit: '64Mi'}},
-        {name: 'dshm', emptyDir: {medium: 'Memory', sizeLimit: '512Mi'}},
-      ],
+      initContainers,
+      containers,
+      volumes,
     },
   };
+}
+
+/**
+ * Returns the container that clones the prepared copy into the volume, if there is one, and creates
+ * the folders that the services mount. Only this container sees the copy.
+ */
+function buildInitContainer(
+  name: string,
+  mode: 'workspace' | 'prepare',
+  project: Project,
+  preparedRunId: string | null,
+  runtime: WorkspaceRuntime,
+): Container {
+  const folders = ['/workspace/home', '/workspace/repos'];
+  const runtimeFolders: string[] = [];
+  for (const service of project.services) {
+    for (const [index, {folder}] of service.mounts.entries()) {
+      if (folder === null) {
+        runtimeFolders.push(`/runtime/${service.name}/${index}`);
+      } else {
+        folders.push(`/workspace/${folder}`);
+      }
+    }
+  }
+
+  return {
+    name,
+    image: runtime.image,
+    imagePullPolicy: 'Always',
+    command: [
+      ...['node', '/opt/sofa/init-workspace.js', '--mode', mode],
+      ...(preparedRunId === null ? [] : ['--prepared', PREPARED_PATH]),
+      ...folders.flatMap(folder => ['--dir', folder]),
+      ...runtimeFolders.flatMap(folder => ['--runtime-dir', folder]),
+    ].map(argument => escapeExpansions(argument)),
+    volumeMounts: [
+      {name: 'workspace', mountPath: '/workspace'},
+      ...(preparedRunId === null
+        ? []
+        : [{name: 'prepared', mountPath: PREPARED_PATH, readOnly: true as const}]),
+      {name: 'runtime', mountPath: '/runtime'},
+    ],
+    securityContext: CONTAINER_SECURITY,
+  };
+}
+
+/** Returns a container for each of a project's services. None gets a token or a secret. */
+function buildServiceContainers(project: Project): Container[] {
+  return project.services.map(({name, image, variables, mounts}) => ({
+    name,
+    image,
+    env: buildEnv(variables),
+    volumeMounts: [
+      {name: 'dshm', mountPath: '/dev/shm'},
+      ...mounts.map(({path, folder}, index) =>
+        folder === null
+          ? {name: 'runtime', mountPath: path, subPath: `${name}/${index}`}
+          : {name: 'workspace', mountPath: path, subPath: folder},
+      ),
+    ],
+    securityContext: CONTAINER_SECURITY,
+  }));
 }
 
 function buildMetadata(
@@ -253,7 +429,19 @@ function buildMetadata(
   };
 }
 
-/** Returns what the pod sets itself up from, as JSON. */
+function buildPrepareMetadata({name, size}: Project, runId: string): Metadata {
+  return {
+    name: prepareResourceName(runId),
+    labels: {
+      [MANAGED_BY_LABEL]: 'sofa',
+      [PREPARE_RUN_ID_LABEL]: runId,
+      'sofa.k-labs.io/project': name,
+      'sofa.k-labs.io/size': size,
+    },
+  };
+}
+
+/** Returns what the pod of a workspace sets itself up from, as JSON. */
 function buildBootConfig(workspace: Workspace, project: Project): string {
   const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
   const config: BootConfig = {
@@ -268,14 +456,33 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
     prompt: workspace.prompt,
   };
 
+  return toConfigJson(config, "The prompt and the project's instructions, commands and repos");
+}
+
+/** Returns what the pod of a prepare works from, as JSON. */
+function buildPrepareConfig({repos, setupCommand}: Project): string {
+  const config: PrepareConfig = {
+    repos: repos.map(({name, url, defaultBranch}) => ({name, url, defaultBranch})),
+    setupCommand,
+  };
+  return toConfigJson(config, "The project's setup command and repos");
+}
+
+/** Returns a config as JSON, or throws an error about its `contents` if a variable cannot have it. */
+function toConfigJson(config: BootConfig | PrepareConfig, contents: string): string {
   const json = JSON.stringify(config);
   const size = Buffer.byteLength(json);
-  if (size > MAX_BOOT_CONFIG_BYTES) {
+  if (size > MAX_CONFIG_BYTES) {
     throw new BootConfigTooLargeError(
-      `The prompt and the project's instructions, commands and repos are too long: ${size} bytes, more than ${MAX_BOOT_CONFIG_BYTES}`,
+      `${contents} are too long: ${size} bytes, more than ${MAX_CONFIG_BYTES}`,
     );
   }
   return json;
+}
+
+/** Returns the variables of the project's secret, for the container that runs its commands. */
+function buildSecretEnv({secretName}: Project): Pick<Container, 'envFrom'> {
+  return secretName ? {envFrom: [{secretRef: {name: secretName}}]} : {};
 }
 
 function buildEnv(variables: Record<string, string>): EnvironmentVariable[] {

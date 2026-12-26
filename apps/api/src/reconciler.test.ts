@@ -70,7 +70,7 @@ function ago(milliseconds: number): Date {
 }
 
 function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>): ClusterPod {
-  const start = {version: startVersion, token: `token-${id}`};
+  const start = {version: startVersion, token: `token-${id}`, preparedRunId: null};
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }
 
@@ -144,6 +144,7 @@ const POD: ClusterPod = {
   podIp: '10.0.0.1',
   reason: null,
   message: null,
+  pvcClaimNames: [],
   ...withContainer('none', {}),
 };
 
