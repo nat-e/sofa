@@ -1,0 +1,23 @@
+{
+  "name": "@sofa/metorial",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "check": "tsc",
+    "publish-tools": "node src/bin/publish-tools.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@metorial/mcp-server": "1.0.0-rc.12",
+    "@sofa/contract": "workspace:*",
+    "esbuild": "0.28.2",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

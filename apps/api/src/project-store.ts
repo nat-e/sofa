@@ -270,6 +270,7 @@ function editableColumns(config: ProjectConfig) {
     secretName: config.secretName,
     readToolsUrl: config.readToolsUrl,
     writeToolsUrl: config.writeToolsUrl,
+    deskToolsUrl: config.deskToolsUrl,
     maxWorkspaces: config.maxWorkspaces,
     paused: config.paused,
   };
@@ -331,6 +332,7 @@ export async function readProject(
       'secretName',
       'readToolsUrl',
       'writeToolsUrl',
+      'deskToolsUrl',
       'maxWorkspaces',
       'paused',
       'preparedAt',
@@ -373,6 +375,7 @@ export async function readProject(
     secretName: row.secretName,
     readToolsUrl: row.readToolsUrl,
     writeToolsUrl: row.writeToolsUrl,
+    deskToolsUrl: row.deskToolsUrl,
     maxWorkspaces: row.maxWorkspaces,
     paused: row.paused,
     repos: row.repos,

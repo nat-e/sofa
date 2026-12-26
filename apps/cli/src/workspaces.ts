@@ -1,9 +1,10 @@
-import type {
-  AgentState,
-  Workspace,
-  WorkspaceListResponse,
-  WorkspaceState,
-  WorkspaceUrlsResponse,
+import {
+  type AgentState,
+  isAutonomousKind,
+  type Workspace,
+  type WorkspaceListResponse,
+  type WorkspaceState,
+  type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {formatTable, stripControls} from './table.ts';
 
@@ -31,14 +32,18 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
 
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
- * help. Nobody can attach to a scheduled job.
+ * help. Nobody can attach to a scheduled job. Says how to go on after a failure.
  */
 export function unattachableReason({name, kind, state, failureReason}: Workspace): string | null {
   switch (state) {
     case 'archived':
       return removedProblem(name);
-    case 'failed':
-      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`;
+    case 'failed': {
+      const hint = isAutonomousKind(kind)
+        ? `Remove it with "sofa rm ${name}"`
+        : `Start it again with "sofa retry ${name}", or remove it with "sofa rm ${name}"`;
+      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}\n${hint}`;
+    }
     case 'proposed':
       return `Workspace ${name} has not been approved yet`;
     default:
@@ -54,9 +59,18 @@ export function removedProblem(name: string): string {
 }
 
 /** Returns a workspace that was just created. */
-export function formatNewWorkspace({name, state, project, branches}: Workspace): string {
+export function formatNewWorkspace(workspace: Workspace): string {
+  return formatSummary(`Created workspace ${workspace.name}`, workspace);
+}
+
+/** Returns the desk of a project, which may have existed before. */
+export function formatDesk(desk: Workspace): string {
+  return formatSummary(`Desk ${desk.name}`, desk);
+}
+
+function formatSummary(title: string, {state, project, branches}: Workspace): string {
   return [
-    `Created workspace ${name}`,
+    title,
     `State:    ${state}`,
     `Project:  ${project}`,
     ...branches.map(({repo, branch}) => `Branch:   ${branch} (${repo})`),

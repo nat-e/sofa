@@ -40,6 +40,7 @@ it('fills in the defaults of a project with only a name and resources', () => {
     secretName: null,
     readToolsUrl: null,
     writeToolsUrl: null,
+    deskToolsUrl: null,
     maxWorkspaces: null,
     paused: false,
     repos: [],
@@ -72,6 +73,7 @@ describe('project fields', () => {
     {
       readToolsUrl: 'https://metorial.example/read?key=1',
       writeToolsUrl: 'https://metorial.example',
+      deskToolsUrl: 'https://metorial.example/desk',
     },
     {maxWorkspaces: 1},
     {paused: true},
@@ -98,6 +100,7 @@ describe('project fields', () => {
       ['', 'example.com', 'http://example.com', 'https://', 'https://user:pass@example.com'],
     ],
     ['writeToolsUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
+    ['deskToolsUrl', ['http://example.com', 'https://user@example.com', '']],
     ['maxWorkspaces', [0, -1, 1.5, 2 ** 31, '1']],
     ['paused', ['yes', null]],
   ])('rejects invalid values of %s', (field, values) => {
@@ -409,16 +412,21 @@ it('reports the path of every duplicate', () => {
   ]);
 });
 
-it('drops unknown fields from responses, so older CLIs accept newer ones', () => {
-  const project: Project = {
-    ...ProjectConfigSchema.parse({name: 'life', resources: RESOURCES, repos: [repo()]}),
-    id: '0197f3a0-0000-7000-8000-000000000000',
-    preparedAt: null,
-    prepareError: null,
-    prepareState: 'idle',
-    createdAt: '2026-12-25T10:00:00.000Z',
-    updatedAt: '2026-12-25T10:00:00.000Z',
-  };
+/** A stored project. */
+const PROJECT: Project = {
+  ...ProjectConfigSchema.parse({name: 'life', resources: RESOURCES, repos: [repo()]}),
+  id: '0197f3a0-0000-7000-8000-000000000000',
+  preparedAt: null,
+  prepareError: null,
+  prepareState: 'idle',
+  createdAt: '2026-12-25T10:00:00.000Z',
+  updatedAt: '2026-12-25T10:00:00.000Z',
+};
 
-  expect(ProjectSchema.parse({...project, addedLater: true})).toEqual(project);
+it('drops unknown fields from responses, so older CLIs accept newer ones', () => {
+  expect(ProjectSchema.parse({...PROJECT, addedLater: true})).toEqual(PROJECT);
+});
+
+it('reads a project of an API without desk tools', () => {
+  expect(ProjectSchema.parse({...PROJECT, deskToolsUrl: undefined})).toEqual(PROJECT);
 });

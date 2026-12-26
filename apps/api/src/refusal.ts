@@ -2,6 +2,8 @@ import type {AutonomousKind} from '@sofa/contract';
 
 /** The reasons to refuse to create or change a workspace or a schedule, or to connect to one. */
 export type WorkspaceRefusalCode =
+  | 'CANNOT_MESSAGE_SELF'
+  | 'DESK_TASK_LIMIT_REACHED'
   | 'PROJECT_PAUSED'
   | 'SCHEDULE_ALREADY_EXISTS'
   | 'SCHEDULE_ALREADY_RUNNING'

@@ -84,7 +84,7 @@ export interface ProjectToolsUrls {
   readToolsUrl: string | null;
   writeToolsUrl: string | null;
   /** The endpoint for desks only. */
-  deskToolsUrl?: string | null;
+  deskToolsUrl: string | null;
 }
 
 /** Returns the URL of the endpoint for a kind of workspace, or null if it has no tools. */

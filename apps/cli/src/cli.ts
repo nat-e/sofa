@@ -13,6 +13,7 @@ import {
   fetchSchedules,
   fetchWorkspaces,
   fetchWorkspaceUrls,
+  openDesk,
   removeWorkspace,
   retryWorkspace,
   runSchedule,
@@ -40,6 +41,7 @@ import {
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {
+  formatDesk,
   formatNewWorkspace,
   formatWorkspaces,
   formatWorkspacesTsv,
@@ -65,6 +67,8 @@ Commands:
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
       [--name <name>] [--json]
+  desk <project> [--ssh]               Open the desk of a project, for questions and planning, or
+      [--no-attach] [--json]           create it
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
@@ -101,6 +105,7 @@ Options:
       --all             List the removed workspaces too, or sync all that run
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
+      --no-attach       Only create or wake the desk
       --no-browser      Only print the address where to sign in, such as over SSH
       --wait            Wait until the copy is ready
       --json            Print JSON
@@ -221,6 +226,24 @@ export async function runCli(
       });
       await workspacesCache.upsert(apiUrl, workspace);
       return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
+    }
+    case 'desk': {
+      allowOptions(values, 'json', 'no-attach', 'ssh');
+      const [name, ...others] = rest;
+      const project = requireName(name, 'project');
+      rejectArguments(others);
+      const attaches = !values['no-attach'] && !values.json;
+      if (values.ssh && !attaches) {
+        throw new CliError('--ssh only works without --no-attach and --json. See sofa --help');
+      }
+      const apiUrl = await loadApiUrl();
+      const desk = await openDesk(apiUrl, project);
+      await workspacesCache.upsert(apiUrl, desk);
+      if (!attaches) {
+        return values.json ? JSON.stringify(desk, null, 2) : formatDesk(desk);
+      }
+      await attachWorkspace({workspace: desk, useSsh: values.ssh ?? false}, terminal);
+      return '';
     }
     case 'ls': {
       allowOptions(values, 'all', 'json', 'live', 'tsv');
@@ -520,6 +543,7 @@ function parseCliArgs(args: string[]) {
         'json': {type: 'boolean'},
         'live': {type: 'boolean'},
         'name': {type: 'string'},
+        'no-attach': {type: 'boolean'},
         'no-browser': {type: 'boolean'},
         'project': {type: 'string'},
         'prompt': {type: 'string'},

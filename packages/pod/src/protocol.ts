@@ -24,6 +24,14 @@ export interface TabState {
   primary?: boolean;
 }
 
+/** The last answer of Pi in a run, in one of the tabs. It is sent once, and not part of a tab's state. */
+export interface TabOutput {
+  /** The start of the answer, which the control plane accepts as `lastOutput`. */
+  text: string;
+  /** Whether it comes from the workspace's first tab. */
+  primary?: boolean;
+}
+
 /** The end of a workspace's setup. */
 export interface Readiness {
   /** The host key of the workspace's SSH server, if it has one. */
@@ -62,8 +70,8 @@ export interface ReloadAck {
 export type TabDirective = DeliveryRequest | ReloadRequest;
 
 /**
- * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, that the workspace
- * is set up, a request for a Git credential, a request to wait for the provider tokens, or the end of a
+ * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, what its Pi said at
+ * the end of a run, that the workspace is set up, a request for a Git credential, a request to wait for the provider tokens, or the end of a
  * scheduled job. Only the last three have an answer: a `GitCredentialReply`, a `SyncTokensReply` once
  * `auth.json` has the tokens, and a `JobResultReply` once the control plane has the result.
  */
@@ -71,6 +79,7 @@ export type AgentMessage =
   | ({type: 'state'} & TabState)
   | ({type: 'message-ack'} & MessageAck)
   | ({type: 'reload-ack'} & ReloadAck)
+  | ({type: 'output'} & TabOutput)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest)
   | {type: 'sync-tokens'}

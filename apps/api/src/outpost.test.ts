@@ -71,6 +71,7 @@ function createWorkspace(id: string, path = '/connect/magic/life'): Authenticate
     projectName: 'life',
     readToolsUrl: null,
     writeToolsUrl: `${metorial.origin}${path}`,
+    deskToolsUrl: null,
     repos: [],
   };
 }

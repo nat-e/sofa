@@ -34,6 +34,7 @@ export function formatProjectYaml(config: ProjectConfig): string {
     secretName: config.secretName ?? undefined,
     readToolsUrl: config.readToolsUrl ?? undefined,
     writeToolsUrl: config.writeToolsUrl ?? undefined,
+    deskToolsUrl: config.deskToolsUrl ?? undefined,
     maxWorkspaces: config.maxWorkspaces ?? undefined,
     paused: config.paused || undefined,
     repos: undefinedIfEmpty(
@@ -99,6 +100,8 @@ resources:
 # The Metorial tools the agent can use
 # readToolsUrl: https://example.com/read
 # writeToolsUrl: https://example.com/write
+# Only for its desk, instead of the write tools
+# deskToolsUrl: https://example.com/desk
 
 # How many workspaces can be open at once
 # maxWorkspaces: 3

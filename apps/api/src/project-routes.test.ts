@@ -30,6 +30,7 @@ const WATCH_CLUB: ProjectConfig = {
   secretName: 'sofa-project-watch-club',
   readToolsUrl: 'https://metorial.example/read',
   writeToolsUrl: 'https://metorial.example/write',
+  deskToolsUrl: 'https://metorial.example/desk',
   maxWorkspaces: 3,
   paused: true,
   // Not in the order of their names, as their own order matters

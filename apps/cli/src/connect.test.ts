@@ -276,7 +276,10 @@ describe('before it connects', () => {
   });
 
   it.each([
-    [inState('failed', 'No such image'), 'Workspace taxes failed: No such image'],
+    [
+      inState('failed', 'No such image'),
+      'Workspace taxes failed: No such image\nStart it again with "sofa retry taxes", or remove it with "sofa rm taxes"',
+    ],
     [inState('archived'), 'Workspace taxes was removed'],
     [inState('proposed'), 'Workspace taxes has not been approved yet'],
     [refusal(404, 'Not found'), 'Workspace taxes was removed'],
@@ -388,7 +391,11 @@ describe('when the connection ends', () => {
     keys = [true];
 
     await expect(connect()).rejects.toThrow('Workspace taxes failed: Out of memory');
-    expect(prompts).toEqual([['Workspace taxes failed: Out of memory']]);
+    expect(prompts).toEqual([
+      [
+        'Workspace taxes failed: Out of memory\nStart it again with "sofa retry taxes", or remove it with "sofa rm taxes"',
+      ],
+    ]);
   });
 });
 

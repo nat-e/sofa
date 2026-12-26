@@ -49,7 +49,7 @@ interface ScheduleManagerOptions {
 /**
  * The manager that creates, changes and deletes schedules, and starts their jobs: when their cron
  * expression says, or when the user asks. A `ScheduleScope` limits a call to the schedules of a
- * project.
+ * project, and lets it name them.
  */
 export class ScheduleManager {
   private readonly database: Database;
@@ -98,18 +98,18 @@ export class ScheduleManager {
   }
 
   /**
-   * Changes a schedule. Returns it, or null if there is none with this ID.
+   * Changes a schedule. Returns it, or null if there is none with this ID or name.
    *
    * @throws {InvalidCronError}
    * @throws {WorkspaceRefusalError} If its project has another one with its new name.
    * @throws {DatabaseUnavailableError}
    */
   async update(
-    id: string,
+    idOrName: string,
     changes: UpdateScheduleRequest,
     scope?: ScheduleScope,
   ): Promise<Schedule | null> {
-    const current = await findSchedule(this.database, id, scope);
+    const current = await findSchedule(this.database, idOrName, scope);
     if (!current) {
       return null;
     }
@@ -117,51 +117,67 @@ export class ScheduleManager {
       cron: changes.cron ?? current.cron,
       timeZone: changes.timeZone ?? current.timeZone,
     });
-    return this.applied(await updateSchedule(this.database, id, changes, scope));
+    return this.applied(await updateSchedule(this.database, current.id, changes, scope));
   }
 
   /**
-   * Keeps a schedule from starting jobs by itself. Returns it, or null if there is none with this ID.
+   * Keeps a schedule from starting jobs by itself. Returns it, or null if there is none with this ID
+   * or name.
    *
    * @throws {DatabaseUnavailableError}
    */
-  async pause(id: string, scope?: ScheduleScope): Promise<Schedule | null> {
-    return this.applied(await setSchedulePaused(this.database, id, /* paused= */ true, scope));
+  async pause(idOrName: string, scope?: ScheduleScope): Promise<Schedule | null> {
+    return this.applied(
+      await setSchedulePaused(this.database, idOrName, /* paused= */ true, scope),
+    );
   }
 
   /**
    * Ends the pause of a schedule, and forgets its failures. Returns it, or null if there is none with
-   * this ID.
+   * this ID or name.
    *
    * @throws {DatabaseUnavailableError}
    */
-  async resume(id: string, scope?: ScheduleScope): Promise<Schedule | null> {
-    return this.applied(await setSchedulePaused(this.database, id, /* paused= */ false, scope));
+  async resume(idOrName: string, scope?: ScheduleScope): Promise<Schedule | null> {
+    return this.applied(
+      await setSchedulePaused(this.database, idOrName, /* paused= */ false, scope),
+    );
   }
 
   /**
    * Deletes a schedule. A job of it that runs goes on. Returns the schedule, or null if there is none
-   * with this ID.
+   * with this ID or name.
    *
    * @throws {DatabaseUnavailableError}
    */
-  async remove(id: string, scope?: ScheduleScope): Promise<Schedule | null> {
-    return this.applied(await deleteSchedule(this.database, id, scope));
+  async remove(idOrName: string, scope?: ScheduleScope): Promise<Schedule | null> {
+    return this.applied(await deleteSchedule(this.database, idOrName, scope));
   }
 
   /**
    * Starts a job of a schedule now, even if the schedule is paused. Returns its workspace, or null if
-   * there is no schedule with this ID.
+   * there is no schedule with this ID or name.
    *
    * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async runNow(id: string, scope?: ScheduleScope): Promise<Workspace | null> {
-    const workspace = await spawnScheduledWorkspace(this.database, id, {...scope, trigger: 'user'});
+  async runNow(idOrName: string, scope?: ScheduleScope): Promise<Workspace | null> {
+    const workspace = await spawnScheduledWorkspace(this.database, idOrName, {
+      ...scope,
+      trigger: 'user',
+    });
     if (workspace) {
       await this.onWorkspaceQueued();
     }
     return workspace;
+  }
+
+  /** Returns the next time at which a schedule starts a job by itself, or null while it is paused. */
+  nextRunAt({cron, timeZone, paused}: Schedule): Date | null {
+    if (paused) {
+      return null;
+    }
+    return this.boss.previewSchedule(cron, {tz: timeZone, count: 1})[0] ?? null;
   }
 
   /**

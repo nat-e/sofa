@@ -471,6 +471,25 @@ it('limits a caller to the schedules of a project', async () => {
   expect(await schedules.pause(taxes.id, scope)).toMatchObject({paused: true});
 });
 
+it('finds a schedule by its name only in the project of the scope, and by its ID first', async () => {
+  const {schedules} = manager;
+  const stuck = await create();
+  const namedLikeId = await create({name: stuck.id});
+  const other = await create({project: 'life'});
+  const {rows} = await sql.query(`SELECT id FROM "Project" WHERE name = 'media'`);
+  const scope = {projectId: String(rows[0].id)};
+
+  expect(await findSchedule(database, STUCK.name)).toBeNull();
+  expect(await schedules.pause(STUCK.name)).toBeNull();
+  expect(await findSchedule(database, STUCK.name, scope)).toEqual(stuck);
+  expect(await findSchedule(database, stuck.id, scope)).toEqual(stuck);
+  expect(await findSchedule(database, 'a\0', scope)).toBeNull();
+
+  expect(await schedules.remove(stuck.id, scope)).toEqual(stuck);
+  expect(await findSchedule(database, stuck.id, scope)).toEqual(namedLikeId);
+  expect(await read(other.id)).toEqual(other);
+});
+
 describe('the crons of pg-boss', () => {
   it('are repaired after changes that did not reach it', async () => {
     const kept = await create();

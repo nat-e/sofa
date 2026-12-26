@@ -25,6 +25,7 @@ import {ScheduleManager} from './schedule-manager.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
+import {registerWorkspaceTools} from './workspace-tools.ts';
 
 /** The time a refresh of a provider's login has to end when the API stops. */
 const PROVIDER_REFRESH_STOP_MS = 15_000;
@@ -111,7 +112,8 @@ function closeServer(server: Server): Promise<void> {
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 const alerter = createAlerter(process.env);
-const outpost = createOutpost(process.env, new PrivateToolRegistry());
+const privateTools = new PrivateToolRegistry();
+const outpost = createOutpost(process.env, privateTools);
 const encryptionKey = parseTokenEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
@@ -207,6 +209,7 @@ const schedules = new ScheduleManager({
   boss,
   onWorkspaceQueued: () => workspaces.requestSchedule(),
 });
+registerWorkspaceTools(privateTools, {database, workspaces, schedules});
 const reconciler = new Reconciler({
   database,
   cluster,

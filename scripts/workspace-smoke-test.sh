@@ -3,10 +3,11 @@
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
 # workspace clones it and becomes ready, with a repo, Pi and the project's commands in tmux, that Pi
 # gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
-# that Pi gets the tokens of the model subscriptions, loads the extensions of the image and lists the
-# tools and the Metorial skills of the project, that a sync applies new dotfiles, and that it stops
-# cleanly and starts again with its files and chat. Also checks that a scheduled job runs once with
-# these skills, reports its result and leaves its log.
+# that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
+# tools and the Metorial skills of the project, knows that it is at a desk and reports what it said,
+# that a sync applies new dotfiles, and that it stops cleanly and starts again with its files and
+# chat. Also checks that a scheduled job runs once with these skills, reports its result and leaves
+# its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -233,7 +234,8 @@ docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
   --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles --env SOFA_MCP_ENABLED=1 \
-  --env SOFA_WORKSPACE_NAME=smoke-test --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
+  --env SOFA_WORKSPACE_NAME=smoke-test --env SOFA_WORKSPACE_KIND=desk \
+  --env SOFA_PROJECT_NAME=smoke-project --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
   --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
 
@@ -260,6 +262,9 @@ eventually pane_contains pi "Hello from the model"
 reported 'Say \"hi\"; $(touch /tmp/pwned)'
 reported 'Be brief.'
 eventually reported '"agentState":"done"'
+# What Pi said is only in the report after it
+eventually reported '"lastOutput":"Hello from the model"'
+reported 'the desk of the project smoke-project'
 
 # Pi gets the message after that prompt, as text and not as its command
 eventually reported 'POST /internal/messages/first/ack Bearer secret-token'

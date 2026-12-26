@@ -21,7 +21,10 @@ import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
-/** Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects. */
+/**
+ * Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects, and
+ * open their desks.
+ */
 export function createProjectRoutes(
   database: Database,
   workspaces: WorkspaceManager,
@@ -96,6 +99,18 @@ export function createProjectRoutes(
 
     const project = await workspaces.prepareProject(name, body.value);
     return project ? c.json(project, 202) : projectNotFound(c, name);
+  });
+
+  app.post('/:name/desk', async c => {
+    const name = c.req.param('name');
+    const desk = await workspaces.openDesk(name);
+    if (!desk) {
+      return projectNotFound(c, name);
+    }
+    const {workspace, isCreated} = desk;
+    return isCreated
+      ? c.json(workspace, 201, {Location: `/v1/workspaces/${workspace.name}`})
+      : c.json(workspace);
   });
 
   app.delete('/:name', async c => {

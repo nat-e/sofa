@@ -23,6 +23,7 @@ const LABELS = {
   'app.kubernetes.io/managed-by': 'sofa',
   'sofa.k-labs.io/workspace-id': WORKSPACE.id,
   'sofa.k-labs.io/workspace-name': 'fix-login',
+  'sofa.k-labs.io/kind': 'task',
   'sofa.k-labs.io/project': 'watch_club',
 };
 const SECURITY = {allowPrivilegeEscalation: false, capabilities: {drop: ['ALL']}};
@@ -201,6 +202,7 @@ describe('buildPod', () => {
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: WORKSPACE.id,
       SOFA_WORKSPACE_NAME: 'fix-login',
+      SOFA_WORKSPACE_KIND: 'task',
       SOFA_PROJECT_NAME: 'watch_club',
       SOFA_API_INTERNAL_URL: RUNTIME.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: 'token',
@@ -272,6 +274,7 @@ describe('buildPod', () => {
   it('has the tools of Metorial only if there are any for its kind, and never their URL', () => {
     const readToolsUrl = 'https://metorial.example/connect/magic/read';
     const writeToolsUrl = 'https://metorial.example/connect/magic/write';
+    const deskToolsUrl = 'https://metorial.example/connect/magic/desk';
     const isEnabled = (
       project: Partial<Project>,
       kind: Workspace['kind'] = 'task',
@@ -287,6 +290,8 @@ describe('buildPod', () => {
     expect(isEnabled({writeToolsUrl})).toBe(true);
     expect(isEnabled({readToolsUrl}, 'triage')).toBe(true);
     expect(isEnabled({writeToolsUrl}, 'triage')).toBe(false);
+    expect(isEnabled({deskToolsUrl}, 'desk')).toBe(true);
+    expect(isEnabled({deskToolsUrl}, 'task')).toBe(false);
     expect(isEnabled({})).toBe(false);
     expect(isEnabled({writeToolsUrl}, 'task', /* outpostEnabled= */ false)).toBe(false);
   });
@@ -403,6 +408,68 @@ it.each(['task', 'desk'] as const)('a %s runs until something stops it', kind =>
   expect(spec.restartPolicy).toBe('Always');
   expect(spec).not.toHaveProperty('activeDeadlineSeconds');
   expect(bootConfig(spec).kind).toBe(kind);
+});
+
+describe('a desk', () => {
+  const desk: Workspace = {...WORKSPACE, kind: 'desk'};
+  const runtime = {...RUNTIME, previewDomain: 'preview.example'};
+  const small: Resources = {
+    requests: {cpu: '1', memory: '512Mi'},
+    limits: {cpu: '2', memory: '1024Mi'},
+    storage: '5Gi',
+  };
+  const project: Project = {...PROJECT, previews: [{name: 'web', port: 5173}]};
+
+  it('is small, whatever its project needs', () => {
+    const {metadata, spec} = buildPod(desk, project, START, runtime);
+    const pvc = buildPvc(desk, project, runtime);
+
+    expect(spec.resources).toStrictEqual({
+      requests: {cpu: '100m', memory: '128Mi'},
+      limits: {memory: '1Gi'},
+    });
+    expect(pvc.spec.resources.requests.storage).toBe('5Gi');
+    expect(metadata.labels['sofa.k-labs.io/kind']).toBe('desk');
+    expect(pvc.metadata.labels['sofa.k-labs.io/kind']).toBe('desk');
+  });
+
+  it('runs only Pi, on an empty volume', () => {
+    const {spec} = buildPod(desk, project, {...START, preparedRunId: RUN_ID}, runtime);
+
+    expect(spec.containers.map(({name}) => name)).toEqual(['workspace']);
+    expect(spec.initContainers.map(({command}) => command)).toEqual([
+      [
+        ...['node', '/opt/sofa/init-workspace.js', '--mode', 'workspace'],
+        ...['--dir', '/workspace/home', '--dir', '/workspace/repos'],
+      ],
+    ]);
+    expect(spec.volumes.map(({name}) => name)).not.toContain('prepared');
+    expect(JSON.stringify(spec)).not.toContain('SOFA_PREVIEW_URL');
+    expect(workspaceEnv(spec).SOFA_WORKSPACE_KIND).toBe('desk');
+    expect(bootConfig(spec)).toMatchObject({kind: 'desk', devCommand: null});
+  });
+
+  it("keeps the project's secret, SSH and instructions", () => {
+    const withSsh = {...runtime, gatewaySshPublicKey: PUBLIC_KEY};
+    const {spec} = buildPod(desk, project, START, withSsh);
+
+    expect(spec.containers[0]).toMatchObject({
+      envFrom: [{secretRef: {name: 'sofa-project-watch-club'}}],
+      ports: [{name: 'ssh', containerPort: 2222}],
+    });
+    expect(workspaceEnv(spec).SOFA_GATEWAY_SSH_PUBLIC_KEY).toBe(PUBLIC_KEY);
+    expect(bootConfig(spec).instructions).toBe(PROJECT.instructions);
+  });
+
+  it.each<[string, Resources, string | null]>([
+    ['fits in it', small, './setup.sh'],
+    ['needs more memory', {...small, limits: {cpu: null, memory: '2Gi'}}, null],
+    ['needs more disk', {...small, storage: '6Gi'}, null],
+  ])('runs the setup command only if the project %s', (_name, resources, setupCommand) => {
+    const {spec} = buildPod(desk, {...project, resources}, START, runtime);
+
+    expect(bootConfig(spec).setupCommand).toBe(setupCommand);
+  });
 });
 
 describe('a prepare', () => {

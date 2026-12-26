@@ -1051,3 +1051,123 @@ describe('the provider tokens', () => {
     expect(console.error).toHaveBeenCalledOnce();
   });
 });
+
+describe('what Pi said at the end of a run', () => {
+  /** Returns the outputs reported so far. */
+  const reportedOutputs = () => reports.flatMap(({lastOutput}) => lastOutput ?? []);
+
+  /** Opens a tab, and waits until `sofa-agent` knows it. */
+  async function openKnownTab(primary?: boolean): Promise<AgentConnection> {
+    const connection = new AgentConnection(socketPath, {state: 'working', primary});
+    connections.push(connection);
+    await expect.poll(() => lastReport()?.agentState).toBe('working');
+    await sleep(50);
+    return connection;
+  }
+
+  beforeEach(async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    await sendReady(socketPath);
+    await expect.poll(reportedStates).toEqual(['idle']);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('is reported soon, once, without a change of state', async () => {
+    agent.close();
+    reports = [];
+    agent = createAgent({heartbeatMs: 100});
+    await agent.listen();
+    await sendReady(socketPath);
+    const tab = await openKnownTab(/* primary= */ true);
+
+    tab.sendOutput({text: 'It works', primary: true});
+
+    await expect.poll(reportedOutputs).toEqual(['It works']);
+    const count = reports.length;
+    await expect.poll(() => reports.length).toBeGreaterThan(count + 1);
+    expect(reportedOutputs()).toEqual(['It works']);
+    expect(lastReport()).not.toHaveProperty('lastOutput');
+    expect(reports.slice(1).every(({agentState}) => agentState === 'working')).toBe(true);
+  });
+
+  it('is only that of the first tab while it is open', async () => {
+    const first = await openKnownTab(/* primary= */ true);
+    const other = await openKnownTab();
+    other.sendOutput({text: 'Other'});
+    first.sendOutput({text: 'First', primary: true});
+    await expect.poll(reportedOutputs).toEqual(['First']);
+
+    first.close();
+    await sleep(50);
+    other.sendOutput({text: 'Other'});
+
+    await expect.poll(reportedOutputs).toEqual(['First', 'Other']);
+  });
+
+  it('is reported again after a failure, unless there is a newer one', async () => {
+    const tab = await openKnownTab();
+    sendReport = report =>
+      report.lastOutput === 'Old' ? Promise.reject(new Error('Down')) : Promise.resolve();
+    tab.sendOutput({text: 'Old'});
+    await expect.poll(() => reportedOutputs().length).toBeGreaterThan(1);
+
+    tab.sendOutput({text: 'New'});
+    await expect.poll(() => reportedOutputs().at(-1)).toBe('New');
+
+    await sleep(150);
+    expect(reportedOutputs().filter(output => output === 'New')).toEqual(['New']);
+    expect(reportedOutputs().at(-1)).toBe('New');
+  });
+
+  it('is kept when it arrives during a report of another one', async () => {
+    const tab = await openKnownTab();
+    const reported = Promise.withResolvers<void>();
+    sendReport = report => (report.lastOutput === 'Old' ? reported.promise : Promise.resolve());
+    tab.sendOutput({text: 'Old'});
+    await expect.poll(reportedOutputs).toEqual(['Old']);
+    tab.sendOutput({text: 'New'});
+    await sleep(50);
+    reported.resolve();
+
+    await expect.poll(reportedOutputs).toEqual(['Old', 'New']);
+  });
+
+  it('does not hold back the states when the control plane refuses it', async () => {
+    const tab = await openKnownTab();
+    sendReport = ({lastOutput}) =>
+      lastOutput === undefined
+        ? Promise.resolve()
+        : Promise.reject(new ControlPlaneError('VALIDATION_ERROR', 'Unknown field', 400));
+    tab.sendOutput({text: 'It works'});
+    tab.send({state: 'done'});
+
+    await expect.poll(lastReport).toMatchObject({agentState: 'done'});
+    await expect.poll(() => lastReport()?.lastOutput).toBeUndefined();
+    expect(reportedOutputs()).toEqual(['It works']);
+  });
+
+  it.each(['', ' ', 'a\0b', 'a'.repeat(4_001)])('is ignored when it is %j', async text => {
+    const tab = await openKnownTab();
+    tab.sendOutput({text});
+    tab.send({state: 'done'});
+
+    await expect.poll(() => lastReport()?.agentState).toBe('done');
+    expect(reportedOutputs()).toEqual([]);
+  });
+
+  it('is not repeated by a new connection', async () => {
+    const tab = await openKnownTab();
+    agent.close();
+    tab.sendOutput({text: 'Lost'});
+    reports = [];
+    agent = createAgent();
+    await agent.listen();
+    await sendReady(socketPath);
+
+    await expect.poll(() => lastReport()?.agentState, {timeout: 3_000}).toBe('working');
+    expect(reportedOutputs()).toEqual([]);
+  });
+});

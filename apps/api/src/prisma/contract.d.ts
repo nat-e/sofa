@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'09094bdf94ce077c3fed70554a19c9c2c7dcc900aaf643675105df4928f31bd1'>;
+  StorageHashBase<'1823f8d624f531baf72becab331770ea3d4e1a0296d38ba82969139c608a0cc0'>;
 export type ExecutionHash =
   ExecutionHashBase<'7790dc0e13229c8f0abdd612377b9d73af89a2bbc0c16fe42a586580f8c0f4a9'>;
 export type ProfileHash =
@@ -437,6 +437,7 @@ export namespace Models {
     cpuLimit: FieldOutputTypes['public']['Project']['cpuLimit'];
     cpuRequest: FieldOutputTypes['public']['Project']['cpuRequest'];
     createdAt: FieldOutputTypes['public']['Project']['createdAt'];
+    deskToolsUrl: FieldOutputTypes['public']['Project']['deskToolsUrl'];
     devCommand: FieldOutputTypes['public']['Project']['devCommand'];
     id: FieldOutputTypes['public']['Project']['id'];
     instructions: FieldOutputTypes['public']['Project']['instructions'];
@@ -539,6 +540,7 @@ export namespace Models {
     id: FieldOutputTypes['public']['Workspace']['id'];
     kind: FieldOutputTypes['public']['Workspace']['kind'];
     lastActiveAt: FieldOutputTypes['public']['Workspace']['lastActiveAt'];
+    lastOutput: FieldOutputTypes['public']['Workspace']['lastOutput'];
     name: FieldOutputTypes['public']['Workspace']['name'];
     previewToken: FieldOutputTypes['public']['Workspace']['previewToken'];
     projectId: FieldOutputTypes['public']['Workspace']['projectId'];
@@ -741,6 +743,12 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: false;
                   readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly deskToolsUrl: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly devCommand: {
@@ -1368,6 +1376,12 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly lastOutput: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly name: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1461,6 +1475,13 @@ type ContractBase = Omit<
                 { readonly columns: readonly ['tokenHash'] },
               ];
               indexes: readonly [
+                {
+                  readonly name: 'Workspace_one_open_desk_per_project_3f9960aa';
+                  readonly prefix: 'Workspace_one_open_desk_per_project';
+                  readonly columns: readonly ['projectId'];
+                  readonly where: "kind = 'desk' AND state <> 'archived'";
+                  readonly unique: true;
+                },
                 {
                   readonly name: 'Workspace_projectId_idx_a96e4d92';
                   readonly prefix: 'Workspace_projectId_idx';
@@ -1761,6 +1782,10 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly deskToolsUrl: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly devCommand: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1919,6 +1944,7 @@ type ContractBase = Omit<
                 readonly cpuLimit: { readonly column: 'cpuLimit' };
                 readonly cpuRequest: { readonly column: 'cpuRequest' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly deskToolsUrl: { readonly column: 'deskToolsUrl' };
                 readonly devCommand: { readonly column: 'devCommand' };
                 readonly id: { readonly column: 'id' };
                 readonly instructions: { readonly column: 'instructions' };
@@ -2374,6 +2400,10 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly lastOutput: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly name: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -2489,6 +2519,7 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly kind: { readonly column: 'kind' };
                 readonly lastActiveAt: { readonly column: 'lastActiveAt' };
+                readonly lastOutput: { readonly column: 'lastOutput' };
                 readonly name: { readonly column: 'name' };
                 readonly previewToken: { readonly column: 'previewToken' };
                 readonly projectId: { readonly column: 'projectId' };

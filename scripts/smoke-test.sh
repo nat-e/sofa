@@ -67,6 +67,14 @@ fi
 "$sofa" ls | grep "^$project-hi "
 "$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
 
+# The desk, which is created once
+"$sofa" desk "$project" --no-attach | grep --quiet "^Branch:   main (app)$"
+desk=$("$sofa" desk "$project" --no-attach | awk '/^Desk /{print $2}')
+[[ $desk == "$project-desk" ]]
+"$sofa" ls --live --tsv | grep --quiet "^$desk	$project	desk	"
+[[ $("$sofa" urls "$desk") == "Workspace $desk has no previews." ]]
+"$sofa" rm "$desk"
+
 # A schedule, and a job of it
 "$sofa" schedules new "$project" morning --cron "0 9 * * 1-5" --tz Europe/Paris --prompt "Look"
 "$sofa" schedules pause "$project/morning"

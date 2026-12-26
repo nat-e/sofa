@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {validationDetails} from './error.ts';
-import {ResourcesConfigSchema} from './resources.ts';
+import {fitsResources, type Resources, ResourcesConfigSchema} from './resources.ts';
 
 interface Changes {
   requests?: object;
@@ -149,5 +149,34 @@ describe('a request', () => {
       'limits.cpu',
       'limits.memory',
     ]);
+  });
+});
+
+describe('fitsResources', () => {
+  const available: Resources = {
+    requests: {cpu: '100m', memory: '128Mi'},
+    limits: {cpu: null, memory: '1Gi'},
+    storage: '5Gi',
+  };
+
+  it.each([
+    ['1Gi', '5Gi', true],
+    ['1024Mi', '5120Mi', true],
+    ['1Mi', '1Mi', true],
+    ['1025Mi', '5Gi', false],
+    ['1Gi', '1Ti', false],
+  ])('compares the memory %s and the disk %s in bytes', (memory, storage, fits) => {
+    // Neither the requests nor the CPU matter
+    const needed = {requests: {cpu: '4', memory}, limits: {cpu: '8', memory}, storage};
+
+    expect(fitsResources(needed, available)).toBe(fits);
+  });
+
+  it.each([
+    {...available, storage: '5GB'},
+    {...available, limits: {cpu: null, memory: 'lots'}},
+  ])('never fits an invalid quantity, on either side: %j', invalid => {
+    expect(fitsResources(invalid, available)).toBe(false);
+    expect(fitsResources(available, invalid)).toBe(false);
   });
 });

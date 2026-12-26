@@ -254,7 +254,7 @@ describe('with Postgres', () => {
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {
     api = await startApi();
 
-    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.2.0']) {
+    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.3.0']) {
       const response = await api.get('private', '/v1/status', cliVersion);
       expect(response.status).toBe(426);
       expect(await response.json()).toEqual({

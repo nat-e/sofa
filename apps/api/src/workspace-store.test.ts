@@ -11,6 +11,7 @@ import {
   type FailableWorkspace,
   type FailureListeners,
   fillSlots,
+  findProjectWorkspaceDetail,
   findWorkspace,
   findWorkspaceByPreviewToken,
   findWorkspacePreviews,
@@ -20,6 +21,7 @@ import {
   type OnWorkspaceWaiting,
   recordReport,
   retryWorkspace,
+  sleepWorkspace,
 } from './workspace-store.ts';
 
 let database: Database;
@@ -247,6 +249,21 @@ describe('recordReport', () => {
       agentState: 'waiting',
       waitingFor: 'Which year?',
     });
+  });
+
+  it("keeps Pi's last output through later reports and sleep", async () => {
+    await run();
+    const projectId = (await authenticateWorkspace(database, token))?.projectId ?? '';
+    const readOutput = async () => {
+      const detail = await findProjectWorkspaceDetail(database, projectId, 'taxes');
+      return [detail?.workspace.state, detail?.lastOutput];
+    };
+    await report({agentState: 'done', lastOutput: 'It works'});
+    await report({agentState: 'idle'});
+    expect(await readOutput()).toEqual(['running', 'It works']);
+
+    await sleepWorkspace(database, 'taxes');
+    expect(await readOutput()).toEqual(['sleeping', 'It works']);
   });
 
   it('changes nothing if the workspace stopped since its pod authenticated', async () => {
