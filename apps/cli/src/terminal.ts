@@ -16,6 +16,11 @@ export interface Terminal {
   readInput(): Promise<string>;
   /** Asks a question whose default answer is yes. Leaving, such as with Ctrl+C, means no. */
   confirm(question: string): Promise<boolean>;
+  /**
+   * Asks for a line of text, and returns it, or null if the user leaves, such as with Ctrl+C, or
+   * `signal` aborts.
+   */
+  promptLine(message: string, signal: AbortSignal): Promise<string | null>;
   /** Shows a message while the command runs. */
   notify(message: string): void;
   /**
@@ -42,6 +47,29 @@ export const processTerminal: Terminal = {
       });
       prompt.question(`${question} [Y/n] `, answer => {
         resolve(!/^\s*n/i.test(answer));
+        prompt.close();
+      });
+    });
+  },
+
+  promptLine(message, signal) {
+    if (signal.aborted) {
+      return Promise.resolve(null);
+    }
+    const prompt = createInterface({input: process.stdin, output: process.stderr});
+    const leave = () => {
+      // What follows starts on another line than the message
+      process.stderr.write('\n');
+      prompt.close();
+    };
+    signal.addEventListener('abort', leave);
+    return new Promise(resolve => {
+      prompt.once('close', () => {
+        signal.removeEventListener('abort', leave);
+        resolve(null);
+      });
+      prompt.question(message, line => {
+        resolve(line);
         prompt.close();
       });
     });

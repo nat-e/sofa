@@ -55,6 +55,7 @@ export const TERMINAL: Terminal = {
   isInteractive: true,
   readInput: () => Promise.reject(new Error('Nothing to read')),
   confirm: () => Promise.reject(new Error('Nothing to confirm')),
+  promptLine: () => Promise.reject(new Error('Nothing to type')),
   notify: () => undefined,
   promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
 };
