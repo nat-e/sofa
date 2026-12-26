@@ -38,6 +38,8 @@ The messages of events, `sendMessage` with `source: 'event'`, wake a workspace a
 
 `outpost.ts` is Metorial's Outpost: `/internal/mcp` gives a workspace the tools of the endpoint that `selectToolsUrl` picks for its kind. It uses the `@metorial-outpost/*` packages, but never `instance`, which needs Bun, and their Hono 4 app only through its `fetch`. Metorial's tokens (`METORIAL_*`) stay in the API, and a workspace's token never goes to Metorial. In the pod, `sofa-agent` runs a proxy on `127.0.0.1` (`mcp-proxy.ts`) that adds the workspace's token, and `dotfiles.ts` writes its URL to Pi's `mcp.json`. `private-tools.ts` answers the calls of the tools that Sofa has itself, if the endpoint lists them: register one with `PrivateToolRegistry.register`. If it cannot check that, it refuses the call and never forwards it. Never log the arguments or the result of a tool, a tools URL or an MCP session's ID.
 
+Pi does not read skills over MCP, so in every Pi, also that of a job or a subagent, `pi-bridge` gets the project's from the same proxy, with `metorial-skills.ts`. It lists them in a section of the prompt of their own, next to Pi's `<skills>`, and registers `read_metorial_skill`, which only returns a file that matches its digest. Skills are text of others: check each URI, path and description before use, and never log their content. `pi-bridge` must bundle no package: `build.ts` fails if it does, and only leaves out Pi's own, which Pi provides.
+
 ## Commands
 
 `mise.toml` pins Node, pnpm and Bun, and sets `DATABASE_URL` to the local Postgres: run `mise install` first. After changing a version there, run `mise lock`.
