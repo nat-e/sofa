@@ -1,4 +1,9 @@
-import type {AgentState, GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
+import type {
+  AgentState,
+  GitCredentialRequest,
+  GitCredentialResponse,
+  JobResult,
+} from '@sofa/contract';
 
 /** The Unix socket of `sofa-agent`, which the other processes of the pod connect to. */
 export const SOCKET_PATH = '/tmp/sofa-agent.sock';
@@ -56,15 +61,16 @@ export type TabDirective = DeliveryRequest | ReloadRequest;
 
 /**
  * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, that the workspace
- * is set up, or a request for a Git credential. Only the last one has an answer, a
- * `GitCredentialReply`.
+ * is set up, a request for a Git credential, or the end of a scheduled job. Only the last two have an
+ * answer: a `GitCredentialReply`, and a `JobResultReply` once the control plane has the result.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
   | ({type: 'message-ack'} & MessageAck)
   | ({type: 'reload-ack'} & ReloadAck)
   | ({type: 'ready'} & Readiness)
-  | ({type: 'git-credential'} & GitCredentialRequest);
+  | ({type: 'git-credential'} & GitCredentialRequest)
+  | {type: 'job-result'; result: JobResult};
 
 /** A failed request, with the control plane's error or one of `sofa-agent`'s own. */
 export interface AgentError {
@@ -76,8 +82,13 @@ export interface AgentError {
 /** The answer of `sofa-agent` to a request for a Git credential. */
 export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} | AgentError;
 
+/** The answer of `sofa-agent` to the result of a job. */
+export type JobResultReply = {ok: true} | AgentError;
+
 /** Returns the line that carries a message or its answer. */
-export function encodeMessage(message: AgentMessage | GitCredentialReply | TabDirective): string {
+export function encodeMessage(
+  message: AgentMessage | GitCredentialReply | JobResultReply | TabDirective,
+): string {
   // Node's readline also ends a line at these two, which JSON leaves as they are
   const json = JSON.stringify(message)
     .replaceAll('\u2028', '\\u2028')

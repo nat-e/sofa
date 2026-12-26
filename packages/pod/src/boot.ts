@@ -7,7 +7,7 @@ import {FROM_PREPARED_MARKER, STARTED_MARKER} from './markers.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE} from './protocol.ts';
 import {checkOutLatest, isCheckedOut} from './repos.ts';
-import {CommandRunner} from './run-command.ts';
+import {type CommandLauncher, CommandRunner} from './run-command.ts';
 
 type BootRepo = BootConfig['repos'][number];
 
@@ -44,7 +44,7 @@ export interface WorkspacePaths {
 }
 
 /** The paths in a pod. */
-const POD_PATHS: WorkspacePaths = {
+export const POD_PATHS: WorkspacePaths = {
   volume: '/workspace',
   repos: '/workspace/repos',
   home: '/workspace/home',
@@ -69,11 +69,7 @@ export async function setUpWorkspace(
   config: BootConfig,
   {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
 ): Promise<void> {
-  await checkOutRepos(config.repos, paths);
-  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo, bakedPiPath: paths.bakedPi});
-  if (config.instructions !== null) {
-    writeFileSync(paths.instructions, config.instructions);
-  }
+  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, paths});
 
   // Only exists after the first start. Pi then already has the prompt, in its last session
   const startedMarker = join(paths.volume, STARTED_MARKER);
@@ -83,11 +79,42 @@ export async function setUpWorkspace(
 }
 
 /**
+ * Checks out the repos, applies the dotfiles and writes the project's instructions: all that Pi needs
+ * before it starts.
+ *
+ * @throws {CommandError} If a repo cannot be checked out.
+ */
+export async function writeWorkspace(
+  {repos, instructions}: BootConfig,
+  runner: CommandLauncher,
+  {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
+): Promise<void> {
+  await checkOutRepos(repos, paths, runner);
+  await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo, bakedPiPath: paths.bakedPi});
+  if (instructions !== null) {
+    writeFileSync(paths.instructions, instructions);
+  }
+}
+
+/** Returns the folder that Pi and the project's commands start in: the first repo, or the home. */
+export function startFolder({repos: [startRepo]}: BootConfig, paths: WorkspacePaths): string {
+  return startRepo ? join(paths.repos, startRepo.name) : paths.home;
+}
+
+/** Returns a prompt that Pi does not take for the name of a file, which starts with @. */
+export function toPiPrompt(prompt: string): string {
+  return prompt.startsWith('@') ? ` ${prompt}` : prompt;
+}
+
+/**
  * Checks out the branch of each repo. Drops what a folder has only if it comes from the prepared copy,
  * and nobody has worked in it yet.
  */
-async function checkOutRepos(repos: BootRepo[], paths: WorkspacePaths): Promise<void> {
-  const runner = new CommandRunner();
+async function checkOutRepos(
+  repos: BootRepo[],
+  paths: WorkspacePaths,
+  runner: CommandLauncher,
+): Promise<void> {
   const fromPreparedMarker = join(paths.volume, FROM_PREPARED_MARKER);
   const isFromPrepared = existsSync(fromPreparedMarker);
 
@@ -133,12 +160,9 @@ function protectDefaultBranch({defaultBranch}: BootRepo, path: string): void {
 }
 
 /** Starts the tmux session `main` in the first repo, with a window for Pi and one for the project. */
-function startTmux(
-  {repos, setupCommand, devCommand, prompt}: BootConfig,
-  paths: WorkspacePaths,
-): void {
-  const [startRepo] = repos;
-  const folder = startRepo ? join(paths.repos, startRepo.name) : paths.home;
+function startTmux(config: BootConfig, paths: WorkspacePaths): void {
+  const {setupCommand, devCommand, prompt} = config;
+  const folder = startFolder(config, paths);
 
   /** Writes a text to a file, as tmux refuses long commands. Returns its path, or '' without a text. */
   const writeText = (name: string, text: string | null) => {
@@ -149,8 +173,7 @@ function startTmux(
     writeFileSync(path, text);
     return path;
   };
-  // Pi would read a prompt that starts with @ as the name of a file
-  const promptPath = writeText('sofa-prompt.md', prompt?.startsWith('@') ? ` ${prompt}` : prompt);
+  const promptPath = writeText('sofa-prompt.md', prompt === null ? null : toPiPrompt(prompt));
   const setupPath = writeText('sofa-setup.sh', setupCommand);
   const devPath = writeText('sofa-dev.sh', devCommand);
 
