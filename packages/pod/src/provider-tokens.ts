@@ -48,6 +48,7 @@ export class ProviderTokenFollower {
   private readonly options: FollowerOptions;
   /** The `ETag` of the tokens in the file, once it has some of this start. */
   private etag?: string;
+  /** The first sync that runs or that succeeded, so that a failed one can be tried again. */
   private firstSync?: Promise<void>;
 
   constructor(options: FollowerOptions) {
@@ -57,13 +58,16 @@ export class ProviderTokenFollower {
   /**
    * Waits until the file has the tokens of this start, or the control plane has none.
    *
-   * @throws {Error} If the control plane does not give them in time. `follow` still tries again.
+   * @throws {Error} If the control plane does not give them in time. Another call or `follow` tries again.
    */
   sync(): Promise<void> {
     if (this.etag !== undefined) {
       return Promise.resolve();
     }
-    this.firstSync ??= this.syncFirst();
+    this.firstSync ??= this.syncFirst().catch((error: Error) => {
+      this.firstSync = undefined;
+      throw error;
+    });
     return this.firstSync;
   }
 

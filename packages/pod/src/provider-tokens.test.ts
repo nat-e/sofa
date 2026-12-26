@@ -168,8 +168,10 @@ describe('sync', () => {
     mkdirSync(folder, {recursive: true});
     writeFileSync(path, '{"openai": 1}');
     answers = [NOT_CONFIGURED];
+    const follower = createFollower();
 
-    await createFollower().sync();
+    await follower.sync();
+    await follower.sync();
 
     expect(requests).toHaveLength(1);
     expect(readFileSync(path, 'utf8')).toBe('{"openai": 1}');
@@ -189,6 +191,17 @@ describe('sync', () => {
     expect(String(error)).not.toContain('secret-access');
     expect(requests).toHaveLength(2);
     expect(existsSync(path)).toBe(false);
+  });
+
+  it('asks again at the next call after a failure', async () => {
+    const follower = createFollower();
+    answers = [[500], [500], [200, {providers: {openai: credential('o')}}, '"1"']];
+    await expect(follower.sync()).rejects.toThrow('HTTP 500');
+
+    await follower.sync();
+
+    expect(requests).toEqual([FIRST, FIRST, FIRST]);
+    expect(readAuth()).toEqual({openai: credential('o')});
   });
 
   it('does not try again with a token that is refused', async () => {
