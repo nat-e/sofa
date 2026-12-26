@@ -1,4 +1,4 @@
-import {log} from './log.ts';
+import {describeError, log} from './log.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
@@ -197,16 +197,4 @@ function subjectOf(alert: Alert): string {
 
 function stripControls(text: string): string {
   return text.replaceAll(/\p{Cc}+/gu, '');
-}
-
-/** Returns the parts of an error of `fetch` that cannot have the topic's URL. */
-function describeError(error: unknown): {errorName: string; errorCode?: string} {
-  if (!(error instanceof Error)) {
-    return {errorName: 'unknown'};
-  }
-  // fetch puts the error of the network in the cause
-  const code = [error, error.cause]
-    .map(source => (source instanceof Error && 'code' in source ? source.code : undefined))
-    .find(value => typeof value === 'string');
-  return {errorName: error.name, errorCode: code};
 }
