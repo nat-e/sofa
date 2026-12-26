@@ -42,6 +42,7 @@ const MAX_SKILL_TOTAL_BYTES = 16 * MIB;
 const MAX_SKILL_FILE_BYTES = 256 * KIB;
 const MAX_NAME_CHARS = 64;
 const MAX_DESCRIPTION_CHARS = 1_024;
+const MAX_MIME_TYPE_CHARS = 100;
 const MAX_PROMPT_SECTION_CHARS = 16_384;
 const MAX_TOOL_OUTPUT_BYTES = 50 * KIB;
 const MAX_TOOL_OUTPUT_LINES = 1_000;
@@ -276,7 +277,11 @@ class McpClient {
     signal.throwIfAborted();
 
     if (isObject(reply.error)) {
-      throw new RpcError(method, Number(reply.error.code));
+      const {code} = reply.error;
+      if (typeof code !== 'number' || !Number.isSafeInteger(code)) {
+        throw new SkillError(`${method} has an invalid answer`);
+      }
+      throw new RpcError(method, code);
     }
     if (!isObject(reply.result)) {
       throw new SkillError(`${method} has an invalid answer`);
@@ -333,8 +338,6 @@ class McpClient {
 interface SkillStoreOptions {
   /** The file with the URL of the MCP server, which only exists when the project has one. */
   mcpUrlPath: string;
-  /** The signal that ends the Pi session, and with it all that the store does, except `close`. */
-  signal: AbortSignal;
   /** Called when the first skills are there. */
   onSkills: () => void;
   /** Called with a message for the user when skills are missing. */
@@ -344,6 +347,8 @@ interface SkillStoreOptions {
 /** The Metorial skills of a Pi session. Without an endpoint, or if it has none, there are none. */
 export class SkillStore {
   private readonly options: SkillStoreOptions;
+  /** Aborted by `close`, which ends all that the store does. */
+  private readonly abort = new AbortController();
   private client: McpClient | undefined;
   /** The skills by their URI, in the order of the prompt. */
   private skills = new Map<string, MetorialSkill>();
@@ -363,7 +368,7 @@ export class SkillStore {
       this.discovery = this.loadSkills().catch((error: unknown) => {
         this.discovery = undefined;
         this.retryTime = Date.now() + RETRY_COOLDOWN_MS;
-        if (!this.options.signal.aborted) {
+        if (!this.abort.signal.aborted) {
           this.options.onWarning(`Metorial skills are not available: ${describeError(error)}`);
         }
       });
@@ -373,7 +378,7 @@ export class SkillStore {
 
   /** Does the same, but only waits for a short time, or until `signal` is aborted. */
   async waitForDiscovery(signal?: AbortSignal): Promise<void> {
-    const stopped = anySignal(this.options.signal, signal);
+    const stopped = anySignal(this.abort.signal, signal);
     if (stopped.aborted) {
       return;
     }
@@ -411,7 +416,7 @@ export class SkillStore {
         try {
           return textResult(await this.read(parseReadRequest(params), signal));
         } catch (error) {
-          const isStopped = signal?.aborted || this.options.signal.aborted;
+          const isStopped = signal?.aborted || this.abort.signal.aborted;
           const reason = isStopped ? 'the read was cancelled' : describeError(error);
           return {...textResult(`Could not read the skill: ${reason}`), isError: true};
         }
@@ -419,13 +424,19 @@ export class SkillStore {
     };
   }
 
-  /** Ends the MCP session. Never rejects, and takes a second at most once the signal is aborted. */
+  /**
+   * Ends all that the store does, and its MCP session. No callback is called from then on. Never rejects,
+   * and takes a second at most.
+   */
   async close(): Promise<void> {
+    this.abort.abort();
     await this.client?.close();
   }
 
   private async loadSkills(): Promise<void> {
-    const {mcpUrlPath, signal, onSkills, onWarning} = this.options;
+    const {mcpUrlPath, onSkills, onWarning} = this.options;
+    const {signal} = this.abort;
+    signal.throwIfAborted();
     const address = readOptionalFile(mcpUrlPath);
     if (address === undefined) {
       return;
@@ -445,6 +456,7 @@ export class SkillStore {
       extension !== undefined || hasResources
         ? await this.fetchSkills(this.client, hasResources)
         : {skills: [], skippedCount: 0};
+    signal.throwIfAborted();
 
     if (skippedCount > 0) {
       onWarning(`Skipped ${skippedCount} invalid, duplicate or surplus Metorial skills`);
@@ -453,7 +465,6 @@ export class SkillStore {
       await this.client.close();
       return;
     }
-    signal.throwIfAborted();
     skills.sort((a, b) => (a.uri < b.uri ? -1 : 1));
     this.skills = new Map(skills.map(skill => [skill.uri, skill]));
     onSkills();
@@ -567,7 +578,8 @@ export class SkillStore {
     }
     const {text, blob, mimeType} = content;
     if (typeof blob === 'string') {
-      const type = typeof mimeType === 'string' ? cleanLine(mimeType, 100) : 'unknown type';
+      const type =
+        typeof mimeType === 'string' ? cleanLine(mimeType, MAX_MIME_TYPE_CHARS) : 'unknown type';
       const size = Buffer.byteLength(blob, 'base64');
       throw new SkillError(`Binary skill file (${type}, ${size} bytes) cannot be read as text`);
     }

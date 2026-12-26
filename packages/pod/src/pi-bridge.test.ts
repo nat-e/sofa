@@ -14,6 +14,7 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 import {FakeMcpServer, fakeSkill} from '../test/fake-mcp-server.ts';
 import {FakeModel} from '../test/fake-model.ts';
 import {AgentMessageSchema} from './agent.ts';
+import {READ_METORIAL_SKILL_TOOL} from './metorial-skills.ts';
 import {bridgePi} from './pi-bridge.ts';
 import {encodeMessage, type MessageAck} from './protocol.ts';
 
@@ -763,7 +764,6 @@ describe('a message', () => {
 });
 
 describe('Metorial skills', () => {
-  const TOOL = 'read_metorial_skill';
   let mcp: FakeMcpServer;
 
   beforeEach(async () => {
@@ -825,7 +825,7 @@ describe('Metorial skills', () => {
       project_instructions: 'Be brief.',
       metorial_skills: expect.stringContaining('<id>deploy</id>'),
     });
-    expect(pi.registeredTools).toEqual([TOOL]);
+    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
     await expect.poll(() => states).toEqual(['working']);
   });
 
@@ -843,7 +843,7 @@ describe('Metorial skills', () => {
       await pi.emit('session_shutdown');
 
       expect(Object.keys(sections)).toEqual(['skills', 'metorial_skills']);
-      expect(pi.registeredTools).toEqual([TOOL]);
+      expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
       expect(connectionCount).toBe(0);
       expect(mcp.methods().at(-1)).toBe('DELETE');
     },
@@ -856,7 +856,7 @@ describe('Metorial skills', () => {
     const second = await startRunWithSkills();
 
     expect(second.sections).toEqual(first.sections);
-    expect(pi.registeredTools).toEqual([TOOL]);
+    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
   });
 
   it('leave the tools of a run that Pi began to prepare without them', async () => {
@@ -873,7 +873,7 @@ describe('Metorial skills', () => {
     await run;
 
     expect(options.selectedTools).toEqual(['read', 'bash']);
-    expect(options.toolSnippets).toEqual({[TOOL]: expect.any(String)});
+    expect(options.toolSnippets).toEqual({[READ_METORIAL_SKILL_TOOL]: expect.any(String)});
     expect(options.sections.metorial_skills).toBeDefined();
   });
 
@@ -882,7 +882,7 @@ describe('Metorial skills', () => {
       'Pi leaves out the tool',
       () => {
         pi.activeTools = ['read'];
-        return {...runOptions(), selectedTools: [TOOL, 'read']};
+        return {...runOptions(), selectedTools: [READ_METORIAL_SKILL_TOOL, 'read']};
       },
     ],
     [
@@ -908,7 +908,7 @@ describe('Metorial skills', () => {
 
     const {sections} = await startRunWithSkills();
 
-    expect(pi.registeredTools).toEqual([TOOL]);
+    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
     expect(sections).toEqual({skills: 'Local skills'});
   });
 
@@ -929,6 +929,22 @@ describe('Metorial skills', () => {
     expect(pi.registeredTools).toEqual([]);
     expect(pi.activeToolsCount).toBe(activeToolsCount);
     expect(mcp.methods().at(-1)).toBe('DELETE');
+    expect(pi.notifications).toEqual([]);
+  });
+
+  it('come from one MCP session at a time, also if Pi starts a session before the last one ended', async () => {
+    const answer = holdSkills();
+    await startSession();
+    await expect.poll(() => mcp.count('skills/list')).toBe(1);
+
+    pi.emit('session_start');
+    await expect.poll(() => mcp.count('DELETE')).toBe(1);
+    await expect.poll(() => mcp.count('skills/list')).toBe(2);
+    answer();
+    const {sections} = await startRunWithSkills();
+
+    expect(sections.metorial_skills).toBeDefined();
+    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
     expect(pi.notifications).toEqual([]);
   });
 

@@ -40,8 +40,6 @@ interface BridgeOptions {
 /** The Metorial skills of a session of Pi. */
 interface SkillSession {
   store: SkillStore;
-  /** Aborted at the end of the session, after which Pi's API throws. */
-  abort: AbortController;
   /** The tools that Pi had at the start of the session. */
   initialTools: string[];
 }
@@ -75,6 +73,7 @@ export function bridgePi(
   let tabState: TabState = {state: 'idle'};
   const subagents = new Set<string>();
   const unsubscribe: Array<() => void> = [];
+  /** The skills of the current session. Pi's API throws for those of one that has ended. */
   let skillSession: SkillSession | undefined;
 
   function connect(): void {
@@ -186,15 +185,19 @@ export function bridgePi(
 
   /** Starts to look for the Metorial skills, without waiting for them. */
   function startSkills(ctx: ExtensionContext): void {
-    skillSession?.abort.abort();
-    const abort = new AbortController();
+    void skillSession?.store.close();
     const store = new SkillStore({
       mcpUrlPath,
-      signal: abort.signal,
       onSkills() {
+        if (skillSession !== session) {
+          return;
+        }
         pi.registerTool(store.createReadTool());
       },
       onWarning(message) {
+        if (skillSession !== session) {
+          return;
+        }
         if (ctx.mode === 'tui') {
           ctx.ui.notify(`Sofa: ${message}`, 'warning');
         } else if (!process.stderr.isTTY) {
@@ -203,18 +206,20 @@ export function bridgePi(
         }
       },
     });
-    skillSession = {store, abort, initialTools: pi.getActiveTools()};
+    const session: SkillSession = {store, initialTools: pi.getActiveTools()};
+    skillSession = session;
     void store.discover();
   }
 
   /** Lists the Metorial skills in the prompt of the run that starts, if Pi has them in time. */
   async function addSkills(
-    {store, abort, initialTools}: SkillSession,
+    session: SkillSession,
     options: NormalizedBuildSystemPromptOptions,
     signal: AbortSignal | undefined,
   ): Promise<void> {
+    const {store, initialTools} = session;
     await store.waitForDiscovery(signal);
-    if (abort.signal.aborted) {
+    if (skillSession !== session) {
       return;
     }
     const section = store.renderPromptSection();
@@ -396,7 +401,6 @@ export function bridgePi(
 
     const ended = skillSession;
     skillSession = undefined;
-    ended?.abort.abort();
     await ended?.store.close();
   });
 }

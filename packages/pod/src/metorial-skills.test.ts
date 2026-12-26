@@ -16,7 +16,6 @@ import {SkillStore} from './metorial-skills.ts';
 let directory: string;
 let mcpUrlPath: string;
 let server: FakeMcpServer;
-let abort: AbortController;
 let warnings: string[];
 let foundCount: number;
 let store: SkillStore;
@@ -26,12 +25,10 @@ beforeEach(async () => {
   mcpUrlPath = join(directory, 'mcp.url');
   server = new FakeMcpServer();
   writeFileSync(mcpUrlPath, `${await server.listen()}\n`);
-  abort = new AbortController();
   warnings = [];
   foundCount = 0;
   store = new SkillStore({
     mcpUrlPath,
-    signal: abort.signal,
     onSkills() {
       foundCount++;
     },
@@ -42,7 +39,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  abort.abort();
   await store.close();
   server.close();
   rmSync(directory, {recursive: true});
@@ -318,6 +314,24 @@ describe('a discovery', () => {
     ]);
   });
 
+  it.each([undefined, '-32601', 1.5])('refuses an error with the code %s', async code => {
+    server.intercept = ({method}, response, id) => {
+      if (method !== 'skills/list') {
+        return false;
+      }
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({jsonrpc: '2.0', id, error: {code}}));
+      return true;
+    };
+
+    await store.discover();
+
+    expect(server.count('resources/list')).toBe(0);
+    expect(warnings).toEqual([
+      'Metorial skills are not available: skills/list has an invalid answer',
+    ]);
+  });
+
   it('refuses an answer of more than 2 MiB', async () => {
     server.handlers.set('skills/list', () => ({skills: [], padding: 'a'.repeat(2 * 1024 * 1024)}));
 
@@ -371,9 +385,10 @@ describe('a discovery', () => {
   it('finds nothing once the session has ended', async () => {
     server.serve(fakeSkill('deploy'));
     const discovery = store.discover();
-    abort.abort();
+    await store.close();
 
     await discovery;
+    await store.discover();
 
     expect([foundCount, warnings, store.renderPromptSection()]).toEqual([0, [], undefined]);
   });
@@ -441,14 +456,14 @@ describe('without skills/list', () => {
 });
 
 describe('the list of skills', () => {
-  const VALID = skillEntry(fakeSkill('deploy'));
-  const FILE = {uri: 'skill://deploy/SKILL.md', digest: `sha256:${'a'.repeat(64)}`, size: 1};
+  const valid = skillEntry(fakeSkill('deploy'));
+  const file = {uri: 'skill://deploy/SKILL.md', digest: `sha256:${'a'.repeat(64)}`, size: 1};
 
   function withUri(uri: string, name = 'deploy') {
     return {
       uri,
       frontmatter: {name, description: 'Deploy'},
-      resources: [{...FILE, uri}],
+      resources: [{...file, uri}],
     };
   }
 
@@ -470,22 +485,22 @@ describe('the list of skills', () => {
     ['a double hyphen', withUri('skill://a--b/SKILL.md', 'a--b')],
     ['a long name', withUri(`skill://${'a'.repeat(65)}/SKILL.md`, 'a'.repeat(65))],
     ['another name than its path', withUri('skill://deploy/SKILL.md', 'other')],
-    ['a blank description', {...VALID, frontmatter: {name: 'deploy', description: ' \n\u202e'}}],
-    ['no resources', {...VALID, resources: undefined}],
-    ['no SKILL.md', {...VALID, resources: [{...FILE, uri: 'skill://deploy/a.md'}]}],
-    ['a file twice', {...VALID, resources: [FILE, FILE]}],
-    ['a file elsewhere', {...VALID, resources: [FILE, {...FILE, uri: 'skill://other/a.md'}]}],
-    ['a file above', {...VALID, resources: [FILE, {...FILE, uri: 'skill://deploy/../a.md'}]}],
-    ['an invalid digest', {...VALID, resources: [{...FILE, digest: `sha256:${'A'.repeat(64)}`}]}],
-    ['an invalid size', {...VALID, resources: [{...FILE, size: -1}]}],
-    ['a total over 16 MiB', {...VALID, resources: [{...FILE, size: 16 * 1024 * 1024 + 1}]}],
+    ['a blank description', {...valid, frontmatter: {name: 'deploy', description: ' \n\u202e'}}],
+    ['no resources', {...valid, resources: undefined}],
+    ['no SKILL.md', {...valid, resources: [{...file, uri: 'skill://deploy/a.md'}]}],
+    ['a file twice', {...valid, resources: [file, file]}],
+    ['a file elsewhere', {...valid, resources: [file, {...file, uri: 'skill://other/a.md'}]}],
+    ['a file above', {...valid, resources: [file, {...file, uri: 'skill://deploy/../a.md'}]}],
+    ['an invalid digest', {...valid, resources: [{...file, digest: `sha256:${'A'.repeat(64)}`}]}],
+    ['an invalid size', {...valid, resources: [{...file, size: -1}]}],
+    ['a total over 16 MiB', {...valid, resources: [{...file, size: 16 * 1024 * 1024 + 1}]}],
     [
       'more than 512 files',
       {
-        ...VALID,
+        ...valid,
         resources: [
-          FILE,
-          ...Array.from({length: 512}, (_, i) => ({...FILE, uri: `skill://deploy/${i}.md`})),
+          file,
+          ...Array.from({length: 512}, (_, i) => ({...file, uri: `skill://deploy/${i}.md`})),
         ],
       },
     ],
