@@ -301,22 +301,47 @@
   },
   {
     "id": "data_migration.fill-project-resources",
-    "label": "Fill the resources of projects from their size",
+    "label": "Data transform: fill-project-resources",
     "operationClass": "data",
     "target": {
       "id": "postgres"
     },
-    "precheck": [],
+    "precheck": [
+      {
+        "description": "Check fill-project-resources has work to do",
+        "sql": "SELECT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Project\" WHERE (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL) LIMIT 1) AS ok",
+        "params": []
+      }
+    ],
     "execute": [
       {
-        "description": "give each project the values of its size",
-        "sql": "UPDATE \"public\".\"Project\" AS project\nSET \"cpuRequest\" = resources.\"cpuRequest\",\n    \"memoryRequest\" = resources.\"memoryRequest\",\n    \"memoryLimit\" = resources.\"memoryLimit\",\n    \"storage\" = resources.\"storage\"\nFROM (VALUES\n  ('small', '100m', '128Mi', '1Gi', '5Gi'),\n  ('large', '250m', '256Mi', '8Gi', '25Gi')\n) AS resources (\"size\", \"cpuRequest\", \"memoryRequest\", \"memoryLimit\", \"storage\")\nWHERE project.\"size\" = resources.\"size\""
+        "description": "Run fill-project-resources",
+        "sql": "UPDATE \"public\".\"Project\" SET \"cpuRequest\" = $1, \"memoryRequest\" = $2, \"memoryLimit\" = $3, \"storage\" = $4, \"updatedAt\" = \"Project\".\"updatedAt\" WHERE (\"Project\".\"size\" = $5 AND (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL))",
+        "params": [
+          "100m",
+          "128Mi",
+          "1Gi",
+          "5Gi",
+          "small"
+        ]
+      },
+      {
+        "description": "Run fill-project-resources",
+        "sql": "UPDATE \"public\".\"Project\" SET \"cpuRequest\" = $1, \"memoryRequest\" = $2, \"memoryLimit\" = $3, \"storage\" = $4, \"updatedAt\" = \"Project\".\"updatedAt\" WHERE (\"Project\".\"size\" = $5 AND (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL))",
+        "params": [
+          "250m",
+          "256Mi",
+          "8Gi",
+          "25Gi",
+          "large"
+        ]
       }
     ],
     "postcheck": [
       {
-        "description": "every project has its resources",
-        "sql": "SELECT NOT EXISTS (\n  SELECT 1 FROM \"public\".\"Project\"\n  WHERE num_nulls(\"cpuRequest\", \"memoryRequest\", \"memoryLimit\", \"storage\") > 0\n)"
+        "description": "Verify fill-project-resources resolved all violations",
+        "sql": "SELECT NOT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Project\" WHERE (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL) LIMIT 1) AS ok",
+        "params": []
       }
     ]
   },
