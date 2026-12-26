@@ -33,7 +33,7 @@ const MAX_ANSWER_LENGTH = 16_000;
 /** The most characters of a prompt or a message in an answer. */
 const MAX_EXCERPT_LENGTH = 1_000;
 
-/** What a tool tells the agent. */
+/** The answer of a tool to the agent. */
 interface Answer {
   text: string;
   /** The IDs of what the call was about, for the log. */

@@ -896,7 +896,7 @@ export async function wakeWorkspace(
 }
 
 /** The sender of a message. Events can only wake a workspace a few times without the user. */
-export type MessageSource = 'user' | 'event';
+type MessageSource = 'user' | 'event';
 
 /** The sender of a message, and the workspaces that it can send one to. */
 export interface MessageOptions extends WorkspaceScope {

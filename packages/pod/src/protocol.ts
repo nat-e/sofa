@@ -24,7 +24,7 @@ export interface TabState {
   primary?: boolean;
 }
 
-/** What Pi said at the end of a run, in one of the tabs. It is sent once, and not part of a tab's state. */
+/** The last answer of Pi in a run, in one of the tabs. It is sent once, and not part of a tab's state. */
 export interface TabOutput {
   /** The start of the answer, which the control plane accepts as `lastOutput`. */
   text: string;

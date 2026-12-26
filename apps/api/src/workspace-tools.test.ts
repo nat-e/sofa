@@ -468,12 +468,12 @@ describe("another project's workspace", () => {
 });
 
 describe('the schedule tools', () => {
-  const MORNING = {name: 'morning', cron: '0 9 * * *', prompt: 'Look for stuck downloads'};
+  const morning = {name: 'morning', cron: '0 9 * * *', prompt: 'Look for stuck downloads'};
 
   beforeEach(() => manager.start());
 
   it("manage the project's schedules", async () => {
-    expect(await call('schedule_create', MORNING)).toMatch(
+    expect(await call('schedule_create', morning)).toMatch(
       /^Created a schedule\.\n\nmorning: 0 9 \* \* \* \(UTC\)\n/,
     );
     expect(await call('schedule_list')).toMatch(
@@ -497,7 +497,7 @@ describe('the schedule tools', () => {
       /^!SCHEDULE_ALREADY_RUNNING: /,
     );
     const [schedule] = await listSchedules(database);
-    expect(schedule).toMatchObject({project: 'watch_club', ...MORNING, ...changes, paused: true});
+    expect(schedule).toMatchObject({project: 'watch_club', ...morning, ...changes, paused: true});
     expect(await call('schedule_control', {schedule: schedule?.id, action: 'resume'})).toMatch(
       /Next run: 20/,
     );
@@ -509,25 +509,25 @@ describe('the schedule tools', () => {
   });
 
   it('refuse a wrong cron and a name in use', async () => {
-    await call('schedule_create', MORNING);
-    await call('schedule_create', {...MORNING, name: 'evening'});
+    await call('schedule_create', morning);
+    await call('schedule_create', {...morning, name: 'evening'});
 
-    expect(await call('schedule_create', MORNING)).toBe(
+    expect(await call('schedule_create', morning)).toBe(
       '!SCHEDULE_ALREADY_EXISTS: Schedule morning already exists',
     );
     expect(await call('schedule_update', {schedule: 'evening', name: 'morning'})).toMatch(
       /^!SCHEDULE_ALREADY_EXISTS: /,
     );
-    expect(await call('schedule_create', {...MORNING, name: 'a', cron: '99 * * * *'})).toMatch(
+    expect(await call('schedule_create', {...morning, name: 'a', cron: '99 * * * *'})).toMatch(
       /^!VALIDATION_ERROR: cron: Invalid minute "99"/,
     );
-    expect(await call('schedule_create', {...MORNING, name: 'a', project: 'life'})).toBe(
+    expect(await call('schedule_create', {...morning, name: 'a', project: 'life'})).toBe(
       '!VALIDATION_ERROR: project: Unknown field',
     );
   });
 
   it("do not see another project's schedules", async () => {
-    const other = await manager.schedules.create({...MORNING, project: 'life', timeZone: 'UTC'});
+    const other = await manager.schedules.create({...morning, project: 'life', timeZone: 'UTC'});
 
     expect(await call('schedule_list')).toBe('The schedules of this project (0)');
     for (const schedule of ['morning', other?.id]) {

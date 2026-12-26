@@ -69,7 +69,7 @@ export function bridgePi(
   /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
   const deliveredIds = new Set<string>();
   let instructions: string | undefined;
-  /** What to tell Pi about its workspace, if that is a desk. */
+  /** The part of the prompt about its workspace, if that is a desk. */
   let deskPrompt: string | undefined;
   let isBusy = false;
   let isPrompting = false;

@@ -18,7 +18,7 @@ const MAX_CONFIG_BYTES = 64 * 1024;
 /** The time a prepare can take, from the start of its pod. */
 const PREPARE_DEADLINE_SECONDS = 1_800;
 
-/** What every desk gets, whatever its project's resources, as it only runs Pi. */
+/** The resources of every desk, whatever its project's resources, as it only runs Pi. */
 const DESK_RESOURCES: Resources = {
   requests: {cpu: '100m', memory: '128Mi'},
   limits: {cpu: null, memory: '1Gi'},

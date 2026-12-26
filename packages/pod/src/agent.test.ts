@@ -1081,7 +1081,7 @@ describe('what Pi said at the end of a run', () => {
     agent = createAgent({heartbeatMs: 100});
     await agent.listen();
     await sendReady(socketPath);
-    const tab = await openKnownTab(true);
+    const tab = await openKnownTab(/* primary= */ true);
 
     tab.sendOutput({text: 'It works', primary: true});
 
@@ -1094,7 +1094,7 @@ describe('what Pi said at the end of a run', () => {
   });
 
   it('is only that of the first tab while it is open', async () => {
-    const first = await openKnownTab(true);
+    const first = await openKnownTab(/* primary= */ true);
     const other = await openKnownTab();
     other.sendOutput({text: 'Other'});
     first.sendOutput({text: 'First', primary: true});

@@ -22,7 +22,7 @@ export {
   type InboxResponse,
   InboxResponseSchema,
 } from './inbox.ts';
-export {MAX_AUTO_WAKES_IN_A_ROW, MAX_LAST_OUTPUT_LENGTH} from './limits.ts';
+export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
   type PrepareConfig,
   PrepareConfigSchema,

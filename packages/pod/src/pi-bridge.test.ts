@@ -133,7 +133,7 @@ let server: Server;
 let connectionCount: number;
 /** The states received so far, with the question of `waiting` ones. */
 let states: string[];
-/** What Pi said at the end of its runs so far, as `sofa-agent` got it. */
+/** The last answers of Pi's runs so far, as `sofa-agent` got it. */
 let outputs: TabOutput[];
 /** The answers to messages so far. */
 let acks: MessageAck[];

@@ -11,7 +11,7 @@ import {WorkspaceNameSchema, WorkspaceRefSchema} from './workspace.ts';
 /** A tool as Metorial lists it to agents. The API checks the input of each call again. */
 export interface ToolDefinition<Input extends z.ZodType = z.ZodType> {
   name: string;
-  /** What agents read to decide when and how to call it. */
+  /** The text from which agents decide when and how to call it. */
   description: string;
   input: Input;
 }

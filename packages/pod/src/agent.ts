@@ -173,7 +173,7 @@ export class Agent {
   });
   private readonly options: Required<AgentOptions>;
   private reported: Summary = {state: 'idle', hasActiveTab: false};
-  /** What Pi said at the end of its last run, until the control plane has it. */
+  /** The last answer of Pi's last run, until the control plane has it. */
   private unreportedOutput?: string;
   /** The time of the last key press seen, or null until tmux has answered. */
   private lastInputSec: number | null = null;

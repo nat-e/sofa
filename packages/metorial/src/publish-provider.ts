@@ -21,7 +21,7 @@ const VersionSchema = z.object({
 type Version = z.infer<typeof VersionSchema>;
 
 /** A custom provider of Metorial that runs a function. */
-export interface FunctionProvider {
+interface FunctionProvider {
   /** Its slug, which the names of its tools start with. Metorial makes it from the name. */
   slug: string;
   description: string;
