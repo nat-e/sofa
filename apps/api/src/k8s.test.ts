@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {containerStatus} from '../test/fake-cluster.ts';
-import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {
   type ClusterPod,
   type ClusterPvc,
@@ -27,7 +27,12 @@ interface RecordedRequest {
   body: string;
 }
 
-const POD = buildPod(WORKSPACE, PROJECT, {version: 2, token: 'secret-token'}, RUNTIME);
+const POD = buildPod(
+  WORKSPACE,
+  PROJECT,
+  {version: 2, token: 'secret-token', previewToken: PREVIEW_TOKEN},
+  RUNTIME,
+);
 const PVC = buildPvc(WORKSPACE, RUNTIME);
 const NAME = `ws-${WORKSPACE.id}`;
 

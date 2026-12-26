@@ -1,11 +1,11 @@
 import {spawn} from 'node:child_process';
 import {WorkspaceRefSchema} from '@sofa/contract';
-import {fetchWorkspace, fetchWorkspaces} from './api.ts';
+import {fetchWorkspace} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
 import {exitCode} from './exit-code.ts';
-import {pickWorkspace} from './picker.ts';
+import {pickAnyWorkspace} from './picker.ts';
 import {buildSelfSpawnArgs} from './self-spawn.ts';
 import type {Terminal} from './terminal.ts';
 import {unattachableReason} from './workspaces.ts';
@@ -26,7 +26,7 @@ export async function attachWorkspace(
   {workspace: given, useSsh}: AttachOptions,
   terminal: Terminal,
 ): Promise<void> {
-  const nameOrId = given ?? (await pickAnyWorkspace(terminal));
+  const nameOrId = given ?? (await pickAnyWorkspace(await loadApiUrl(), terminal));
   if (nameOrId === null) {
     return;
   }
@@ -59,14 +59,6 @@ export async function attachWorkspace(
   const connect = buildSelfSpawnArgs(['_connect', ...(useSsh ? ['--ssh'] : []), name]);
   await createSession(session, [process.execPath, ...connect]);
   await attachSession(session);
-}
-
-async function pickAnyWorkspace(terminal: Terminal): Promise<string | null> {
-  const {workspaces} = await fetchWorkspaces(await loadApiUrl(), {includeArchived: false});
-  if (workspaces.length === 0) {
-    throw new CliError('No workspaces.');
-  }
-  return pickWorkspace(workspaces, terminal);
 }
 
 /** Returns the name of the local session of a workspace. One for each transport can exist. */

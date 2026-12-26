@@ -166,6 +166,8 @@ it.each([
   [['attach', 'a', 'b'], /^Too many arguments: b/],
   [['attach', 'a', '--json'], /--json/],
   [['ls', '--ssh'], /--ssh/],
+  [['urls', 'a', 'b'], /^Too many arguments: b/],
+  [['urls', 'a', '--live'], /--live/],
   [['_connect'], /^Give the name of a workspace/],
   [['_connect', 'a', 'b'], /^Too many arguments: b/],
   [['ls', '--tsv', '--json', '--live'], /^Choose --tsv or --json/],

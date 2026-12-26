@@ -1,10 +1,10 @@
 import {execFileSync} from 'node:child_process';
 import {type BootConfig, BootConfigSchema, type Project, type Workspace} from '@sofa/contract';
 import {describe, expect, it} from 'vitest';
-import {PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {BootConfigTooLargeError, buildPod, buildPvc} from './workspace-manifests.ts';
 
-const START = {version: 2, token: 'token'};
+const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN};
 const LABELS = {
   'app.kubernetes.io/managed-by': 'sofa',
   'sofa.k-labs.io/workspace-id': WORKSPACE.id,
@@ -209,6 +209,25 @@ describe('buildPod', () => {
     for (const service of services) {
       expect(service).not.toHaveProperty('ports');
     }
+  });
+
+  it('gives the URLs of the previews to the workspace only, when there is a domain', () => {
+    const previews = [
+      {name: 'web', port: 5173},
+      {name: 'admin-api', port: 8080},
+    ];
+    const project = {...PROJECT, previews};
+    const runtime = {...RUNTIME, previewDomain: 'preview.example'};
+    const {spec} = buildPod(WORKSPACE, project, START, runtime);
+
+    expect(workspaceEnv(spec)).toMatchObject({
+      SOFA_PREVIEW_URL_WEB: `https://web-${PREVIEW_TOKEN}.preview.example`,
+      SOFA_PREVIEW_URL_ADMIN_API: `https://admin-api-${PREVIEW_TOKEN}.preview.example`,
+    });
+    expect(JSON.stringify([spec.initContainers, spec.containers.slice(1)])).not.toContain(
+      PREVIEW_TOKEN,
+    );
+    expect(JSON.stringify(build({previews}))).not.toContain('SOFA_PREVIEW_URL');
   });
 
   it('keeps texts as they are, whatever Kubernetes could expand in them', () => {

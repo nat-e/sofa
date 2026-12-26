@@ -4,17 +4,9 @@ import {delimiter, join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {CONNECTION, type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
+import {TERMINAL} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
-import type {Terminal} from './terminal.ts';
-
-const TERMINAL: Terminal = {
-  isInteractive: true,
-  readInput: () => Promise.reject(new Error('Nothing to read')),
-  confirm: () => Promise.reject(new Error('Nothing to confirm')),
-  notify: () => undefined,
-  promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
-};
 
 let directory: string;
 let api: FakeApi;

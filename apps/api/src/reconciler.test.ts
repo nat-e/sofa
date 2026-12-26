@@ -2,7 +2,7 @@ import {ProjectConfigSchema, type WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {containerStatus, createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -70,7 +70,7 @@ function ago(milliseconds: number): Date {
 }
 
 function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>): ClusterPod {
-  const start = {version: startVersion, token: `token-${id}`};
+  const start = {version: startVersion, token: `token-${id}`, previewToken: PREVIEW_TOKEN};
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }
 
