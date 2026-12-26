@@ -28,7 +28,6 @@ import type {ClusterPod} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
-import {syncCrons} from './schedule-cron.ts';
 import type {SchedulePausedEvent} from './schedule-failures.ts';
 import {findSchedule, listSchedules, spawnScheduledWorkspace} from './schedule-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
@@ -95,7 +94,7 @@ beforeEach(async () => {
     },
     onSchedulePaused: async (event: SchedulePausedEvent) => {
       pauses.push(event);
-      await syncCrons(manager.queues, database, [event.scheduleId]);
+      await manager.schedules.applyChanges([event.scheduleId]);
     },
     onWorkspaceRevoked: (id: string) => {
       revoked.push(id);
@@ -209,6 +208,11 @@ async function errorOf(response: Response): Promise<{code: string; message: stri
 
 async function readRow(id: string): Promise<Record<string, unknown>> {
   return (await sql.query('SELECT * FROM "Workspace" WHERE id = $1', [id])).rows[0];
+}
+
+/** Asks for the sync of all schedules that also runs each minute, without waiting for it. */
+async function requestCronSync(): Promise<void> {
+  await manager.queues.send('schedule.sync');
 }
 
 /** Returns the crons that pg-boss has, by the ID of their schedule. */
@@ -478,9 +482,9 @@ describe('the crons of pg-boss', () => {
     await manager.queues.schedule('schedule.trigger', '* * * * *', {}, {key: UNKNOWN_ID});
     await sql.query('DELETE FROM pgboss.schedule WHERE key = $1', [kept.id]);
 
-    await syncCrons(manager.queues, database);
+    await requestCronSync();
 
-    expect(await readCrons()).toEqual({
+    await expect.poll(readCrons).toEqual({
       [kept.id]: '0 9 * * * Europe/Paris',
       [changed.id]: '0 9 * * * UTC',
     });
@@ -506,9 +510,9 @@ describe('the crons of pg-boss', () => {
     );
     const {id} = await create();
 
-    await syncCrons(manager.queues, database);
+    await requestCronSync();
 
-    expect(Object.keys(await readCrons())).toEqual([id]);
+    await expect.poll(async () => Object.keys(await readCrons())).toEqual([id]);
   });
 
   it('follow the last of many changes at the same time', async () => {
@@ -517,7 +521,7 @@ describe('the crons of pg-boss', () => {
     await Promise.all(
       Array.from({length: 12}, (_, index) =>
         index % 3 === 2
-          ? syncCrons(manager.queues, database)
+          ? requestCronSync()
           : requestSchedule('POST', `${id}/${index % 3 === 0 ? 'pause' : 'resume'}`),
       ),
     );
@@ -535,8 +539,8 @@ describe('the crons of pg-boss', () => {
 
     expect(Object.keys(await readCrons())).toEqual([id]);
     await sql.query('SELECT pg_advisory_unlock($1)', [ADVISORY_LOCKS.syncSchedules]);
-    await syncCrons(manager.queues, database);
-    expect(await readCrons()).toEqual({});
+    await requestCronSync();
+    await expect.poll(readCrons).toEqual({});
   });
 });
 

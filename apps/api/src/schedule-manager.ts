@@ -4,12 +4,11 @@ import type {
   UpdateScheduleRequest,
   Workspace,
 } from '@sofa/contract';
-import type {PgBoss} from 'pg-boss';
-import type {Database} from './database.ts';
+import type {Schedule as Cron, PgBoss} from 'pg-boss';
+import {ADVISORY_LOCKS, type Database, lockInTransaction} from './database.ts';
 import {WORK_OPTIONS} from './job-queue.ts';
 import {log} from './log.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {SCHEDULE_TRIGGER_QUEUE, syncCrons, type TriggerJob} from './schedule-cron.ts';
 import {
   createSchedule,
   deleteSchedule,
@@ -20,8 +19,19 @@ import {
   updateSchedule,
 } from './schedule-store.ts';
 
+/** The queue of jobs that start a job of a schedule, one for each time its cron expression matches. */
+const SCHEDULE_TRIGGER_QUEUE = 'schedule.trigger';
+
 /** The queue of the job that repairs the crons, in case a change did not reach pg-boss. */
 const SCHEDULE_SYNC_QUEUE = 'schedule.sync';
+
+/** The crons that pg-boss returns at once. */
+const CRON_PAGE_SIZE = 500;
+
+/** The data of a job of `SCHEDULE_TRIGGER_QUEUE`. */
+interface TriggerJob {
+  scheduleId: string;
+}
 
 /** An error thrown when a cron expression never matches, or cannot be read. */
 export class InvalidCronError extends Error {
@@ -67,11 +77,9 @@ export class ScheduleManager {
         await this.trigger(data.scheduleId);
       }
     });
-    await this.boss.work(SCHEDULE_SYNC_QUEUE, WORK_OPTIONS, () =>
-      syncCrons(this.boss, this.database),
-    );
+    await this.boss.work(SCHEDULE_SYNC_QUEUE, WORK_OPTIONS, () => this.syncCrons());
 
-    await syncCrons(this.boss, this.database);
+    await this.syncCrons();
     await this.boss.schedule(SCHEDULE_SYNC_QUEUE, '* * * * *', null, {singletonKey: 'tick'});
     this.hasStarted = true;
   }
@@ -157,12 +165,13 @@ export class ScheduleManager {
   }
 
   /**
-   * Makes pg-boss follow the changes of these schedules, such as their deletion with their project.
+   * Makes pg-boss follow the changes of these schedules that this manager did not make, such as their
+   * pause after failures or their deletion with their project.
    * Never fails, as the changes are stored: the next sync, within a minute, applies them.
    */
   async applyChanges(scheduleIds: readonly string[]): Promise<void> {
     try {
-      await syncCrons(this.boss, this.database, scheduleIds);
+      await this.syncCrons(scheduleIds);
     } catch (error) {
       log.warn('Schedules not applied yet', {scheduleIds, error});
     }
@@ -190,16 +199,86 @@ export class ScheduleManager {
 
   /** Starts a job of a schedule at one of its times, unless something is paused or its last one runs. */
   private async trigger(scheduleId: string): Promise<void> {
+    let workspace: Workspace | null;
     try {
-      const workspace = await spawnScheduledWorkspace(this.database, scheduleId, {trigger: 'cron'});
-      if (workspace) {
-        await this.onWorkspaceQueued();
-      }
+      workspace = await spawnScheduledWorkspace(this.database, scheduleId, {trigger: 'cron'});
     } catch (error) {
       if (!(error instanceof WorkspaceRefusalError)) {
         throw error;
       }
       log.info('Schedule skipped', {scheduleId, code: error.code, reason: error.message});
+      return;
     }
+    if (workspace) {
+      await this.onWorkspaceQueued();
+    }
+  }
+
+  /**
+   * Makes pg-boss trigger the schedules with these IDs, or all of them without IDs, when they say, and
+   * never those that are paused or deleted. Calls can overlap: each looks at the schedules only once
+   * the one before is done.
+   */
+  private async syncCrons(scheduleIds?: readonly string[]): Promise<void> {
+    await this.database.run(client =>
+      client.transaction(async tx => {
+        await lockInTransaction(tx, ADVISORY_LOCKS.syncSchedules);
+
+        const activeSchedules = await tx.orm.public.Schedule.where({paused: false})
+          .with(
+            schedules =>
+              scheduleIds !== undefined && schedules.where(({id}) => id.in([...scheduleIds])),
+          )
+          .select('id', 'cron', 'timeZone')
+          .all();
+        const crons = new Map(
+          (await this.readCrons(scheduleIds)).map(({key, cron, timezone}) => [
+            key,
+            {cron, timezone},
+          ]),
+        );
+
+        for (const {id, cron, timeZone} of activeSchedules) {
+          const current = crons.get(id);
+          crons.delete(id);
+          if (current?.cron !== cron || current.timezone !== timeZone) {
+            const data: TriggerJob = {scheduleId: id};
+            await this.boss.schedule(SCHEDULE_TRIGGER_QUEUE, cron, data, {
+              key: id,
+              tz: timeZone,
+              singletonKey: id,
+              missed: 'skip',
+            });
+          }
+        }
+        for (const id of crons.keys()) {
+          await this.boss.unschedule(SCHEDULE_TRIGGER_QUEUE, id);
+        }
+      }),
+    );
+  }
+
+  /** Returns what pg-boss has for the schedules with these IDs, or for all of them. */
+  private async readCrons(scheduleIds?: readonly string[]): Promise<Cron[]> {
+    const crons: Cron[] = [];
+    if (scheduleIds) {
+      for (const id of scheduleIds) {
+        const cron = await this.boss.getSchedule(SCHEDULE_TRIGGER_QUEUE, id);
+        if (cron) {
+          crons.push(cron);
+        }
+      }
+      return crons;
+    }
+
+    let page: Cron[];
+    do {
+      page = await this.boss.getSchedules(SCHEDULE_TRIGGER_QUEUE, undefined, {
+        limit: CRON_PAGE_SIZE,
+        after: crons.at(-1),
+      });
+      crons.push(...page);
+    } while (page.length === CRON_PAGE_SIZE);
+    return crons;
   }
 }

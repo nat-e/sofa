@@ -16,7 +16,6 @@ import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
-import {syncCrons} from './schedule-cron.ts';
 import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
@@ -144,7 +143,7 @@ const onSchedulePaused: OnSchedulePaused = async event => {
   logSchedulePause(event);
   const {scheduleId, scheduleName, projectName} = event;
   alerter.notify({kind: 'schedule_paused', scheduleName, projectName});
-  await syncCrons(boss, database, [scheduleId]);
+  await schedules.applyChanges([scheduleId]);
 };
 const onPrepareFailed: OnPrepareFailed = event => {
   logPrepareFailure(event);
