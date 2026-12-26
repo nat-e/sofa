@@ -650,10 +650,6 @@ it.each([
   [{SOFA_METORIAL_WEBHOOK_SECRET: 'secret with spaces'}, 'Invalid SOFA_METORIAL_WEBHOOK_SECRET'],
   [{SOFA_GITHUB_APP_SLUG: 'sofa[bot]'}, 'Invalid SOFA_GITHUB_APP_SLUG'],
   [{SOFA_WEBHOOK_HOST: 'https://sofa.example'}, 'Invalid SOFA_WEBHOOK_HOST'],
-  [
-    {SOFA_METORIAL_WEBHOOK_SECRET: 'secret', SOFA_GITHUB_APP_ID: '1'},
-    'the GitHub App need SOFA_GITHUB_APP_SLUG',
-  ],
 ])('refuses to start with the webhook settings %j', (env, problem) => {
   const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {...process.env, ...env},
@@ -665,15 +661,33 @@ it.each([
   expect(stdout + stderr).not.toContain('secret');
 });
 
-it('refuses to start with dotfiles that no workspace may have', () => {
+/** Returns the settings of a complete GitHub App, except for its slug. */
+function gitHubAppEnv(): NodeJS.ProcessEnv {
   const {privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
+  return {
+    SOFA_GITHUB_APP_ID: '1',
+    SOFA_GITHUB_INSTALLATION_ID: '2',
+    SOFA_GITHUB_OWNER: 'nat-e',
+    SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+  };
+}
+
+it('refuses to start with webhooks and a GitHub App without its slug', () => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, ...gitHubAppEnv(), SOFA_METORIAL_WEBHOOK_SECRET: 'secret'},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('the GitHub App need SOFA_GITHUB_APP_SLUG');
+  expect(stdout + stderr).not.toContain('secret');
+});
+
+it('refuses to start with dotfiles that no workspace may have', () => {
   const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
     env: {
       ...process.env,
-      SOFA_GITHUB_APP_ID: '1',
-      SOFA_GITHUB_INSTALLATION_ID: '2',
-      SOFA_GITHUB_OWNER: 'nat-e',
-      SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+      ...gitHubAppEnv(),
       SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/klabs.git',
     },
     encoding: 'utf8',

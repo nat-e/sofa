@@ -118,6 +118,10 @@ const webhookHost = parseWebhookHost(SOFA_WEBHOOK_HOST, previewDomain);
 const webhookSecret = parseWebhookSecret(process.env);
 const github = createGitHubApp(process.env);
 const selfIdentity = parseSelfIdentity(process.env);
+// Without the name of its bot, Sofa would react to its own events
+if (webhookSecret !== null && github !== null && selfIdentity.githubAppSlug === null) {
+  throw new Error('SOFA_METORIAL_WEBHOOK_SECRET and the GitHub App need SOFA_GITHUB_APP_SLUG');
+}
 const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);

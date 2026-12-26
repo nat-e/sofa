@@ -18,10 +18,9 @@ const MAX_SIGNATURE_AGE_SECONDS = 300;
 const MAX_SIGNATURES = 8;
 
 /**
- * Returns the secret in `SOFA_METORIAL_WEBHOOK_SECRET`, or null without one. With it and a GitHub App,
- * `SOFA_GITHUB_APP_SLUG` must be there too: without the name of its bot, Sofa would react to itself.
+ * Returns the secret in `SOFA_METORIAL_WEBHOOK_SECRET`, or null without one.
  *
- * @throws {Error} If a variable is missing or not valid. The message never contains the secret.
+ * @throws {Error} If it is not valid. The message never contains the secret.
  */
 export function parseWebhookSecret(env: NodeJS.ProcessEnv): string | null {
   const secret = env.SOFA_METORIAL_WEBHOOK_SECRET;
@@ -32,9 +31,6 @@ export function parseWebhookSecret(env: NodeJS.ProcessEnv): string | null {
     throw new Error(
       'Invalid SOFA_METORIAL_WEBHOOK_SECRET: it must be printable ASCII without spaces',
     );
-  }
-  if (env.SOFA_GITHUB_APP_ID && !env.SOFA_GITHUB_APP_SLUG) {
-    throw new Error('SOFA_METORIAL_WEBHOOK_SECRET and the GitHub App need SOFA_GITHUB_APP_SLUG');
   }
   return secret;
 }

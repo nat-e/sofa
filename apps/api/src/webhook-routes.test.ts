@@ -126,7 +126,7 @@ async function countReceived(): Promise<number> {
 describe('parseWebhookSecret', () => {
   it('returns the secret, or null without one', () => {
     expect(parseWebhookSecret({SOFA_METORIAL_WEBHOOK_SECRET: SECRET})).toBe(SECRET);
-    expect(parseWebhookSecret({SOFA_GITHUB_APP_ID: '1'})).toBeNull();
+    expect(parseWebhookSecret({})).toBeNull();
   });
 
   it.each(['', ' ', 'very secret', 'secret\n', 'sécret'])(
@@ -137,13 +137,6 @@ describe('parseWebhookSecret', () => {
       );
     },
   );
-
-  it('needs the slug of the GitHub App if there is one', () => {
-    const env = {SOFA_METORIAL_WEBHOOK_SECRET: SECRET, SOFA_GITHUB_APP_ID: '1'};
-
-    expect(() => parseWebhookSecret(env)).toThrow('need SOFA_GITHUB_APP_SLUG');
-    expect(parseWebhookSecret({...env, SOFA_GITHUB_APP_SLUG: 'sofa'})).toBe(SECRET);
-  });
 });
 
 describe('a webhook with a valid signature', () => {
