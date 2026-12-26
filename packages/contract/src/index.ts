@@ -56,6 +56,25 @@ export {
   renderProjectTemplate,
 } from './project-yaml.ts';
 export {
+  type CreateScheduleRequest,
+  CreateScheduleRequestSchema,
+  CronExpressionSchema,
+  type Schedule,
+  ScheduleIdSchema,
+  type ScheduleListResponse,
+  ScheduleListResponseSchema,
+  ScheduleNameSchema,
+  ScheduleSchema,
+  TimeZoneSchema,
+  type UpdateScheduleRequest,
+  UpdateScheduleRequestSchema,
+} from './schedule.ts';
+export {
+  formatScheduleYaml,
+  type ParseScheduleResult,
+  parseScheduleYaml,
+} from './schedule-yaml.ts';
+export {
   MAX_COMMAND_ERROR_LENGTH,
   type PodCommand,
   type PodCommandResult,
@@ -72,6 +91,8 @@ export {
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  type JobResult,
+  JobResultSchema,
   type PreviewUrl,
   PreviewUrlSchema,
   SshEd25519PublicKeySchema,

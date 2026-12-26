@@ -8,6 +8,7 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
+import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
@@ -15,6 +16,8 @@ import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
+import {logSchedulePause, type OnSchedulePaused} from './schedule-failures.ts';
+import {ScheduleManager} from './schedule-manager.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -38,6 +41,7 @@ const {
   SOFA_PREVIEW_DOMAIN,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
+  SOFA_JOB_TIMEOUT_MS = '7200000',
   SOFA_PREPARE_CRON = '0 3 * * *',
   SOFA_PREPARE_TIMEZONE = 'UTC',
 } = process.env;
@@ -58,13 +62,14 @@ function parseSshPublicKey(value?: string): string | undefined {
   return data;
 }
 
-function parseInterval(value: string): number {
-  const interval = Number(value);
+/** Returns the milliseconds that the variable called `name` has. */
+function parseMilliseconds(name: string, value: string): number {
+  const milliseconds = Number(value);
   // Node would run a longer timer at once
-  if (!/^\d+$/.test(value) || interval < 1 || interval > 2 ** 31 - 1) {
-    throw new Error(`Invalid SOFA_RECONCILE_INTERVAL_MS "${value}": it must be in milliseconds`);
+  if (!/^\d+$/.test(value) || milliseconds < 1 || milliseconds > 2 ** 31 - 1) {
+    throw new Error(`Invalid ${name} "${value}": it must be in milliseconds`);
   }
-  return interval;
+  return milliseconds;
 }
 
 /** Returns the time that a workspace can be idle, in milliseconds. */
@@ -99,8 +104,10 @@ function closeServer(server: Server): Promise<void> {
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 const alerter = createAlerter(process.env);
+const jobTimeoutMs = parseMilliseconds('SOFA_JOB_TIMEOUT_MS', SOFA_JOB_TIMEOUT_MS);
 
 const database = new Database(databaseUrl());
+const boss = createJobQueue(database.url);
 const cluster = createKubernetesCluster({
   namespace: SOFA_WORKSPACES_NAMESPACE,
   host: KUBERNETES_SERVICE_HOST,
@@ -132,12 +139,19 @@ const onWorkspaceFailed: OnWorkspaceFailed = event => {
   const {workspaceName, projectName} = event;
   alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
 };
+const onSchedulePaused: OnSchedulePaused = async event => {
+  logSchedulePause(event);
+  const {scheduleId, scheduleName, projectName} = event;
+  alerter.notify({kind: 'schedule_paused', scheduleName, projectName});
+  await schedules.applyChanges([scheduleId]);
+};
 const onPrepareFailed: OnPrepareFailed = event => {
   logPrepareFailure(event);
   alerter.notify({kind: 'prepare_failed', projectName: event.projectName});
 };
 const workspaces = new WorkspaceManager({
   database,
+  boss,
   cluster,
   runtime: {
     image: SOFA_WORKSPACE_IMAGE,
@@ -148,9 +162,11 @@ const workspaces = new WorkspaceManager({
     chezmoiRepo: SOFA_CHEZMOI_REPO,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
     previewDomain,
+    jobTimeoutMs,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
+  onSchedulePaused,
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
@@ -158,25 +174,33 @@ const workspaces = new WorkspaceManager({
   onPrepareRevoked,
   onPrepareFailed,
 });
+const schedules = new ScheduleManager({
+  database,
+  boss,
+  onWorkspaceQueued: () => workspaces.requestSchedule(),
+});
 const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
+  onSchedulePaused,
   onWorkspaceRevoked,
   onPrepareRevoked,
   onPrepareFailed,
   onSlotsFreed: () => workspaces.requestSchedule(),
-  intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
+  intervalMs: parseMilliseconds('SOFA_RECONCILE_INTERVAL_MS', SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),
+  jobTimeoutMs,
 });
 const privateServer = createAppServer(
-  createPrivateApp({database, workspaces, syncs, previewDomain, version: SOFA_VERSION}),
+  createPrivateApp({database, workspaces, schedules, syncs, previewDomain, version: SOFA_VERSION}),
 );
 const internalServer = createAppServer(
   createInternalApp({
     database,
     github,
     syncs,
+    workspaces,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;
       alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});
@@ -210,7 +234,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
       closeServer(internalServer),
     ]);
     await reconciler.stop();
-    await workspaces.stop();
+    await stopJobQueue(boss);
     // Comes after all that can send alerts
     await alerter.drain();
     await database.close();
@@ -220,20 +244,23 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   }
 }
 
-workspaces
-  .start()
-  .then(() => {
-    // Needs the jobs, to give the slots it frees to queued workspaces
-    reconciler.start();
-  })
-  .catch((error: Error) => {
-    // Stopping also ends a start that still waits for Postgres
-    if (!isShuttingDown) {
-      log.error('Could not start the jobs', {error});
-      process.exitCode = 1;
-      process.kill(process.pid, 'SIGTERM');
-    }
-  });
+/** Starts what works in the background, once Postgres answers. */
+async function startJobs(): Promise<void> {
+  await startJobQueue(boss);
+  await workspaces.start();
+  await schedules.start();
+  // Needs the jobs, to give the slots it frees to queued workspaces
+  reconciler.start();
+}
+
+startJobs().catch((error: Error) => {
+  // Stopping also ends a start that still waits for Postgres
+  if (!isShuttingDown) {
+    log.error('Could not start the jobs', {error});
+    process.exitCode = 1;
+    process.kill(process.pid, 'SIGTERM');
+  }
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

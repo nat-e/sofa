@@ -11,6 +11,8 @@ import type {Database} from './database.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
+import type {ScheduleManager} from './schedule-manager.ts';
+import {createScheduleRoutes} from './schedule-routes.ts';
 import {getOrCreateSettings} from './settings-store.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
@@ -19,6 +21,7 @@ import {createWorkspaceRoutes} from './workspace-routes.ts';
 interface PrivateAppOptions {
   database: Database;
   workspaces: WorkspaceManager;
+  schedules: ScheduleManager;
   syncs: WorkspaceSyncCoordinator;
   /** The domain that previews are under. Without it, workspaces have no preview URLs. */
   previewDomain?: string;
@@ -30,6 +33,7 @@ interface PrivateAppOptions {
 export function createPrivateApp({
   database,
   workspaces,
+  schedules,
   syncs,
   previewDomain,
   version,
@@ -44,7 +48,7 @@ export function createPrivateApp({
       log.warn('Not ready', {error});
       return c.json({ok: false, database: 'error'} satisfies HealthResponse, 503);
     }
-    if (!workspaces.isReady) {
+    if (!workspaces.isReady || !schedules.isReady) {
       log.warn('Not ready', {reason: 'The jobs have not started'});
       return c.json({ok: false, database: 'ok'} satisfies HealthResponse, 503);
     }
@@ -67,7 +71,8 @@ export function createPrivateApp({
   app.get('/v1/inbox', async c =>
     c.json({items: await listInbox(database)} satisfies InboxResponse),
   );
-  app.route('/v1/projects', createProjectRoutes(database, workspaces));
+  app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
+  app.route('/v1/schedules', createScheduleRoutes(database, schedules));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
 
   return app;

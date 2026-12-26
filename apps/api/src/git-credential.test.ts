@@ -51,6 +51,7 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
+    workspaces: createTestManager(database, new FakeCluster()),
     syncs: new WorkspaceSyncCoordinator(),
     github,
   });
@@ -166,6 +167,7 @@ describe('the order of the checks', () => {
       '{',
       createInternalApp({
         database,
+        workspaces: createTestManager(database, new FakeCluster()),
         syncs: new WorkspaceSyncCoordinator(),
         github: null,
       }),
@@ -176,6 +178,7 @@ describe('the order of the checks', () => {
   it('checks the token first, then the app, the body and the scope', async () => {
     const unconfigured = createInternalApp({
       database,
+      workspaces: createTestManager(database, new FakeCluster()),
       syncs: new WorkspaceSyncCoordinator(),
       github: null,
     });

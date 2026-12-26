@@ -54,8 +54,8 @@ describe('signals', () => {
     const program = `
       import {appendFileSync} from 'node:fs';
       import {setTimeout} from 'node:timers/promises';
-      import {editYaml} from './src/editor.ts';
-      await editYaml('name: life', async () => {
+      import {editText} from './src/editor.ts';
+      await editText('project.yaml', 'name: life', async () => {
         appendFileSync(process.env.LOG, 'saving\\n');
         await setTimeout(${saveMs});
       }, {});`;

@@ -16,14 +16,14 @@ import {
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
+import {NO_LISTENERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   createWorkspace,
   fillSlots,
@@ -43,7 +43,7 @@ const RESULT = {
 let database: Database;
 let sql: Client;
 let syncs: WorkspaceSyncCoordinator;
-let manager: WorkspaceManager;
+let manager: TestManager;
 let app: Hono;
 let internalApp: Hono;
 let workspace: Workspace;
@@ -73,9 +73,16 @@ function useTimeouts(timeouts: ConstructorParameters<typeof WorkspaceSyncCoordin
       syncs.revokeWorkspace(workspaceId);
     },
   });
-  app = createPrivateApp({database, workspaces: manager, syncs, version: 'dev'});
+  app = createPrivateApp({
+    database,
+    workspaces: manager,
+    schedules: manager.schedules,
+    syncs,
+    version: 'dev',
+  });
   internalApp = createInternalApp({
     database,
+    workspaces: manager,
     github: null,
     syncs,
   });
@@ -427,8 +434,11 @@ describe('the end of a workspace', () => {
     await takeCommand();
     const {rows} = await sql.query('SELECT id, version, state FROM "Workspace"');
 
-    await markWorkspaceFailed(database, rows[0], 'Pod disappeared', ({workspaceId}) => {
-      syncs.revokeWorkspace(workspaceId);
+    await markWorkspaceFailed(database, rows[0], 'Pod disappeared', {
+      ...NO_LISTENERS,
+      onWorkspaceFailed({workspaceId}) {
+        syncs.revokeWorkspace(workspaceId);
+      },
     });
 
     expect((await answer).status).toBe(409);

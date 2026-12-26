@@ -10,7 +10,7 @@ import {
 } from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {PUBLIC_KEY} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -19,7 +19,6 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {findWorkspace, sleepIfIdle} from './workspace-store.ts';
 
 const SECOND = 1_000;
@@ -30,7 +29,7 @@ const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 let database: Database;
 let sql: Client;
 let cluster: FakeCluster;
-let manager: WorkspaceManager;
+let manager: TestManager;
 let reconciler: Reconciler;
 let syncs: WorkspaceSyncCoordinator;
 let revoked: string[];
@@ -61,12 +60,14 @@ beforeEach(async () => {
     database,
     cluster,
     onWorkspaceFailed: () => undefined,
+    onSchedulePaused: () => undefined,
     onWorkspaceRevoked,
     onPrepareRevoked: () => undefined,
     onPrepareFailed: () => undefined,
     onSlotsFreed: () => manager.requestSchedule(),
     intervalMs: 30 * SECOND,
     idleSleepMs: IDLE_SLEEP_MS,
+    jobTimeoutMs: 120 * MINUTE,
   });
   await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
   await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
@@ -83,7 +84,13 @@ afterEach(async () => {
 
 /** Asks the control plane, as the CLI, for an action on a workspace. */
 async function post(path: string, body?: unknown): Promise<Response> {
-  const app = createPrivateApp({database, workspaces: manager, syncs, version: 'dev'});
+  const app = createPrivateApp({
+    database,
+    workspaces: manager,
+    schedules: manager.schedules,
+    syncs,
+    version: 'dev',
+  });
   return app.request(`/v1/workspaces/${path}`, {
     method: 'POST',
     headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
@@ -107,6 +114,7 @@ async function requestAsPod(
 ): Promise<Response> {
   return createInternalApp({
     database,
+    workspaces: manager,
     github: null,
     syncs,
   }).request(`/internal/${path}`, {

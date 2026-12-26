@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {MAX_WAITING_FOR_LENGTH} from './limits.ts';
+import {MAX_JOB_FAILURE_REASON_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {ProjectNameSchema, ProjectSizeSchema, TextSchema} from './project.ts';
 
 /** The kinds of workspaces. */
@@ -78,6 +78,10 @@ export const WorkspaceSchema = z.object({
   failureReason: z.string().nullable(),
   /** The branches, in the order of the project's repos. */
   branches: z.array(WorkspaceBranchSchema),
+  /** The ID of the schedule that started it, or null if there is none or it was deleted. */
+  scheduleId: z.string().nullable().default(null),
+  /** The time at which it failed or was removed, or null while it can still run. */
+  endedAt: z.iso.datetime().nullable().default(null),
   lastActiveAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -132,6 +136,17 @@ export const WorkspaceUrlsResponseSchema = z.object({
 /** The previews of a workspace, ordered by name. They only open while it is `running`. */
 export type WorkspaceUrlsResponse = z.infer<typeof WorkspaceUrlsResponseSchema>;
 
+/** The end of a scheduled job. */
+export const JobResultSchema = z.discriminatedUnion('status', [
+  z.object({status: z.literal('succeeded')}),
+  z.object({
+    status: z.literal('failed'),
+    reason: TextSchema.trim().min(1).max(MAX_JOB_FAILURE_REASON_LENGTH),
+  }),
+]);
+/** The success of a job, or the reason why it failed. */
+export type JobResult = z.infer<typeof JobResultSchema>;
+
 /** The body of `POST /internal/report`, which a workspace's pod sends. */
 export const WorkspaceReportSchema = z.strictObject({
   /** Whether the pod finished setting itself up. */
@@ -150,6 +165,8 @@ export const WorkspaceReportSchema = z.strictObject({
   activity: z.boolean().optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
+  /** The end of a job, which is its last report. Only a workspace of the kind `job` has one. */
+  jobResult: JobResultSchema.optional(),
 });
 /** The state of a workspace, as its pod reports it. */
 export type WorkspaceReport = z.infer<typeof WorkspaceReportSchema>;

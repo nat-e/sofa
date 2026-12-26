@@ -1,6 +1,8 @@
 import {closeSync, openSync, readSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {text} from 'node:stream/consumers';
+import {CliError} from './cli-error.ts';
 
 const ENTER_KEYS = ['\r', '\n'];
 /** The keys that leave: q, Ctrl+C and Ctrl+D. */
@@ -59,6 +61,19 @@ export const processTerminal: Terminal = {
     return Promise.resolve(isEnter && retryAction !== undefined);
   },
 };
+
+/**
+ * Returns the text of a file, or of the standard input for `-`.
+ *
+ * @throws {CliError} If it cannot be read.
+ */
+export async function readTextFile(path: string, terminal: Terminal): Promise<string> {
+  try {
+    return path === '-' ? await terminal.readInput() : await readFile(path, 'utf8');
+  } catch (error) {
+    throw new CliError(`Cannot read ${path}`, {cause: error});
+  }
+}
 
 /**
  * Waits for a key that enters or leaves, and returns whether it enters. Blocks this process: Bun hangs

@@ -61,10 +61,12 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
+  const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
     syncs: new WorkspaceSyncCoordinator(),
     database,
-    workspaces: createTestManager(database, new FakeCluster()),
+    workspaces: manager,
+    schedules: manager.schedules,
     version: 'dev',
   });
 });

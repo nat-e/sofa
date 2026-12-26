@@ -126,7 +126,12 @@ describe('sofa sync <workspace>', () => {
 
 describe('sofa sync', () => {
   beforeEach(() => {
-    serve([{name: 'taxes'}, {name: 'sleepy', state: 'asleep'}, {name: 'new', state: 'starting'}]);
+    serve([
+      {name: 'taxes'},
+      {name: 'sleepy', state: 'asleep'},
+      {name: 'new', state: 'starting'},
+      {name: 'stuck-0a1b2c3d', kind: 'job'},
+    ]);
   });
 
   it('lets the user pick a workspace that runs', async () => {
@@ -155,11 +160,14 @@ describe('sofa sync', () => {
     await expect(run).rejects.toThrow('Workspace name required.');
   });
 
-  it('fails when none runs', async () => {
-    serve([{state: 'asleep'}]);
+  it.each<Partial<Workspace>>([{state: 'asleep'}, {kind: 'job'}])(
+    'fails with only %j',
+    async fields => {
+      serve([fields]);
 
-    await expect(sync()).rejects.toThrow('No running workspaces.');
-  });
+      await expect(sync()).rejects.toThrow('No running workspaces.');
+    },
+  );
 });
 
 describe('sofa sync --all', () => {
@@ -192,6 +200,13 @@ describe('sofa sync --all', () => {
 
     expect(await sync('--all')).toBe('No running workspaces.');
     expect(await sync('--all', '--json')).toBe('[]');
+  });
+
+  it('leaves out scheduled jobs', async () => {
+    serve([{name: 'taxes'}, {name: 'stuck-0a1b2c3d', kind: 'job'}]);
+
+    expect(JSON.parse(await sync('--all', '--json'))).toEqual([{ok: true, ...SYNCED}]);
+    expect(api.requests).toEqual([LIST, 'POST /v1/workspaces/taxes/sync']);
   });
 
   it('syncs four at a time', async () => {

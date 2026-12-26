@@ -9,7 +9,7 @@ import {
 } from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -27,7 +27,6 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod, buildPreparePod, buildPreparePvc, buildPvc} from './workspace-manifests.ts';
 import {createWorkspace, fillSlots} from './workspace-store.ts';
 
@@ -58,7 +57,7 @@ const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
 let database: Database;
 let sql: Client;
 let cluster: FakeCluster;
-let manager: WorkspaceManager;
+let manager: TestManager;
 let reconciler: Reconciler;
 let github: GitHubApp | null;
 let revoked: string[];
@@ -96,12 +95,14 @@ beforeEach(async () => {
     database,
     cluster,
     onWorkspaceFailed: () => undefined,
+    onSchedulePaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked,
     onPrepareFailed,
     onSlotsFreed,
     intervalMs: 30 * SECOND,
     idleSleepMs: 30 * MINUTE,
+    jobTimeoutMs: 120 * MINUTE,
   });
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);
@@ -120,6 +121,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
   const app = createPrivateApp({
     database,
     workspaces: manager,
+    schedules: manager.schedules,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });
@@ -697,11 +699,14 @@ async function requestInternal(
   body?: unknown,
 ): Promise<Response> {
   const syncs = new WorkspaceSyncCoordinator();
-  return createInternalApp({database, github, syncs}).request(`/internal/${path}`, {
-    method,
-    headers: {authorization: `Bearer ${token}`},
-    body: JSON.stringify(body),
-  });
+  return createInternalApp({database, github, syncs, workspaces: manager}).request(
+    `/internal/${path}`,
+    {
+      method,
+      headers: {authorization: `Bearer ${token}`},
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 describe('the token of a prepare', () => {

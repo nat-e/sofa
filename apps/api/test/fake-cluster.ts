@@ -1,4 +1,6 @@
+import type {PgBoss} from 'pg-boss';
 import type {Database} from '../src/database.ts';
+import {createJobQueue, startJobQueue, stopJobQueue} from '../src/job-queue.ts';
 import {
   type ClusterContainerStatus,
   type ClusterPod,
@@ -10,6 +12,8 @@ import {
   type WorkspaceCluster,
 } from '../src/k8s.ts';
 import type {OnPrepareFailed} from '../src/prepare-store.ts';
+import type {OnSchedulePaused} from '../src/schedule-failures.ts';
+import {ScheduleManager} from '../src/schedule-manager.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -232,9 +236,37 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
+  onSchedulePaused?: OnSchedulePaused;
   onSleepActivity?: () => void;
   onPrepareRevoked?: (runId: string) => void;
   onPrepareFailed?: OnPrepareFailed;
+}
+
+/** A manager of workspaces with queues and schedules of its own, which start and stop with it. */
+export class TestManager extends WorkspaceManager {
+  readonly schedules: ScheduleManager;
+  readonly queues: PgBoss;
+
+  constructor(options: ConstructorParameters<typeof WorkspaceManager>[0]) {
+    super(options);
+    const {database, boss} = options;
+    this.queues = boss;
+    this.schedules = new ScheduleManager({
+      database,
+      boss,
+      onWorkspaceQueued: () => this.requestSchedule(),
+    });
+  }
+
+  override async start(): Promise<void> {
+    await startJobQueue(this.queues);
+    await super.start();
+    await this.schedules.start();
+  }
+
+  stop(): Promise<void> {
+    return stopJobQueue(this.queues);
+  }
 }
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
@@ -244,17 +276,20 @@ export function createTestManager(
   {
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
+    onSchedulePaused = () => undefined,
     onSleepActivity,
     onPrepareRevoked,
     onPrepareFailed = () => undefined,
   }: ManagerListeners = {},
-): WorkspaceManager {
-  return new WorkspaceManager({
+): TestManager {
+  return new TestManager({
     database,
+    boss: createJobQueue(database.url),
     cluster,
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
+    onSchedulePaused,
     onSleepActivity,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
     onPrepareRevoked,

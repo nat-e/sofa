@@ -80,6 +80,7 @@ function tmuxArguments(): string[] {
 
 async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Promise<void> {
   const config: BootConfig = {
+    kind: 'task',
     repos: [],
     setupCommand: null,
     devCommand: null,

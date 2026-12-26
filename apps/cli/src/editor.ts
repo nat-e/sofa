@@ -13,27 +13,28 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 const ERROR_BANNER = /^(?:# ![^\n]*(?:\n|$))+/;
 
 /**
- * Lets the user edit YAML in `$VISUAL`, `$EDITOR` or vi, and passes the result to `save`. When `save`
- * throws a `CliError`, offers to edit the same text again, with the error at its top. Returns what
- * `save` returns, or null if the user changed nothing.
+ * Lets the user edit a text in `$VISUAL`, `$EDITOR` or vi, as a file called `fileName`, and passes the
+ * result to `save`. When `save` throws a `CliError`, offers to edit the same text again, with the error
+ * at its top. Returns what `save` returns, or null if the user changed nothing.
  *
  * @throws {CliError} If the editor fails, or the user gives up after `save` failed.
  */
-export async function editYaml<T>(
+export async function editText<T>(
+  fileName: string,
   original: string,
-  save: (yaml: string) => Promise<T>,
+  save: (text: string) => Promise<T>,
   terminal: Terminal,
 ): Promise<T | null> {
-  return withEditor(async edit => {
+  return withEditor(fileName, async edit => {
     let content = original;
     for (;;) {
-      const yaml = (await edit(content)).replace(ERROR_BANNER, '');
-      if (yaml === original) {
+      const text = (await edit(content)).replace(ERROR_BANNER, '');
+      if (text === original) {
         return null;
       }
 
       try {
-        return await save(yaml);
+        return await save(text);
       } catch (error) {
         if (!(error instanceof CliError)) {
           throw error;
@@ -41,7 +42,7 @@ export async function editYaml<T>(
         if (!(await terminal.confirm(`${error.message}\nEdit again?`))) {
           throw new CliError('Your changes were not saved', {cause: error});
         }
-        content = `${error.message.replaceAll(/^/gm, '# ! ')}\n${yaml}`;
+        content = `${error.message.replaceAll(/^/gm, '# ! ')}\n${text}`;
       }
     }
   });
@@ -52,11 +53,12 @@ export async function editYaml<T>(
  * is in a file only this user can read, deleted however `use` ends, even by a signal.
  */
 async function withEditor<T>(
+  fileName: string,
   use: (edit: (content: string) => Promise<string>) => Promise<T>,
 ): Promise<T> {
   const [command = 'vi', ...args] = editorCommand();
   const directory = mkdtempSync(join(tmpdir(), 'sofa-'));
-  const path = join(directory, 'project.yaml');
+  const path = join(directory, fileName);
   let editor: ChildProcess | undefined;
 
   const cleanUp = () => {

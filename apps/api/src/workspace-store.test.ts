@@ -8,6 +8,7 @@ import {
   authenticateWorkspace,
   createWorkspace,
   type FailableWorkspace,
+  type FailureListeners,
   fillSlots,
   findWorkspace,
   findWorkspaceByPreviewToken,
@@ -22,6 +23,7 @@ import {
 
 let database: Database;
 let onWorkspaceFailed: ReturnType<typeof vi.fn<OnWorkspaceFailed>>;
+let listeners: FailureListeners;
 let onWorkspaceWaiting: ReturnType<typeof vi.fn<OnWorkspaceWaiting>>;
 /** The workspace `taxes`, in the version in which it is `starting`. */
 let starting: FailableWorkspace;
@@ -30,6 +32,7 @@ let token: string;
 beforeEach(async () => {
   database = new Database(databaseUrl());
   onWorkspaceFailed = vi.fn<OnWorkspaceFailed>();
+  listeners = {onWorkspaceFailed, onSchedulePaused: () => undefined};
   onWorkspaceWaiting = vi.fn<OnWorkspaceWaiting>();
   await createProject(
     database,
@@ -64,12 +67,7 @@ async function run(): Promise<FailableWorkspace> {
 it('fails a running workspace, resets its agent and revokes its token', async () => {
   const workspace = await run();
 
-  const isFailed = await markWorkspaceFailed(
-    database,
-    workspace,
-    'Out of memory',
-    onWorkspaceFailed,
-  );
+  const isFailed = await markWorkspaceFailed(database, workspace, 'Out of memory', listeners);
 
   expect(isFailed).toBe(true);
   expect(await findWorkspace(database, 'taxes')).toMatchObject({
@@ -105,7 +103,7 @@ it('keeps the time of the first start only', async () => {
   const firstStartedAt = await readFirstStart();
   expect(firstStartedAt).toBeInstanceOf(Date);
 
-  await markWorkspaceFailed(database, running, 'Out of memory', onWorkspaceFailed);
+  await markWorkspaceFailed(database, running, 'Out of memory', listeners);
   await retryWorkspace(database, 'taxes');
   await fillSlots(database, async (_transaction, workspace) => {
     starting = {...workspace, state: 'starting'};
@@ -118,7 +116,7 @@ it('keeps the time of the first start only', async () => {
 it('fails a workspace once, however many notice', async () => {
   const results = await Promise.all(
     Array.from({length: 5}, () =>
-      markWorkspaceFailed(database, starting, 'Pod disappeared', onWorkspaceFailed),
+      markWorkspaceFailed(database, starting, 'Pod disappeared', listeners),
     ),
   );
 
@@ -135,9 +133,7 @@ it('leaves a workspace that has changed since alone', async () => {
   ];
 
   for (const workspace of outdated) {
-    expect(await markWorkspaceFailed(database, workspace, 'Too late', onWorkspaceFailed)).toBe(
-      false,
-    );
+    expect(await markWorkspaceFailed(database, workspace, 'Too late', listeners)).toBe(false);
   }
 
   expect(await findWorkspace(database, 'taxes')).toMatchObject({
@@ -150,7 +146,7 @@ it('leaves a workspace that has changed since alone', async () => {
 it('keeps the reason to a short line without control characters', async () => {
   const failureReason = ` Pod\r\n\tevicted:\u0000\u001b[31m ${'x'.repeat(600)}`;
 
-  await markWorkspaceFailed(database, starting, failureReason, onWorkspaceFailed);
+  await markWorkspaceFailed(database, starting, failureReason, listeners);
 
   const reason = (await findWorkspace(database, 'taxes'))?.failureReason;
   expect(reason).toBe(`Pod evicted: [31m ${'x'.repeat(600)}`.slice(0, 500));
@@ -178,7 +174,10 @@ it.each([
   },
   () => Promise.reject(new Error('No network')),
 ])('fails the workspace although the alert fails', async alert => {
-  const isFailed = await markWorkspaceFailed(database, starting, 'Pod disappeared', alert);
+  const isFailed = await markWorkspaceFailed(database, starting, 'Pod disappeared', {
+    ...listeners,
+    onWorkspaceFailed: alert,
+  });
 
   expect(isFailed).toBe(true);
   expect((await findWorkspace(database, 'taxes'))?.state).toBe('failed');
@@ -227,7 +226,7 @@ describe('recordReport', () => {
       version: starting.version + 1,
       state: 'running',
     };
-    expect(await markWorkspaceFailed(database, running, 'Lost', onWorkspaceFailed)).toBe(true);
+    expect(await markWorkspaceFailed(database, running, 'Lost', listeners)).toBe(true);
   });
 
   it.each([
@@ -253,7 +252,7 @@ describe('recordReport', () => {
     const running = await run();
     const workspace = await authenticateWorkspace(database, token);
     onWorkspaceWaiting.mockClear();
-    await markWorkspaceFailed(database, running, 'Pod disappeared', onWorkspaceFailed);
+    await markWorkspaceFailed(database, running, 'Pod disappeared', listeners);
 
     const isRecorded =
       workspace &&

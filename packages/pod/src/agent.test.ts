@@ -13,9 +13,14 @@ import type {
   WorkspaceMessage,
   WorkspaceReport,
 } from '@sofa/contract';
-import {afterEach, beforeEach, describe, expect, it, onTestFinished} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Agent, ControlPlaneError, createControlPlaneClient} from './agent.ts';
-import {AgentConnection, requestGitCredential, sendReady} from './agent-connection.ts';
+import {
+  AgentConnection,
+  requestGitCredential,
+  sendJobResult,
+  sendReady,
+} from './agent-connection.ts';
 import {type DeliveryRequest, encodeMessage, type ReloadAck, type TabState} from './protocol.ts';
 
 const CREDENTIAL: GitCredentialResponse = {
@@ -583,6 +588,105 @@ describe('reloadTabs', () => {
 
     expect(await agent.reloadTabs('a')).toEqual({reloaded: 1, deferred: 1, timedOut: 0});
     expect(performance.now() - startedAt).toBeLessThan(150);
+  });
+});
+
+describe('the result of a job', () => {
+  const failure = {status: 'failed', reason: 'Pi failed'} as const;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('is the last report, after the one that runs', async () => {
+    const first = Promise.withResolvers<void>();
+    sendReport = () => first.promise;
+    const tab = openTab('working');
+    await sendReady(socketPath);
+    await expect.poll(() => reports).toHaveLength(1);
+
+    let isAcknowledged = false;
+    const sent = sendJobResult(socketPath, {status: 'succeeded'}).then(() => {
+      isAcknowledged = true;
+    });
+    await sleep(100);
+    expect(reports).toHaveLength(1);
+    expect(isAcknowledged).toBe(false);
+    first.resolve();
+    await sent;
+
+    const result = {ready: true, agentState: 'done', jobResult: {status: 'succeeded'}};
+    expect(reports.slice(1)).toEqual([result]);
+    tab.send({state: 'idle'});
+    await sleep(100);
+    expect(reports).toHaveLength(2);
+  });
+
+  it('is reported at once, even if the report before it failed', async () => {
+    agent.close();
+    agent = createAgent();
+    await agent.listen();
+    sendReport = ({jobResult}) =>
+      jobResult ? Promise.resolve() : Promise.reject(new Error('No answer'));
+    await sendReady(socketPath);
+    await expect.poll(() => reports.length).toBeGreaterThan(0);
+
+    await sendJobResult(socketPath, failure);
+
+    expect(lastReport()).toEqual({ready: true, agentState: 'error', jobResult: failure});
+  });
+
+  it('is reported although the workspace was never ready', async () => {
+    await sendJobResult(socketPath, failure);
+
+    expect(reports).toEqual([{ready: true, agentState: 'error', jobResult: failure}]);
+    expect(readyCount).toBe(0);
+  });
+
+  it.each([null, 500, 503])('is tried again after the status %j', async status => {
+    let failures = 2;
+    sendReport = async () => {
+      if (failures-- > 0) {
+        throw status === null
+          ? new Error('No answer')
+          : new ControlPlaneError('INTERNAL_ERROR', 'Internal error', status);
+      }
+    };
+
+    await sendJobResult(socketPath, failure);
+
+    expect(reports).toHaveLength(3);
+  });
+
+  it('has arrived when the token no longer works', async () => {
+    sendReport = () => Promise.reject(new ControlPlaneError('UNAUTHORIZED', 'Revoked', 401));
+
+    await sendJobResult(socketPath, failure);
+
+    expect(reports).toHaveLength(1);
+  });
+
+  it.each([400, 404, 422])('is refused at once with the status %i', async status => {
+    sendReport = () => Promise.reject(new ControlPlaneError('REFUSED', 'Refused', status));
+
+    await expect(sendJobResult(socketPath, failure)).rejects.toThrow('Refused');
+
+    await sleep(100);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('fails when the agent stops before the control plane has it', async () => {
+    sendReport = () => new Promise(() => undefined);
+    const failed = expect(sendJobResult(socketPath, failure)).rejects.toThrow('sofa-agent stopped');
+    await expect.poll(() => reports).toHaveLength(1);
+
+    agent.close();
+
+    await failed;
   });
 });
 

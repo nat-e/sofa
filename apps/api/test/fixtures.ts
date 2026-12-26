@@ -1,5 +1,6 @@
 import {type Project, ProjectConfigSchema, type Workspace} from '@sofa/contract';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
+import type {FailureListeners} from '../src/workspace-store.ts';
 
 const DATES = {createdAt: '2026-12-25T10:00:00.000Z', updatedAt: '2026-12-25T10:00:00.000Z'};
 
@@ -56,6 +57,8 @@ export const WORKSPACE: Workspace = {
     {repo: 'watch_club', branch: 'sofa/fix-login'},
     {repo: 'docs', branch: 'main'},
   ],
+  scheduleId: null,
+  endedAt: null,
   lastActiveAt: DATES.createdAt,
   ...DATES,
 };
@@ -74,4 +77,11 @@ export const RUNTIME: WorkspaceRuntime = {
   priorityClass: 'sofa-workspace',
   volumeSizes: {small: '5Gi', large: '25Gi'},
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
+  jobTimeoutMs: 7_200_000,
+};
+
+/** Listeners that ignore the failure of a workspace. */
+export const NO_LISTENERS: FailureListeners = {
+  onWorkspaceFailed: () => undefined,
+  onSchedulePaused: () => undefined,
 };

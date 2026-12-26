@@ -25,7 +25,7 @@ export const FOREIGN_KEY_VIOLATION = '23503';
 export const RESTRICT_VIOLATION = '23001';
 
 /** The keys of the advisory locks, which all tasks of the database share. */
-export const ADVISORY_LOCKS = {fillSlots: 57, reconcile: 63} as const;
+export const ADVISORY_LOCKS = {fillSlots: 57, reconcile: 63, syncSchedules: 73} as const;
 
 /** A Prisma transaction. */
 export type Transaction = PostgresTransactionContext<Contract>;
@@ -194,6 +194,32 @@ export class Database {
       throw error;
     }
   }
+}
+
+/** Waits for an advisory lock, and holds it until the end of the transaction. */
+export async function lockInTransaction(tx: Transaction, lockKey: number): Promise<void> {
+  const key = param(lockKey, {codecId: 'pg/int4@1'});
+  await tx.execute(tx.raw.sql`SELECT pg_advisory_xact_lock(${key})`.affectedCount().build());
+}
+
+/**
+ * Runs `task` and returns its result. If it throws, undoes only what it did in the transaction, which
+ * can then continue: Postgres would otherwise refuse all that follows an error.
+ */
+export async function withSavepoint<T>(tx: Transaction, task: () => Promise<T>): Promise<T> {
+  await tx.execute(tx.raw.sql`SAVEPOINT task`.affectedCount().build());
+  // Also after a rollback, which keeps the savepoint: it would hide that of a task around this one
+  const release = () => tx.execute(tx.raw.sql`RELEASE SAVEPOINT task`.affectedCount().build());
+  let result: T;
+  try {
+    result = await task();
+  } catch (error) {
+    await tx.execute(tx.raw.sql`ROLLBACK TO SAVEPOINT task`.affectedCount().build());
+    await release();
+    throw error;
+  }
+  await release();
+  return result;
 }
 
 /** Returns what runs SQL in a transaction. Its statements can only return an `id` that is a UUID. */

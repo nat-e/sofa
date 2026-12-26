@@ -54,6 +54,18 @@ fi
 "$sofa" ls | grep "^$project-hi "
 "$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
 
+# A schedule, and a job of it
+"$sofa" schedules new "$project" morning --cron "0 9 * * 1-5" --tz Europe/Paris --prompt "Look"
+"$sofa" schedules pause "$project/morning"
+"$sofa" schedules --project "$project" | grep "^$project  morning  0 9 \* \* 1-5  Europe/Paris  0  *yes "
+job=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{print $3}')
+[[ $job =~ ^morning-[0-9a-f]{8}$ ]]
+"$sofa" ls --live --tsv | grep --quiet "^$job	$project	job	"
+"$sofa" rm "$job"
+"$sofa" schedules resume "$project/morning"
+"$sofa" schedules rm "$project/morning"
+[[ $("$sofa" schedules --project "$project") == "No schedules." ]]
+
 # The public listener knows the preview's address, but its workspace does not run
 url=$("$sofa" urls "$project-hi" | awk '/^web /{print $3}')
 [[ $url =~ ^https://web-[0-9a-f]{32}\.preview\.example$ ]]

@@ -13,19 +13,34 @@ export class CommandError extends Error {
   }
 }
 
+/** Something that runs commands. */
+export interface CommandLauncher {
+  /**
+   * Runs a command until it ends.
+   *
+   * @throws {CommandError} If it fails or is stopped.
+   */
+  run(command: string, args: readonly string[], options: {cwd: string}): Promise<void>;
+}
+
+/** Throws a `CommandError` unless a command ended well, as the `exit` event of its process says. */
+export function checkExit(command: string, code: unknown, signal: unknown): void {
+  if (code !== 0) {
+    throw new CommandError(
+      `${command} failed (${signal ?? `exit code ${code}`})`,
+      typeof code === 'number' ? code : null,
+    );
+  }
+}
+
 /**
  * A runner of commands, one after the other, with the output of this process and without an input.
  * This process stays free to do other work meanwhile, such as answering the commands' requests.
  */
-export class CommandRunner {
+export class CommandRunner implements CommandLauncher {
   private child?: ChildProcess;
   private stopSignal?: NodeJS.Signals;
 
-  /**
-   * Runs a command until it ends.
-   *
-   * @throws {CommandError} If it fails, or if `stop` was called.
-   */
   async run(command: string, args: readonly string[], {cwd}: {cwd: string}): Promise<void> {
     this.throwIfStopped();
     this.child = spawn(command, args, {cwd, stdio: ['ignore', 'inherit', 'inherit']});
@@ -37,12 +52,7 @@ export class CommandRunner {
       this.child = undefined;
     }
 
-    if (code !== 0) {
-      throw new CommandError(
-        `${command} failed (${signal ?? `exit code ${code}`})`,
-        typeof code === 'number' ? code : null,
-      );
-    }
+    checkExit(command, code, signal);
     // A command can end as if all went well when it is told to stop
     this.throwIfStopped();
   }

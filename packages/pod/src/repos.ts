@@ -3,7 +3,7 @@ import {existsSync} from 'node:fs';
 import {mkdir, rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import type {CommandRunner} from './run-command.ts';
+import type {CommandLauncher} from './run-command.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -27,7 +27,7 @@ interface RepoBranch {
 export async function checkOutLatest(
   {url, defaultBranch, branch}: RepoBranch,
   path: string,
-  runner: CommandRunner,
+  runner: CommandLauncher,
 ): Promise<void> {
   const git = (...args: string[]) => runner.run('git', args, {cwd: path});
 

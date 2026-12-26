@@ -1,5 +1,6 @@
 import {
   type CreateWorkspaceRequest,
+  type JobResult,
   type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
@@ -9,8 +10,9 @@ import {
   type WorkspaceMessage,
   type WorkspaceState,
 } from '@sofa/contract';
-import {type JobWithMetadata, PgBoss} from 'pg-boss';
+import type {JobWithMetadata, PgBoss} from 'pg-boss';
 import type {Database, SqlExecutor} from './database.ts';
+import {WORK_OPTIONS} from './job-queue.ts';
 import {
   type ClusterPod,
   ClusterRefusedError,
@@ -42,10 +44,14 @@ import {
   type WorkspaceRuntime,
 } from './workspace-manifests.ts';
 import {
+  type AuthenticatedWorkspace,
   archiveWorkspace,
   authenticateWorkspace,
+  completeJob,
   createMessage,
   createWorkspace,
+  type FailureListeners,
+  failJob,
   fillSlots,
   findSshHost,
   findStartingWorkspace,
@@ -54,7 +60,6 @@ import {
   keepsPod,
   keepsVolume,
   markWorkspaceFailed,
-  type OnWorkspaceFailed,
   retryWorkspace,
   sleepWorkspace,
   type WorkspaceVersion,
@@ -74,11 +79,6 @@ const PREPARE_START_QUEUE = 'project.prepare-start';
 
 /** The time a request waits for Kubernetes. A deletion that takes longer is left to `CLEANUP_QUEUE`. */
 const INLINE_TIMEOUT_MS = 2_000;
-
-/** The time running jobs get to finish: less than the 30 seconds Kubernetes gives the API to stop. */
-const STOP_TIMEOUT_MS = 20_000;
-
-const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
 
 /** The retries of a job that starts a pod. */
 const START_OPTIONS = {
@@ -107,14 +107,14 @@ interface PrepareSchedule {
   timezone: string;
 }
 
-interface WorkspaceManagerOptions {
+interface WorkspaceManagerOptions extends FailureListeners {
   database: Database;
+  /** The queues, which must have started before the manager does. */
+  boss: PgBoss;
   cluster: WorkspaceCluster;
   runtime: WorkspaceRuntime;
   /** The callback invoked when the token of a workspace stops working for good. */
   onWorkspaceRevoked?: (workspaceId: string) => void;
-  /** The listener for each workspace that cannot start. */
-  onWorkspaceFailed: OnWorkspaceFailed;
   /** The callback invoked when a workspace begins to sleep, or must wake once it has. */
   onSleepActivity?: () => void;
   prepareSchedule: PrepareSchedule;
@@ -134,7 +134,7 @@ export class WorkspaceManager {
   private readonly cluster: WorkspaceCluster;
   private readonly runtime: WorkspaceRuntime;
   private readonly onWorkspaceRevoked: (workspaceId: string) => void;
-  private readonly onWorkspaceFailed: OnWorkspaceFailed;
+  private readonly failureListeners: FailureListeners;
   private readonly onSleepActivity: () => void;
   private readonly prepareSchedule: PrepareSchedule;
   private readonly onPrepareRevoked: (runId: string) => void;
@@ -144,33 +144,27 @@ export class WorkspaceManager {
 
   constructor({
     database,
+    boss,
     cluster,
     runtime,
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
+    onSchedulePaused,
     onSleepActivity = () => undefined,
     prepareSchedule,
     onPrepareRevoked = () => undefined,
     onPrepareFailed,
   }: WorkspaceManagerOptions) {
     this.database = database;
+    this.boss = boss;
     this.cluster = cluster;
     this.runtime = runtime;
     this.onWorkspaceRevoked = onWorkspaceRevoked;
-    this.onWorkspaceFailed = onWorkspaceFailed;
+    this.failureListeners = {onWorkspaceFailed, onSchedulePaused};
     this.onSleepActivity = onSleepActivity;
     this.prepareSchedule = prepareSchedule;
     this.onPrepareRevoked = onPrepareRevoked;
     this.onPrepareFailed = onPrepareFailed;
-
-    this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
-    // Without a listener, a lost connection would crash Node
-    this.boss.on('error', error => {
-      log.error('Job queue failed', {error});
-    });
-    this.boss.on('warning', warning => {
-      log.warn('Job queue', {warning});
-    });
   }
 
   /** Whether jobs run. */
@@ -178,13 +172,8 @@ export class WorkspaceManager {
     return this.hasStarted;
   }
 
-  /**
-   * Starts to run jobs, once Postgres answers. Until then, new workspaces stay queued. Rejects if
-   * `stop` is called first.
-   */
+  /** Starts to run jobs. Until then, new workspaces stay queued. */
   async start(): Promise<void> {
-    await this.boss.start({attempts: Number.MAX_SAFE_INTEGER});
-
     // One job runs and one waits, so that what changes during a run is not missed
     for (const queue of [SCHEDULE_QUEUE, CLEANUP_QUEUE]) {
       await this.boss.createQueue(queue, {policy: 'stately'});
@@ -236,11 +225,6 @@ export class WorkspaceManager {
     this.hasStarted = true;
   }
 
-  /** Waits for the running jobs, then disconnects. */
-  async stop(): Promise<void> {
-    await this.boss.stop({timeout: STOP_TIMEOUT_MS});
-  }
-
   /**
    * Creates a workspace, which starts when there is a slot for it. Returns null if its project does
    * not exist.
@@ -260,7 +244,8 @@ export class WorkspaceManager {
    * Queues a failed workspace again, which then starts on the volume it had. Returns it, or null if
    * there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it has not failed, or Sofa or its project is paused.
+   * @throws {WorkspaceRefusalError} If it is a job or has not failed, or Sofa or its project is
+   *     paused.
    * @throws {DatabaseUnavailableError}
    */
   async retry(idOrName: string): Promise<Workspace | null> {
@@ -275,7 +260,7 @@ export class WorkspaceManager {
    * Puts a running workspace to sleep: its pod stops, and its volume stays. The reconciler ends the
    * sleep once the pod is gone. Returns the workspace, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it has no pod to stop.
+   * @throws {WorkspaceRefusalError} If it is a job, or has no pod to stop.
    * @throws {DatabaseUnavailableError}
    */
   async sleep(idOrName: string): Promise<Workspace | null> {
@@ -314,8 +299,8 @@ export class WorkspaceManager {
    * Stores a message to a workspace's Pi, and wakes the workspace if needed. Returns the message, or
    * null if there is no workspace with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or
-   *     its project is paused.
+   * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
+   *     Sofa or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async sendMessage(idOrName: string, text: string): Promise<WorkspaceMessage | null> {
@@ -344,16 +329,39 @@ export class WorkspaceManager {
   async remove(idOrName: string): Promise<Workspace | null> {
     const result = await archiveWorkspace(this.database, idOrName);
     if (result?.isChanged) {
-      this.onWorkspaceRevoked(result.workspace.id);
-      try {
-        await this.deleteSoon(result.workspace.id);
-      } catch (error) {
-        // The workspace is archived whatever happens to its pod
-        log.error('Workspace not deleted', {workspaceId: result.workspace.id, error});
-      }
-      await this.requestSchedule();
+      await this.releaseResources(result.workspace.id);
     }
     return result?.workspace ?? null;
+  }
+
+  /**
+   * Ends a job with the result that its pod reported, and deletes its pod. Archives one that succeeded
+   * and deletes its volume too. One that failed counts for its schedule, and keeps its volume. Returns
+   * false, and does nothing, if the token of the pod was revoked.
+   *
+   * @throws {DatabaseUnavailableError}
+   */
+  async finishJob(job: AuthenticatedWorkspace, result: JobResult): Promise<boolean> {
+    const hasEnded =
+      result.status === 'succeeded'
+        ? await completeJob(this.database, job)
+        : await failJob(this.database, job, result.reason, this.failureListeners);
+    if (hasEnded) {
+      await this.releaseResources(job.id);
+    }
+    return hasEnded;
+  }
+
+  /** Gives up what a workspace that ended no longer needs: its credentials, resources and slot. */
+  private async releaseResources(workspaceId: string): Promise<void> {
+    this.onWorkspaceRevoked(workspaceId);
+    try {
+      await this.deleteSoon(workspaceId);
+    } catch (error) {
+      // The workspace has ended whatever happens to its pod
+      log.error('Workspace not deleted', {workspaceId, error});
+    }
+    await this.requestSchedule();
   }
 
   /**
@@ -398,7 +406,7 @@ export class WorkspaceManager {
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
    * with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it does not run.
+   * @throws {WorkspaceRefusalError} If it is a job, or does not run.
    * @throws {WorkspaceUnreachableError}
    * @throws {DatabaseUnavailableError}
    */
@@ -407,7 +415,13 @@ export class WorkspaceManager {
     if (!host) {
       return null;
     }
-    const {id, name, state, sshHostPublicKey} = host;
+    const {id, name, kind, state, sshHostPublicKey} = host;
+    if (kind === 'job') {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_ATTACHABLE',
+        `Workspace ${name} is a scheduled job, which nobody can attach to`,
+      );
+    }
     if (state !== 'running') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
@@ -476,7 +490,7 @@ export class WorkspaceManager {
         this.database,
         {...version, state: 'starting'},
         error.message,
-        this.onWorkspaceFailed,
+        this.failureListeners,
       );
       if (isFailed) {
         this.onWorkspaceRevoked(version.id);

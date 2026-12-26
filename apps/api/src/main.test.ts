@@ -17,6 +17,7 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
+import {createSchedule, spawnScheduledWorkspace} from './schedule-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 type Listener = 'public' | 'private' | 'internal';
@@ -122,6 +123,30 @@ async function createStartingWorkspace(): Promise<string> {
   }
 }
 
+/** Creates a schedule whose job, after two that failed, waits for its pod. Returns the pod's token. */
+async function createThirdJob(): Promise<string> {
+  const database = new Database(databaseUrl());
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    const schedule = await createSchedule(database, {
+      project: 'life',
+      name: 'taxes',
+      cron: '0 9 * * *',
+      timeZone: 'UTC',
+      prompt: 'Look',
+    });
+    await sql.query('UPDATE "Schedule" SET "failuresInARow" = 2');
+    const job = await spawnScheduledWorkspace(database, schedule?.id ?? '', {trigger: 'user'});
+    await fillSlots(database, async () => undefined);
+    return (await issueToken(database, {id: job?.id ?? '', version: 2})) ?? '';
+  } finally {
+    await sql.end();
+    await database.close();
+  }
+}
+
 /** Requests a prepare of a project, whose pod cannot start as the tests have no Kubernetes. */
 async function requestFailingPrepare(): Promise<void> {
   const database = new Database(databaseUrl());
@@ -202,7 +227,15 @@ describe('with Postgres', () => {
     api = await startApi();
 
     for (const listener of ['public', 'internal'] as const) {
-      for (const path of ['/', '/healthz', '/readyz', '/v1/status', '/v1/projects', '/v1/inbox']) {
+      for (const path of [
+        '/',
+        '/healthz',
+        '/readyz',
+        '/v1/status',
+        '/v1/projects',
+        '/v1/schedules',
+        '/v1/inbox',
+      ]) {
         const response = await api.get(listener, path);
         expect(response.status).toBe(404);
         expect(await response.json()).toEqual({error: {code: 'NOT_FOUND', message: 'Not found'}});
@@ -225,6 +258,25 @@ describe('with Postgres', () => {
         kind: 'workspace_waiting',
         subject: 'life (life)',
       },
+    ]);
+  });
+
+  it('alerts the user to a job that fails and to the pause of its schedule, without the reason', async () => {
+    api = await startApi();
+    const token = await createThirdJob();
+
+    const jobResult = {status: 'failed', reason: 'Secret reason'} as const;
+    const response = await api.report(token, {agentState: 'error', jobResult});
+
+    expect(response.status).toBe(200);
+    const alert = {time: expect.any(String), level: 'info', message: 'Alert'};
+    await expect.poll(loggedAlerts).toEqual([
+      {
+        ...alert,
+        kind: 'workspace_failed',
+        subject: expect.stringMatching(/^taxes-[0-9a-f]{8} \(life\)$/),
+      },
+      {...alert, kind: 'schedule_paused', subject: 'taxes (life)'},
     ]);
   });
 
@@ -366,14 +418,16 @@ it('refuses to start with dotfiles that no workspace may have', () => {
   expect(stderr).toContain('Invalid SOFA_CHEZMOI_REPO');
 });
 
-it.each(['30s', '0', '-1', '2147483648'])('refuses to start with the interval "%s"', interval => {
-  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
-    env: {...process.env, SOFA_RECONCILE_INTERVAL_MS: interval},
-    encoding: 'utf8',
-  });
+describe.each(['SOFA_RECONCILE_INTERVAL_MS', 'SOFA_JOB_TIMEOUT_MS'])('%s', variable => {
+  it.each(['30s', '0', '-1', '2147483648'])('refuses to start with "%s"', milliseconds => {
+    const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+      env: {...process.env, [variable]: milliseconds},
+      encoding: 'utf8',
+    });
 
-  expect(status).toBe(1);
-  expect(stderr).toContain(`Invalid SOFA_RECONCILE_INTERVAL_MS "${interval}"`);
+    expect(status).toBe(1);
+    expect(stderr).toContain(`Invalid ${variable} "${milliseconds}"`);
+  });
 });
 
 it.each(['30m', '0', '-1', '1.5', '', '9'.repeat(16)])(

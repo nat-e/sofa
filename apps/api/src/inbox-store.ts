@@ -2,6 +2,7 @@ import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import type {InboxItem, InboxItemKind, WorkspaceKind} from '@sofa/contract';
 import type {Database} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
+import {MAX_FAILURES_IN_A_ROW} from './schedule-failures.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -27,6 +28,7 @@ const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
   listFailedWorkspaces,
   listProposedWorkspaces,
   listFailedPrepares,
+  listPausedSchedules,
 ];
 
 /**
@@ -60,10 +62,16 @@ async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {
 async function listFailedWorkspaces(client: Client): Promise<InboxItem[]> {
   const rows = await selectWorkspaces(client)
     .where({state: 'failed'})
-    .select('id', 'name', 'kind', 'failureReason', 'updatedAt')
+    .select('id', 'name', 'kind', 'failureReason', 'endedAt', 'updatedAt')
     .all();
   return rows.map(row =>
-    workspaceItem('workspace_failed', row, toDetail(row.failureReason), row.updatedAt),
+    // Those that failed before Sofa stored when have no such time
+    workspaceItem(
+      'workspace_failed',
+      row,
+      toDetail(row.failureReason),
+      row.endedAt ?? row.updatedAt,
+    ),
   );
 }
 
@@ -89,6 +97,24 @@ async function listFailedPrepares(client: Client): Promise<InboxItem[]> {
     project: name,
     workspaceKind: null,
     detail: toDetail(prepareError),
+    since: updatedAt.toISOString(),
+  }));
+}
+
+/** Returns the schedules that failures paused. The user knows about those they paused themselves. */
+async function listPausedSchedules(client: Client): Promise<InboxItem[]> {
+  const rows = await client.orm.public.Schedule.where({paused: true})
+    .where(({failuresInARow}) => failuresInARow.gte(MAX_FAILURES_IN_A_ROW))
+    .select('id', 'name', 'failuresInARow', 'updatedAt')
+    .include('project', project => project.select('name'))
+    .all();
+  return rows.map(({id, name, failuresInARow, updatedAt, project}) => ({
+    kind: 'schedule_paused',
+    id,
+    name,
+    project: project?.name ?? null,
+    workspaceKind: null,
+    detail: `${failuresInARow} failures in a row`,
     since: updatedAt.toISOString(),
   }));
 }

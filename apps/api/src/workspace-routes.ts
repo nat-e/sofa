@@ -125,7 +125,14 @@ export function createWorkspaceRoutes(
     if (!workspace) {
       return workspaceNotFound(c, idOrName);
     }
-    const {id, name, state} = workspace;
+    const {id, name, kind, state} = workspace;
+    // It has no tmux or Pi tab to reload
+    if (kind === 'job') {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_SYNCABLE',
+        `Workspace ${name} is a scheduled job, which cannot sync`,
+      );
+    }
     if (state !== 'running') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }

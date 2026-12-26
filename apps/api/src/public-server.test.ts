@@ -14,7 +14,7 @@ import {ProjectConfigSchema} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {NO_LISTENERS, PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -1035,14 +1035,12 @@ describe('WebSockets', () => {
       },
     });
     const failing = await openWebSocket();
-    await markWorkspaceFailed(
-      database,
-      {id, version: 3, state: 'running'},
-      'Out of memory',
-      ({workspaceId}) => {
+    await markWorkspaceFailed(database, {id, version: 3, state: 'running'}, 'Out of memory', {
+      ...NO_LISTENERS,
+      onWorkspaceFailed({workspaceId}) {
         publicServer.revokeWorkspace(workspaceId);
       },
-    );
+    });
     await readAll(failing);
     await expect.poll(() => podSockets.size).toBe(0);
     expect((await send()).status).toBe(503);

@@ -20,6 +20,7 @@ import {log} from './log.ts';
 import {authenticatePrepare} from './prepare-store.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
+import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   type AuthenticatedWorkspace,
   ackMessage,
@@ -41,6 +42,8 @@ interface InternalAppOptions {
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
   syncs: WorkspaceSyncCoordinator;
+  /** The manager that ends the scheduled jobs. */
+  workspaces: WorkspaceManager;
   /** Does nothing by default. */
   onWorkspaceWaiting?: OnWorkspaceWaiting;
 }
@@ -50,6 +53,7 @@ export function createInternalApp({
   database,
   github,
   syncs,
+  workspaces,
   onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
@@ -105,7 +109,14 @@ export function createInternalApp({
       return invalidBody(c, 'Invalid report', body.errors);
     }
     const workspace = c.get('workspace');
-    const isRecorded = await recordReport(database, workspace, body.value, onWorkspaceWaiting);
+    const {jobResult} = body.value;
+    if (jobResult && workspace.kind !== 'job') {
+      const details = [{path: 'jobResult', message: 'Only a scheduled job has a result'}];
+      return invalidBody(c, 'Invalid report', details);
+    }
+    const isRecorded = jobResult
+      ? await workspaces.finishJob(workspace, jobResult)
+      : await recordReport(database, workspace, body.value, onWorkspaceWaiting);
     return isRecorded ? c.json({ok: true}) : unauthorized(c);
   });
 

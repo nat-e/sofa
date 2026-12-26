@@ -1,3 +1,4 @@
+import type {WorkspaceKind} from '@sofa/contract';
 import {ADVISORY_LOCKS, type Database} from './database.ts';
 import {
   type ClusterContainerStatus,
@@ -26,14 +27,15 @@ import {
   WORKSPACE_CONTAINER_NAME,
 } from './workspace-manifests.ts';
 import {
+  archiveFailedJob,
   completeSleepingWorkspace,
   type FailableWorkspace,
+  type FailureListeners,
   isIdle,
   isPodOfWorkspace,
   keepsVolume,
   listWorkspaceVersions,
   markWorkspaceFailed,
-  type OnWorkspaceFailed,
   sleepIfIdle,
   type WorkspaceSnapshot,
 } from './workspace-store.ts';
@@ -55,13 +57,14 @@ const SLEEPING_GRACE_MS = 2_000;
 /** The time a deletion can take. The next pass repeats one that failed. */
 const DELETE_TIMEOUT_MS = 2_000;
 
+/** The time that the volume of a failed job stays, for the user to find out why it failed. */
+const FAILED_JOB_RETENTION_MS = 7 * 24 * 60 * 60_000;
+
 type FailableState = FailableWorkspace['state'];
 
-interface ReconcilerOptions {
+interface ReconcilerOptions extends FailureListeners {
   database: Database;
   cluster: WorkspaceCluster;
-  /** The listener for each workspace that a pass finds failed. */
-  onWorkspaceFailed: OnWorkspaceFailed;
   /** The callback invoked when the token of a workspace that falls asleep stops working. */
   onWorkspaceRevoked: (workspaceId: string) => void;
   /** The callback invoked when the token of a prepare that ended stops working. */
@@ -74,13 +77,16 @@ interface ReconcilerOptions {
   intervalMs: number;
   /** The time without work or key presses after which a workspace falls asleep. */
   idleSleepMs: number;
+  /** The time that a scheduled job can take, from the creation of its pod. */
+  jobTimeoutMs: number;
 }
 
 /**
  * A loop that compares the workspaces and prepares with their pods and volumes in the cluster. It
  * fails the workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to
  * sleep, and ends their sleep once their pod is gone. It ends each prepare, whose copy new workspaces
- * then clone if it succeeded. It deletes the pods and volumes that nothing needs.
+ * then clone if it succeeded. It archives failed jobs after 7 days, and deletes the pods and volumes
+ * that nothing needs.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
@@ -223,8 +229,8 @@ export class Reconciler {
   }
 
   /**
-   * Brings the state of each workspace that should have a pod in line with that pod. Returns whether
-   * any freed its slot.
+   * Brings the state of each workspace that should have a pod in line with that pod, and archives the
+   * jobs that failed long ago, also in `workspaces`. Returns whether any freed its slot.
    */
   private async updateWorkspaces(
     workspaces: Map<string, WorkspaceSnapshot>,
@@ -245,6 +251,15 @@ export class Reconciler {
         hasFreedSlot = await this.continueSleep(workspace, pod, listedAt);
       } else if (state === 'starting' || state === 'running') {
         hasFreedSlot = await this.checkHealth({...workspace, state}, pod, listedAt);
+      } else if (isExpiredJob(workspace, listedAt)) {
+        if (await archiveFailedJob(this.options.database, workspace)) {
+          log.info('Failed job archived', {workspaceId: workspace.id});
+          workspaces.set(workspace.id, {
+            ...workspace,
+            state: 'archived',
+            version: workspace.version + 1,
+          });
+        }
       }
       hasFreedSlots ||= hasFreedSlot;
     }
@@ -260,11 +275,11 @@ export class Reconciler {
     namesake: ClusterPod | null,
     listedAt: number,
   ): Promise<boolean> {
-    const {database, onWorkspaceFailed, onWorkspaceRevoked, idleSleepMs} = this.options;
+    const {database, onWorkspaceRevoked, idleSleepMs, jobTimeoutMs} = this.options;
     const {id, version, state} = workspace;
     const pod = namesake && isPodOfWorkspace(workspace, namesake.startVersion) ? namesake : null;
     const failureReason = pod
-      ? findPodFailure(pod, state, listedAt)
+      ? findPodFailure(pod, workspace, listedAt, jobTimeoutMs)
       : findMissingPodFailure(state, listedAt - workspace.updatedAt.getTime());
 
     if (failureReason !== null) {
@@ -272,7 +287,7 @@ export class Reconciler {
         database,
         {id, version, state},
         failureReason,
-        onWorkspaceFailed,
+        this.options,
       );
       if (isFailed && pod) {
         await this.deletePod(pod);
@@ -465,6 +480,16 @@ function wasReplacedSince({preparedAt}: ProjectPrepares, cutoff: number): boolea
   return preparedAt !== null && preparedAt.getTime() > cutoff;
 }
 
+/** Returns whether a workspace is a job that failed so long ago that its volume can go. */
+function isExpiredJob({kind, state, endedAt}: WorkspaceSnapshot, listedAt: number): boolean {
+  return (
+    kind === 'job' &&
+    state === 'failed' &&
+    endedAt !== null &&
+    listedAt - endedAt.getTime() >= FAILED_JOB_RETENTION_MS
+  );
+}
+
 /** Returns why a workspace without a pod failed, or null if its pod can still appear. */
 function findMissingPodFailure(state: FailableState, unchangedMs: number): string | null {
   if (state === 'running') {
@@ -474,14 +499,42 @@ function findMissingPodFailure(state: FailableState, unchangedMs: number): strin
 }
 
 /** Returns why a workspace with this pod failed, or null if it runs or can still become ready. */
-function findPodFailure(pod: ClusterPod, state: FailableState, listedAt: number): string | null {
-  // A start waits for an old pod to stop, however long that one ran
-  const waitingSince = pod.deletionTimestamp ?? pod.createdAt;
-  const isLate = state === 'starting' && listedAt - waitingSince.getTime() > READY_TIMEOUT_MS;
-  return (
-    classifyPodFailure(pod, state) ??
-    (isLate ? 'Workspace did not become ready within 5 minutes' : null)
-  );
+function findPodFailure(
+  pod: ClusterPod,
+  {kind, state}: {kind: WorkspaceKind; state: FailableState},
+  listedAt: number,
+  jobTimeoutMs: number,
+): string | null {
+  const isJob = kind === 'job';
+  // Kubernetes stops a job at the same limit as this API, which may have been down meanwhile
+  if (isJob && pod.phase === 'Failed' && pod.reason === 'DeadlineExceeded') {
+    return describeJobTimeout(jobTimeoutMs);
+  }
+  const failure = classifyPodFailure(pod, state);
+  if (failure !== null) {
+    return failure;
+  }
+
+  if (state === 'starting') {
+    // A start waits for an old pod to stop, however long that one ran
+    const waitingSince = pod.deletionTimestamp ?? pod.createdAt;
+    return listedAt - waitingSince.getTime() > READY_TIMEOUT_MS
+      ? 'Workspace did not become ready within 5 minutes'
+      : null;
+  }
+  const isOverdue = isJob && listedAt - pod.createdAt.getTime() > jobTimeoutMs;
+  return isOverdue ? describeJobTimeout(jobTimeoutMs) : null;
+}
+
+/** Returns the failure of a job that took longer than its limit, such as 2 hours. */
+function describeJobTimeout(jobTimeoutMs: number): string {
+  const hours = new Intl.NumberFormat('en', {
+    style: 'unit',
+    unit: 'hour',
+    unitDisplay: 'long',
+    maximumSignificantDigits: 2,
+  });
+  return `Job timed out after ${hours.format(jobTimeoutMs / 3_600_000)}`;
 }
 
 /**
@@ -507,7 +560,11 @@ export function classifyPodFailure(pod: ClusterPod, state: FailableState): strin
   if (pod.phase === 'Failed') {
     const failure =
       pod.reason === 'Evicted' ? 'Pod evicted' : `Pod failed (${pod.reason ?? 'Failed'})`;
-    return pod.message ? `${failure}: ${pod.message}` : failure;
+    if (pod.message) {
+      return `${failure}: ${pod.message}`;
+    }
+    // The pod of a job fails with its container, and does not say more
+    return (pod.reason === null ? describeExit(init, main) : null) ?? failure;
   }
   if (pod.phase === 'Succeeded') {
     return 'Pod exited unexpectedly';
@@ -525,6 +582,11 @@ export function classifyPodFailure(pod: ClusterPod, state: FailableState): strin
     return `Container ${blocked.name} failed to start (${blocked.waitingReason})`;
   }
 
+  return describeExit(init, main);
+}
+
+/** Returns why the first or the main container of a workspace has stopped, or null if neither has. */
+function describeExit(init?: ClusterContainerStatus, main?: ClusterContainerStatus): string | null {
   // An exit code of 0 is the success of the init container
   const initExitCode = init && (init.terminatedExitCode || init.lastTerminatedExitCode);
   if (initExitCode) {

@@ -3,9 +3,10 @@ import {once} from 'node:events';
 import {existsSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {BootConfigSchema} from '@sofa/contract';
+import {type BootConfig, BootConfigSchema} from '@sofa/contract';
 import {sendReady} from '../agent-connection.ts';
 import {setUpWorkspace} from '../boot.ts';
+import {Job} from '../job.ts';
 import {SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {stopTmux} from '../shutdown.ts';
@@ -14,9 +15,8 @@ import {type SshServer, startSshServer} from '../ssh-server.ts';
 const AGENT_START_TIMEOUT_MS = 10_000;
 
 let isShuttingDown = false;
-let sshServer: SshServer | undefined;
 
-/** Stops this process because another one did, for Kubernetes to restart the container. */
+/** Ends this process because another one did. Kubernetes then restarts the container, or fails the job. */
 function exitAfter(name: string, reason: unknown): void {
   if (isShuttingDown) {
     return;
@@ -37,17 +37,29 @@ void agentExit.then(([code, signal]) => {
   exitAfter('sofa-agent', signal ?? code);
 });
 
-/** Ends everything in the workspace, and then this process. Does nothing when called again. */
-async function shutDown(signal: NodeJS.Signals): Promise<void> {
+/**
+ * Ends what `stopWork` stops, then `sofa-agent`, and then this process with this code. Does nothing
+ * when called again.
+ */
+async function shutDown(stopWork: () => Promise<unknown>, exitCode = 0): Promise<void> {
   if (isShuttingDown) {
     return;
   }
   isShuttingDown = true;
-  console.info(`Shutting down (${signal})`);
-  await stopTmux();
+  await stopWork();
   agent.kill();
-  await Promise.all([agentExit, sshServer?.stop()]);
-  process.exit(0);
+  await agentExit;
+  process.exit(exitCode);
+}
+
+/** Shuts down when Kubernetes stops the pod. */
+function shutDownOnSignal(stopWork: () => Promise<unknown>): void {
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      console.info(`Shutting down (${signal})`);
+      void shutDown(stopWork);
+    });
+  }
 }
 
 const deadline = Date.now() + AGENT_START_TIMEOUT_MS;
@@ -63,22 +75,46 @@ const {env} = process;
 delete env.SOFA_WORKSPACE_TOKEN;
 delete env.SOFA_BOOT_CONFIG;
 
-await setUpWorkspace(config, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
-// Until tmux runs, nothing needs a clean end, and a signal can end this process at once
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    void shutDown(signal);
-  });
+if (config.kind === 'job') {
+  await runJob(config);
+} else {
+  await startWorkspace(config);
 }
 
-if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
-  sshServer = await startSshServer({
-    workspaceName: requiredVariable('SOFA_WORKSPACE_NAME'),
-    gatewayPublicKey: env.SOFA_GATEWAY_SSH_PUBLIC_KEY,
-  });
-  void sshServer.exited.then(reason => {
-    exitAfter('sshd', reason);
-  });
+/** Runs a scheduled job, and then ends this process: with an error if its result is not known. */
+async function runJob(jobConfig: BootConfig): Promise<void> {
+  const job = new Job(jobConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+  const stop = () => job.stop();
+  shutDownOnSignal(stop);
+  let exitCode = 0;
+  try {
+    await job.run();
+  } catch (error) {
+    console.error('Could not report the result of the job', error);
+    exitCode = 1;
+  }
+  await shutDown(stop, exitCode);
 }
-await sendReady(SOCKET_PATH, {sshHostPublicKey: sshServer?.hostPublicKey});
-console.info('Workspace ready');
+
+/** Sets up a workspace for the user, which runs until Kubernetes stops the pod. */
+async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
+  let sshServer: SshServer | undefined;
+  await setUpWorkspace(workspaceConfig, {chezmoiRepo: env.SOFA_CHEZMOI_REPO});
+  // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
+  shutDownOnSignal(async () => {
+    await stopTmux();
+    await sshServer?.stop();
+  });
+
+  if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
+    sshServer = await startSshServer({
+      workspaceName: requiredVariable('SOFA_WORKSPACE_NAME'),
+      gatewayPublicKey: env.SOFA_GATEWAY_SSH_PUBLIC_KEY,
+    });
+    void sshServer.exited.then(reason => {
+      exitAfter('sshd', reason);
+    });
+  }
+  await sendReady(SOCKET_PATH, {sshHostPublicKey: sshServer?.hostPublicKey});
+  console.info('Workspace ready');
+}

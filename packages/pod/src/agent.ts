@@ -12,6 +12,8 @@ import {
   GitCredentialRequestSchema,
   type GitCredentialResponse,
   GitCredentialResponseSchema,
+  type JobResult,
+  JobResultSchema,
   SshEd25519PublicKeySchema,
   type TabReloads,
   type WorkspaceMessage,
@@ -25,6 +27,7 @@ import {
   type DeliveryRequest,
   encodeMessage,
   type GitCredentialReply,
+  type JobResultReply,
   type MessageAck,
   parseJson,
   type Readiness,
@@ -42,10 +45,13 @@ const RELOAD_TIMEOUT_MS = 2_000;
 export class ControlPlaneError extends Error {
   override readonly name = 'ControlPlaneError';
   readonly code: string;
+  /** The HTTP status of a refusal, or null for an invalid answer. */
+  readonly status: number | null;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, status: number | null = null) {
     super(message);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -68,6 +74,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
   }),
   z.object({type: z.literal('git-credential'), ...GitCredentialRequestSchema.shape}),
+  z.object({type: z.literal('job-result'), result: JobResultSchema}),
 ]) satisfies z.ZodType<AgentMessage>;
 
 /** The states of a tab, from the one that needs the user most. */
@@ -137,6 +144,8 @@ interface AgentOptions {
  * Gives the messages from the control plane to the first tab, or else to the one that has been
  * connected longest, in order and at least once.
  *
+ * Gives the control plane the result of a scheduled job, which is the last report.
+ *
  * Also asks the tabs to reload their config, and gets Git credentials for the pod's other processes,
  * which do not have the workspace's token.
  */
@@ -154,7 +163,10 @@ export class Agent {
   /** The time of the last key press seen, and of the last one that was reported. */
   private lastInputSec = 0;
   private reportedInputSec = 0;
-  private isReady = false;
+  /** Whether the reports have begun. */
+  private isReporting = false;
+  /** The end of the job, with the process that waits until the control plane knows. */
+  private finishedJob?: {socket: Socket; result: JobResult};
   private isClosed = false;
   private pollTimer?: NodeJS.Timeout;
   private isDelivering = false;
@@ -293,10 +305,14 @@ export class Agent {
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
       void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
-    } else if (!this.isReady) {
-      this.isReady = true;
+    } else if (message.type === 'job-result') {
+      this.finishedJob = {socket, result: message.result};
+      this.wait.abort();
+      // A job can fail before the workspace is ready
+      this.startReports({});
+    } else if (!this.isReporting) {
       this.options.onReady();
-      void this.reportForever(message);
+      this.startReports(message);
     }
   }
 
@@ -386,11 +402,25 @@ export class Agent {
     }
   }
 
-  /** Reports one state after the other, so that an older one never arrives last. */
+  private startReports(readiness: Readiness): void {
+    if (!this.isReporting) {
+      this.isReporting = true;
+      void this.reportForever(readiness);
+    }
+  }
+
+  /**
+   * Reports one state after the other, so that an older one never arrives last. The result of a job
+   * waits for its turn too, and ends the reports.
+   */
   private async reportForever({sshHostPublicKey}: Readiness): Promise<void> {
     const {controlPlane, debounceMs, heartbeatMs, retryMs} = this.options;
     while (!this.isClosed) {
       this.wait = new AbortController();
+      if (this.finishedJob) {
+        await this.reportJobResult(this.finishedJob);
+        return;
+      }
       this.reported = this.summarizeTabs();
       const {state, waitingFor, hasActiveTab} = this.reported;
       const inputSec = this.lastInputSec;
@@ -417,6 +447,35 @@ export class Agent {
       }
     }
   }
+
+  /** Reports the result of a job until the control plane answers, and tells the process that waits. */
+  private async reportJobResult({
+    socket,
+    result,
+  }: {
+    socket: Socket;
+    result: JobResult;
+  }): Promise<void> {
+    const {controlPlane, retryMs} = this.options;
+    const agentState = result.status === 'succeeded' ? 'done' : 'error';
+    while (!this.isClosed) {
+      try {
+        await controlPlane.sendReport({ready: true, agentState, jobResult: result});
+        send(socket, {ok: true});
+        return;
+      } catch (error) {
+        console.error('Could not report the result of the job', error);
+        const status = error instanceof ControlPlaneError ? error.status : null;
+        if (status !== null && status >= 400 && status < 500) {
+          // The job has ended for the control plane if the token is revoked, such as when the answer
+          // to an earlier try was lost. Any other refusal would come again
+          send(socket, status === 401 ? {ok: true} : toAgentError(error));
+          return;
+        }
+      }
+      await sleep(retryMs);
+    }
+  }
 }
 
 /** Answers a credential request without rejecting, as the process that asks gets the error. */
@@ -435,7 +494,7 @@ export async function answerCredentialRequest(
 }
 
 /** Sends a message to a process, unless it is gone. */
-function send(socket: Socket, message: GitCredentialReply | TabDirective): void {
+function send(socket: Socket, message: GitCredentialReply | JobResultReply | TabDirective): void {
   if (socket.writable) {
     socket.write(encodeMessage(message));
   }
@@ -477,6 +536,7 @@ export function createControlPlaneClient(apiUrl: string, token: string): Control
       throw new ControlPlaneError(
         error?.code ?? 'CONTROL_PLANE_ERROR',
         error?.message ?? `The control plane answered HTTP ${response.status}`,
+        response.status,
       );
     }
     return answer;
