@@ -19,6 +19,7 @@ import {
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   type WorkspaceReport,
+  WorkspaceReportSchema,
 } from '@sofa/contract';
 import {z} from 'zod';
 import {
@@ -34,6 +35,7 @@ import {
   type ReloadAck,
   type SyncTokensReply,
   type TabDirective,
+  type TabOutput,
   type TabState,
 } from './protocol.ts';
 
@@ -69,6 +71,12 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('reload-ack'),
     syncId: z.string(),
     status: z.enum(['reloading', 'deferred']),
+  }),
+  z.object({
+    type: z.literal('output'),
+    // A report that the control plane refuses would hold back the states too
+    text: WorkspaceReportSchema.shape.lastOutput.unwrap(),
+    primary: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('ready'),
@@ -143,7 +151,8 @@ interface AgentOptions {
 /**
  * Collects the state of every Pi tab from a Unix socket, and reports the most urgent one: once the
  * workspace is ready, then on each change, after key presses and regularly. A tab counts for as long as
- * it is connected.
+ * it is connected. Adds to one report what Pi said at the end of its last run, in the first tab or, while
+ * that is closed, in any tab.
  *
  * Gives the messages from the control plane to the first tab, or else to the one that has been
  * connected longest, in order and at least once.
@@ -164,6 +173,8 @@ export class Agent {
   });
   private readonly options: Required<AgentOptions>;
   private reported: Summary = {state: 'idle', hasActiveTab: false};
+  /** What Pi said at the end of its last run, until the control plane has it. */
+  private unreportedOutput?: string;
   /** The time of the last key press seen, or null until tmux has answered. */
   private lastInputSec: number | null = null;
   /** The time up to which key presses were reported, or came before the first answer of tmux. */
@@ -309,6 +320,8 @@ export class Agent {
       this.receiveAck(socket, message);
     } else if (message.type === 'reload-ack') {
       this.reloads.get(socket)?.(message);
+    } else if (message.type === 'output') {
+      this.receiveOutput(message);
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
       void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
@@ -323,6 +336,14 @@ export class Agent {
       this.options.onReady();
       this.checkInput();
       this.startReports(message);
+    }
+  }
+
+  /** Reports what Pi said soon, unless the first tab is open and it comes from another one. */
+  private receiveOutput({text, primary = false}: TabOutput): void {
+    if (primary || ![...this.tabs.values()].some(tab => tab.primary)) {
+      this.unreportedOutput = text;
+      this.wait.abort();
     }
   }
 
@@ -453,6 +474,7 @@ export class Agent {
       const {state, waitingFor, hasActiveTab} = this.reported;
       const inputSec = this.lastInputSec ?? 0;
       const hasInput = inputSec > this.reportedInputSec;
+      const lastOutput = this.unreportedOutput;
       let delayMs = heartbeatMs;
       try {
         await controlPlane.sendReport({
@@ -462,14 +484,20 @@ export class Agent {
           waitingFor: waitingFor ?? null,
           activity: hasActiveTab || hasInput,
           ...(hasInput ? {userActivity: true} : {}),
+          ...(lastOutput === undefined ? {} : {lastOutput}),
           sshHostPublicKey,
         });
         // Otherwise, the first answer of tmux may have come during the report
         if (hasInput) {
           this.reportedInputSec = inputSec;
         }
+        this.forgetOutput(lastOutput);
       } catch (error) {
         console.error('Could not report', error);
+        if (error instanceof ControlPlaneError && error.status === 400) {
+          // An older API refuses the field, which must not hold back the states
+          this.forgetOutput(lastOutput);
+        }
         delayMs = retryMs;
       }
 
@@ -478,6 +506,13 @@ export class Agent {
       if (signal.aborted) {
         await sleep(debounceMs);
       }
+    }
+  }
+
+  /** Leaves an output out of the next reports, unless a newer one has replaced it. */
+  private forgetOutput(output: string | undefined): void {
+    if (this.unreportedOutput === output) {
+      this.unreportedOutput = undefined;
     }
   }
 

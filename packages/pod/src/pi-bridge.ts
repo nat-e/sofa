@@ -1,9 +1,14 @@
 import {readFileSync} from 'node:fs';
 import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
 import type {AgentState} from '@sofa/contract';
-import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
+import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
-import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE, type TabState} from './protocol.ts';
+import {
+  INITIAL_PROMPT_VARIABLE,
+  PRIMARY_TAB_VARIABLE,
+  type TabOutput,
+  type TabState,
+} from './protocol.ts';
 
 /** The file with the project's instructions, which only exists when there are some. */
 export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
@@ -28,7 +33,7 @@ interface BridgeOptions {
 
 /**
  * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, reloads Pi's config when it asks,
- * and adds the project's instructions to its prompt. Does nothing in a Pi that is not a tab, such as a
+ * and adds the project's instructions to its prompt, or that this is the project's desk. Does nothing in a Pi that is not a tab, such as a
  * subagent.
  */
 export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
@@ -42,10 +47,14 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
   const deliveredIds = new Set<string>();
   let instructions: string | undefined;
+  /** What to tell Pi about its workspace, if that is a desk. */
+  let deskPrompt: string | undefined;
   let isBusy = false;
   let isPrompting = false;
   let question: string | undefined;
   let hasFailed = false;
+  /** The start of Pi's last answer in this run, if it has any text. */
+  let lastAnswer: string | undefined;
   let isReloadPending = false;
   let isReloading = false;
   /** The state that `sofa-agent` knows, or gets once this tab is connected. */
@@ -63,9 +72,9 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     connection?.send(tabState);
   }
 
-  /** Returns the state with whether this is the workspace's first tab. */
-  function withPrimary(state: TabState): TabState {
-    return isPrimary ? {...state, primary: true} : state;
+  /** Returns what this tab sends with whether it is the workspace's first one. */
+  function withPrimary<Sent extends TabState | TabOutput>(sent: Sent): Sent {
+    return isPrimary ? {...sent, primary: true} : sent;
   }
 
   /** Gives Pi a message, once. Returns whether Pi has it. */
@@ -190,9 +199,12 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup' && ctx.model !== undefined;
     openingPromptDeadline = hasOpeningPrompt ? Date.now() + OPENING_PROMPT_TIMEOUT_MS : 0;
     messageRunDeadline = 0;
+    lastAnswer = undefined;
     tabState = withPrimary({state: 'idle'});
     connect();
     instructions = readOptionalFile(instructionsPath);
+    deskPrompt =
+      env.SOFA_WORKSPACE_KIND === 'desk' ? describeDesk(env.SOFA_PROJECT_NAME) : undefined;
 
     for (const channel of SUBAGENT_START_CHANNELS) {
       unsubscribe.push(
@@ -240,9 +252,14 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     openingPromptDeadline = 0;
     messageRunDeadline = 0;
     hasFailed = false;
+    lastAnswer = undefined;
     report('working');
+    const {sections} = event.systemPromptOptions;
     if (instructions !== undefined) {
-      event.systemPromptOptions.sections.project_instructions = instructions;
+      sections.project_instructions = instructions;
+    }
+    if (deskPrompt !== undefined) {
+      sections.sofa_desk = deskPrompt;
     }
   });
   pi.on('agent_start', () => {
@@ -254,6 +271,9 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   pi.on('message_end', event => {
     if (event.message.role === 'assistant') {
       hasFailed = event.message.stopReason === 'error';
+      lastAnswer = cleanAnswer(
+        event.message.content.map(block => (block.type === 'text' ? block.text : '')).join(''),
+      );
     }
   });
 
@@ -279,7 +299,11 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       report(subagents.size > 0 ? 'background' : 'idle');
     } else {
       report(settledState());
+      if (lastAnswer !== undefined) {
+        connection?.sendOutput(withPrimary({text: lastAnswer}));
+      }
     }
+    lastAnswer = undefined;
     reloadSoon();
   });
 
@@ -297,6 +321,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       stop();
     }
     subagents.clear();
+    lastAnswer = undefined;
     isReloadPending = false;
     isReloading = false;
     context = undefined;
@@ -305,16 +330,30 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   });
 }
 
+/** Returns what Pi knows about the desk that it runs in. */
+function describeDesk(projectName = ''): string {
+  return `This workspace is the desk of the project ${projectName}. The user keeps it open to ask questions, to plan, and to follow the work in the project's other workspaces. Its repos are on their default branches.`;
+}
+
 /** Returns a question on one line, short enough for the control plane, or undefined if it is blank. */
 function cleanQuestion(title = ''): string | undefined {
-  const line = title
-    .replaceAll(/[\p{Cc}\s]+/gu, ' ')
+  return cutText(title.replaceAll(/[\p{Cc}\s]+/gu, ' '), MAX_WAITING_FOR_LENGTH);
+}
+
+/** Returns the start of an answer that the control plane can store, or undefined if it is blank. */
+function cleanAnswer(text: string): string | undefined {
+  return cutText(text.replaceAll('\0', ''), MAX_LAST_OUTPUT_LENGTH);
+}
+
+/** Returns the start of a text without spaces around it, or undefined if it is blank. */
+function cutText(text: string, maxLength: number): string | undefined {
+  const start = text
     .trim()
-    .slice(0, MAX_WAITING_FOR_LENGTH)
+    .slice(0, maxLength)
     // The first half of a character that was cut in two
     .replace(/[\uD800-\uDBFF]$/, '')
     .trimEnd();
-  return line || undefined;
+  return start || undefined;
 }
 
 function subagentId(data: unknown): string | undefined {

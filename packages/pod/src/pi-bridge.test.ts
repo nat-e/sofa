@@ -7,11 +7,11 @@ import {createInterface} from 'node:readline';
 import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promises';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
-import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
+import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {AgentMessageSchema} from './agent.ts';
 import {bridgePi} from './pi-bridge.ts';
-import {encodeMessage, type MessageAck} from './protocol.ts';
+import {encodeMessage, type MessageAck, type TabOutput} from './protocol.ts';
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
@@ -108,6 +108,8 @@ let server: Server;
 let connectionCount: number;
 /** The states received so far, with the question of `waiting` ones. */
 let states: string[];
+/** What Pi said at the end of its runs so far, as `sofa-agent` got it. */
+let outputs: TabOutput[];
 /** The answers to messages so far. */
 let acks: MessageAck[];
 /** The connections of the tabs so far. */
@@ -115,7 +117,13 @@ let sockets: Socket[];
 let pi: FakePi;
 
 beforeEach(async () => {
-  for (const name of ['PI_SESSION_ID', 'SOFA_PRIMARY_TAB', 'SOFA_INITIAL_PROMPT']) {
+  for (const name of [
+    'PI_SESSION_ID',
+    'SOFA_PRIMARY_TAB',
+    'SOFA_INITIAL_PROMPT',
+    'SOFA_WORKSPACE_KIND',
+    'SOFA_PROJECT_NAME',
+  ]) {
     vi.stubEnv(name, undefined);
   }
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
@@ -124,6 +132,8 @@ beforeEach(async () => {
   // Not shared, as a connection of the last test may close during this one
   const received: string[] = [];
   states = received;
+  const receivedOutputs: TabOutput[] = [];
+  outputs = receivedOutputs;
   const receivedAcks: MessageAck[] = [];
   acks = receivedAcks;
   sockets = [];
@@ -137,6 +147,11 @@ beforeEach(async () => {
       const message = AgentMessageSchema.parse(JSON.parse(line));
       if (message.type === 'message-ack') {
         receivedAcks.push({id: message.id, ok: message.ok});
+        return;
+      }
+      if (message.type === 'output') {
+        const {type: _type, ...output} = message;
+        receivedOutputs.push(output);
         return;
       }
       if (message.type === 'reload-ack') {
@@ -172,6 +187,15 @@ async function startSession(): Promise<void> {
   pi.emit('session_start', {reason: 'startup'});
   await expect.poll(() => states).toEqual(['idle']);
   states.length = 0;
+}
+
+/** Ends an answer of Pi with these texts, between which it thinks. */
+function answer(...texts: string[]): void {
+  const content = texts.flatMap(text => [
+    {type: 'thinking', thinking: 'Hm'},
+    {type: 'text', text},
+  ]);
+  pi.emit('message_end', {message: {role: 'assistant', stopReason: 'stop', content}});
 }
 
 function startRun() {
@@ -212,7 +236,7 @@ describe('in a tab', () => {
     startRun();
     pi.emit('agent_start');
     pi.emit('tool_execution_start');
-    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'stop'}});
+    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'stop', content: []}});
     pi.emit('agent_settled', {aborted: false});
 
     await expect.poll(() => states).toEqual(['working', 'done']);
@@ -220,16 +244,66 @@ describe('in a tab', () => {
 
   it('reports an error only if the last answer has one', async () => {
     startRun();
-    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'error'}});
+    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'error', content: []}});
     pi.emit('message_end', {message: {role: 'toolResult'}});
     pi.emit('agent_settled', {aborted: false});
     await expect.poll(() => states).toEqual(['working', 'error']);
 
     startRun();
-    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'error'}});
-    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'stop'}});
+    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'error', content: []}});
+    pi.emit('message_end', {message: {role: 'assistant', stopReason: 'stop', content: []}});
     pi.emit('agent_settled', {aborted: false});
     await expect.poll(() => states).toEqual(['working', 'error', 'working', 'done']);
+  });
+
+  it('sends the last answer once the run has settled', async () => {
+    startRun();
+    answer('Let me look');
+    pi.emit('message_end', {message: {role: 'toolResult', content: []}});
+    answer(' It works', ' now.\0\n');
+    await nextTurn();
+    expect(outputs).toEqual([]);
+    pi.emit('agent_settled', {aborted: false});
+    await expect.poll(() => outputs).toEqual([{text: 'It works now.'}]);
+
+    // Nothing new was said
+    pi.emit('agent_settled', {aborted: false});
+    startRun();
+    pi.emit('agent_settled', {aborted: false});
+    startRun();
+    answer('Too late');
+    pi.emit('agent_settled', {aborted: true});
+    startRun();
+    answer('Let me look');
+    answer(' ');
+    pi.emit('agent_settled', {aborted: false});
+    startRun();
+    answer('Done');
+    pi.emit('agent_settled', {aborted: false});
+    await expect.poll(() => outputs).toEqual([{text: 'It works now.'}, {text: 'Done'}]);
+  });
+
+  it('forgets what the last run said when another one starts', async () => {
+    startRun();
+    answer('Old');
+    startRun();
+    pi.emit('agent_settled', {aborted: false});
+    startRun();
+    answer('New');
+    pi.emit('agent_settled', {aborted: false});
+
+    await expect.poll(() => outputs).toEqual([{text: 'New'}]);
+  });
+
+  it('cuts a long answer between two characters', async () => {
+    const start = 'a'.repeat(MAX_LAST_OUTPUT_LENGTH - 1);
+    for (const text of [`${start}😀`, `${start}bc`]) {
+      startRun();
+      answer(text);
+      pi.emit('agent_settled', {aborted: false});
+    }
+
+    await expect.poll(() => outputs).toEqual([{text: start}, {text: `${start}b`}]);
   });
 
   it('is idle after the user aborts', async () => {
@@ -519,6 +593,54 @@ it('adds the instructions of the project to the prompt of each run', async () =>
 
   expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
   expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
+});
+
+describe('at the desk of a project', () => {
+  beforeEach(() => {
+    vi.stubEnv('SOFA_WORKSPACE_KIND', 'desk');
+    vi.stubEnv('SOFA_PROJECT_NAME', 'watch_club');
+  });
+
+  it('tells Pi so in each run, next to the instructions', async () => {
+    writeFileSync(instructionsPath, 'Be brief.\n');
+    await startSession();
+
+    for (const sections of [startRun(), startRun()]) {
+      expect(sections).toEqual({
+        project_instructions: 'Be brief.\n',
+        sofa_desk: expect.stringContaining('the desk of the project watch_club'),
+      });
+    }
+  });
+
+  it('tells nothing to a subagent, or to a Pi that one of its tools started', () => {
+    pi.mode = 'print';
+    pi.emit('session_start', {reason: 'startup'});
+    expect(startRun()).toEqual({});
+
+    pi.mode = 'tui';
+    vi.stubEnv('PI_SESSION_ID', 'parent');
+    pi.emit('session_start', {reason: 'startup'});
+    expect(startRun()).toEqual({});
+  });
+});
+
+it('says nothing about a desk in a task', async () => {
+  vi.stubEnv('SOFA_WORKSPACE_KIND', 'task');
+  await startSession();
+
+  expect(startRun()).toEqual({});
+});
+
+it('says with an answer that it comes from the first tab', async () => {
+  vi.stubEnv('SOFA_PRIMARY_TAB', '1');
+  pi.emit('session_start', {reason: 'startup'});
+  await expect.poll(() => states).toEqual(['idle (first tab)']);
+  startRun();
+  answer('Done');
+  pi.emit('agent_settled', {aborted: false});
+
+  await expect.poll(() => outputs).toEqual([{text: 'Done', primary: true}]);
 });
 
 it('says in each state that it is the first tab', async () => {

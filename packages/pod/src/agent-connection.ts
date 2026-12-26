@@ -12,6 +12,7 @@ import {
   type Readiness,
   type ReloadAck,
   type TabDirective,
+  type TabOutput,
   type TabState,
 } from './protocol.ts';
 
@@ -61,6 +62,14 @@ export class AgentConnection {
     this.line = line;
     // A new connection starts with the current state
     this.write(line);
+  }
+
+  /**
+   * Sends what Pi said at the end of a run. Lost without a connection, as a later one must not repeat what
+   * may be old by then.
+   */
+  sendOutput(output: TabOutput): void {
+    this.write(encodeMessage({type: 'output', ...output}));
   }
 
   /** Answers a request to reload, and calls `onSent` once the answer has left this process. */
