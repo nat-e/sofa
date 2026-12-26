@@ -216,8 +216,12 @@ it('matches the contract, and can migrate again, next to the tables of the jobs'
   execFileSync('prisma', ['db', 'migrate', '--no-advance-ref'], {stdio: 'pipe'});
 });
 
-it('migrates workspaces that have run, so that they never start from a prepared copy', async () => {
-  const name = `sofa_test_backfill_${process.pid}`;
+/** Runs `test` with a new database that has the migrations up to this one, and what adds the others. */
+async function withOldDatabase(
+  lastMigration: string,
+  test: (old: Client, migrate: () => void) => Promise<void>,
+): Promise<void> {
+  const name = `sofa_test_old_${process.pid}`;
   const url = new URL(databaseUrl());
   url.pathname = name;
   const migrate = (...args: string[]) => {
@@ -229,8 +233,19 @@ it('migrates workspaces that have run, so that they never start from a prepared 
   await sql.query(`CREATE DATABASE ${name}`);
   const old = new Client({connectionString: url.href});
   try {
-    migrate('--to', '20261225T2302_add_sleep_wake_and_messages');
+    migrate('--to', lastMigration);
     await old.connect();
+    await test(old, () => {
+      migrate();
+    });
+  } finally {
+    await old.end();
+    await sql.query(`DROP DATABASE ${name} WITH (FORCE)`);
+  }
+}
+
+it('migrates workspaces that have run, so that they never start from a prepared copy', async () => {
+  await withOldDatabase('20261225T2302_add_sleep_wake_and_messages', async (old, migrate) => {
     await old.query(
       `INSERT INTO "Project" (id, name, "createdAt", "updatedAt")
        VALUES ('${PROJECT_ID}', 'life', now(), now())`,
@@ -248,8 +263,45 @@ it('migrates workspaces that have run, so that they never start from a prepared 
       `SELECT state FROM "Workspace" WHERE "firstStartedAt" = "createdAt" ORDER BY state`,
     );
     expect(rows.map(({state}) => state)).toEqual(['asleep', 'running', 'sleeping']);
-  } finally {
-    await old.end();
-    await sql.query(`DROP DATABASE ${name} WITH (FORCE)`);
-  }
+  });
+});
+
+it('gives projects the resources of their size, and does not change when they were edited', async () => {
+  const lastMigration = '20261226T1052_add_limits_and_auto_wake_tracking';
+  await withOldDatabase(lastMigration, async (old, migrate) => {
+    const updatedAt = new Date('2026-01-01T00:00:00Z');
+    await old.query(
+      `INSERT INTO "Project" (id, name, size, "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), size, size, $1, $1 FROM unnest(ARRAY['small', 'large']) size`,
+      [updatedAt],
+    );
+    await old.query('INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())');
+
+    migrate();
+
+    const {rows} = await old.query(
+      `SELECT name, "cpuRequest", "memoryRequest", "cpuLimit", "memoryLimit", storage, "updatedAt"
+       FROM "Project" ORDER BY name DESC`,
+    );
+    expect(rows).toEqual([
+      {
+        name: 'small',
+        cpuRequest: '100m',
+        memoryRequest: '128Mi',
+        cpuLimit: null,
+        memoryLimit: '1Gi',
+        storage: '5Gi',
+        updatedAt,
+      },
+      {
+        name: 'large',
+        cpuRequest: '250m',
+        memoryRequest: '256Mi',
+        cpuLimit: null,
+        memoryLimit: '8Gi',
+        storage: '25Gi',
+        updatedAt,
+      },
+    ]);
+  });
 });

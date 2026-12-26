@@ -278,7 +278,7 @@ describe('POST /v1/projects/:name/prepare', () => {
     ['services', {services: PROJECT.services}],
     ['a setup command', {setupCommand: 'make'}],
   ])('accepts a project that only has %s', async (_name, fields) => {
-    await request('PUT', 'life', {name: 'life', ...fields});
+    await request('PUT', 'life', {...LIFE, ...fields});
 
     expect((await request('POST', 'life/prepare')).status).toBe(202);
   });

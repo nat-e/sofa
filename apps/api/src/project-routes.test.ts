@@ -9,7 +9,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {projectConfig, RESOURCES} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -125,7 +125,10 @@ describe('POST /v1/projects', () => {
   });
 
   it('fills in the defaults', async () => {
-    const response = await request('POST', '/v1/projects', {name: 'life'});
+    const response = await request('POST', '/v1/projects', {
+      name: 'life',
+      resources: RESOURCES,
+    });
 
     expect(await response.json()).toMatchObject(LIFE);
   });
@@ -373,7 +376,7 @@ describe.each([
 
   it('reports every invalid field', async () => {
     const response = await request(method, path, {
-      name: 'life',
+      ...LIFE,
       servcies: [],
       previews: [{name: 'web', port: 0}],
     });
