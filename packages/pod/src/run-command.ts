@@ -1,0 +1,61 @@
+import {type ChildProcess, spawn} from 'node:child_process';
+import {once} from 'node:events';
+
+/** An error thrown when a command fails, or is stopped. */
+export class CommandError extends Error {
+  override readonly name = 'CommandError';
+  /** The code it exited with, or null if a signal ended it. */
+  readonly exitCode: number | null;
+
+  constructor(message: string, exitCode: number | null) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+/**
+ * A runner of commands, one after the other, with the output of this process and without an input.
+ * This process stays free to do other work meanwhile, such as answering the commands' requests.
+ */
+export class CommandRunner {
+  private child?: ChildProcess;
+  private stopSignal?: NodeJS.Signals;
+
+  /**
+   * Runs a command until it ends.
+   *
+   * @throws {CommandError} If it fails, or if `stop` was called.
+   */
+  async run(command: string, args: readonly string[], {cwd}: {cwd: string}): Promise<void> {
+    this.throwIfStopped();
+    this.child = spawn(command, args, {cwd, stdio: ['ignore', 'inherit', 'inherit']});
+    let code: unknown;
+    let signal: unknown;
+    try {
+      [code, signal] = await once(this.child, 'exit');
+    } finally {
+      this.child = undefined;
+    }
+
+    if (code !== 0) {
+      throw new CommandError(
+        `${command} failed (${signal ?? `exit code ${code}`})`,
+        typeof code === 'number' ? code : null,
+      );
+    }
+    // A command can end as if all went well when it is told to stop
+    this.throwIfStopped();
+  }
+
+  /** Passes a signal on to the command that runs, and lets no other one start. */
+  stop(signal: NodeJS.Signals): void {
+    this.stopSignal = signal;
+    this.child?.kill(signal);
+  }
+
+  private throwIfStopped(): void {
+    if (this.stopSignal) {
+      throw new CommandError(`Stopped by ${this.stopSignal}`, null);
+    }
+  }
+}

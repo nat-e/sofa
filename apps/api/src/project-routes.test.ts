@@ -110,6 +110,7 @@ describe('POST /v1/projects', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       preparedAt: null,
       prepareError: null,
+      prepareState: 'idle',
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -159,6 +160,7 @@ describe('GET /v1/projects', () => {
       paused,
       preparedAt: null,
       prepareError: null,
+      prepareState: 'idle',
       createdAt,
       updatedAt,
     });
@@ -199,6 +201,7 @@ describe('PUT /v1/projects/:name', () => {
       id,
       preparedAt: '2026-01-01T00:00:00.000Z',
       prepareError: 'Failed',
+      prepareState: 'idle',
       createdAt,
       updatedAt: expect.any(String),
     });
@@ -245,6 +248,55 @@ describe('PUT /v1/projects/:name', () => {
       validationError({path: 'name', message: 'Project name cannot be changed'}),
     );
     expect(await read('life')).toEqual(project);
+  });
+});
+
+it('never shows the token or the runs of a prepare', async () => {
+  await store(WATCH_CLUB);
+  await sql.query(
+    `UPDATE "Project" SET "prepareTokenHash" = 'secret-hash', "preparedRunId" = $1,
+       "preparingRunId" = $2, "preparingStartedAt" = now(), "prepareRequest" = 'fresh'`,
+    [crypto.randomUUID(), crypto.randomUUID()],
+  );
+
+  const list = await (await request('GET', '/v1/projects')).json();
+  const answers = [
+    await read('watch_club'),
+    list.projects[0],
+    // Ends the run, so it comes last
+    await (await request('PUT', '/v1/projects/watch_club', WATCH_CLUB)).json(),
+  ];
+
+  for (const project of answers) {
+    for (const column of [
+      'prepareTokenHash',
+      'prepareRequest',
+      'preparedRunId',
+      'preparingRunId',
+      'preparingStartedAt',
+    ]) {
+      expect(project).not.toHaveProperty(column);
+    }
+    expect(JSON.stringify(project)).not.toContain('secret-hash');
+  }
+});
+
+it.each([
+  ['idle', null, null],
+  ['queued', 'incremental', null],
+  ['running', null, crypto.randomUUID()],
+  // Another one follows
+  ['running', 'fresh', crypto.randomUUID()],
+])('shows that the prepare is %s', async (prepareState, prepareRequest, runId) => {
+  await store(LIFE);
+  await sql.query('UPDATE "Project" SET "prepareRequest" = $1, "preparingRunId" = $2', [
+    prepareRequest,
+    runId,
+  ]);
+
+  expect(await read('life')).toMatchObject({prepareState});
+  expect(await (await request('GET', '/v1/projects')).json()).toMatchObject({
+    projects: [{prepareState}],
   });
 });
 

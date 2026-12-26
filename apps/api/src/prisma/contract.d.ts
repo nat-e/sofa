@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'af11b28f01e8bb8aef4dce5341c057664eb37612c1db025f8f1283c8ec9654de'>;
+  StorageHashBase<'4d7905716490f6e9b1af819939261ae73ae91633c72139447317e5272b187e3e'>;
 export type ExecutionHash =
   ExecutionHashBase<'b64e6e0790c05851a1376137d1b3a1b4229f762f291338eda766b5cf84eea956'>;
 export type ProfileHash =
@@ -294,6 +294,10 @@ type FieldTypeOverrides = {
   readonly public: {
     readonly models: {
       readonly Project: {
+        readonly prepareRequest: {
+          readonly output: 'incremental' | 'fresh';
+          readonly input: 'incremental' | 'fresh';
+        };
         readonly size: { readonly output: 'small' | 'large'; readonly input: 'small' | 'large' };
       };
       readonly Repo: {
@@ -354,6 +358,10 @@ export type FieldInputTypes = FieldTypesFromDomain<
 type ColumnTypeOverrides = {
   readonly public: {
     readonly Project: {
+      readonly prepareRequest: {
+        readonly output: 'incremental' | 'fresh';
+        readonly input: 'incremental' | 'fresh';
+      };
       readonly size: { readonly output: 'small' | 'large'; readonly input: 'small' | 'large' };
     };
     readonly Repo: {
@@ -436,7 +444,12 @@ export namespace Models {
     name: FieldOutputTypes['public']['Project']['name'];
     paused: FieldOutputTypes['public']['Project']['paused'];
     prepareError: FieldOutputTypes['public']['Project']['prepareError'];
+    prepareRequest: FieldOutputTypes['public']['Project']['prepareRequest'];
+    prepareTokenHash: FieldOutputTypes['public']['Project']['prepareTokenHash'];
     preparedAt: FieldOutputTypes['public']['Project']['preparedAt'];
+    preparedRunId: FieldOutputTypes['public']['Project']['preparedRunId'];
+    preparingRunId: FieldOutputTypes['public']['Project']['preparingRunId'];
+    preparingStartedAt: FieldOutputTypes['public']['Project']['preparingStartedAt'];
     readToolsUrl: FieldOutputTypes['public']['Project']['readToolsUrl'];
     secretName: FieldOutputTypes['public']['Project']['secretName'];
     setupCommand: FieldOutputTypes['public']['Project']['setupCommand'];
@@ -497,6 +510,7 @@ export namespace Models {
     agentState: FieldOutputTypes['public']['Workspace']['agentState'];
     createdAt: FieldOutputTypes['public']['Workspace']['createdAt'];
     failureReason: FieldOutputTypes['public']['Workspace']['failureReason'];
+    firstStartedAt: FieldOutputTypes['public']['Workspace']['firstStartedAt'];
     id: FieldOutputTypes['public']['Workspace']['id'];
     kind: FieldOutputTypes['public']['Workspace']['kind'];
     lastActiveAt: FieldOutputTypes['public']['Workspace']['lastActiveAt'];
@@ -735,7 +749,38 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly prepareRequest: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly prepareTokenHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly preparedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly preparedRunId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly preparingRunId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly preparingStartedAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: true;
@@ -785,7 +830,12 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['name'] }];
+              uniques: readonly [
+                { readonly columns: readonly ['name'] },
+                { readonly columns: readonly ['prepareTokenHash'] },
+                { readonly columns: readonly ['preparedRunId'] },
+                { readonly columns: readonly ['preparingRunId'] },
+              ];
               indexes: readonly [];
               foreignKeys: readonly [];
             };
@@ -1096,6 +1146,13 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly firstStartedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
@@ -1299,6 +1356,10 @@ type ContractBase = Omit<
                 'error',
               ];
             };
+            readonly PrepareMode: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['incremental', 'fresh'];
+            };
             readonly ProjectSize: {
               readonly kind: 'valueSet';
               readonly values: readonly ['small', 'large'];
@@ -1498,7 +1559,31 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly prepareRequest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly prepareTokenHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly preparedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly preparedRunId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly preparingRunId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly preparingStartedAt: {
                 readonly nullable: true;
                 readonly type: {
                   readonly kind: 'scalar';
@@ -1590,7 +1675,12 @@ type ContractBase = Omit<
                 readonly name: { readonly column: 'name' };
                 readonly paused: { readonly column: 'paused' };
                 readonly prepareError: { readonly column: 'prepareError' };
+                readonly prepareRequest: { readonly column: 'prepareRequest' };
+                readonly prepareTokenHash: { readonly column: 'prepareTokenHash' };
                 readonly preparedAt: { readonly column: 'preparedAt' };
+                readonly preparedRunId: { readonly column: 'preparedRunId' };
+                readonly preparingRunId: { readonly column: 'preparingRunId' };
+                readonly preparingStartedAt: { readonly column: 'preparingStartedAt' };
                 readonly readToolsUrl: { readonly column: 'readToolsUrl' };
                 readonly secretName: { readonly column: 'secretName' };
                 readonly setupCommand: { readonly column: 'setupCommand' };
@@ -1866,6 +1956,14 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly firstStartedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
@@ -1974,6 +2072,7 @@ type ContractBase = Omit<
                 readonly agentState: { readonly column: 'agentState' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly failureReason: { readonly column: 'failureReason' };
+                readonly firstStartedAt: { readonly column: 'firstStartedAt' };
                 readonly id: { readonly column: 'id' };
                 readonly kind: { readonly column: 'kind' };
                 readonly lastActiveAt: { readonly column: 'lastActiveAt' };
@@ -2048,6 +2147,13 @@ type ContractBase = Omit<
               { readonly name: 'error'; readonly value: 'error' },
             ];
           };
+          readonly PrepareMode: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'incremental'; readonly value: 'incremental' },
+              { readonly name: 'fresh'; readonly value: 'fresh' },
+            ];
+          };
           readonly ProjectSize: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
@@ -2094,6 +2200,10 @@ type ContractBase = Omit<
             { readonly name: 'waiting'; readonly value: 'waiting' },
             { readonly name: 'done'; readonly value: 'done' },
             { readonly name: 'error'; readonly value: 'error' },
+          ];
+          readonly PrepareMode: readonly [
+            { readonly name: 'incremental'; readonly value: 'incremental' },
+            { readonly name: 'fresh'; readonly value: 'fresh' },
           ];
           readonly ProjectSize: readonly [
             { readonly name: 'small'; readonly value: 'small' },

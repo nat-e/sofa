@@ -59,6 +59,8 @@ function createReconciler(intervalMs = 30 * SECOND): Reconciler {
     cluster,
     onWorkspaceFailed,
     onWorkspaceRevoked: () => undefined,
+    onPrepareRevoked: () => undefined,
+    onPrepareFailed: () => undefined,
     onSlotsFreed,
     intervalMs,
     idleSleepMs: 30 * MINUTE,
@@ -70,7 +72,12 @@ function ago(milliseconds: number): Date {
 }
 
 function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>): ClusterPod {
-  const start = {version: startVersion, token: `token-${id}`, previewToken: PREVIEW_TOKEN};
+  const start = {
+    version: startVersion,
+    token: `token-${id}`,
+    previewToken: PREVIEW_TOKEN,
+    preparedRunId: null,
+  };
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }
 
@@ -144,6 +151,7 @@ const POD: ClusterPod = {
   podIp: '10.0.0.1',
   reason: null,
   message: null,
+  pvcClaimNames: [],
   ...withContainer('none', {}),
 };
 

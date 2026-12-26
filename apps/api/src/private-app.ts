@@ -67,7 +67,7 @@ export function createPrivateApp({
   app.get('/v1/inbox', async c =>
     c.json({items: await listInbox(database)} satisfies InboxResponse),
   );
-  app.route('/v1/projects', createProjectRoutes(database));
+  app.route('/v1/projects', createProjectRoutes(database, workspaces));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
 
   return app;

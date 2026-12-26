@@ -403,6 +403,7 @@ it('drops unknown fields from responses, so older CLIs accept newer ones', () =>
     id: '0197f3a0-0000-7000-8000-000000000000',
     preparedAt: null,
     prepareError: null,
+    prepareState: 'idle',
     createdAt: '2026-12-25T10:00:00.000Z',
     updatedAt: '2026-12-25T10:00:00.000Z',
   };

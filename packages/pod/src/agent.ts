@@ -88,17 +88,21 @@ interface Summary {
   hasActiveTab: boolean;
 }
 
+/** The source of the credentials that a pod gives Git. */
+export interface GitCredentialClient {
+  getGitCredential(request: GitCredentialRequest): Promise<GitCredentialResponse>;
+}
+
 /**
  * The control plane, as a workspace sees it. Every method rejects with a `ControlPlaneError` if it
  * refuses the request, and with another error if it does not answer.
  */
-export interface ControlPlaneClient {
+export interface ControlPlaneClient extends GitCredentialClient {
   sendReport(report: WorkspaceReport): Promise<void>;
   /** Returns the messages that wait for Pi, oldest first. */
   listMessages(): Promise<WorkspaceMessage[]>;
   /** Tells that Pi has a message, which `listMessages` then leaves out. */
   ackMessage(id: string): Promise<void>;
-  getGitCredential(request: GitCredentialRequest): Promise<GitCredentialResponse>;
 }
 
 interface AgentOptions {
@@ -288,22 +292,11 @@ export class Agent {
       this.reloads.get(socket)?.(message);
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
-      void this.answerGitCredential(socket, {host, path});
+      void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
     } else if (!this.isReady) {
       this.isReady = true;
       this.options.onReady();
       void this.reportForever(message);
-    }
-  }
-
-  /** Answers a credential request without rejecting, as the process that asks gets the error. */
-  private async answerGitCredential(socket: Socket, request: GitCredentialRequest): Promise<void> {
-    try {
-      const credential = await this.options.controlPlane.getGitCredential(request);
-      send(socket, {ok: true, credential});
-    } catch (error) {
-      console.error('Could not get a Git credential', error);
-      send(socket, toAgentError(error));
     }
   }
 
@@ -423,6 +416,21 @@ export class Agent {
         await sleep(debounceMs);
       }
     }
+  }
+}
+
+/** Answers a credential request without rejecting, as the process that asks gets the error. */
+export async function answerCredentialRequest(
+  socket: Socket,
+  controlPlane: GitCredentialClient,
+  request: GitCredentialRequest,
+): Promise<void> {
+  try {
+    const credential = await controlPlane.getGitCredential(request);
+    send(socket, {ok: true, credential});
+  } catch (error) {
+    console.error('Could not get a Git credential', error);
+    send(socket, toAgentError(error));
   }
 }
 

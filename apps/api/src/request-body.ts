@@ -5,14 +5,21 @@ import {errorEnvelope} from './app.ts';
 
 type Body<T> = {ok: true; value: T} | {ok: false; errors: ValidationDetail[]};
 
+interface ReadOptions {
+  /** The value that an empty body stands for. Without it, an empty body is malformed. */
+  emptyValue?: unknown;
+}
+
 /** Reads the JSON that `schema` describes from a request's body, or everything wrong with it. */
 export async function readBody<Schema extends z.ZodType>(
   c: Context,
   schema: Schema,
+  {emptyValue}: ReadOptions = {},
 ): Promise<Body<z.infer<Schema>>> {
   let body: unknown;
   try {
-    body = await c.req.json();
+    const text = await c.req.text();
+    body = text.trim() === '' && emptyValue !== undefined ? emptyValue : JSON.parse(text);
   } catch (error) {
     if (!(error instanceof SyntaxError)) {
       throw error;

@@ -2,7 +2,7 @@ import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
-import type {WorkspaceRefusalCode} from './workspace-store.ts';
+import type {WorkspaceRefusalCode} from './refusal.ts';
 
 /** The codes of the API's errors. */
 export type ApiErrorCode =
@@ -17,6 +17,8 @@ export type ApiErrorCode =
   | 'PREVIEW_NOT_CONFIGURED'
   | 'PROJECT_ALREADY_EXISTS'
   | 'PROJECT_HAS_WORKSPACES'
+  | 'PROJECT_NOT_PREPARABLE'
+  | 'PROJECT_PREPARING'
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
   | 'WORKSPACE_ARCHIVED'

@@ -1,10 +1,23 @@
-import {execFileSync} from 'node:child_process';
-import {type BootConfig, BootConfigSchema, type Project, type Workspace} from '@sofa/contract';
+import {
+  type BootConfig,
+  BootConfigSchema,
+  PrepareConfigSchema,
+  type Project,
+  type Workspace,
+} from '@sofa/contract';
 import {describe, expect, it} from 'vitest';
 import {PREVIEW_TOKEN, PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
-import {BootConfigTooLargeError, buildPod, buildPvc} from './workspace-manifests.ts';
+import {
+  BootConfigTooLargeError,
+  buildPod,
+  buildPreparePod,
+  buildPreparePvc,
+  buildPvc,
+} from './workspace-manifests.ts';
 
-const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN};
+const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null};
+const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
+const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
 const LABELS = {
   'app.kubernetes.io/managed-by': 'sofa',
   'sofa.k-labs.io/workspace-id': WORKSPACE.id,
@@ -21,7 +34,16 @@ function build(project: Partial<Project> = {}, workspace: Partial<Workspace> = {
   return buildPod({...WORKSPACE, ...workspace}, {...PROJECT, ...project}, START, RUNTIME).spec;
 }
 
-/** Returns the variables of the workspace's container, as Kubernetes would set them. */
+/** Returns the pod of a prepare that starts from a previous copy, unless `preparedRunId` is null. */
+function buildPrepare(
+  project: Partial<Project> = {},
+  preparedRunId: string | null = PREVIOUS_RUN_ID,
+) {
+  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId};
+  return buildPreparePod({...PROJECT, ...project}, start, RUNTIME);
+}
+
+/** Returns the variables of the pod's main container, as Kubernetes would set them. */
 function workspaceEnv(spec: ReturnType<typeof build>): Record<string, string> {
   const env = spec.containers[0]?.env ?? [];
   return Object.fromEntries(env.map(({name, value}) => [name, expand(value)]));
@@ -263,24 +285,179 @@ describe('buildPod', () => {
     const spec = build({services: [{name: 'a', image: 'a:1', variables: {}, mounts}]});
     const [init] = spec.initContainers;
 
-    const [shell, options, script, ...folders] = (init?.command ?? []).map(word => expand(word));
-
     expect(init?.volumeMounts).toEqual([
       {name: 'workspace', mountPath: '/workspace'},
       {name: 'runtime', mountPath: '/runtime'},
     ]);
-    expect([shell, options]).toEqual(['/bin/sh', '-ec']);
-    expect(folders).toEqual([
-      'init-workspace',
-      '/workspace/home',
-      '/workspace/repos',
-      '/runtime/a/0',
-      `/workspace/${mounts[1]?.folder}`,
+    expect(init?.command?.map(word => expand(word))).toEqual([
+      ...['node', '/opt/sofa/init-workspace.js', '--mode', 'workspace'],
+      ...['--dir', '/workspace/home'],
+      ...['--dir', '/workspace/repos'],
+      ...['--dir', `/workspace/${mounts[1]?.folder}`],
+      ...['--runtime-dir', '/runtime/a/0'],
     ]);
-    // The folders are arguments of the script, and never part of it
-    expect(script).toBe(
-      'mkdir -p -- "$@"\nfind /runtime -mindepth 1 -type d -exec chmod 00755 -- {} +',
+  });
+
+  it('shows the prepared copy to the init container only, and never to write to it', () => {
+    const start = {...START, preparedRunId: RUN_ID};
+    const {spec} = buildPod(WORKSPACE, PROJECT, start, RUNTIME);
+    const [init] = spec.initContainers;
+
+    expect(spec.volumes).toContainEqual({
+      name: 'prepared',
+      persistentVolumeClaim: {claimName: `prep-${RUN_ID}`, readOnly: true},
+    });
+    expect(init?.command?.slice(0, 6)).toEqual([
+      ...['node', '/opt/sofa/init-workspace.js', '--mode', 'workspace'],
+      ...['--prepared', '/prepared'],
+    ]);
+    expect(init?.volumeMounts).toContainEqual({
+      name: 'prepared',
+      mountPath: '/prepared',
+      readOnly: true,
+    });
+    for (const {volumeMounts} of spec.containers) {
+      expect(volumeMounts.map(({name}) => name)).not.toContain('prepared');
+    }
+  });
+});
+
+describe('a prepare', () => {
+  const labels = {
+    'app.kubernetes.io/managed-by': 'sofa',
+    'sofa.k-labs.io/prepare-run-id': RUN_ID,
+    'sofa.k-labs.io/project': 'watch_club',
+    'sofa.k-labs.io/size': 'large',
+  };
+
+  it('gets a volume like those of the workspaces that clone it', () => {
+    const pvc = buildPreparePvc(PROJECT, RUN_ID, RUNTIME);
+
+    expect(pvc.metadata).toEqual({name: `prep-${RUN_ID}`, labels});
+    expect(pvc.spec).toEqual(buildPvc(WORKSPACE, RUNTIME).spec);
+  });
+
+  it('runs once, isolated like a workspace, with the time to stop its services', () => {
+    const {metadata, spec} = buildPrepare();
+    const workspaceSpec = build();
+
+    expect(metadata).toEqual({name: `prep-${RUN_ID}`, labels});
+    expect(spec).toMatchObject({
+      restartPolicy: 'Never',
+      activeDeadlineSeconds: 1_800,
+      terminationGracePeriodSeconds: 120,
+    });
+    for (const field of [
+      'nodeSelector',
+      'tolerations',
+      'priorityClassName',
+      'hostUsers',
+      'shareProcessNamespace',
+      'automountServiceAccountToken',
+      'enableServiceLinks',
+      'securityContext',
+      'resources',
+    ] as const) {
+      expect(spec[field], field).toEqual(workspaceSpec[field]);
+    }
+    for (const {securityContext} of [...spec.initContainers, ...spec.containers]) {
+      expect(securityContext).toEqual(SECURITY);
+    }
+  });
+
+  it('runs the services as sidecars, which start before the setup and stop after it', () => {
+    const {spec} = buildPrepare();
+    const [init, ...sidecars] = spec.initContainers;
+
+    expect(init).toMatchObject({name: 'init-prepare', imagePullPolicy: 'Always'});
+    expect(init).not.toHaveProperty('restartPolicy');
+    expect(sidecars).toEqual(
+      build()
+        .containers.slice(1)
+        .map(service => ({...service, restartPolicy: 'Always'})),
     );
-    execFileSync('/bin/sh', ['-n', '-c', script ?? '']);
+    expect(sidecars.map(({name}) => name)).toEqual(['db', 'radarr']);
+    expect(spec.containers.map(({name}) => name)).toEqual(['sofa-prepare']);
+  });
+
+  it('prepares the default branches of the repos, in their order', () => {
+    const {spec} = buildPrepare({setupCommand: TRICKY});
+    const [main] = spec.containers;
+
+    expect(main).toMatchObject({
+      image: RUNTIME.image,
+      imagePullPolicy: 'Always',
+      command: ['tini', '--', 'node', '/opt/sofa/prepare.js'],
+      volumeMounts: [
+        {name: 'workspace', mountPath: '/workspace'},
+        {name: 'dshm', mountPath: '/dev/shm'},
+      ],
+    });
+    const env = workspaceEnv(spec);
+    expect(env).toEqual({
+      HOME: '/workspace/home',
+      GIT_TERMINAL_PROMPT: '0',
+      SOFA_WORKSPACE: '1',
+      SOFA_PREPARE: '1',
+      SOFA_API_INTERNAL_URL: RUNTIME.internalApiUrl,
+      SOFA_PREPARE_TOKEN: 'prepare-token',
+      SOFA_PREPARE_CONFIG: expect.any(String),
+    });
+    expect(PrepareConfigSchema.strict().parse(JSON.parse(env.SOFA_PREPARE_CONFIG ?? ''))).toEqual({
+      repos: [
+        {
+          name: 'watch_club',
+          url: 'https://github.com/nat-e/watch_club.git',
+          defaultBranch: 'rust',
+        },
+        {name: 'docs', url: 'https://github.com/nat-e/docs.git', defaultBranch: 'main'},
+      ],
+      setupCommand: TRICKY,
+    });
+  });
+
+  it('gives the token and the secret to the setup only', () => {
+    const {spec} = buildPrepare();
+
+    expect(spec.containers[0]?.envFrom).toEqual([{secretRef: {name: 'sofa-project-watch-club'}}]);
+    for (const container of spec.initContainers) {
+      expect(container.envFrom).toBeUndefined();
+      expect(JSON.stringify(container)).not.toContain('prepare-token');
+    }
+    expect(buildPrepare({secretName: null}).spec.containers[0]).not.toHaveProperty('envFrom');
+  });
+
+  it('starts from the previous copy, or from nothing', () => {
+    const {spec} = buildPrepare();
+    const fresh = buildPrepare({}, null).spec;
+
+    expect(spec.volumes).toEqual([
+      {name: 'workspace', persistentVolumeClaim: {claimName: `prep-${RUN_ID}`}},
+      {
+        name: 'prepared',
+        persistentVolumeClaim: {claimName: `prep-${PREVIOUS_RUN_ID}`, readOnly: true},
+      },
+      {name: 'runtime', emptyDir: {medium: 'Memory', sizeLimit: '64Mi'}},
+      {name: 'dshm', emptyDir: {medium: 'Memory', sizeLimit: '512Mi'}},
+    ]);
+    expect(spec.initContainers[0]?.command).toEqual([
+      ...['node', '/opt/sofa/init-workspace.js', '--mode', 'prepare'],
+      ...['--prepared', '/prepared'],
+      ...['--dir', '/workspace/home'],
+      ...['--dir', '/workspace/repos'],
+      ...['--dir', '/workspace/services/db'],
+      ...['--dir', '/workspace/repos/watch_club/tmp/catalog'],
+      ...['--runtime-dir', '/runtime/db/1'],
+      ...['--runtime-dir', '/runtime/radarr/1'],
+    ]);
+    expect(fresh.volumes.map(({name}) => name)).toEqual(['workspace', 'runtime', 'dshm']);
+    expect(fresh.initContainers[0]?.command).not.toContain('--prepared');
+    expect(JSON.stringify(fresh)).not.toContain(PREVIOUS_RUN_ID);
+  });
+
+  it('refuses more than 64 KiB of repos and commands', () => {
+    expect(() => {
+      buildPrepare({setupCommand: 'a'.repeat(65_536)});
+    }).toThrow(BootConfigTooLargeError);
   });
 });

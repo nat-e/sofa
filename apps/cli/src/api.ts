@@ -4,6 +4,7 @@ import {
   ErrorEnvelopeSchema,
   type InboxResponse,
   InboxResponseSchema,
+  type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
   type ProjectListResponse,
@@ -98,6 +99,21 @@ export function replaceProject(
   config: ProjectConfig,
 ): Promise<Project> {
   return request(ProjectSchema, 'PUT', resourceUrl(apiUrl, 'projects', name), {body: config});
+}
+
+/**
+ * Queues a prepare of the copy that new workspaces of the project called `name` start from, and returns
+ * the project.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function prepareProject(
+  apiUrl: string,
+  name: string,
+  prepare: PrepareProjectRequest,
+): Promise<Project> {
+  const url = `${resourceUrl(apiUrl, 'projects', name)}/prepare`;
+  return request(ProjectSchema, 'POST', url, {body: prepare});
 }
 
 /**

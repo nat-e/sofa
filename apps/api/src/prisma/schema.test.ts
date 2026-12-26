@@ -23,7 +23,9 @@ async function insert(table: string, row: Record<string, unknown>): Promise<void
 }
 
 const NOW = new Date();
+const RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
 const PROJECT = {name: 'life', createdAt: NOW, updatedAt: NOW};
+const RUN = {preparedRunId: RUN_ID, preparingRunId: RUN_ID, prepareTokenHash: 'hash'};
 const REPO = {projectId: PROJECT_ID, name: 'app', url: 'https://github.com/nat-e/app', position: 0};
 const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
 const VARIABLE = {serviceId: SERVICE_ID, name: 'A', value: ''};
@@ -46,7 +48,7 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
 
-  await insert('Project', {id: PROJECT_ID, ...PROJECT});
+  await insert('Project', {id: PROJECT_ID, ...PROJECT, ...RUN});
   await insert('Repo', REPO);
   await insert('Service', {id: SERVICE_ID, ...SERVICE});
   await insert('ServiceVariable', VARIABLE);
@@ -67,6 +69,10 @@ it.each([
   ['Preview', {...PREVIEW, name: 'a', port: 0}, 'preview_port_range'],
   ['Preview', {...PREVIEW, name: 'a', port: 65_536}, 'preview_port_range'],
   ['Project', PROJECT, 'Project_name_key'],
+  ['Project', {...PROJECT, name: 'a', prepareRequest: 'partial'}, 'Project_prepareRequest_check'],
+  ['Project', {...PROJECT, name: 'a', preparedRunId: RUN_ID}, 'Project_preparedRunId_key'],
+  ['Project', {...PROJECT, name: 'a', preparingRunId: RUN_ID}, 'Project_preparingRunId_key'],
+  ['Project', {...PROJECT, name: 'a', prepareTokenHash: 'hash'}, 'Project_prepareTokenHash_key'],
   ['Repo', {...REPO, position: 1}, 'Repo_projectId_name_key'],
   ['Repo', {...REPO, name: 'a'}, 'Repo_projectId_position_key'],
   ['Service', SERVICE, 'Service_projectId_name_key'],
@@ -153,4 +159,42 @@ it('matches the contract, and can migrate again, next to the tables of the jobs'
   // Both throw when they fail
   execFileSync('prisma', ['db', 'verify'], {stdio: 'pipe'});
   execFileSync('prisma', ['db', 'migrate', '--no-advance-ref'], {stdio: 'pipe'});
+});
+
+it('migrates workspaces that have run, so that they never start from a prepared copy', async () => {
+  const name = `sofa_test_backfill_${process.pid}`;
+  const url = new URL(databaseUrl());
+  url.pathname = name;
+  const migrate = (...args: string[]) => {
+    execFileSync('prisma', ['db', 'migrate', '--no-advance-ref', ...args], {
+      stdio: 'pipe',
+      env: {...process.env, DATABASE_URL: url.href},
+    });
+  };
+  await sql.query(`CREATE DATABASE ${name}`);
+  const old = new Client({connectionString: url.href});
+  try {
+    migrate('--to', '20261225T2302_add_sleep_wake_and_messages');
+    await old.connect();
+    await old.query(
+      `INSERT INTO "Project" (id, name, "createdAt", "updatedAt")
+       VALUES ('${PROJECT_ID}', 'life', now(), now())`,
+    );
+    await old.query(
+      `INSERT INTO "Workspace"
+         (id, "projectId", name, state, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), '${PROJECT_ID}', state, state, state, now(), '2026-01-01', now()
+       FROM unnest(ARRAY['queued', 'starting', 'running', 'sleeping', 'asleep', 'failed']) state`,
+    );
+
+    migrate();
+
+    const {rows} = await old.query(
+      `SELECT state FROM "Workspace" WHERE "firstStartedAt" = "createdAt" ORDER BY state`,
+    );
+    expect(rows.map(({state}) => state)).toEqual(['asleep', 'running', 'sleeping']);
+  } finally {
+    await old.end();
+    await sql.query(`DROP DATABASE ${name} WITH (FORCE)`);
+  }
 });

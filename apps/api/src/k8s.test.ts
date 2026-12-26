@@ -12,13 +12,15 @@ import {containerStatus} from '../test/fake-cluster.ts';
 import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {
   type ClusterPod,
+  type ClusterPreparePod,
+  type ClusterPreparePvc,
   type ClusterPvc,
   ClusterRefusedError,
   createKubernetesCluster,
   PodAlreadyExistsError,
   type WorkspaceCluster,
 } from './k8s.ts';
-import {buildPod, buildPvc} from './workspace-manifests.ts';
+import {buildPod, buildPreparePod, buildPreparePvc, buildPvc} from './workspace-manifests.ts';
 
 interface RecordedRequest {
   method?: string;
@@ -30,11 +32,13 @@ interface RecordedRequest {
 const POD = buildPod(
   WORKSPACE,
   PROJECT,
-  {version: 2, token: 'secret-token', previewToken: PREVIEW_TOKEN},
+  {version: 2, token: 'secret-token', previewToken: PREVIEW_TOKEN, preparedRunId: null},
   RUNTIME,
 );
 const PVC = buildPvc(WORKSPACE, RUNTIME);
 const NAME = `ws-${WORKSPACE.id}`;
+const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
+const PREPARE_NAME = `prep-${RUN_ID}`;
 
 let directory: string;
 let server: Server;
@@ -121,6 +125,35 @@ it('creates and deletes the volume and the pod in the namespace', async () => {
     {method: 'POST', url: `${root}/pods`, body: JSON.parse(JSON.stringify(POD))},
     {method: 'DELETE', url: `${root}/pods/${NAME}`, body: {}},
     {method: 'DELETE', url: `${root}/persistentvolumeclaims/${NAME}`, body: {}},
+  ]);
+});
+
+it('creates and deletes the volume and the pod of a prepare', async () => {
+  const cluster = await connect();
+  const pvc = buildPreparePvc(PROJECT, RUN_ID, RUNTIME);
+  const start = {runId: RUN_ID, token: 'secret-token', preparedRunId: null};
+  const pod = buildPreparePod(PROJECT, start, RUNTIME);
+
+  await cluster.createPvc(pvc);
+  await cluster.createPod(pod);
+  answerStatus(200);
+  await cluster.deletePreparePod(RUN_ID, {uid: 'uid-1'});
+  await cluster.deletePreparePvc(RUN_ID, {uid: 'uid-2'});
+
+  const root = '/api/v1/namespaces/sofa-workspaces';
+  expect(requests.map(({method, url, body}) => ({method, url, body: JSON.parse(body)}))).toEqual([
+    {method: 'POST', url: `${root}/persistentvolumeclaims`, body: pvc},
+    {method: 'POST', url: `${root}/pods`, body: JSON.parse(JSON.stringify(pod))},
+    {
+      method: 'DELETE',
+      url: `${root}/pods/${PREPARE_NAME}`,
+      body: {preconditions: {uid: 'uid-1'}},
+    },
+    {
+      method: 'DELETE',
+      url: `${root}/persistentvolumeclaims/${PREPARE_NAME}`,
+      body: {preconditions: {uid: 'uid-2'}},
+    },
   ]);
 });
 
@@ -219,12 +252,20 @@ describe('reading', () => {
     message: null,
     initContainers: [],
     containers: [],
+    pvcClaimNames: [],
   };
 
   it('returns a pod with the state of its containers', async () => {
     const cluster = await connect();
     answerStatus(200, {
       metadata: {...metadata, deletionTimestamp: '2026-12-25T11:00:00Z'},
+      spec: {
+        volumes: [
+          {name: 'workspace', persistentVolumeClaim: {claimName: NAME}},
+          {name: 'prepared', persistentVolumeClaim: {claimName: PREPARE_NAME, readOnly: true}},
+          {name: 'runtime', emptyDir: {medium: 'Memory'}},
+        ],
+      },
       status: {
         phase: 'Running',
         podIP: '10.0.0.7',
@@ -270,6 +311,7 @@ describe('reading', () => {
         }),
         containerStatus('db'),
       ],
+      pvcClaimNames: [NAME, PREPARE_NAME],
     });
     expect(requests).toMatchObject([
       {method: 'GET', url: `/api/v1/namespaces/sofa-workspaces/pods/${NAME}`, body: ''},
@@ -286,7 +328,7 @@ describe('reading', () => {
   it.each([undefined, '', 'v2', '-1'])('has no start version when the label is %j', async label => {
     const cluster = await connect();
     const labels = {...metadata.labels, 'sofa.k-labs.io/start-version': label};
-    answerStatus(200, {metadata: {...metadata, labels}, status: {phase: 'Pending'}});
+    answerStatus(200, {metadata: {...metadata, labels}, spec: {}, status: {phase: 'Pending'}});
 
     expect(await cluster.getPod(NAME)).toEqual({...emptyPod, startVersion: null});
   });
@@ -294,17 +336,17 @@ describe('reading', () => {
   it('lists every page, and only what belongs to a workspace', async () => {
     const cluster = await connect();
     const {'sofa.k-labs.io/workspace-id': _id, ...otherLabels} = metadata.labels;
-    const status = {phase: 'Pending'};
+    const rest = {spec: {}, status: {phase: 'Pending'}};
     answer = (response, url) => {
       const token = new URL(url, 'https://localhost').searchParams.get('continue');
       const page = token
-        ? {metadata: {}, items: [{metadata: {...metadata, uid: 'uid-2'}, status}]}
+        ? {metadata: {}, items: [{metadata: {...metadata, uid: 'uid-2'}, ...rest}]}
         : {
             metadata: {continue: 'a+b/c=&d'},
             items: [
-              {metadata: metadata, status},
-              {metadata: {...metadata, name: 'prepared-watch-club'}, status},
-              {metadata: {...metadata, labels: otherLabels}, status},
+              {metadata, ...rest},
+              {metadata: {...metadata, name: 'prepared-watch-club'}, ...rest},
+              {metadata: {...metadata, labels: otherLabels}, ...rest},
             ],
           };
       response.writeHead(200).end(JSON.stringify(page));
@@ -327,6 +369,62 @@ describe('reading', () => {
       ['persistentvolumeclaims', query],
       ['persistentvolumeclaims', {...query, continue: 'a+b/c=&d'}],
     ]);
+  });
+
+  it('returns the pods and volumes of prepares, and never those of workspaces', async () => {
+    const cluster = await connect();
+    const prepareMetadata = {
+      ...metadata,
+      name: PREPARE_NAME,
+      labels: buildPreparePvc(PROJECT, RUN_ID, RUNTIME).metadata.labels,
+    };
+    const rest = {spec: {}, status: {phase: 'Pending'}};
+    answer = response => {
+      const items = [
+        {metadata: prepareMetadata, ...rest},
+        // Whatever its labels say
+        {metadata: {...prepareMetadata, name: NAME}, ...rest},
+        {metadata, ...rest},
+      ];
+      response.writeHead(200).end(JSON.stringify({metadata: {}, items}));
+    };
+    const {workspaceId: _workspaceId, startVersion: _startVersion, ...podStatus} = emptyPod;
+    const pod: ClusterPreparePod = {...podStatus, name: PREPARE_NAME, runId: RUN_ID};
+    const pvc: ClusterPreparePvc = {
+      uid: 'uid-1',
+      name: PREPARE_NAME,
+      runId: RUN_ID,
+      createdAt: resource.createdAt,
+      deletionTimestamp: null,
+    };
+
+    expect(await cluster.listPreparePods()).toEqual([pod]);
+    expect(await cluster.listPreparePvcs()).toEqual([pvc]);
+    expect(await cluster.listPods()).toEqual([emptyPod]);
+    expect(await cluster.listPvcs()).toEqual([resource]);
+    const selectors = requests.map(({url = ''}) =>
+      new URL(url, 'https://localhost').searchParams.get('labelSelector'),
+    );
+    expect(selectors.slice(0, 2)).toEqual(
+      Array.from(
+        {length: 2},
+        () => 'app.kubernetes.io/managed-by=sofa,sofa.k-labs.io/prepare-run-id',
+      ),
+    );
+
+    answerStatus(200, {metadata: prepareMetadata, ...rest});
+    expect(await cluster.getPreparePod(RUN_ID)).toEqual(pod);
+    expect(requests.at(-1)?.url).toMatch(new RegExp(`/pods/${PREPARE_NAME}$`));
+    answerStatus(404);
+    expect(await cluster.getPreparePod(RUN_ID)).toBeNull();
+  });
+
+  it('fails on a pod that does not say which volumes it uses', async () => {
+    const cluster = await connect();
+    answerStatus(200, {metadata: {}, items: [{metadata, status: {phase: 'Pending'}}]});
+
+    await expect(cluster.listPods()).rejects.toThrow('spec');
+    await expect(cluster.listPreparePods()).rejects.toThrow('spec');
   });
 
   it('fails when a page is missing, rather than return the others', async () => {

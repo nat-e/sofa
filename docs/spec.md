@@ -146,7 +146,7 @@ A project lists the services it needs, such as a database, as container images. 
 Filling the services with data is the slow part, so it's done once, ahead of time. Every night, and on request with `sofa prepare`, a job per project:
 
 1. starts from the previous copy, with the services running and the default branch checked out;
-2. runs the project's setup command: install, migrations, seed;
+2. runs the project's setup command: install, migrations, seed. It must wait for the services it needs, as in a workspace;
 3. stops the services cleanly and saves the whole volume, built folders and services' data included.
 
 A copy replaces the last one only if its setup succeeded. Workspaces mount it read-only and clone it with copy-on-write, falling back to a normal copy. Without one, a workspace runs the full setup itself.
@@ -214,6 +214,11 @@ erDiagram
     int maxWorkspaces
     datetime preparedAt
     string prepareError
+    string preparedRunId "the current copy"
+    enum prepareRequest "incremental, fresh"
+    string preparingRunId
+    datetime preparingStartedAt
+    string prepareTokenHash
     boolean paused }
   Repo { string name
     string url
@@ -257,6 +262,7 @@ erDiagram
     string tokenHash
     string previewToken
     string failureReason
+    datetime firstStartedAt
     datetime lastActiveAt }
   WorkspaceBranch { string repo
     string branch }

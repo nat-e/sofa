@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
-# control plane, which is also Pi's model. Checks that it becomes ready, with a repo, Pi and the
+# control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
+# workspace clones it and becomes ready, with a repo, Pi and the
 # project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
 # Git and gh get their credentials, that Pi loads the extensions of the image, that a sync applies new
 # dotfiles, and that it stops cleanly and starts again with its files and chat.
@@ -18,7 +19,7 @@ cleanup() {
     docker logs "$name-api" || true
   fi
   docker rm --force "$name" "$name-api" "$name-client" >/dev/null 2>&1 || true
-  docker volume rm "$name" "$name-client" >/dev/null || true
+  docker volume rm "$name" "$name-client" "$name-copy" >/dev/null || true
   docker network rm "$name" >/dev/null || true
 }
 trap cleanup EXIT
@@ -53,6 +54,7 @@ pane_shell_is() {
 docker network create "$name" >/dev/null
 docker volume create "$name" >/dev/null
 docker volume create "$name-client" >/dev/null
+docker volume create "$name-copy" >/dev/null
 # The gateway's key, and another one
 docker run --rm --user 0:0 --volume "$name-client:/client" --entrypoint bash "$image" -c '
   for key in gateway other; do
@@ -112,7 +114,17 @@ models='{"providers": {"fake": {
   "baseUrl": "http://'"$name"'-api:8082/v1", "api": "openai-completions", "apiKey": "none",
   "models": [{"id": "fake"}]
 }}}'
-docker run --rm --volume "$name:/workspace" --entrypoint bash "$image" -c '
+
+# Runs the image as the other pods do, with the given options and command
+run_like_pod() {
+  docker run --rm --network "$name" --user 1000:1000 --cap-drop ALL \
+    --security-opt no-new-privileges --tmpfs /runtime:mode=2777 "$@"
+}
+init_folders=(--dir /workspace/home --dir /workspace/repos --dir /workspace/services/db
+  --runtime-dir /runtime/db/0)
+run_like_pod --volume "$name-copy:/workspace" --entrypoint node "$image" \
+  /opt/sofa/init-workspace.js --mode prepare "${init_folders[@]}"
+docker run --rm --volume "$name-copy:/workspace" --entrypoint bash "$image" -c '
   mkdir -p /workspace/home/.pi/agent && cd /workspace/home/.pi/agent
   echo "$1" >models.json
   echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json
@@ -121,6 +133,28 @@ docker run --rm --volume "$name:/workspace" --entrypoint bash "$image" -c '
   echo "exit 1" >run_once_script.sh
   git add . && git commit --quiet --message=first' \
   bash "$models"
+
+# Prepares a copy with a file that Git does not know, and a folder that nobody can write to
+prepare_config='{
+  "repos": [{
+    "name": "hello",
+    "url": "https://github.com/octocat/Hello-World.git",
+    "defaultBranch": "master"
+  }],
+  "setupCommand": "set -e; mkdir -p built/mod; echo \"token: [$SOFA_PREPARE_TOKEN]\" >built/out; echo changed >README; touch built/mod/file; chmod 555 built/mod; printf \"url=https://github.com/octocat/private.git\\n\\n\" | git credential fill | grep --quiet ^password=ghs_fake$"
+}'
+run_like_pod --volume "$name-copy:/workspace" --env HOME=/workspace/home \
+  --env GIT_TERMINAL_PROMPT=0 --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" \
+  --env SOFA_PREPARE_TOKEN=prepare-token --env "SOFA_PREPARE_CONFIG=$prepare_config" \
+  --entrypoint tini "$image" -- node /opt/sofa/prepare.js
+reported 'git-credential Bearer prepare-token {"host":"github.com","path":"octocat/private.git"}'
+
+# A second time changes nothing, as the workspace then has its files
+for _ in 1 2; do
+  run_like_pod --volume "$name:/workspace" --volume "$name-copy:/prepared:ro" --entrypoint bash \
+    "$image" -c 'node /opt/sofa/init-workspace.js "$@" && [[ $(stat -c %a /runtime/db/0) == 755 ]]' \
+    bash --mode workspace --prepared /prepared "${init_folders[@]}"
+done
 
 boot_config='{
   "repos": [{
@@ -149,6 +183,11 @@ host_keys() {
 }
 [[ $(host_keys | wc -l) -eq 1 ]]
 [[ $(in_workspace git -C /workspace/repos/hello branch --show-current) == sofa/smoke-test ]]
+# From the prepared copy
+[[ $(in_workspace cat /workspace/repos/hello/built/out) == "token: []" ]]
+[[ $(in_workspace stat -c %a /workspace/repos/hello/built/mod) == 555 ]]
+[[ $(in_workspace git -C /workspace/repos/hello status --porcelain) == "?? built/" ]]
+[[ $(in_workspace ls -A /workspace | grep '^\.sofa' | xargs) == .sofa-initialized ]]
 [[ $(in_workspace tmux list-windows -t main -F '#{window_name}' | xargs) == "pi dev" ]]
 
 eventually pane_contains dev "dev server"

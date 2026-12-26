@@ -44,12 +44,23 @@ export class GitHubApiError extends Error {
   override readonly name = 'GitHubApiError';
 }
 
-/** The part of a workspace that decides which repos it can use, and how. */
-export interface GitHubWorkspace {
+/** The part of a workspace or a prepare that decides which repos it can use, and how. */
+export interface GitHubUser {
+  /** The ID of the workspace, or of the prepare's run. */
   id: string;
-  kind: WorkspaceKind;
+  /** A `prepare` only reads the files of its project's repos, and never the dotfiles. */
+  kind: WorkspaceKind | 'prepare';
   /** The repos of its project. */
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
+}
+
+/** Returns the user that stands for a prepare. */
+export function prepareUser(runId: string, repos: ReadonlyArray<{url: string}>): GitHubUser {
+  return {
+    id: runId,
+    kind: 'prepare',
+    repos: repos.map(({url}) => ({url, access: 'read'})),
+  };
 }
 
 interface GitHubAppConfig {
@@ -81,14 +92,14 @@ interface TokenScope {
   permission: TokenPermission;
 }
 
-/** The rights of a token. `chezmoi-read` is for the dotfiles, and only reads their files. */
-type TokenPermission = 'read' | 'write' | 'chezmoi-read';
+/** The rights of a token. `read-files` leaves out the pull requests, which `read` has. */
+type TokenPermission = 'read' | 'write' | 'read-files';
 
 /** The rights that a token asks GitHub for. */
 const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write'>> = {
   'read': {contents: 'read', pull_requests: 'read', metadata: 'read'},
   'write': {contents: 'write', pull_requests: 'write', metadata: 'read'},
-  'chezmoi-read': {contents: 'read', metadata: 'read'},
+  'read-files': {contents: 'read', metadata: 'read'},
 };
 
 /**
@@ -201,17 +212,18 @@ export class GitHubApp {
    * @throws {GitHubApiError}
    */
   async getCredential(
-    workspace: GitHubWorkspace,
+    user: GitHubUser,
     {host, path}: GitCredentialRequest,
   ): Promise<GitCredentialResponse> {
     if (host.toLowerCase() !== 'github.com') {
       throw new RepoForbiddenError('Sofa only has credentials for github.com');
     }
-    const scope = this.resolveScope(workspace, path);
+    const scope = this.resolveScope(user, path);
 
     // Repos in the key, so that an edited project does not get the tokens of its old repos
     const repoKey = scope.repos.map(name => name.toLowerCase()).sort();
-    const key = `${workspace.id}:${scope.permission}:${repoKey.join(',')}`;
+    const prefix = cachePrefix(user.kind === 'prepare' ? 'prepare' : 'workspace', user.id);
+    const key = `${prefix}${scope.permission}:${repoKey.join(',')}`;
     const cached = this.cached.get(key);
     if (cached && isReusable(cached)) {
       return cached;
@@ -225,7 +237,7 @@ export class GitHubApp {
     this.pending.set(key, minting);
     try {
       const credential = await minting;
-      // Not after `clearWorkspace`, which forgets the request
+      // Not after the user's credentials were cleared, which forgets the request
       if (this.pending.get(key) === minting) {
         this.store(key, credential);
       }
@@ -238,18 +250,29 @@ export class GitHubApp {
   }
 
   /** Forgets the credentials of a workspace, those that GitHub is about to return included. */
-  clearWorkspace(workspaceId: string): void {
+  clearCredentials(workspaceId: string): void {
+    this.forget(cachePrefix('workspace', workspaceId));
+  }
+
+  /** Forgets the credentials of a prepare, like `clearCredentials`. */
+  clearPrepareCredentials(runId: string): void {
+    this.forget(cachePrefix('prepare', runId));
+  }
+
+  private forget(prefix: string): void {
     for (const entries of [this.cached, this.pending]) {
       for (const key of entries.keys()) {
-        if (key.startsWith(`${workspaceId}:`)) {
+        if (key.startsWith(prefix)) {
           entries.delete(key);
         }
       }
     }
   }
 
-  private resolveScope(workspace: GitHubWorkspace, path?: string): TokenScope {
-    const allowed = this.allowedRepos(workspace);
+  private resolveScope(user: GitHubUser, path?: string): TokenScope {
+    const allowed = this.allowedRepos(user);
+    const isPrepare = user.kind === 'prepare';
+    const readPermission = isPrepare ? 'read-files' : 'read';
 
     if (path !== undefined) {
       const requested = parseRequestPath(path);
@@ -260,12 +283,12 @@ export class GitHubApp {
       if (this.isOwner(requested.owner)) {
         const repo = allowed.get(key);
         if (repo) {
-          return {repos: [repo.name], permission: repo.isWritable ? 'write' : 'read'};
+          return {repos: [repo.name], permission: repo.isWritable ? 'write' : readPermission};
         }
         // Comes second, as a project that lists the dotfiles can have more rights on them
         const {dotfilesRepo} = this.config;
-        if (dotfilesRepo !== null && key === dotfilesRepo.toLowerCase()) {
-          return {repos: [dotfilesRepo], permission: 'chezmoi-read'};
+        if (!isPrepare && dotfilesRepo !== null && key === dotfilesRepo.toLowerCase()) {
+          return {repos: [dotfilesRepo], permission: 'read-files'};
         }
       }
       throw new RepoForbiddenError(
@@ -281,11 +304,12 @@ export class GitHubApp {
     const writable = repos.filter(({isWritable}) => isWritable);
     return writable.length > 0
       ? {repos: writable.map(({name}) => name), permission: 'write'}
-      : {repos: repos.map(({name}) => name), permission: 'read'};
+      : {repos: repos.map(({name}) => name), permission: readPermission};
   }
 
-  /** Returns the repos a workspace can use, by lowercase name. */
-  private allowedRepos({kind, repos}: GitHubWorkspace): Map<string, AllowedRepo> {
+  /** Returns the repos a user can use, by lowercase name. */
+  private allowedRepos({kind, repos}: GitHubUser): Map<string, AllowedRepo> {
+    const canWrite = kind !== 'triage' && kind !== 'prepare';
     const allowed = new Map<string, AllowedRepo>();
     for (const {url, access} of repos) {
       const repo = parseRepoUrl(url);
@@ -297,7 +321,7 @@ export class GitHubApp {
       allowed.set(key, {
         name: previous?.name ?? repo.name,
         // A project can list a repo twice: the least access wins
-        isWritable: kind !== 'triage' && access !== 'read' && (previous?.isWritable ?? true),
+        isWritable: canWrite && access !== 'read' && (previous?.isWritable ?? true),
       });
     }
     return allowed;
@@ -390,6 +414,11 @@ export class GitHubApp {
     const signature = sign('RSA-SHA256', Buffer.from(content), this.config.privateKey);
     return `${content}.${signature.toString('base64url')}`;
   }
+}
+
+/** Returns the start of the keys of a user's credentials, which no other user shares. */
+function cachePrefix(owner: 'workspace' | 'prepare', id: string): string {
+  return `${owner}:${id}:`;
 }
 
 function isReusable({expiresAt}: GitCredentialResponse): boolean {

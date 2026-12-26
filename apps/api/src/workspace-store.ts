@@ -1,4 +1,4 @@
-import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
@@ -26,9 +26,13 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import {log} from './log.ts';
+import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
+import {findPause, WorkspaceRefusalError} from './refusal.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import {toSingleLine} from './single-line.ts';
+import {createToken, hashToken, isSameToken} from './token.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -58,29 +62,6 @@ const STOPPED_AGENT = {
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
-const MAX_FAILURE_REASON_LENGTH = 500;
-
-/** The reasons to refuse to create or change a workspace, or to connect to it. */
-export type WorkspaceRefusalCode =
-  | 'PROJECT_PAUSED'
-  | 'SOFA_PAUSED'
-  | 'WORKSPACE_ALREADY_EXISTS'
-  | 'WORKSPACE_NOT_FAILED'
-  | 'WORKSPACE_NOT_MESSAGEABLE'
-  | 'WORKSPACE_NOT_RUNNING'
-  | 'WORKSPACE_NOT_SLEEPABLE'
-  | 'WORKSPACE_NOT_WAKEABLE';
-
-/** An error thrown when the state of a workspace, its project or Sofa does not allow a request. */
-export class WorkspaceRefusalError extends Error {
-  override readonly name = 'WorkspaceRefusalError';
-  readonly code: WorkspaceRefusalCode;
-
-  constructor(code: WorkspaceRefusalCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.code = code;
-  }
-}
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
 export interface WorkspaceVersion {
@@ -295,13 +276,6 @@ function selectPreviews(client: Client) {
   );
 }
 
-/** Returns whether two tokens are equal, in a time that does not tell how much of them is. */
-function isSameToken(stored: string, given: string): boolean {
-  const a = Buffer.from(stored);
-  const b = Buffer.from(given);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 /**
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
@@ -338,19 +312,6 @@ export async function createWorkspace(
       }
     }
   }
-}
-
-/** Returns the error that keeps the workspaces of a project from starting, or null. */
-function findPause(
-  settings: {paused: boolean},
-  project: {name: string; paused: boolean},
-): WorkspaceRefusalError | null {
-  if (settings.paused) {
-    return new WorkspaceRefusalError('SOFA_PAUSED', 'Sofa is paused');
-  }
-  return project.paused
-    ? new WorkspaceRefusalError('PROJECT_PAUSED', `Project ${project.name} is paused`)
-    : null;
 }
 
 /** Returns a workspace's name made from the start of a text. */
@@ -822,14 +783,6 @@ export function logWorkspaceFailure({
   log.error('Workspace failed', {workspaceId, workspaceName, projectName, failureReason});
 }
 
-/** Returns a reason that fits a line of a terminal, which control characters could command. */
-function toSingleLine(reason: string): string {
-  return reason
-    .replaceAll(/[\s\p{Cc}]+/gu, ' ')
-    .trim()
-    .slice(0, MAX_FAILURE_REASON_LENGTH);
-}
-
 /**
  * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this
  * call archived it, or null if there is none with this ID or name.
@@ -867,11 +820,15 @@ export async function archiveWorkspace(
  * workspace that must wait for its size or its project does not hold up the others. Calls `onStarting`
  * for each, with the transaction that changes it.
  *
+ * Then starts a prepare if one is requested, none runs, and there is still a slot for its size: of the
+ * project whose copy is the oldest. Calls `onPreparing` for it. Without that, no prepare starts.
+ *
  * @throws {DatabaseUnavailableError}
  */
 export async function fillSlots(
   database: Database,
   onStarting: (transaction: SqlExecutor, workspace: WorkspaceVersion) => Promise<void>,
+  onPreparing?: (transaction: SqlExecutor, prepare: StartingPrepare) => Promise<void>,
 ): Promise<void> {
   const {paused, maxLargeWorkspaces} = await getOrCreateSettings(database);
   if (paused) {
@@ -899,6 +856,12 @@ export async function fillSlots(
       for (const {projectId, project} of active) {
         takeSlot(projectId, project.size);
       }
+      const preparing = await tx.orm.public.Project.where(({preparingRunId}) =>
+        preparingRunId.isNotNull(),
+      )
+        .select('size')
+        .all();
+      largeCount += preparing.filter(({size}) => size === 'large').length;
 
       const queued = await tx.orm.public.Workspace.where({state: 'queued'})
         .select('id', 'version', 'projectId')
@@ -925,23 +888,50 @@ export async function fillSlots(
           await onStarting(sqlExecutor(tx), starting);
         }
       }
+
+      if (onPreparing && preparing.length === 0) {
+        const prepare = await takePrepareSlot(tx, {canBeLarge: largeCount < maxLargeWorkspaces});
+        if (prepare) {
+          await onPreparing(sqlExecutor(tx), prepare);
+        }
+      }
     }),
   );
 }
 
+/** A workspace that is `starting`, with what only its pod needs to know. */
+interface StartingWorkspace {
+  workspace: Workspace;
+  /** The token of its previews. */
+  previewToken: string;
+  /**
+   * The prepare whose copy it starts from: the latest of its project, until the workspace has run
+   * once. Null if it must keep its files, or if there is no copy.
+   */
+  preparedRunId: string | null;
+}
+
 /**
- * Returns a workspace that is still `starting` in this version, with the token of its previews, or
- * null if its state has changed since.
+ * Returns a workspace that is still `starting` in this version, or null if its state has changed
+ * since.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findStartingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
-): Promise<{workspace: Workspace; previewToken: string} | null> {
+): Promise<StartingWorkspace | null> {
   return database.run(async client => {
     const row = await selectWorkspaces(client).where({id, version, state: 'starting'}).first();
-    return row && {workspace: toWorkspace(row), previewToken: row.previewToken};
+    if (!row) {
+      return null;
+    }
+    const preparedRunId = row.firstStartedAt === null ? row.project?.preparedRunId : null;
+    return {
+      workspace: toWorkspace(row),
+      previewToken: row.previewToken,
+      preparedRunId: preparedRunId ?? null,
+    };
   });
 }
 
@@ -955,7 +945,7 @@ export async function issueToken(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<string | null> {
-  const token = randomBytes(32).toString('base64url');
+  const token = createToken();
   const count = await database.run(client =>
     client.orm.public.Workspace.where({id, version, state: 'starting'}).updateAndCount({
       tokenHash: hashToken(token),
@@ -999,16 +989,16 @@ export async function authenticateWorkspace(
       .first(),
   );
   // Postgres does not allow a missing project, which the types cannot tell
-  if (!row?.tokenHash || !row.project || !isSameToken(row.tokenHash, hash)) {
+  if (!row?.project || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);
   if (!state) {
     return null;
   }
-  const {id, version, kind, tokenHash, project} = row;
+  const {id, version, kind, project} = row;
   const {name: projectName, repos} = project;
-  return {id, version, kind, state, tokenHash, projectName, repos};
+  return {id, version, kind, state, tokenHash: hash, projectName, repos};
 }
 
 /** The start of a wait for the user, in a workspace that runs. */
@@ -1047,7 +1037,7 @@ export async function recordReport(
       // The lock makes concurrent reports see each other's change, so only one begins a wait
       const previous = await workspaces
         .where(({state}) => state.in(SERVING_STATES))
-        .select('name', 'version', 'state', 'agentState')
+        .select('name', 'version', 'state', 'agentState', 'firstStartedAt')
         .forNoKeyUpdate()
         .first();
       if (!previous) {
@@ -1062,7 +1052,14 @@ export async function recordReport(
         waitingFor: agentState === 'waiting' ? waitingFor : null,
         ...(isActive ? {lastActiveAt: new Date()} : {}),
         ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
-        ...(isStarted ? {state: 'running', version: previous.version + 1} : {}),
+        ...(isStarted
+          ? {
+              state: 'running',
+              version: previous.version + 1,
+              // From now on, it never starts from its project's prepared copy again
+              firstStartedAt: previous.firstStartedAt ?? new Date(),
+            }
+          : {}),
       });
 
       const wasWaiting = wasRunning && previous.agentState === 'waiting';
@@ -1084,10 +1081,6 @@ export async function recordReport(
   return true;
 }
 
-function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
-
 type WorkspaceKey = {id: string} | {name: string};
 
 /** Returns the filter that finds a workspace by its ID or name, or null if it can be neither. */
@@ -1103,7 +1096,7 @@ function workspaceKey(idOrName: string): WorkspaceKey | null {
 function selectWorkspaces(client: Client | Transaction) {
   return client.orm.public.Workspace.include('project', project =>
     project
-      .select('name', 'size')
+      .select('name', 'size', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   ).include('branches', branches =>
     branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),

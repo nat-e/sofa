@@ -8,7 +8,7 @@ import {
   createGitHubApp,
   GitHubApiError,
   type GitHubApp,
-  type GitHubWorkspace,
+  type GitHubUser,
   InvalidRepoPathError,
   RepoForbiddenError,
 } from './github.ts';
@@ -28,7 +28,7 @@ const ENV = {
   SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
 };
 
-const WORKSPACE: GitHubWorkspace = {
+const WORKSPACE: GitHubUser = {
   id: 'w1',
   kind: 'task',
   repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'branches'}],
@@ -84,7 +84,7 @@ function scope(repositories: string[], permission: 'read' | 'write') {
   };
 }
 
-function withRepos(repos: RepoSpec[], kind: GitHubWorkspace['kind'] = 'task'): GitHubWorkspace {
+function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHubUser {
   return {
     id: 'w1',
     kind,
@@ -187,7 +187,7 @@ describe('the dotfiles repo', () => {
     ];
 
     expect(tokens).toEqual(['ghs_1', 'ghs_2', 'ghs_2', 'ghs_1']);
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
     expect(await getToken('nat-e/dotfiles', withRepos([]))).toBe('ghs_3');
   });
 
@@ -370,6 +370,24 @@ describe('the scope of a token', () => {
     expect(requestedScope()).toEqual(scope(['app'], permission));
   });
 
+  it.each(['read', 'branches', 'direct'] as const)(
+    'only lets a prepare read files with the access %s',
+    async access => {
+      const prepare = withRepos([['app', access]], 'prepare');
+      const readFiles = {
+        repositories: ['app'],
+        permissions: {contents: 'read', metadata: 'read'},
+      };
+
+      await getToken('nat-e/app', prepare);
+      expect(requestedScope()).toEqual(readFiles);
+
+      app = createApp();
+      await getToken(undefined, prepare);
+      expect(requestedScope()).toEqual(readFiles);
+    },
+  );
+
   it('only has the writable repos when no path is given', async () => {
     const repos: RepoSpec[] = [
       ['app', 'branches'],
@@ -488,7 +506,7 @@ describe('the scope of a token', () => {
     'https://github.com/someone/app',
     'https://github.com/nat-e',
   ])('ignores the repo %s of a project', async url => {
-    const workspace: GitHubWorkspace = {...WORKSPACE, repos: [{url, access: 'direct'}]};
+    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'direct'}]};
 
     await expect(getToken(undefined, workspace)).rejects.toThrow(RepoForbiddenError);
     await expect(getToken('nat-e/app', workspace)).rejects.toThrow(RepoForbiddenError);
@@ -563,10 +581,24 @@ describe('the cache', () => {
     await getToken();
     await getToken(undefined, other);
 
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
 
     expect(await getToken()).toBe('ghs_3');
     expect(await getToken(undefined, other)).toBe('ghs_2');
+  });
+
+  it('tells a workspace and a prepare with the same ID apart', async () => {
+    const prepare = withRepos([['Watch_Club', 'read']], 'prepare');
+    await getToken();
+    await getToken(undefined, prepare);
+
+    app.clearPrepareCredentials('w1');
+
+    expect(await getToken()).toBe('ghs_1');
+    expect(await getToken(undefined, prepare)).toBe('ghs_3');
+    app.clearCredentials('w1');
+    expect(await getToken(undefined, prepare)).toBe('ghs_3');
+    expect(await getToken()).toBe('ghs_4');
   });
 
   it('does not keep a token that arrives after its workspace was cleared', async () => {
@@ -574,7 +606,7 @@ describe('the cache', () => {
     fetchMock.mockReturnValueOnce(answer.promise);
     const late = getToken();
 
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
     const next = getToken();
     answer.resolve(tokenResponse('ghs_late'));
 

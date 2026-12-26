@@ -3,8 +3,11 @@ import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
 import {bootDotfiles} from './dotfiles.ts';
+import {FROM_PREPARED_MARKER, STARTED_MARKER} from './markers.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
 import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE} from './protocol.ts';
+import {checkOutLatest, isCheckedOut} from './repos.ts';
+import {CommandRunner} from './run-command.ts';
 
 type BootRepo = BootConfig['repos'][number];
 
@@ -29,6 +32,8 @@ done
 
 /** The paths of the parts of a workspace. */
 export interface WorkspacePaths {
+  /** The folder of the workspace's volume, which has the next two in it. */
+  volume: string;
   repos: string;
   home: string;
   /** The folder for the files that only this start needs. */
@@ -40,6 +45,7 @@ export interface WorkspacePaths {
 
 /** The paths in a pod. */
 const POD_PATHS: WorkspacePaths = {
+  volume: '/workspace',
   repos: '/workspace/repos',
   home: '/workspace/home',
   tmp: '/tmp',
@@ -63,70 +69,47 @@ export async function setUpWorkspace(
   config: BootConfig,
   {chezmoiRepo, paths = POD_PATHS}: SetUpOptions = {},
 ): Promise<void> {
-  for (const repo of config.repos) {
-    const path = join(paths.repos, repo.name);
-    checkOut(repo, path);
-    if (repo.access === 'branches') {
-      protectDefaultBranch(repo, path);
-    }
-  }
+  await checkOutRepos(config.repos, paths);
   await bootDotfiles({home: paths.home, repoUrl: chezmoiRepo, bakedPiPath: paths.bakedPi});
   if (config.instructions !== null) {
     writeFileSync(paths.instructions, config.instructions);
   }
 
   // Only exists after the first start. Pi then already has the prompt, in its last session
-  const startedMarker = join(paths.home, '.local/state/sofa/started');
+  const startedMarker = join(paths.volume, STARTED_MARKER);
   startTmux(existsSync(startedMarker) ? {...config, prompt: null} : config, paths);
   mkdirSync(dirname(startedMarker), {recursive: true});
   writeFileSync(startedMarker, '');
 }
 
 /**
- * Checks out a repo's branch. The folder can already have others in it, where services have their
- * mounts: they stay in place, as a mount would not follow a new folder.
+ * Checks out the branch of each repo. Drops what a folder has only if it comes from the prepared copy,
+ * and nobody has worked in it yet.
  */
-function checkOut({url, defaultBranch, branch}: BootRepo, path: string): void {
-  const git = (...args: string[]) => {
-    execFileSync('git', args, {
-      cwd: path,
-      stdio: ['ignore', 'inherit', 'inherit'],
-      env: {...process.env, GIT_TERMINAL_PROMPT: '0'},
-    });
-  };
-  const remoteBranch = `refs/heads/${defaultBranch}`;
+async function checkOutRepos(repos: BootRepo[], paths: WorkspacePaths): Promise<void> {
+  const runner = new CommandRunner();
+  const fromPreparedMarker = join(paths.volume, FROM_PREPARED_MARKER);
+  const isFromPrepared = existsSync(fromPreparedMarker);
 
-  mkdirSync(path, {recursive: true});
-  if (isCheckedOut(path)) {
-    try {
-      // Without a depth, which would cut the new commits from those the workspace has
-      git('fetch', '--', 'origin', remoteBranch);
-    } catch (error) {
-      console.error(`Could not update ${path}`, error);
+  for (const repo of repos) {
+    const path = join(paths.repos, repo.name);
+    if (isFromPrepared || !(await isCheckedOut(path))) {
+      await checkOutLatest(repo, path, runner);
+    } else {
+      try {
+        // Without a depth, which would cut the new commits from those the workspace has
+        const args = ['fetch', '--', 'origin', `refs/heads/${repo.defaultBranch}`];
+        await runner.run('git', args, {cwd: path});
+      } catch (error) {
+        console.error(`Could not update ${path}`, error);
+      }
     }
-    return;
+    if (repo.access === 'branches') {
+      protectDefaultBranch(repo, path);
+    }
   }
-
-  // Left by a start that stopped halfway
-  rmSync(join(path, '.git'), {recursive: true, force: true});
-  git('init', '--quiet');
-  git('remote', 'add', '--', 'origin', url);
-  git('fetch', '--depth=1', '--', 'origin', remoteBranch);
-  // Forced, as a service may already have written where the repo has files
-  git('checkout', '--force', '-B', branch, 'FETCH_HEAD', '--');
-}
-
-/** Returns whether a folder is a repo with a commit, which it only has once it is checked out. */
-function isCheckedOut(path: string): boolean {
-  if (!existsSync(join(path, '.git'))) {
-    return false;
-  }
-  try {
-    execFileSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], {cwd: path, stdio: 'ignore'});
-    return true;
-  } catch {
-    return false;
-  }
+  // Before Pi and the user can change anything, as the next start must keep that
+  rmSync(fromPreparedMarker, {force: true});
 }
 
 /**

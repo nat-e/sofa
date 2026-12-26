@@ -10,6 +10,7 @@ import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createPublicServer} from './public-server.ts';
@@ -37,6 +38,8 @@ const {
   SOFA_PREVIEW_DOMAIN,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
+  SOFA_PREPARE_CRON = '0 3 * * *',
+  SOFA_PREPARE_TIMEZONE = 'UTC',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -113,9 +116,14 @@ const syncs = new WorkspaceSyncCoordinator();
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
-  github?.clearWorkspace(workspaceId);
+  github?.clearCredentials(workspaceId);
   syncs.revokeWorkspace(workspaceId);
   publicServer.revokeWorkspace(workspaceId);
+}
+
+/** Forgets the GitHub tokens of a prepare's pod, whose own token stopped working. */
+function onPrepareRevoked(runId: string): void {
+  github?.clearPrepareCredentials(runId);
 }
 
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
@@ -123,6 +131,10 @@ const onWorkspaceFailed: OnWorkspaceFailed = event => {
   logWorkspaceFailure(event);
   const {workspaceName, projectName} = event;
   alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
+};
+const onPrepareFailed: OnPrepareFailed = event => {
+  logPrepareFailure(event);
+  alerter.notify({kind: 'prepare_failed', projectName: event.projectName});
 };
 const workspaces = new WorkspaceManager({
   database,
@@ -142,12 +154,17 @@ const workspaces = new WorkspaceManager({
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
+  prepareSchedule: {cron: SOFA_PREPARE_CRON, timezone: SOFA_PREPARE_TIMEZONE},
+  onPrepareRevoked,
+  onPrepareFailed,
 });
 const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
   onWorkspaceRevoked,
+  onPrepareRevoked,
+  onPrepareFailed,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),

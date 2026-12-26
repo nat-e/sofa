@@ -1,0 +1,607 @@
+[
+  {
+    "id": "column.public.Project.prepareRequest",
+    "label": "Add column \"prepareRequest\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "prepareRequest",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"prepareRequest\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareRequest"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"prepareRequest\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"prepareRequest\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"prepareRequest\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"prepareRequest\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareRequest"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"prepareRequest\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"prepareRequest\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareRequest",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.prepareTokenHash",
+    "label": "Add column \"prepareTokenHash\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "prepareTokenHash",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"prepareTokenHash\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareTokenHash"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"prepareTokenHash\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"prepareTokenHash\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"prepareTokenHash\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"prepareTokenHash\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareTokenHash"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"prepareTokenHash\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"prepareTokenHash\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "prepareTokenHash",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.preparedRunId",
+    "label": "Add column \"preparedRunId\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "preparedRunId",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"preparedRunId\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparedRunId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"preparedRunId\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"preparedRunId\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"preparedRunId\" uuid"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"preparedRunId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparedRunId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"preparedRunId\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"preparedRunId\" has type \"uuid\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparedRunId",
+          "uuid"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.preparingRunId",
+    "label": "Add column \"preparingRunId\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "preparingRunId",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"preparingRunId\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingRunId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"preparingRunId\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"preparingRunId\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"preparingRunId\" uuid"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"preparingRunId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingRunId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"preparingRunId\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"preparingRunId\" has type \"uuid\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingRunId",
+          "uuid"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.preparingStartedAt",
+    "label": "Add column \"preparingStartedAt\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "preparingStartedAt",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"preparingStartedAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingStartedAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"preparingStartedAt\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"preparingStartedAt\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"preparingStartedAt\" timestamptz(3)"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"preparingStartedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingStartedAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"preparingStartedAt\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"preparingStartedAt\" has type \"timestamp(3) with time zone\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "preparingStartedAt",
+          "timestamp(3) with time zone"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Workspace.firstStartedAt",
+    "label": "Add column \"firstStartedAt\" to \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "firstStartedAt",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"firstStartedAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "firstStartedAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"firstStartedAt\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"firstStartedAt\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" ADD COLUMN \"firstStartedAt\" timestamptz(3)"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"firstStartedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "firstStartedAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"firstStartedAt\" on \"Workspace\""
+        }
+      },
+      {
+        "description": "verify column \"firstStartedAt\" has type \"timestamp(3) with time zone\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "firstStartedAt",
+          "timestamp(3) with time zone"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "data_migration.backfill-workspace-first-started-at",
+    "label": "Data transform: backfill-workspace-first-started-at",
+    "operationClass": "data",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "firstStartedAt",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "Check backfill-workspace-first-started-at has work to do",
+        "sql": "SELECT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Workspace\" WHERE (\"Workspace\".\"firstStartedAt\" IS NULL AND \"Workspace\".\"state\" IN ($1, $2, $3)) LIMIT 1) AS ok",
+        "params": [
+          "running",
+          "sleeping",
+          "asleep"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "Run backfill-workspace-first-started-at",
+        "sql": "UPDATE \"public\".\"Workspace\" SET \"firstStartedAt\" = \"Workspace\".\"createdAt\", \"updatedAt\" = \"Workspace\".\"updatedAt\" WHERE (\"Workspace\".\"firstStartedAt\" IS NULL AND \"Workspace\".\"state\" IN ($1, $2, $3))",
+        "params": [
+          "running",
+          "sleeping",
+          "asleep"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "Verify backfill-workspace-first-started-at resolved all violations",
+        "sql": "SELECT NOT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Workspace\" WHERE (\"Workspace\".\"firstStartedAt\" IS NULL AND \"Workspace\".\"state\" IN ($1, $2, $3)) LIMIT 1) AS ok",
+        "params": [
+          "running",
+          "sleeping",
+          "asleep"
+        ],
+        "meta": {
+          "requiredColumn": {
+            "table": "Workspace",
+            "column": "firstStartedAt",
+            "reason": "backfillMissedRows"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.Project.Project_prepareRequest_check_f46c8516",
+    "label": "Add check constraint \"Project_prepareRequest_check_f46c8516\" on \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Project_prepareRequest_check_f46c8516",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Project_prepareRequest_check_f46c8516\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_prepareRequest_check_f46c8516",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Project_prepareRequest_check_f46c8516\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"Project_prepareRequest_check_f46c8516\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD CONSTRAINT \"Project_prepareRequest_check_f46c8516\" CHECK (\"prepareRequest\" IN ('incremental', 'fresh'))"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify check constraint \"Project_prepareRequest_check_f46c8516\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4)) AS \"result\"",
+        "params": [
+          "Project_prepareRequest_check_f46c8516",
+          "public",
+          "\"public\".\"Project\"",
+          "c"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.Project.Project_prepareTokenHash_key",
+    "label": "Add unique constraint on \"Project\" (prepareTokenHash)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "Project_prepareTokenHash_key",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Project_prepareTokenHash_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_prepareTokenHash_key",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Project_prepareTokenHash_key\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"Project_prepareTokenHash_key\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD CONSTRAINT \"Project_prepareTokenHash_key\" UNIQUE (\"prepareTokenHash\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"Project_prepareTokenHash_key\" exists on (prepareTokenHash)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "Project_prepareTokenHash_key",
+          "public",
+          "\"public\".\"Project\"",
+          "u",
+          "[\"prepareTokenHash\"]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.Project.Project_preparedRunId_key",
+    "label": "Add unique constraint on \"Project\" (preparedRunId)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "Project_preparedRunId_key",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Project_preparedRunId_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_preparedRunId_key",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Project_preparedRunId_key\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"Project_preparedRunId_key\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD CONSTRAINT \"Project_preparedRunId_key\" UNIQUE (\"preparedRunId\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"Project_preparedRunId_key\" exists on (preparedRunId)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "Project_preparedRunId_key",
+          "public",
+          "\"public\".\"Project\"",
+          "u",
+          "[\"preparedRunId\"]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.Project.Project_preparingRunId_key",
+    "label": "Add unique constraint on \"Project\" (preparingRunId)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "Project_preparingRunId_key",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Project_preparingRunId_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_preparingRunId_key",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Project_preparingRunId_key\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"Project_preparingRunId_key\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD CONSTRAINT \"Project_preparingRunId_key\" UNIQUE (\"preparingRunId\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"Project_preparingRunId_key\" exists on (preparingRunId)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "Project_preparingRunId_key",
+          "public",
+          "\"public\".\"Project\"",
+          "u",
+          "[\"preparingRunId\"]"
+        ]
+      }
+    ]
+  }
+]

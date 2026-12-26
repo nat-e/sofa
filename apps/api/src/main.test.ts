@@ -11,9 +11,11 @@ import {
   ProjectConfigSchema,
   type WorkspaceReport,
 } from '@sofa/contract';
+import {Client} from 'pg';
 import {afterEach, describe, expect, it} from 'vitest';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
@@ -120,6 +122,37 @@ async function createStartingWorkspace(): Promise<string> {
   }
 }
 
+/** Requests a prepare of a project, whose pod cannot start as the tests have no Kubernetes. */
+async function requestFailingPrepare(): Promise<void> {
+  const database = new Database(databaseUrl());
+  try {
+    await createProject(database, ProjectConfigSchema.parse({name: 'life', setupCommand: 'make'}));
+    await requestPrepare(database, 'life', {fresh: false});
+  } finally {
+    await database.close();
+  }
+}
+
+/** Makes the job that starts a prepare give up at its next attempt, which comes now. */
+async function endPrepareRetries(): Promise<void> {
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    await sql.query(
+      `UPDATE pgboss.job SET retry_limit = 0, start_after = now()
+       WHERE name = 'project.prepare-start' AND state = 'retry'`,
+    );
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Returns the alerts that the API logged, as it has no topic to send them to. */
+function loggedAlerts(): unknown[] {
+  const lines = api?.logs.filter(line => line.includes('"message":"Alert"')) ?? [];
+  return lines.map(line => JSON.parse(line));
+}
+
 afterEach(() => {
   api?.process.kill('SIGKILL');
   api = undefined;
@@ -184,15 +217,35 @@ describe('with Postgres', () => {
     await api.report(token, {ready: true, agentState: 'waiting', waitingFor: 'Which year?'});
     await api.report(token, {agentState: 'waiting', waitingFor: 'Which month?'});
 
-    const alerts = () => api?.logs.filter(line => line.includes('"message":"Alert"')) ?? [];
-    await expect.poll(alerts).toHaveLength(1);
-    expect(JSON.parse(alerts()[0] ?? '')).toEqual({
-      time: expect.any(String),
-      level: 'info',
-      message: 'Alert',
-      kind: 'workspace_waiting',
-      subject: 'life (life)',
-    });
+    await expect.poll(loggedAlerts).toEqual([
+      {
+        time: expect.any(String),
+        level: 'info',
+        message: 'Alert',
+        kind: 'workspace_waiting',
+        subject: 'life (life)',
+      },
+    ]);
+  });
+
+  it('alerts the user to a prepare that fails, without its error', async () => {
+    await requestFailingPrepare();
+    api = await startApi();
+
+    await expect
+      .poll(async () => {
+        await endPrepareRetries();
+        return loggedAlerts();
+      })
+      .toEqual([
+        {
+          time: expect.any(String),
+          level: 'info',
+          message: 'Alert',
+          kind: 'prepare_failed',
+          subject: 'life',
+        },
+      ]);
   });
 
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {

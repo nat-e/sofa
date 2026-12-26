@@ -36,6 +36,7 @@ export const PROJECT: Project = {
   id: '0197f3a0-0000-7000-8000-000000000001',
   preparedAt: null,
   prepareError: null,
+  prepareState: 'idle',
   ...DATES,
 };
 
