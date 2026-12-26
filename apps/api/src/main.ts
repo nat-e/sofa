@@ -2,6 +2,7 @@ import {createServer, type Server} from 'node:http';
 import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
+import {createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -9,7 +10,7 @@ import {createGitHubApp, prepareUser} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
-import {logPrepareFailure} from './prepare-store.ts';
+import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createPublicServer} from './public-server.ts';
@@ -97,6 +98,7 @@ function closeServer(server: Server): Promise<void> {
 
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
+const alerter = createAlerter(process.env);
 
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
@@ -127,6 +129,12 @@ function onPrepareRevoked(runId: string): void {
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
   onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);
+  const {workspaceName, projectName} = event;
+  alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
+};
+const onPrepareFailed: OnPrepareFailed = event => {
+  logPrepareFailure(event);
+  alerter.notify({kind: 'prepare_failed', projectName: event.projectName});
 };
 const workspaces = new WorkspaceManager({
   database,
@@ -148,7 +156,7 @@ const workspaces = new WorkspaceManager({
   },
   prepareSchedule: {cron: SOFA_PREPARE_CRON, timezone: SOFA_PREPARE_TIMEZONE},
   onPrepareRevoked,
-  onPrepareFailed: logPrepareFailure,
+  onPrepareFailed,
 });
 const reconciler = new Reconciler({
   database,
@@ -156,7 +164,7 @@ const reconciler = new Reconciler({
   onWorkspaceFailed,
   onWorkspaceRevoked,
   onPrepareRevoked,
-  onPrepareFailed: logPrepareFailure,
+  onPrepareFailed,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),
@@ -164,7 +172,17 @@ const reconciler = new Reconciler({
 const privateServer = createAppServer(
   createPrivateApp({database, workspaces, syncs, previewDomain, version: SOFA_VERSION}),
 );
-const internalServer = createAppServer(createInternalApp({database, github, syncs}));
+const internalServer = createAppServer(
+  createInternalApp({
+    database,
+    github,
+    syncs,
+    onWorkspaceWaiting(event) {
+      const {workspaceName, projectName} = event;
+      alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});
+    },
+  }),
+);
 listen('public', publicServer.server, PUBLIC_PORT);
 listen('private', privateServer, PRIVATE_PORT);
 listen('internal', internalServer, INTERNAL_PORT);
@@ -172,8 +190,9 @@ listen('internal', internalServer, INTERNAL_PORT);
 let isShuttingDown = false;
 
 /**
- * Lets running requests, then the reconciler and running jobs finish, and closes the database. Node then exits by itself. Does
- * nothing when a shutdown is already running, as when both signals arrive.
+ * Lets running requests, then the reconciler and running jobs, then alerts finish, and closes the
+ * database. Node then exits by itself. Does nothing when a shutdown is already running, as when both
+ * signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
   if (isShuttingDown) {
@@ -192,6 +211,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     ]);
     await reconciler.stop();
     await workspaces.stop();
+    // Comes after all that can send alerts
+    await alerter.drain();
     await database.close();
   } catch (error) {
     log.error('Shutdown failed', {error});

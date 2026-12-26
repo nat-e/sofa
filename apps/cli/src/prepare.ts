@@ -2,7 +2,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import type {Project} from '@sofa/contract';
 import {ApiError, fetchProject, prepareProject} from './api.ts';
 import {CliError, PartialFailureError} from './cli-error.ts';
-import {stripControls} from './workspaces.ts';
+import {stripControls} from './table.ts';
 
 const POLL_MS = 3_000;
 /** The requests in a row that can fail while waiting, such as during a restart of the API. */

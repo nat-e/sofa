@@ -2,6 +2,8 @@ import {
   API_VERSION_HEADER,
   type CreateWorkspaceRequest,
   ErrorEnvelopeSchema,
+  type InboxResponse,
+  InboxResponseSchema,
   type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
@@ -48,6 +50,15 @@ export class ApiError extends CliError {
  */
 export function fetchStatus(apiUrl: string): Promise<StatusResponse> {
   return request(StatusResponseSchema, 'GET', `${apiUrl}/v1/status`);
+}
+
+/**
+ * Returns what needs the user now, most urgent first.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchInbox(apiUrl: string): Promise<InboxResponse> {
+  return request(InboxResponseSchema, 'GET', `${apiUrl}/v1/inbox`);
 }
 
 /**

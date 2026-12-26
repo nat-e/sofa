@@ -15,6 +15,14 @@ export {
   GitCredentialResponseSchema,
 } from './git-credential.ts';
 export {
+  type InboxItem,
+  type InboxItemKind,
+  InboxItemKindSchema,
+  InboxItemSchema,
+  type InboxResponse,
+  InboxResponseSchema,
+} from './inbox.ts';
+export {
   type PrepareConfig,
   PrepareConfigSchema,
   type PrepareProjectRequest,

@@ -5,7 +5,7 @@ import type {
   WorkspaceState,
   WorkspaceUrlsResponse,
 } from '@sofa/contract';
-import {formatTable} from './table.ts';
+import {formatTable, stripControls} from './table.ts';
 
 /** The place of a running workspace among the others by its agent's state, 0 if it needs the user. */
 const AGENT_URGENCY: Record<AgentState, number> = {
@@ -76,7 +76,7 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
       state,
       agentState,
       branches[0]?.branch ?? '-',
-      ...(hasReasons ? [stripControls(failureReason ?? '-')] : []),
+      ...(hasReasons ? [failureReason ?? '-'] : []),
     ]),
   ]);
 }
@@ -129,9 +129,4 @@ function urgency({state, agentState}: Workspace): number {
   // The agent of a workspace that does not run has nothing to say
   const index = INACTIVE_STATES.indexOf(state);
   return INACTIVE_URGENCY + (index === -1 ? INACTIVE_STATES.length : index);
-}
-
-/** Replaces control characters, which could break a line or command the terminal, with spaces. */
-export function stripControls(text: string): string {
-  return text.replaceAll(/\p{Cc}+/gu, ' ');
 }

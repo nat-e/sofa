@@ -1,5 +1,6 @@
-import {ProjectConfigSchema} from '@sofa/contract';
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {ProjectConfigSchema, type WorkspaceReport} from '@sofa/contract';
+import {Client} from 'pg';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject} from './project-store.ts';
@@ -14,12 +15,14 @@ import {
   issueToken,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
+  type OnWorkspaceWaiting,
   recordReport,
   retryWorkspace,
 } from './workspace-store.ts';
 
 let database: Database;
 let onWorkspaceFailed: ReturnType<typeof vi.fn<OnWorkspaceFailed>>;
+let onWorkspaceWaiting: ReturnType<typeof vi.fn<OnWorkspaceWaiting>>;
 /** The workspace `taxes`, in the version in which it is `starting`. */
 let starting: FailableWorkspace;
 let token: string;
@@ -27,6 +30,7 @@ let token: string;
 beforeEach(async () => {
   database = new Database(databaseUrl());
   onWorkspaceFailed = vi.fn<OnWorkspaceFailed>();
+  onWorkspaceWaiting = vi.fn<OnWorkspaceWaiting>();
   await createProject(
     database,
     ProjectConfigSchema.parse({name: 'life', previews: [{name: 'web', port: 5173}]}),
@@ -42,17 +46,18 @@ afterEach(async () => {
   await database.close();
 });
 
-/** Reports as the pod of the workspace, which is then `running`. */
-async function run(): Promise<FailableWorkspace> {
+/** Reports as the pod of the workspace. */
+async function report(fields: WorkspaceReport): Promise<boolean> {
   const workspace = await authenticateWorkspace(database, token);
   if (!workspace) {
     throw new Error('The token does not work');
   }
-  await recordReport(database, workspace, {
-    ready: true,
-    agentState: 'waiting',
-    waitingFor: 'Which year?',
-  });
+  return recordReport(database, workspace, fields, onWorkspaceWaiting);
+}
+
+/** Makes the workspace `running`. */
+async function run(): Promise<FailableWorkspace> {
+  await report({ready: true, agentState: 'waiting', waitingFor: 'Which year?'});
   return {id: starting.id, version: starting.version + 1, state: 'running'};
 }
 
@@ -177,4 +182,99 @@ it.each([
 
   expect(isFailed).toBe(true);
   expect((await findWorkspace(database, 'taxes'))?.state).toBe('failed');
+});
+
+describe('recordReport', () => {
+  it('announces a wait once, however often it is reported, and again after more work', async () => {
+    await report({ready: true, agentState: 'working'});
+    expect(onWorkspaceWaiting).not.toHaveBeenCalled();
+
+    await report({agentState: 'waiting', waitingFor: 'Which year?'});
+    await report({agentState: 'waiting', waitingFor: 'Which year?'});
+    await report({agentState: 'waiting', waitingFor: 'Which month?', activity: true});
+    await report({ready: true, agentState: 'waiting'});
+    // Without the question
+    expect(onWorkspaceWaiting.mock.calls).toEqual([
+      [{workspaceId: starting.id, workspaceName: 'taxes', projectName: 'life'}],
+    ]);
+
+    await report({agentState: 'working'});
+    await report({agentState: 'waiting', waitingFor: 'Which year?'});
+    expect(onWorkspaceWaiting).toHaveBeenCalledTimes(2);
+  });
+
+  it('announces a wait from before the workspace ran once it does', async () => {
+    await report({ready: false, agentState: 'waiting', waitingFor: 'Which year?'});
+    await report({agentState: 'waiting', waitingFor: 'Which year?'});
+    expect(onWorkspaceWaiting).not.toHaveBeenCalled();
+    expect((await findWorkspace(database, 'taxes'))?.state).toBe('starting');
+
+    await report({ready: true, agentState: 'waiting', waitingFor: 'Which year?'});
+    expect(onWorkspaceWaiting).toHaveBeenCalledTimes(1);
+    expect((await findWorkspace(database, 'taxes'))?.state).toBe('running');
+  });
+
+  it('starts the workspace and announces its wait once with concurrent reports', async () => {
+    const results = await Promise.all(
+      Array.from({length: 5}, () => report({ready: true, agentState: 'waiting'})),
+    );
+
+    expect(results).toEqual(Array.from({length: 5}, () => true));
+    expect(onWorkspaceWaiting).toHaveBeenCalledTimes(1);
+    // Fails if the version is another one
+    const running: FailableWorkspace = {
+      ...starting,
+      version: starting.version + 1,
+      state: 'running',
+    };
+    expect(await markWorkspaceFailed(database, running, 'Lost', onWorkspaceFailed)).toBe(true);
+  });
+
+  it.each([
+    () => {
+      throw new Error('No network');
+    },
+    () => Promise.reject(new Error('No network')),
+  ])('stores the report although the alert fails', async alert => {
+    onWorkspaceWaiting.mockImplementation(alert);
+
+    expect(await report({ready: true, agentState: 'waiting', waitingFor: 'Which year?'})).toBe(
+      true,
+    );
+
+    expect(await findWorkspace(database, 'taxes')).toMatchObject({
+      state: 'running',
+      agentState: 'waiting',
+      waitingFor: 'Which year?',
+    });
+  });
+
+  it('changes nothing if the workspace stopped since its pod authenticated', async () => {
+    const running = await run();
+    const workspace = await authenticateWorkspace(database, token);
+    onWorkspaceWaiting.mockClear();
+    await markWorkspaceFailed(database, running, 'Pod disappeared', onWorkspaceFailed);
+
+    const isRecorded =
+      workspace &&
+      (await recordReport(database, workspace, {agentState: 'waiting'}, onWorkspaceWaiting));
+
+    expect(isRecorded).toBe(false);
+    expect(onWorkspaceWaiting).not.toHaveBeenCalled();
+    expect((await findWorkspace(database, 'taxes'))?.agentState).toBe('idle');
+  });
+
+  it('does not wait for a transaction that locks its project', async () => {
+    const sql = new Client({connectionString: databaseUrl()});
+    await sql.connect();
+    try {
+      await sql.query('BEGIN');
+      await sql.query('SELECT FROM "Project" FOR UPDATE');
+
+      expect(await report({ready: true, agentState: 'waiting'})).toBe(true);
+      expect(onWorkspaceWaiting).toHaveBeenCalledTimes(1);
+    } finally {
+      await sql.end();
+    }
+  });
 });

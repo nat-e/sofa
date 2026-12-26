@@ -57,7 +57,11 @@ beforeEach(async () => {
     workspaces: manager,
     version: 'dev',
   });
-  internalApp = createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github: null});
+  internalApp = createInternalApp({
+    database,
+    syncs: new WorkspaceSyncCoordinator(),
+    github: null,
+  });
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);
 });

@@ -2,8 +2,8 @@ import type {Workspace, WorkspaceSyncResponse} from '@sofa/contract';
 import {fetchWorkspaces, syncWorkspace} from './api.ts';
 import {CliError, PartialFailureError} from './cli-error.ts';
 import {pickWorkspace} from './picker.ts';
+import {stripControls} from './table.ts';
 import type {Terminal} from './terminal.ts';
-import {stripControls} from './workspaces.ts';
 
 /** The most workspaces to sync at the same time. */
 const MAX_CONCURRENT_SYNCS = 4;
