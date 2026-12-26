@@ -63,6 +63,7 @@ import {
   type MessageSource,
   markWorkspaceFailed,
   type OnWorkspaceWakeLimit,
+  openDesk,
   recordConnection,
   retryWorkspace,
   sleepWorkspace,
@@ -247,6 +248,22 @@ export class WorkspaceManager {
       await this.requestSchedule();
     }
     return workspace;
+  }
+
+  /**
+   * Opens the desk of a project: creates it if there is none, or wakes it if it sleeps. Returns it and
+   * whether this call created it, or null if there is no project with this name. A desk that failed stays
+   * so, as only the user can tell whether to retry or remove it.
+   *
+   * @throws {WorkspaceRefusalError} If the desk must start while the project is paused.
+   * @throws {DatabaseUnavailableError}
+   */
+  async openDesk(projectName: string): Promise<{workspace: Workspace; isCreated: boolean} | null> {
+    const desk = await openDesk(this.database, projectName);
+    if (desk) {
+      await this.continueWaking(desk.workspace.state);
+    }
+    return desk;
   }
 
   /**

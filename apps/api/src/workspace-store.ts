@@ -8,6 +8,7 @@ import {
   MAX_AUTO_WAKES_IN_A_ROW,
   type Preview,
   type Project,
+  ProjectNameSchema,
   type RepoAccess,
   type Workspace,
   WorkspaceIdSchema,
@@ -77,6 +78,8 @@ const NO_AUTO_WAKES = {autoWakesInARow: 0, autoWakeLimitedAt: null} as const;
 /** The most characters of a name before its suffix, which is 5 characters long, or 9 for a job. */
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_JOB_NAME_LENGTH = 21;
+/** The most characters of a project's name in that of its desk, which also has `-desk`. */
+const MAX_DESK_PROJECT_LENGTH = 25;
 const MAX_NAME_ATTEMPTS = 10;
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
@@ -259,8 +262,8 @@ export async function findWorkspacePreviews(
     if (!row) {
       return null;
     }
-    const {id, name, state, previewToken, project} = row;
-    return {id, name, state, previewToken, previews: project?.previews ?? []};
+    const {id, name, state, previewToken} = row;
+    return {id, name, state, previewToken, previews: previewsOf(row)};
   });
 }
 
@@ -285,15 +288,27 @@ export async function findWorkspaceByPreviewToken(
   if (!row || !isSameToken(row.previewToken, previewToken)) {
     return null;
   }
-  const {id, name, state, version, project} = row;
-  return {id, name, state, version, previews: project?.previews ?? []};
+  const {id, name, state, version} = row;
+  return {id, name, state, version, previews: previewsOf(row)};
 }
 
-/** Returns the query of workspaces with their previews. */
+/** Returns the previews of a workspace. A desk has none, as it does not run the project. */
+function previewsOf({
+  kind,
+  project,
+}: {
+  kind: WorkspaceKind;
+  project: {previews: Preview[]} | null;
+}): Preview[] {
+  return kind === 'desk' ? [] : (project?.previews ?? []);
+}
+
+/** Returns the query of workspaces with what `previewsOf` needs. */
 function selectPreviews(client: Client) {
   return client.orm.public.Workspace.select(
     'id',
     'name',
+    'kind',
     'state',
     'version',
     'previewToken',
@@ -336,6 +351,68 @@ export async function createWorkspace(
   );
 }
 
+/**
+ * Returns the open desk of the project with this name, and whether this call created it, or null if
+ * there is no such project. Wakes a desk that sleeps, and leaves any other as it is, even one that
+ * failed.
+ *
+ * @throws {WorkspaceRefusalError} If a desk must start while the project is paused.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function openDesk(
+  database: Database,
+  projectName: string,
+): Promise<{workspace: Workspace; isCreated: boolean} | null> {
+  // No project has an invalid name, and Postgres refuses some, such as those with NUL
+  if (!ProjectNameSchema.safeParse(projectName).success) {
+    return null;
+  }
+  return insertUnderFreeName(
+    attempt => deriveDeskName(projectName, attempt),
+    name => database.run(client => client.transaction(tx => openDeskTx(tx, projectName, name))),
+  );
+}
+
+/** Does the work of `openDesk`, with the name for a new desk. */
+async function openDeskTx(
+  tx: Transaction,
+  projectName: string,
+  name: string,
+): Promise<{workspace: Workspace; isCreated: boolean} | null> {
+  // Another call waits here, and then finds the desk that this one creates
+  const project = await tx.orm.public.Project.where({name: projectName})
+    .select('id', 'name', 'paused')
+    .forNoKeyUpdate()
+    .first();
+  if (!project) {
+    return null;
+  }
+
+  const desk = await lockFirst(
+    tx.orm.public.Workspace.where({projectId: project.id, kind: 'desk'}).where(({state}) =>
+      state.neq('archived'),
+    ),
+  );
+  if (desk) {
+    if (isAsleep(desk.state)) {
+      await wakeLocked(tx, desk, 'user');
+    }
+    return {workspace: await readWorkspace(tx, desk.id), isCreated: false};
+  }
+
+  const pause = findPause(project);
+  if (pause) {
+    throw pause;
+  }
+  const repos = await readBranchedRepos(tx, project.id);
+  const workspace = await insertWorkspaceTx(
+    tx,
+    {id: project.id, repos},
+    {name, prompt: null, kind: 'desk', scheduleId: null},
+  );
+  return {workspace, isCreated: true};
+}
+
 /** The job of a schedule to create a workspace for. */
 interface NewJob {
   projectId: string;
@@ -352,9 +429,7 @@ export async function createJobWorkspaceTx(
   tx: Transaction,
   {projectId, scheduleId, scheduleName, prompt}: NewJob,
 ): Promise<Workspace> {
-  const repos = await tx.orm.public.Repo.where({projectId})
-    .select('name', 'defaultBranch', 'access')
-    .all();
+  const repos = await readBranchedRepos(tx, projectId);
   return insertUnderFreeName(
     () => deriveJobName(scheduleName),
     // The error of a name that is taken would otherwise end the transaction
@@ -367,7 +442,8 @@ export async function createJobWorkspaceTx(
 
 /**
  * Calls `insert` with the name that `nameAttempt` returns for the first attempt, and again for the
- * next ones while another workspace has the name. Returns the result of `insert`.
+ * next ones while another workspace has the name, or if the project has just got another desk. Returns
+ * the result of `insert`.
  *
  * @throws {WorkspaceRefusalError} If the names of all attempts are taken.
  */
@@ -381,11 +457,30 @@ async function insertUnderFreeName<Result>(
     } catch (error) {
       const isNameTaken =
         error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_ALREADY_EXISTS';
-      if (!isNameTaken || attempt === MAX_NAME_ATTEMPTS) {
+      if (!(isNameTaken || isDeskConflict(error)) || attempt === MAX_NAME_ATTEMPTS) {
         throw error;
       }
     }
   }
+}
+
+/** Returns whether a query failed because the project already has an open desk. */
+function isDeskConflict(error: unknown): boolean {
+  return (
+    SqlQueryError.is(error) &&
+    error.sqlState === UNIQUE_VIOLATION &&
+    // Prisma adds a hash to the name of the index
+    error.constraint?.startsWith('Workspace_one_open_desk_per_project_') === true
+  );
+}
+
+/** Returns a name for the desk of a project. Only the first attempt has no random suffix. */
+function deriveDeskName(projectName: string, attempt: number): string {
+  if (attempt === 1) {
+    return `${deriveName(projectName, MAX_DESK_PROJECT_LENGTH)}-desk`;
+  }
+  const suffix = `-${randomBytes(2).toString('hex')}`;
+  return `${deriveName(projectName, MAX_DESK_PROJECT_LENGTH - suffix.length)}-desk${suffix}`;
 }
 
 /** Returns a name for the workspace of a schedule's job, unlikely to be taken. */
@@ -441,6 +536,11 @@ interface BranchedRepo {
   access: RepoAccess;
 }
 
+/** Returns the repos of a project. */
+async function readBranchedRepos(tx: Transaction, projectId: string): Promise<BranchedRepo[]> {
+  return tx.orm.public.Repo.where({projectId}).select('name', 'defaultBranch', 'access').all();
+}
+
 interface NewWorkspace {
   name: string;
   prompt: string | null;
@@ -450,7 +550,8 @@ interface NewWorkspace {
 }
 
 /**
- * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it.
+ * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it. A
+ * desk works on the default branches.
  *
  * @throws {WorkspaceRefusalError} If its name is taken.
  */
@@ -488,7 +589,7 @@ async function insertWorkspaceTx(
     repos.map(repo => ({
       workspaceId: id,
       repo: repo.name,
-      branch: repo.access === 'read' ? repo.defaultBranch : `sofa/${name}`,
+      branch: repo.access === 'read' || kind === 'desk' ? repo.defaultBranch : `sofa/${name}`,
     })),
   );
   return readWorkspace(tx, id);
@@ -770,7 +871,7 @@ export async function ackMessage(
 }
 
 /** A workspace that no other transaction can change until the end of this one. */
-type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockWorkspace>>>;
+type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
 
 /**
  * Runs `change` in a transaction that locks a workspace, so that it decides on the current state.
@@ -787,15 +888,17 @@ async function changeWorkspace<Result>(
   }
   return database.run(client =>
     client.transaction(async tx => {
-      const locked = await lockWorkspace(tx, key);
+      const locked = await lockFirst(tx.orm.public.Workspace.where(key));
       return locked && change(tx, locked);
     }),
   );
 }
 
-/** Locks a workspace with `FOR UPDATE`, and returns it, or null if there is none with this key. */
-function lockWorkspace(tx: Transaction, key: WorkspaceKey) {
-  return tx.orm.public.Workspace.where(key)
+type WorkspaceQuery = ReturnType<Transaction['orm']['public']['Workspace']['where']>;
+
+/** Locks the first of these workspaces with `FOR UPDATE`, and returns it, or null if there is none. */
+function lockFirst(workspaces: WorkspaceQuery) {
+  return workspaces
     .select(
       'id',
       'name',
@@ -813,9 +916,7 @@ function lockWorkspace(tx: Transaction, key: WorkspaceKey) {
     .first();
 }
 
-type WorkspaceChanges = Parameters<
-  ReturnType<Transaction['orm']['public']['Workspace']['where']>['updateAndCount']
->[0];
+type WorkspaceChanges = Parameters<WorkspaceQuery['updateAndCount']>[0];
 
 async function updateLocked(
   tx: Transaction,
@@ -1212,8 +1313,9 @@ export async function archiveWorkspace(
 
 /**
  * Gives the free slots to the workspaces that have waited longest, which are then `starting`. A
- * workspace that must wait for its project does not hold up the others. Calls `onStarting` for each,
- * with the transaction that changes it.
+ * workspace that must wait for its project does not hold up the others. A desk neither needs nor takes
+ * one of its project's `maxWorkspaces`. Calls `onStarting` for each, with the transaction that changes
+ * it.
  *
  * Then starts a prepare if one is requested and none runs: that of the project whose copy is the
  * oldest. Calls `onPreparing` for it. Without that, no prepare starts.
@@ -1230,25 +1332,28 @@ export async function fillSlots(
       await lockInTransaction(tx, ADVISORY_LOCKS.fillSlots);
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
-        .select('projectId')
+        .select('kind', 'projectId')
         .all();
       const activeCounts = new Map<string, number>();
-      const countActive = (projectId: string) => {
-        activeCounts.set(projectId, (activeCounts.get(projectId) ?? 0) + 1);
+      const countActive = (kind: WorkspaceKind, projectId: string) => {
+        if (kind !== 'desk') {
+          activeCounts.set(projectId, (activeCounts.get(projectId) ?? 0) + 1);
+        }
       };
-      for (const {projectId} of active) {
-        countActive(projectId);
+      for (const {kind, projectId} of active) {
+        countActive(kind, projectId);
       }
 
       const queued = await tx.orm.public.Workspace.where({state: 'queued'})
-        .select('id', 'version', 'projectId')
+        .select('id', 'version', 'kind', 'projectId')
         .include('project')
         .orderBy([workspace => workspace.createdAt.asc(), workspace => workspace.id.asc()])
         .all();
-      for (const {id, version, projectId, project} of queued) {
+      for (const {id, version, kind, projectId, project} of queued) {
         const hasSlot =
           !project.paused &&
-          (activeCounts.get(projectId) ?? 0) < (project.maxWorkspaces ?? Infinity);
+          (kind === 'desk' ||
+            (activeCounts.get(projectId) ?? 0) < (project.maxWorkspaces ?? Infinity));
         if (!hasSlot) {
           continue;
         }
@@ -1260,7 +1365,7 @@ export async function fillSlots(
         }).updateAndCount({state: 'starting', version: starting.version});
         // It may have been archived meanwhile
         if (count > 0) {
-          countActive(projectId);
+          countActive(kind, projectId);
           await onStarting(sqlExecutor(tx), starting);
         }
       }
@@ -1280,7 +1385,7 @@ interface StartingWorkspace {
   previewToken: string;
   /**
    * The prepare whose copy it starts from: the latest of its project, until the workspace has run
-   * once. Null if it must keep its files, or if there is no copy.
+   * once. Null if it must keep its files, is a desk, or if there is no copy.
    */
   preparedRunId: string | null;
 }
@@ -1300,7 +1405,8 @@ export function findStartingWorkspace(
     if (!row) {
       return null;
     }
-    const preparedRunId = row.firstStartedAt === null ? row.project?.preparedRunId : null;
+    const isNew = row.firstStartedAt === null && row.kind !== 'desk';
+    const preparedRunId = isNew ? row.project?.preparedRunId : null;
     return {
       workspace: toWorkspace(row),
       previewToken: row.previewToken,

@@ -1,11 +1,13 @@
 import {
   type BootConfig,
+  fitsResources,
   isAutonomousKind,
   type PrepareConfig,
   type Project,
   type Resources,
   WORKSPACE_SSH_PORT,
   type Workspace,
+  type WorkspaceKind,
 } from '@sofa/contract';
 import {selectToolsUrl} from './outpost.ts';
 import {buildPreviewUrls} from './preview-url.ts';
@@ -15,6 +17,13 @@ const MAX_CONFIG_BYTES = 64 * 1024;
 
 /** The time a prepare can take, from the start of its pod. */
 const PREPARE_DEADLINE_SECONDS = 1_800;
+
+/** What every desk gets, whatever its project's resources, as it only runs Pi. */
+const DESK_RESOURCES: Resources = {
+  requests: {cpu: '100m', memory: '128Mi'},
+  limits: {cpu: null, memory: '1Gi'},
+  storage: '5Gi',
+};
 
 /** The folder where a pod sees the prepared copy to clone. */
 const PREPARED_PATH = '/prepared';
@@ -153,13 +162,32 @@ export function prepareResourceName(runId: string): string {
   return `prep-${runId}`;
 }
 
+/**
+ * Returns the parts of a project that a kind of workspace gets. A desk is small and starts fast, so it
+ * has no services, dev command or previews, and only the setup command of a project that fits in it.
+ */
+function projectOfKind(project: Project, kind: WorkspaceKind): Project {
+  if (kind !== 'desk') {
+    return project;
+  }
+  return {
+    ...project,
+    resources: DESK_RESOURCES,
+    setupCommand: fitsResources(project.resources, DESK_RESOURCES) ? project.setupCommand : null,
+    devCommand: null,
+    services: [],
+    previews: [],
+  };
+}
+
 /** Returns the volume claim of a workspace, which holds its repos, home and services' data. */
 export function buildPvc(
   workspace: Workspace,
   project: Project,
   runtime: WorkspaceRuntime,
 ): PvcManifest {
-  return buildVolumeClaim(buildMetadata(workspace), project.resources, runtime);
+  const {resources} = projectOfKind(project, workspace.kind);
+  return buildVolumeClaim(buildMetadata(workspace), resources, runtime);
 }
 
 /** Returns the volume claim that a prepare fills, and that new workspaces then clone. */
@@ -187,16 +215,19 @@ function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: Wor
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
  * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job or a triage
- * runs only once, for a limited time, and nobody can connect to it.
+ * runs only once, for a limited time, and nobody can connect to it. That of a desk only runs Pi.
  *
  * @throws {BootConfigTooLargeError}
  */
 export function buildPod(
   workspace: Workspace,
-  project: Project,
-  {version, token, previewToken, preparedRunId}: WorkspaceStart,
+  fullProject: Project,
+  {version, token, previewToken, preparedRunId: givenRunId}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
+  const project = projectOfKind(fullProject, workspace.kind);
+  // A copy can be larger than the disk of a desk
+  const preparedRunId = workspace.kind === 'desk' ? null : givenRunId;
   const isAutonomous = isAutonomousKind(workspace.kind);
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
@@ -210,6 +241,7 @@ export function buildPod(
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: workspace.id,
       SOFA_WORKSPACE_NAME: workspace.name,
+      SOFA_WORKSPACE_KIND: workspace.kind,
       SOFA_PROJECT_NAME: project.name,
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
@@ -451,7 +483,7 @@ function buildServiceSidecars(project: Project): Container[] {
 }
 
 function buildMetadata(
-  {id, name, project}: Workspace,
+  {id, name, kind, project}: Workspace,
   labels: Record<string, string> = {},
 ): Metadata {
   return {
@@ -460,6 +492,7 @@ function buildMetadata(
       [MANAGED_BY_LABEL]: 'sofa',
       [WORKSPACE_ID_LABEL]: id,
       'sofa.k-labs.io/workspace-name': name,
+      'sofa.k-labs.io/kind': kind,
       'sofa.k-labs.io/project': project,
       ...labels,
     },

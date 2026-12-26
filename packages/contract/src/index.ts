@@ -72,7 +72,7 @@ export {
   type UpsertProviderCredentialsRequest,
   UpsertProviderCredentialsRequestSchema,
 } from './provider.ts';
-export type {Resources} from './resources.ts';
+export {fitsResources, type Resources} from './resources.ts';
 export {
   type CreateScheduleRequest,
   CreateScheduleRequestSchema,
