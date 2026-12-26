@@ -88,17 +88,21 @@ interface Summary {
   hasActiveTab: boolean;
 }
 
+/** The source of the credentials that a pod gives Git. */
+export interface GitCredentialClient {
+  getGitCredential(request: GitCredentialRequest): Promise<GitCredentialResponse>;
+}
+
 /**
  * The control plane, as a workspace sees it. Every method rejects with a `ControlPlaneError` if it
  * refuses the request, and with another error if it does not answer.
  */
-export interface ControlPlaneClient {
+export interface ControlPlaneClient extends GitCredentialClient {
   sendReport(report: WorkspaceReport): Promise<void>;
   /** Returns the messages that wait for Pi, oldest first. */
   listMessages(): Promise<WorkspaceMessage[]>;
   /** Tells that Pi has a message, which `listMessages` then leaves out. */
   ackMessage(id: string): Promise<void>;
-  getGitCredential(request: GitCredentialRequest): Promise<GitCredentialResponse>;
 }
 
 interface AgentOptions {
@@ -418,7 +422,7 @@ export class Agent {
 /** Answers a credential request without rejecting, as the process that asks gets the error. */
 export async function answerCredentialRequest(
   socket: Socket,
-  controlPlane: Pick<ControlPlaneClient, 'getGitCredential'>,
+  controlPlane: GitCredentialClient,
   request: GitCredentialRequest,
 ): Promise<void> {
   try {

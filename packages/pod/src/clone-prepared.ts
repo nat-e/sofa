@@ -43,7 +43,7 @@ interface SplitFolder {
 }
 
 interface ClonePlan {
-  /** Parents come before the folders in them. */
+  /** The folders to split, each before the folders in it. */
   folders: SplitFolder[];
   batches: Batch[];
 }
@@ -57,7 +57,7 @@ interface ClonePlan {
  */
 export async function clonePrepared(source: string, target: string): Promise<void> {
   const plan: ClonePlan = {folders: [], batches: []};
-  await planFolder(source, '', 0, plan);
+  await planFolder(source, /* folder= */ '', /* depth= */ 0, plan);
 
   for (const {path} of plan.folders) {
     await mkdir(join(target, path), {recursive: true, mode: 0o700});

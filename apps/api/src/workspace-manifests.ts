@@ -87,15 +87,19 @@ interface Volume {
   emptyDir?: {medium: 'Memory'; sizeLimit: string};
 }
 
-interface Container {
+/** The variables that a container gets from secrets. */
+interface SecretEnv {
+  envFrom?: Array<{secretRef: {name: string}}>;
+}
+
+interface Container extends SecretEnv {
   name: string;
   image: string;
   imagePullPolicy?: 'Always';
-  /** Makes an init container a sidecar: it runs next to the containers, and stops after them. */
+  /** The policy of a sidecar, an init container that runs next to the containers and stops last. */
   restartPolicy?: 'Always';
   command?: string[];
   env?: EnvironmentVariable[];
-  envFrom?: Array<{secretRef: {name: string}}>;
   ports?: Array<{name: string; containerPort: number}>;
   volumeMounts: VolumeMount[];
   securityContext: typeof CONTAINER_SECURITY;
@@ -489,7 +493,7 @@ function toConfigJson(config: BootConfig | PrepareConfig, contents: string): str
 }
 
 /** Returns the variables of the project's secret, for the container that runs its commands. */
-function buildSecretEnv({secretName}: Project): Pick<Container, 'envFrom'> {
+function buildSecretEnv({secretName}: Project): SecretEnv {
   return secretName ? {envFrom: [{secretRef: {name: secretName}}]} : {};
 }
 

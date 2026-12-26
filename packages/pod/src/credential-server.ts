@@ -2,7 +2,7 @@ import {once} from 'node:events';
 import {chmodSync, rmSync} from 'node:fs';
 import {createServer, type Socket} from 'node:net';
 import {createInterface} from 'node:readline';
-import {AgentMessageSchema, answerCredentialRequest, type ControlPlaneClient} from './agent.ts';
+import {AgentMessageSchema, answerCredentialRequest, type GitCredentialClient} from './agent.ts';
 import {encodeMessage, parseJson} from './protocol.ts';
 
 /** A server of Git credentials that runs. */
@@ -17,7 +17,7 @@ export interface CredentialServer {
  */
 export async function serveGitCredentials(
   socketPath: string,
-  controlPlane: Pick<ControlPlaneClient, 'getGitCredential'>,
+  controlPlane: GitCredentialClient,
 ): Promise<CredentialServer> {
   const sockets = new Set<Socket>();
   const server = createServer(socket => {

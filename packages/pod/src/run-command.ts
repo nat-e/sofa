@@ -14,8 +14,8 @@ export class CommandError extends Error {
 }
 
 /**
- * Runs commands one after the other, with the output of this process and without an input. This process
- * stays free to do other work meanwhile, such as answering the commands' requests.
+ * A runner of commands, one after the other, with the output of this process and without an input.
+ * This process stays free to do other work meanwhile, such as answering the commands' requests.
  */
 export class CommandRunner {
   private child?: ChildProcess;

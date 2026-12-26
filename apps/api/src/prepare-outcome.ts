@@ -17,7 +17,7 @@ const PREPARE_TIMEOUT_MS = 1_860_000;
  */
 const CLEAN_EXIT_CODES: ReadonlySet<number | null> = new Set([0, 130, 143]);
 
-/** Whether a prepare still runs, or how it ended. */
+/** The state of a prepare, with the reason if it failed. */
 export type PrepareOutcome =
   {state: 'running'} | {state: 'succeeded'} | {state: 'failed'; reason: string};
 
@@ -45,7 +45,7 @@ export function judgePrepare(pod: ClusterPreparePod | null, elapsedMs: number): 
   return reason === null ? {state: 'running'} : {state: 'failed', reason};
 }
 
-/** The containers of a prepare's pod by their role. */
+/** Returns the containers of a prepare's pod by their role. */
 function sortContainers({initContainers, containers}: ClusterPreparePod) {
   return {
     init: initContainers.find(({name}) => name === PREPARE_INIT_CONTAINER_NAME),

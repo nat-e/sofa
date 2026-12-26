@@ -449,7 +449,7 @@ interface EndedPrepare {
   replacedRunId: string | null;
 }
 
-/** What a pass knows about the pods and copies of prepares. */
+/** The pods and copies of prepares, as a pass sees them. */
 interface PrepareResources {
   preparePods: ClusterPreparePod[];
   preparePvcs: ClusterPreparePvc[];
