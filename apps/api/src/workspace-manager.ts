@@ -59,7 +59,10 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
+  type MessageSource,
   markWorkspaceFailed,
+  type OnWorkspaceWakeLimit,
+  recordConnection,
   retryWorkspace,
   sleepWorkspace,
   type WorkspaceVersion,
@@ -117,6 +120,8 @@ interface WorkspaceManagerOptions extends FailureListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   /** The callback invoked when a workspace begins to sleep, or must wake once it has. */
   onSleepActivity?: () => void;
+  /** The listener for each workspace that events woke too often, and that now stays asleep. */
+  onWorkspaceWakeLimit: OnWorkspaceWakeLimit;
   prepareSchedule: PrepareSchedule;
   /** The callback invoked when the token of a prepare stops working. */
   onPrepareRevoked?: (runId: string) => void;
@@ -136,6 +141,7 @@ export class WorkspaceManager {
   private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly failureListeners: FailureListeners;
   private readonly onSleepActivity: () => void;
+  private readonly onWorkspaceWakeLimit: OnWorkspaceWakeLimit;
   private readonly prepareSchedule: PrepareSchedule;
   private readonly onPrepareRevoked: (runId: string) => void;
   private readonly onPrepareFailed: OnPrepareFailed;
@@ -151,6 +157,7 @@ export class WorkspaceManager {
     onWorkspaceFailed,
     onSchedulePaused,
     onSleepActivity = () => undefined,
+    onWorkspaceWakeLimit,
     prepareSchedule,
     onPrepareRevoked = () => undefined,
     onPrepareFailed,
@@ -162,6 +169,7 @@ export class WorkspaceManager {
     this.onWorkspaceRevoked = onWorkspaceRevoked;
     this.failureListeners = {onWorkspaceFailed, onSchedulePaused};
     this.onSleepActivity = onSleepActivity;
+    this.onWorkspaceWakeLimit = onWorkspaceWakeLimit;
     this.prepareSchedule = prepareSchedule;
     this.onPrepareRevoked = onPrepareRevoked;
     this.onPrepareFailed = onPrepareFailed;
@@ -299,16 +307,34 @@ export class WorkspaceManager {
    * Stores a message to a workspace's Pi, and wakes the workspace if needed. Returns the message, or
    * null if there is no workspace with this ID or name.
    *
+   * After 5 wakes in a row by events, the message of another event waits until the user wakes the
+   * workspace, and the first such message tells `onWorkspaceWakeLimit`. Its errors are only logged.
+   *
    * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
    *     Sofa or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async sendMessage(idOrName: string, text: string): Promise<WorkspaceMessage | null> {
-    const result = await createMessage(this.database, idOrName, text);
-    if (result) {
-      await this.continueWaking(result.state);
+  async sendMessage(
+    idOrName: string,
+    text: string,
+    {source = 'user'}: {source?: MessageSource} = {},
+  ): Promise<WorkspaceMessage | null> {
+    const result = await createMessage(this.database, idOrName, text, source);
+    if (!result) {
+      return null;
     }
-    return result?.message ?? null;
+
+    const {message, wake} = result;
+    if (wake.disposition !== 'wake_limited') {
+      await this.continueWaking(wake.state);
+    } else if (wake.alertEvent) {
+      try {
+        await this.onWorkspaceWakeLimit(wake.alertEvent);
+      } catch (error) {
+        log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
+      }
+    }
+    return message;
   }
 
   /** Triggers what a workspace that must wake waits for in this state. */
@@ -407,7 +433,7 @@ export class WorkspaceManager {
 
   /**
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
-   * with this ID or name.
+   * with this ID or name. Events can then wake the workspace again, as the user is about to use it.
    *
    * @throws {WorkspaceRefusalError} If it is a job, or does not run.
    * @throws {WorkspaceUnreachableError}
@@ -433,6 +459,7 @@ export class WorkspaceManager {
     if (podIp === null || sshHostPublicKey === null) {
       throw new WorkspaceUnreachableError(`Workspace ${name} does not accept connections now`);
     }
+    await recordConnection(this.database, id);
     return {workspaceId: id, name, state, podIp, sshPort: WORKSPACE_SSH_PORT, sshHostPublicKey};
   }
 

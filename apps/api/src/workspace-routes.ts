@@ -115,7 +115,7 @@ export function createWorkspaceRoutes(
       return invalidBody(c, 'Invalid message', body.errors);
     }
     const idOrName = c.req.param('idOrName');
-    const message = await manager.sendMessage(idOrName, body.value.text);
+    const message = await manager.sendMessage(idOrName, body.value.text, {source: 'user'});
     return message ? c.json(message, 201) : workspaceNotFound(c, idOrName);
   });
 

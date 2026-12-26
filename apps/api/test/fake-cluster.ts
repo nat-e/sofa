@@ -23,7 +23,7 @@ import {
   START_VERSION_LABEL,
   WORKSPACE_ID_LABEL,
 } from '../src/workspace-manifests.ts';
-import type {OnWorkspaceFailed} from '../src/workspace-store.ts';
+import type {OnWorkspaceFailed, OnWorkspaceWakeLimit} from '../src/workspace-store.ts';
 import {RUNTIME} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
@@ -238,6 +238,7 @@ interface ManagerListeners {
   onWorkspaceFailed?: OnWorkspaceFailed;
   onSchedulePaused?: OnSchedulePaused;
   onSleepActivity?: () => void;
+  onWorkspaceWakeLimit?: OnWorkspaceWakeLimit;
   onPrepareRevoked?: (runId: string) => void;
   onPrepareFailed?: OnPrepareFailed;
 }
@@ -278,6 +279,7 @@ export function createTestManager(
     onWorkspaceFailed = () => undefined,
     onSchedulePaused = () => undefined,
     onSleepActivity,
+    onWorkspaceWakeLimit = () => undefined,
     onPrepareRevoked,
     onPrepareFailed = () => undefined,
   }: ManagerListeners = {},
@@ -291,6 +293,7 @@ export function createTestManager(
     onWorkspaceFailed,
     onSchedulePaused,
     onSleepActivity,
+    onWorkspaceWakeLimit,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
     onPrepareRevoked,
     onPrepareFailed,

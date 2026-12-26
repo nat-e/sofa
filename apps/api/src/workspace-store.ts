@@ -4,6 +4,7 @@ import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type AgentState,
   type CreateWorkspaceRequest,
+  MAX_AUTO_WAKES_IN_A_ROW,
   type Preview,
   type Project,
   type RepoAccess,
@@ -69,6 +70,9 @@ const STOPPED_AGENT = {
   tokenHash: null,
   sshHostPublicKey: null,
 } as const;
+
+/** The fields of a workspace that events have not woken since the user last used it. */
+const NO_AUTO_WAKES = {autoWakesInARow: 0, autoWakeLimitedAt: null} as const;
 
 /** The most characters of a name before its suffix, which is 5 characters long, or 9 for a job. */
 const MAX_DERIVED_NAME_LENGTH = 24;
@@ -519,6 +523,7 @@ export async function retryWorkspace(
     }
     await updateLocked(tx, locked, {
       ...STOPPED_AGENT,
+      ...NO_AUTO_WAKES,
       state: 'queued',
       failureReason: null,
       endedAt: null,
@@ -557,6 +562,7 @@ export async function sleepWorkspace(
     }
     const isChanged = state === 'running';
     if (isChanged) {
+      await resetAutoWakes(tx, locked);
       await fallAsleep(tx, locked);
     }
     return {workspace: await readWorkspace(tx, id), isChanged};
@@ -615,8 +621,8 @@ export async function completeSleepingWorkspace(
 
 /**
  * Queues a workspace that is asleep, or makes one that is still `sleeping` do so once its pod is gone.
- * Leaves one that runs, or is about to, as it is. Returns the workspace, or null if there is none with
- * this ID or name.
+ * Leaves one that runs, or is about to, as it is. Events can then wake it again. Returns the workspace,
+ * or null if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or its
  *     project is paused.
@@ -634,14 +640,45 @@ export async function wakeWorkspace(
         `Workspace ${name} is ${state}, so it cannot wake`,
       );
     }
-    await wakeLocked(tx, locked);
+    await wakeLocked(tx, locked, 'user');
     return readWorkspace(tx, id);
   });
 }
 
+/** The sender of a message. Events can only wake a workspace a few times without the user. */
+export type MessageSource = 'user' | 'event';
+
+/** A workspace that stays asleep, as events woke it too often without the user. */
+export interface WorkspaceWakeLimitEvent {
+  workspaceId: string;
+  workspaceName: string;
+  projectName: string;
+  occurredAt: Date;
+}
+
+/** A listener that alerts the user to a workspace that stays asleep. Called once until they use it. */
+export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<void> | void;
+
+/** The effect on a workspace of something that wakes it, and the state it is then in. */
+type WakeResult =
+  | {
+      /** `awake` if it did not sleep, or `already_waking` if something else woke it before. */
+      disposition: 'awake' | 'already_waking' | 'woken';
+      state: WorkspaceState;
+    }
+  | {
+      /** It sleeps on, as events woke it too often. */
+      disposition: 'wake_limited';
+      state: WorkspaceState;
+      /** The event to announce after the commit, or null if an earlier message caused it. */
+      alertEvent: WorkspaceWakeLimitEvent | null;
+    };
+
 /**
- * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. Returns the message and the
- * workspace's state, or null if there is none with this ID or name.
+ * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. One from an event leaves the
+ * workspace asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it: the
+ * message then waits. Returns the message and what it did to the workspace, or null if there is none
+ * with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
  *     Sofa or its project is paused.
@@ -651,7 +688,8 @@ export async function createMessage(
   database: Database,
   idOrName: string,
   text: string,
-): Promise<{message: WorkspaceMessage; state: WorkspaceState} | null> {
+  source: MessageSource,
+): Promise<{message: WorkspaceMessage; wake: WakeResult} | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, kind} = locked;
     if (kind === 'job') {
@@ -666,13 +704,13 @@ export async function createMessage(
         `Workspace ${name} is ${locked.state}, so it cannot get messages`,
       );
     }
-    const state = await wakeLocked(tx, locked);
-    // Otherwise, it could fall asleep before its pod gets the message. Waking it has done the same
-    if (locked.state !== 'asleep' && state !== 'sleeping') {
+    const wake = await wakeLocked(tx, locked, source);
+    // Otherwise, it could fall asleep before its pod gets the message
+    if (wake.disposition === 'awake') {
       await updateLocked(tx, locked, {lastActiveAt: new Date()});
     }
     const message = await tx.orm.public.Message.create({workspaceId: id, text});
-    return {message: toMessage(message), state};
+    return {message: toMessage(message), wake};
   });
 }
 
@@ -765,6 +803,8 @@ function lockWorkspace(tx: Transaction, key: WorkspaceKey) {
       'state',
       'agentState',
       'wakeRequested',
+      'autoWakesInARow',
+      'autoWakeLimitedAt',
       'lastActiveAt',
     )
     .forUpdate()
@@ -794,32 +834,89 @@ function fallAsleep(tx: Transaction, locked: LockedWorkspace): Promise<void> {
 }
 
 /**
- * Wakes a workspace if it is `asleep` or `sleeping`, unless something is paused. Returns the state it
- * is then in.
+ * Wakes a workspace if it is `asleep` or `sleeping`, unless something is paused. An event only does so
+ * a few times in a row, which the user ends.
  */
-async function wakeLocked(tx: Transaction, locked: LockedWorkspace): Promise<WorkspaceState> {
-  const {state, version, wakeRequested} = locked;
+async function wakeLocked(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  source: MessageSource,
+): Promise<WakeResult> {
+  const {state, version, wakeRequested, autoWakesInARow} = locked;
+  if (source === 'user') {
+    await resetAutoWakes(tx, locked);
+  }
   if (state !== 'asleep' && state !== 'sleeping') {
-    return state;
+    return {disposition: 'awake', state};
   }
   const pause = await findPauseOf(tx, locked);
   if (pause) {
     throw pause;
   }
+  // Each update delays the end of the sleep, as the reconciler waits after a change
+  if (state === 'sleeping' && wakeRequested) {
+    return {disposition: 'already_waking', state};
+  }
+  if (source === 'event' && autoWakesInARow >= MAX_AUTO_WAKES_IN_A_ROW) {
+    return {disposition: 'wake_limited', state, alertEvent: await limitAutoWakes(tx, locked)};
+  }
+
+  const autoWakes = source === 'event' ? {autoWakesInARow: autoWakesInARow + 1} : {};
   if (state === 'asleep') {
     await updateLocked(tx, locked, {
+      ...autoWakes,
       state: 'queued',
       wakeRequested: false,
       lastActiveAt: new Date(),
       version: version + 1,
     });
-    return 'queued';
+    return {disposition: 'woken', state: 'queued'};
   }
-  // Each update delays the end of the sleep, as the reconciler waits after a change
-  if (!wakeRequested) {
-    await updateLocked(tx, locked, {wakeRequested: true});
+  await updateLocked(tx, locked, {...autoWakes, wakeRequested: true});
+  return {disposition: 'woken', state};
+}
+
+/**
+ * Stores that events can no longer wake a workspace. Returns the event to announce after the commit, or
+ * null if that was stored before.
+ */
+async function limitAutoWakes(
+  tx: Transaction,
+  locked: LockedWorkspace,
+): Promise<WorkspaceWakeLimitEvent | null> {
+  if (locked.autoWakeLimitedAt !== null) {
+    return null;
   }
-  return state;
+  const occurredAt = new Date();
+  await updateLocked(tx, locked, {autoWakeLimitedAt: occurredAt});
+  const project = await tx.orm.public.Project.where({id: locked.projectId}).select('name').first();
+  return {
+    workspaceId: locked.id,
+    workspaceName: locked.name,
+    projectName: project?.name ?? '',
+    occurredAt,
+  };
+}
+
+/** Lets events wake a workspace again, as the user uses it. */
+async function resetAutoWakes(tx: Transaction, locked: LockedWorkspace): Promise<void> {
+  // Without a change, an update would still delay the end of a sleep
+  if (locked.autoWakesInARow > 0 || locked.autoWakeLimitedAt !== null) {
+    await updateLocked(tx, locked, NO_AUTO_WAKES);
+  }
+}
+
+/**
+ * Stores that the user connects to a running workspace, so that events can wake it again.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function recordConnection(database: Database, id: string): Promise<void> {
+  await database.run(client =>
+    client.orm.public.Workspace.where({id, state: 'running'})
+      .where(({autoWakesInARow}) => autoWakesInARow.gt(0))
+      .updateAndCount(NO_AUTO_WAKES),
+  );
 }
 
 /** Returns the error that keeps a workspace of a project from starting now, or null. */
@@ -1091,6 +1188,7 @@ export async function archiveWorkspace(
         .updateFirst((workspace, {fns}) => ({
           state: 'archived',
           wakeRequested: false,
+          autoWakeLimitedAt: null,
           tokenHash: null,
           sshHostPublicKey: null,
           // A workspace that failed before keeps the time of that
@@ -1296,8 +1394,8 @@ export type OnWorkspaceWaiting = (event: WorkspaceWaitingEvent) => Promise<void>
 
 /**
  * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`, and
- * active. Tells `onWorkspaceWaiting` if the workspace runs and has just begun to wait for the user. An
- * error of `onWorkspaceWaiting` is only logged.
+ * active. After a key press, events can wake it again. Tells `onWorkspaceWaiting` if the workspace runs
+ * and has just begun to wait for the user. An error of `onWorkspaceWaiting` is only logged.
  * Returns false if its token was revoked since it authenticated.
  *
  * @throws {DatabaseUnavailableError}
@@ -1310,6 +1408,7 @@ export async function recordReport(
     agentState,
     waitingFor = null,
     activity = false,
+    userActivity = false,
     sshHostPublicKey,
   }: WorkspaceReport,
   onWorkspaceWaiting: OnWorkspaceWaiting,
@@ -1329,11 +1428,13 @@ export async function recordReport(
 
       const wasRunning = previous.state === 'running';
       const isStarted = ready && !wasRunning;
-      const isActive = activity || isStarted || agentState !== previous.agentState;
+      const isActive = activity || userActivity || isStarted || agentState !== previous.agentState;
       await workspaces.updateAndCount({
         agentState,
         waitingFor: agentState === 'waiting' ? waitingFor : null,
         ...(isActive ? {lastActiveAt: new Date()} : {}),
+        // Not after the work of Pi, which also follows from events
+        ...(userActivity ? NO_AUTO_WAKES : {}),
         ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
         ...(isStarted
           ? {
