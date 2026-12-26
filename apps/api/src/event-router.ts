@@ -17,23 +17,6 @@ import {isSelf, type SelfIdentity} from './self-actor.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createMessageTx, lockWorkspaceTx, type MessageDelivery} from './workspace-store.ts';
 
-/** The events that say that a pull request is open now, whose branch may be a workspace's. */
-const PULL_REQUEST_OPEN_EVENTS: readonly string[] = [
-  'pull_request.opened',
-  'pull_request.reopened',
-];
-
-/** The events of the end of a whole run of CI. */
-const CI_COMPLETED_EVENTS: readonly string[] = ['check_suite.completed', 'workflow_run.completed'];
-
-/** The results of a run of CI that need someone. */
-const ACTIONABLE_CONCLUSIONS: readonly (string | null)[] = [
-  'failure',
-  'timed_out',
-  'action_required',
-  'startup_failure',
-];
-
 /** A function to call once a transaction is committed. */
 type AfterCommit = () => Promise<void> | void;
 
@@ -161,17 +144,10 @@ export class EventRouter {
       return {outcome: 'deduped'};
     }
 
-    // Also for the pull requests that Sofa opens itself, which are most of them
-    const [link] = event.links;
-    if (event.source === 'github' && PULL_REQUEST_OPEN_EVENTS.includes(event.eventType) && link) {
-      await linkWorkspaceOfBranchTx(tx, event, link);
+    // Both also for what Sofa does itself, as they wake nobody
+    if (event.autoLinkBranch) {
+      await linkWorkspaceOfBranchTx(tx, event, event.autoLinkBranch);
     }
-
-    const reason = this.findDropReason(event);
-    if (reason !== null) {
-      return {outcome: 'ignored', reason};
-    }
-
     if (event.closesLink) {
       const workspaceId = await closeOpenLinkTx(tx, event.closesLink);
       if (workspaceId !== null) {
@@ -179,38 +155,17 @@ export class EventRouter {
       }
     }
 
+    if (!event.allowSelfActor && event.actor !== null && isSelf(event.actor, this.self)) {
+      return {outcome: 'ignored', reason: 'self_actor'};
+    }
+
     let workspaceId = await findLinkedWorkspaceTx(tx, event.links);
-    // GitHub does not always know the pull request of a run
-    if (workspaceId === null && event.ciRun !== null && event.links.length === 0) {
+    if (workspaceId === null && event.fallbackToBranch) {
       workspaceId = await findWorkspaceOfBranchTx(tx, event);
     }
     return workspaceId === null
       ? this.applyRules(tx, event)
       : this.sendToWorkspace(tx, event, workspaceId);
-  }
-
-  /** Returns the code of the reason why nobody needs an event, or null if someone may. */
-  private findDropReason({source, eventType, actor, ciRun}: NormalizedEvent): string | null {
-    const isCompletedCi = source === 'github' && CI_COMPLETED_EVENTS.includes(eventType);
-    // A workspace that pushes starts the CI as Sofa, and must know if it fails
-    if (!isCompletedCi && actor !== null && isSelf(actor, this.self)) {
-      return 'self_actor';
-    }
-    if (source !== 'github') {
-      return null;
-    }
-
-    const [kind] = eventType.split('.');
-    if (kind === 'check_run' || kind === 'status') {
-      return 'ci_not_whole_run';
-    }
-    if (kind !== 'check_suite' && kind !== 'workflow_run') {
-      return null;
-    }
-    if (!isCompletedCi || ciRun?.status !== 'completed') {
-      return 'ci_in_progress';
-    }
-    return ACTIONABLE_CONCLUSIONS.includes(ciRun.conclusion) ? null : 'ci_non_actionable';
   }
 
   /** Stores the message of an event in the workspace that is about the same thing, and wakes it. */

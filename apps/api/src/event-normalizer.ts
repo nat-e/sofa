@@ -13,20 +13,12 @@ const MAX_MESSAGE_LENGTH = 16_384;
 /** The most characters of a line at the top of that message. */
 const MAX_FIELD_LENGTH = 2_048;
 
-/** A run of CI in GitHub. */
-export interface NormalizedCiRun {
-  status: string;
-  /** The result, or null while it runs. */
-  conclusion: string | null;
-  headBranch: string | null;
-}
-
 /** An event in the one form that Sofa routes, whatever sent it. Its texts are those of strangers. */
 export interface NormalizedEvent {
   /** The key that repeats of the event share: `metorial:<event ID>` or `private:<event ID>`. */
   dedupKey: string;
   source: EventSource;
-  /** Such as `pull_request.review_comment`. */
+  /** The kind of the event, such as `pull_request.review_comment`. */
   eventType: string;
   /** The name of the only project whose rules can match, or null. */
   projectHint: string | null;
@@ -40,18 +32,23 @@ export interface NormalizedEvent {
   links: readonly WorkspaceLinkInput[];
   /** The thing that it closes, or null. */
   closesLink: WorkspaceLinkInput | null;
+  /** The thing to link to the workspace that works on `headBranch`, or null. */
+  autoLinkBranch: WorkspaceLinkInput | null;
+  /** Whether it goes to the workspace that works on `headBranch` if no link finds one. */
+  fallbackToBranch: boolean;
   /** The names of the labels, in lowercase. */
   labels: readonly string[];
   /** The one who caused it, or null if it does not say. */
   actor: EventActor | null;
-  ciRun: NormalizedCiRun | null;
+  /** Whether it counts even if Sofa caused it. */
+  allowSelfActor: boolean;
   title: string;
   body: string | null;
   url: string | null;
   occurredAt: Date;
 }
 
-/** The parts of a `NormalizedEvent` that a kind of event says. What it leaves out is null or empty. */
+/** The parts of a `NormalizedEvent` that a kind of event says. What it leaves out is null, false or empty. */
 interface EventContent {
   eventType: string;
   projectHint?: string | null;
@@ -60,9 +57,11 @@ interface EventContent {
   isSameRepoHead?: boolean;
   links?: readonly WorkspaceLinkInput[];
   closesLink?: WorkspaceLinkInput | null;
+  autoLinkBranch?: WorkspaceLinkInput | null;
+  fallbackToBranch?: boolean;
   labels?: readonly string[];
   actor?: EventActor | null;
-  ciRun?: NormalizedCiRun | null;
+  allowSelfActor?: boolean;
   title: string;
   body?: string | null;
   url?: string | null;
@@ -103,7 +102,7 @@ interface ProviderEvent {
   payload: unknown;
 }
 
-/** Returns the content of an event of a provider, or throws an `IgnoredEventError` or `ZodError`. */
+/** A function that returns the content of an event, or throws an `IgnoredEventError` or `ZodError`. */
 type Normalizer = (event: ProviderEvent) => EventContent;
 
 /** The providers, with the header in which their own webhooks name the event. */
@@ -196,9 +195,11 @@ function toEvent(content: EventContent, origin: EventOrigin): NormalizedEvent {
     isSameRepoHead: content.isSameRepoHead ?? false,
     links: content.links ?? [],
     closesLink: content.closesLink ?? null,
+    autoLinkBranch: content.autoLinkBranch ?? null,
+    fallbackToBranch: content.fallbackToBranch ?? false,
     labels: (content.labels ?? []).map(label => label.toLowerCase()),
     actor: content.actor ?? null,
-    ciRun: content.ciRun ?? null,
+    allowSelfActor: content.allowSelfActor ?? false,
     title: content.title,
     body: content.body ?? null,
     url: content.url ?? null,
@@ -235,12 +236,22 @@ const CommentSchema = z.object({
   performed_via_github_app: GitHubAppSchema,
 });
 
+const IssueSchema = z.object({
+  issue: z.object({
+    number: z.number().int(),
+    title: z.string(),
+    body: TextFieldSchema,
+    html_url: TextFieldSchema,
+    labels: z.array(NameSchema).default([]),
+    performed_via_github_app: GitHubAppSchema,
+  }),
+});
 const IssueCommentSchema = z.object({
   issue: z.object({
     number: z.number().int(),
     title: z.string(),
     labels: z.array(NameSchema).default([]),
-    /** Only there if the issue is a pull request. */
+    /** The pull request that the issue is, or undefined for a plain issue. */
     pull_request: z.unknown().optional(),
   }),
   comment: CommentSchema,
@@ -279,15 +290,35 @@ const WorkflowRunSchema = z.object({
   }),
 });
 
+const GITHUB_ISSUE_ACTIONS: readonly string[] = ['opened', 'reopened', 'labeled', 'closed'];
+
+/** The results of a run of CI that need someone. */
+const ACTIONABLE_CONCLUSIONS: readonly string[] = [
+  'failure',
+  'timed_out',
+  'action_required',
+  'startup_failure',
+];
+
 function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
   const {repository, sender} = GitHubEventSchema.parse(payload);
   const repo = repository.full_name.toLowerCase();
-  /** Returns the actor, with the app that they wrote `text` with, if it was written with one. */
+  // With the app that they wrote `text` with, if it was written with one
   const actorOf = (text?: {performed_via_github_app?: {id: number} | null}): EventActor => ({
     login: sender?.login,
     githubAppId: text?.performed_via_github_app?.id.toString(),
   });
   const linkTo = (number: number) => toLinks('github', `${repo}#${number}`);
+  const routeOfRun = (run: z.infer<typeof CiRunSchema>) => {
+    const links = run.pull_requests.flatMap(({number}) => linkTo(number));
+    return {
+      links,
+      // GitHub does not always know the pull request of a run
+      fallbackToBranch: links.length === 0,
+      // A workspace that pushes starts the CI as Sofa, and must know if it fails
+      allowSelfActor: true,
+    };
+  };
   const actionOf = () => ActionSchema.parse(payload).action;
   const requireAction = (expected: string) => {
     if (actionOf() !== expected) {
@@ -296,6 +327,26 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
   };
 
   switch (name) {
+    case 'issues': {
+      const action = actionOf();
+      if (!GITHUB_ISSUE_ACTIONS.includes(action)) {
+        throw new IgnoredEventError('ignored_action');
+      }
+      const {issue} = IssueSchema.parse(payload);
+      const links = linkTo(issue.number);
+      return {
+        eventType: `issue.${action}`,
+        repoFullName: repo,
+        links,
+        closesLink: action === 'closed' ? links[0] : undefined,
+        labels: namesOf(issue.labels),
+        // An app that opened it did not cause what happens to it later
+        actor: actorOf(action === 'opened' ? issue : undefined),
+        title: issue.title,
+        body: issue.body,
+        url: issue.html_url,
+      };
+    }
     case 'issue_comment': {
       requireAction('created');
       const {issue, comment} = IssueCommentSchema.parse(payload);
@@ -360,6 +411,7 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
         ...headOf(pullRequest),
         links,
         closesLink: action === 'closed' ? links[0] : undefined,
+        autoLinkBranch: action === 'opened' || action === 'reopened' ? links[0] : undefined,
         labels: namesOf(pullRequest.labels),
         // An app that opened it did not cause what happens to it later
         actor: actorOf(action === 'opened' ? pullRequest : undefined),
@@ -370,44 +422,38 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
     }
     case 'check_suite': {
       const {check_suite: suite} = CheckSuiteSchema.parse(payload);
+      requireActionableRun(actionOf(), suite);
       const {head_branch: headBranch, head_sha: sha} = suite;
       return {
-        eventType: `check_suite.${actionOf()}`,
+        eventType: 'check_suite.completed',
         repoFullName: repo,
         headBranch,
         // GitHub leaves out the branch of a fork
         isSameRepoHead: Boolean(headBranch),
-        links: suite.pull_requests.flatMap(({number}) => linkTo(number)),
+        ...routeOfRun(suite),
         actor: actorOf(),
-        ciRun: toCiRun(suite),
         title: titleOfRun(suite.app?.name ?? 'Checks', suite),
         url: sha ? `https://github.com/${repo}/commit/${sha}/checks` : null,
       };
     }
     case 'workflow_run': {
       const {workflow_run: run} = WorkflowRunSchema.parse(payload);
+      requireActionableRun(actionOf(), run);
       return {
-        eventType: `workflow_run.${actionOf()}`,
+        eventType: 'workflow_run.completed',
         repoFullName: repo,
         headBranch: run.head_branch,
         isSameRepoHead: run.head_repository?.full_name.toLowerCase() === repo,
-        links: run.pull_requests.flatMap(({number}) => linkTo(number)),
+        ...routeOfRun(run),
         actor: actorOf(),
-        ciRun: toCiRun(run),
         title: titleOfRun(run.name ?? 'Workflow', run),
         url: run.html_url,
       };
     }
-    // A part of a run, which the router drops
+    // Parts of a run
     case 'check_run':
-      return {
-        eventType: `check_run.${actionOf()}`,
-        repoFullName: repo,
-        actor: actorOf(),
-        title: 'Check run',
-      };
     case 'status':
-      return {eventType: 'status', repoFullName: repo, actor: actorOf(), title: 'Commit status'};
+      throw new IgnoredEventError('ci_not_whole_run');
     default:
       throw new IgnoredEventError('unsupported_event');
   }
@@ -421,12 +467,14 @@ function headOf({head, base}: z.infer<typeof PullRequestSchema>) {
   };
 }
 
-function toCiRun(run: z.infer<typeof CiRunSchema>): NormalizedCiRun {
-  return {
-    status: run.status ?? '',
-    conclusion: run.conclusion ?? null,
-    headBranch: run.head_branch ?? null,
-  };
+/** Throws an `IgnoredEventError` unless a run of CI has ended with a result that needs someone. */
+function requireActionableRun(action: string, run: z.infer<typeof CiRunSchema>): void {
+  if (action !== 'completed' || run.status !== 'completed') {
+    throw new IgnoredEventError('ci_in_progress');
+  }
+  if (!ACTIONABLE_CONCLUSIONS.includes(run.conclusion ?? '')) {
+    throw new IgnoredEventError('ci_non_actionable');
+  }
 }
 
 function titleOfRun(name: string, run: z.infer<typeof CiRunSchema>): string {

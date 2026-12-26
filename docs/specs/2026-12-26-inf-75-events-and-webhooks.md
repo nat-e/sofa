@@ -16,14 +16,14 @@ GitHub, Linear, and Sentry events reach Sofa through Metorial webhooks on `https
   - **Public `:8080` webhook host carve-out & receiver (`apps/api/src/{preview-url.ts,public-server.ts,webhook-routes.ts}`):**
     - Carve out `SOFA_WEBHOOK_HOST` (e.g. `sofa.k-labs.io`) **before** `PreviewProxy` in `public-server.ts` so `SOFA_PREVIEW_DOMAIN=k-labs.io` previews and `sofa.k-labs.io` webhooks coexist safely on `:8080` (with WebSocket `upgrade` rejected `404` on `SOFA_WEBHOOK_HOST`, and non-webhook hosts delegated to `PreviewProxy` for uniform logged `404` responses with `PRIVACY_HEADERS`).
     - `POST /webhooks/metorial` (all signature verification and body reading in `webhook-routes.ts`): startup validation of `SOFA_METORIAL_WEBHOOK_SECRET` (redacted errors, non-blank printable ASCII), `Content-Length` fast-reject + streaming 1 MiB raw-body limit (`413` with `reader.cancel()`) + `10_000 ms` body-read timeout (`408`), Metorial `metorial-signature` (`t=<unix>,v1=<hex>`, rejecting duplicate `t=` and capping `v1` to `<= 8`) HMAC-SHA256 verification over `"<t>.<rawBody>"` with `<= 300 s` replay check and constant-time comparison returning `401` before any JSON parsing, DB access, or queue work (`503` when `SOFA_METORIAL_WEBHOOK_SECRET` is unset), plus `ping` acknowledgement.
-  - **Normalization, filtering, atomic dedup, linking & routing (`apps/api/src/{event-normalizer.ts,event-router.ts,event-store.ts,event-rule-store.ts,event-rule-failures.ts,event-routes.ts,github.ts}`):**
+  - **Normalization, filtering, atomic dedup, linking & routing (`apps/api/src/{event-normalizer.ts,event-router.ts,event-store.ts,event-rule-store.ts,trigger-failures.ts,event-routes.ts,github.ts}`):**
     - Explicit Metorial `callback.triggered` envelope parsing and provider-to-`NormalizedEvent` normalization (GitHub, Linear, Sentry without redundant `sentry.` prefix, and private `POST /v1/events`).
     - Atomic `ReceivedEvent` deduplication inside the **same** Postgres transaction as the routing DB mutation (`createMessageTx`, link close, branch auto-link, or `EventRuleHandler(tx, ...)`), with `requestSchedule()`, `onSleepActivity()`, and `onWorkspaceWakeLimit` kept strictly post-commit.
     - Accurate GitHub self-actor loop guard (`performed_via_github_app?.id === appId`, `sender.login.toLowerCase() === \`${slug}[bot]\``, bot noreply email regex `/^\d+\+${escapeRegExp(slug)}\[bot\]@users\.noreply\.github\.com$/i`, and optional `SOFA_SELF_ACTORS`), exempting completed CI runs; startup requires `SOFA_GITHUB_APP_SLUG` when both webhooks and the GitHub App are configured.
     - Whole-run CI completion filtering (`check_suite.completed` / `workflow_run.completed` failures only: `failure`, `timed_out`, `action_required`, `startup_failure`; dropping `success`, `check_run`, `status`, in-progress, and non-actionable runs) with safe same-repo writable non-default `WorkspaceBranch` fallback when `pull_requests: []`.
-    - `WorkspaceLink` population from three paths: `sofa new --link` (`POST /v1/workspaces`), private `POST /v1/workspaces/:idOrName/links`, and safe same-repo non-default writable branch auto-linking on `pull_request.opened` / `pull_request.reopened`. Automatic link closing on `pull_request.closed` and on EVERY path transitioning a workspace to `archived` (`archiveWorkspace`, `completeJob`, `archiveFailedJob`).
+    - `WorkspaceLink` population from three paths: `sofa new --link` (`POST /v1/workspaces`), private `POST /v1/workspaces/:idOrName/links`, and safe same-repo non-default writable branch auto-linking on `pull_request.opened` / `pull_request.reopened`. Automatic link closing on `pull_request.closed` and GitHub `issue.closed`, also when Sofa closed it itself, and on EVERY path transitioning a workspace to `archived` (`archiveWorkspace`, `completeJob`, `archiveFailedJob`).
     - Open-link routing via shared `createMessageTx` (`source: 'event'`, inheriting INF-78's 5-wake cap + `workspace_wake_limit` alert, returning `woke_workspace` vs `messaged_workspace`, and catching `PROJECT_PAUSED` and `WORKSPACE_NOT_MESSAGEABLE` as `200 ignored`), plus `EventRule` matching (shared `parseRepoUrl` from `github.ts`, labeled-before-unlabeled precedence, at most one rule per project) and transactional `EventRuleHandler` hook for INF-76.
-    - `EventRule` failure accounting (`event-rule-failures.ts`, wired into `markWorkspaceFailed` preserving total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink`) auto-pausing on the 3rd failure in a row, surfacing `rule_paused` in `inbox-store.ts` (`GET /v1/inbox`), and firing `alerter.notify({ kind: 'rule_paused', ruleName, projectName })`.
+    - `EventRule` failure accounting (`trigger-failures.ts`, shared with schedules, wired into `markWorkspaceFailed` preserving total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink`) auto-pausing on the 3rd failure in a row, surfacing `rule_paused` in `inbox-store.ts` (`GET /v1/inbox`), and firing `alerter.notify({ kind: 'rule_paused', ruleName, projectName })`.
     - Reconciler retention cleanup for `ReceivedEvent` (> 30 days).
   - **Private `:8081` routes & CLI (`apps/api`, `apps/cli`):**
     - `POST /v1/events`, `/v1/event-rules` CRUD + `pause` / `resume`, and `/v1/workspaces/:idOrName/links` (`POST`, `DELETE`).
@@ -86,9 +86,9 @@ flowchart LR
 | `packages/contract` (`events.ts`, `event-rule-yaml.ts`, `workspace.ts`) | `EventSource`, `EventRule`, `WorkspaceLink`, `IngestEvent` Zod 4 schemas, per-source `externalId` canonicalization/validation, `parseLinkRef()`, duplicate-link rejection, YAML round-trip for `sofa rules edit` | Import Node, HTTP, or Prisma; break `MIN_CLI_VERSION = '0.4.0'` |
 | `apps/api/src/preview-url.ts` & `public-server.ts` | `parseWebhookHost()`, routing `SOFA_WEBHOOK_HOST` to `fallbackApp` **before** `PreviewProxy` on `request`, rejecting `upgrade` on `SOFA_WEBHOOK_HOST` via `PreviewProxy` (`404`), delegating all non-webhook hosts to `PreviewProxy` when `SOFA_WEBHOOK_HOST` is set | Route any `*.<previewDomain>` preview host or apex `<previewDomain>` to webhook handlers; emit raw unlogged `404`s without `PRIVACY_HEADERS`; log preview tokens or webhook signatures |
 | `apps/api/src/webhook-routes.ts` | Startup validation of `SOFA_METORIAL_WEBHOOK_SECRET` (and `SOFA_GITHUB_APP_SLUG` requirement when paired with GitHub App), `Content-Length` fast-reject + streaming 1 MiB reader with `10_000 ms` timeout (`408`) and `reader.cancel()`, Metorial `t=<unix>,v1=<hex>` (no dup `t=`, `<= 8` `v1`) HMAC-SHA256 + `<= 300 s` replay verification (`401` before JSON/DB), `ping` handling | Parse JSON or touch Postgres/pg-boss before signature passes; echo secret, raw signature, or raw body in errors or logs |
-| `apps/api/src/event-normalizer.ts` | Unwrapping Metorial `callback.triggered` envelopes and GitHub/Linear/Sentry/private payloads into canonical `NormalizedEvent` + untrusted-content message formatting | Talk to Postgres or Kubernetes; let raw provider JSON leak into routing or DB |
-| `apps/api/src/event-router.ts` & `event-store.ts` | Pre-tx `project` validation, atomic `ReceivedEvent` dedup inside routing tx, safe same-repo writable non-default branch auto-linking, GitHub/bot self-actor loop guard (exempting completed CI runs), whole-run CI failure filter (with `pull_requests: []` branch fallback), `pull_request.closed` link closing, open-link routing via `createMessageTx(..., 'event')` + post-commit wake hooks, `EventRule` matching (shared `parseRepoUrl` from `github.ts`, labeled-before-unlabeled, at most 1 rule/project), transactional `EventRuleHandler(tx, ...)` | Start workspaces directly on unlinked events without INF-76 triage; burn `ReceivedEvent` on rolled-back tx or invalid `project`; hold DB locks across HTTP/K8s/post-commit calls; leak untrusted event text to `ntfy` or info logs; retry-storm Metorial on `PROJECT_PAUSED` or `WORKSPACE_NOT_MESSAGEABLE` |
-| `apps/api/src/event-rule-store.ts`, `event-rule-failures.ts`, `event-routes.ts` | `EventRule` CRUD (with optional `projectId` scope for future desk tools), pause/resume, `EventRule` 3-failure auto-pause hook inside `markWorkspaceFailed`, `/v1/event-rules`, `/v1/events`, and `/v1/workspaces/:idOrName/links` routes | Hold DB locks across HTTP/K8s calls; violate total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink` |
+| `apps/api/src/event-normalizer.ts` | Unwrapping Metorial `callback.triggered` envelopes and GitHub/Linear/Sentry/private payloads into canonical `NormalizedEvent`, whole-run CI failure filter + untrusted-content message formatting | Talk to Postgres or Kubernetes; let raw provider JSON leak into routing or DB |
+| `apps/api/src/event-router.ts` & `event-store.ts` | Pre-tx `project` validation, atomic `ReceivedEvent` dedup inside routing tx, safe same-repo writable non-default branch auto-linking, GitHub/bot self-actor loop guard (exempting completed CI runs), branch fallback for CI runs with `pull_requests: []`, `pull_request.closed` / `issue.closed` link closing, open-link routing via `createMessageTx(..., 'event')` + post-commit wake hooks, `EventRule` matching (shared `parseRepoUrl` from `github.ts`, labeled-before-unlabeled, at most 1 rule/project), transactional `EventRuleHandler(tx, ...)` | Start workspaces directly on unlinked events without INF-76 triage; burn `ReceivedEvent` on rolled-back tx or invalid `project`; hold DB locks across HTTP/K8s/post-commit calls; leak untrusted event text to `ntfy` or info logs; retry-storm Metorial on `PROJECT_PAUSED` or `WORKSPACE_NOT_MESSAGEABLE` |
+| `apps/api/src/event-rule-store.ts`, `trigger-failures.ts`, `event-routes.ts` | `EventRule` CRUD (with optional `projectId` scope for future desk tools), pause/resume, `EventRule` 3-failure auto-pause hook inside `markWorkspaceFailed`, `/v1/event-rules`, `/v1/events`, and `/v1/workspaces/:idOrName/links` routes | Hold DB locks across HTTP/K8s calls; violate total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink` |
 | `apps/api/src/workspace-store.ts`, `workspace-manager.ts`, `inbox-store.ts`, `reconciler.ts`, `main.ts` | `createMessageTx` extraction, closing `WorkspaceLink`s on EVERY archive path (`archiveWorkspace`, `completeJob`, `archiveFailedJob`), `Workspace.links` (open links ordered `createdAt ASC, id ASC`), `listPausedRules` in `GET /v1/inbox`, `alerter.notify({ kind: 'rule_paused', ... })`, pruning `ReceivedEvent` (> 30 d) | Include event payloads or rule prompts in `ntfy` alerts; alter `INF-78` wake-limit semantics |
 | `apps/cli` (`rules.ts`, `events.ts`, `workspaces.ts`, `cli.ts`, `api.ts`) | `sofa rules ...`, `sofa event ...`, `sofa new --link ...` | Talk to Metorial, Postgres, or Kubernetes directly |
 | `klabs` (`terraform/live/config.hcl`, `k8s/components/sofa/`) | `sofa.k-labs.io` Access + `/webhooks/metorial` bypass, `HTTPRoute/sofa-webhooks`, `SOFA_WEBHOOK_HOST`, `SOFA_METORIAL_WEBHOOK_SECRET` (`Secret/sofa-metorial`), and `SOFA_GITHUB_APP_SLUG` (`Secret/sofa-github-app`) | Bypass Cloudflare Access for all of `sofa.k-labs.io`; mount `sofa-metorial` in `sofa-workspaces` |
@@ -258,7 +258,7 @@ Verified against official Metorial documentation (`https://skills.metorial.com/m
 
 - **Startup configuration validation:**
   - If `SOFA_METORIAL_WEBHOOK_SECRET` is present, validate it is non-blank printable ASCII (`/^[!-~]+$/`, no whitespace or control characters). Validation errors MUST be strictly redacted (never print the value).
-  - If **both** `SOFA_METORIAL_WEBHOOK_SECRET` and the GitHub App (`SOFA_GITHUB_APP_ID` etc.) are configured, **`SOFA_GITHUB_APP_SLUG` is required** at startup (validated as GitHub slug `/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i`) so self-actor loop prevention is never silently disabled.
+  - If **both** `SOFA_METORIAL_WEBHOOK_SECRET` and the GitHub App (`SOFA_GITHUB_APP_ID` etc.) are configured, **`SOFA_GITHUB_APP_SLUG` is required** at startup (validated as GitHub slug `/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i`) so self-actor loop prevention is never silently disabled. `main.ts` checks this, as it is about more than one feature.
 - **Headers sent by Metorial on every delivery:**
   - `metorial-event-id` (deduplication key)
   - `metorial-event-type` (e.g., `callback.triggered`, `ping`)
@@ -363,12 +363,6 @@ export interface NormalizedActor {
   githubAppId?: string;
 }
 
-export interface NormalizedCiRun {
-  status: string;
-  conclusion: string | null;
-  headBranch: string | null;
-}
-
 export interface NormalizedEvent {
   /** Globally unique dedup key: `metorial:<metorial-event-id>` or `private:<eventId>`. */
   dedupKey: string;
@@ -386,10 +380,15 @@ export interface NormalizedEvent {
   links: ReadonlyArray<{source: EventSource; externalId: string}>;
   /** Canonical link closed by this event (e.g. `pull_request.closed`), or null. */
   closesLink: {source: EventSource; externalId: string} | null;
+  /** Link to give to the workspace that works on `headBranch` (`pull_request.opened` / `reopened`), or null. */
+  autoLinkBranch: {source: EventSource; externalId: string} | null;
+  /** Whether it goes to the workspace that works on `headBranch` if no link finds one (CI runs with `pull_requests: []`). */
+  fallbackToBranch: boolean;
   /** Lowercased label names for `EventRule.label` filtering. */
   labels: readonly string[];
   actor: NormalizedActor | null;
-  ciRun: NormalizedCiRun | null;
+  /** Whether it counts even if Sofa caused it (completed CI runs). */
+  allowSelfActor: boolean;
   title: string;
   body: string | null;
   url: string | null;
@@ -401,18 +400,27 @@ export interface NormalizedEvent {
 
 | Provider | Raw event / trigger | `source` | `eventType` | `links` / `closesLink` | Notes |
 | --- | --- | --- | --- | --- | --- |
+| **GitHub** | `issues` (`action: opened \| reopened \| labeled \| closed`) | `github` | `issue.<action>` | `links: [github:<owner>/<repo>#<issue.number>]`; `closesLink` set on `action === 'closed'` | `labels` from `issue.labels[].name`; `title = issue.title`, `body = issue.body`, `url = issue.html_url`, so that INF-76 can triage new issues. Other actions ignored (`reason: 'ignored_action'`). |
 | **GitHub** | `issue_comment` (`action: created`, `issue.pull_request` present) | `github` | `pull_request.comment` | `links: [github:<owner>/<repo>#<issue.number>]` | Non-PR `issue_comment` (`issue.pull_request` absent) maps to `issue.comment` with same link. Non-`created` actions (`edited`/`deleted`) ignored (`reason: 'ignored_action'`). |
 | **GitHub** | `pull_request_review` (`action: submitted`) | `github` | `pull_request.review` | `links: [github:<owner>/<repo>#<pull_request.number>]` | Non-`submitted` actions ignored; blank `commented` reviews with empty body ignored. |
 | **GitHub** | `pull_request_review_comment` (`action: created`) | `github` | `pull_request.review_comment` | `links: [github:<owner>/<repo>#<pull_request.number>]` | Includes file path + diff hunk context in `body` when present. |
-| **GitHub** | `pull_request` (`action: opened \| reopened \| closed \| labeled \| synchronize \| ...`) | `github` | `pull_request.<action>` | `links: [github:<owner>/<repo>#<number>]`; `closesLink` set on `action === 'closed'` | Sets `headBranch = pull_request.head.ref`, `isSameRepoHead = head.repo.full_name.toLowerCase() === base.repo.full_name.toLowerCase()`, `labels` from `pull_request.labels[].name`. |
-| **GitHub** | `check_suite` (`action`) | `github` | `check_suite.<action>` | `links` from `check_suite.pull_requests[].number` (may be `[]`) | Sets `ciRun: { status, conclusion, headBranch }`, `headBranch = check_suite.head_branch`, `isSameRepoHead = check_suite.head_branch !== null` (GitHub omits `head_branch` on fork `check_suite`s). |
-| **GitHub** | `workflow_run` (`action`) | `github` | `workflow_run.<action>` | `links` from `workflow_run.pull_requests[].number` (may be `[]`) | Sets `ciRun: { status, conclusion, headBranch }`, `headBranch = workflow_run.head_branch`, `isSameRepoHead = workflow_run.head_repository?.full_name?.toLowerCase() === repository.full_name.toLowerCase()`. |
-| **GitHub** | `check_run` / `status` | `github` | `check_run.<action>` / `status` | `[]` | Always dropped by whole-run CI filter (`reason: 'ci_not_whole_run'`). |
+| **GitHub** | `pull_request` (`action: opened \| reopened \| closed \| labeled \| synchronize \| ...`) | `github` | `pull_request.<action>` | `links: [github:<owner>/<repo>#<number>]`; `closesLink` set on `action === 'closed'`; `autoLinkBranch` on `opened` / `reopened` | Sets `headBranch = pull_request.head.ref`, `isSameRepoHead = head.repo.full_name.toLowerCase() === base.repo.full_name.toLowerCase()`, `labels` from `pull_request.labels[].name`. |
+| **GitHub** | `check_suite` (`action: completed`) | `github` | `check_suite.completed` | `links` from `check_suite.pull_requests[].number` (may be `[]`) | Failed runs only, see the filter below. Sets `allowSelfActor`, `fallbackToBranch` if `links` is empty, `headBranch = check_suite.head_branch`, `isSameRepoHead = check_suite.head_branch !== null` (GitHub omits `head_branch` on fork `check_suite`s). |
+| **GitHub** | `workflow_run` (`action: completed`) | `github` | `workflow_run.completed` | `links` from `workflow_run.pull_requests[].number` (may be `[]`) | Failed runs only, see the filter below. Sets `allowSelfActor`, `fallbackToBranch` if `links` is empty, `headBranch = workflow_run.head_branch`, `isSameRepoHead = workflow_run.head_repository?.full_name?.toLowerCase() === repository.full_name.toLowerCase()`. |
+| **GitHub** | `check_run` / `status` | — | — | — | Always dropped by the whole-run CI filter (`reason: 'ci_not_whole_run'`). |
 | **Linear** | `Issue` (`action: create \| update \| remove`) | `linear` | `issue.created` / `issue.updated` / `issue.removed` | `links: [linear:<data.identifier>]` | `labels` from `data.labels[].name` (lowercased); `title = data.title`, `body = data.description`, `url = payload.url`. |
 | **Linear** | `Comment` (`action: create`) | `linear` | `comment.created` | `links: [linear:<data.issue.identifier>]` | Routes comment to open workspace linked to the Linear issue. |
 | **Sentry** | `issue` (`action: created \| resolved \| ignored \| assigned`) | `sentry` | `issue.<action>` *(no `sentry.` prefix)* | `links: [sentry:<data.issue.id>]` | `labels` from issue project slug / tags if present; `title = data.issue.title`, `url = data.issue.permalink`. |
 | **Sentry** | `event_alert` (`action: triggered`) | `sentry` | `event_alert.triggered` *(no `sentry.` prefix)* | `links: [sentry:<data.event.issue_id>]` | `title = data.event.title`, `url = data.event.web_url`. |
 | **Private** | `POST /v1/events` | request `source` | request `eventType` | `externalId ? [{source, externalId}] : []` | `dedupKey = private:<eventId ?? uuid()>`, `projectHint = request.project ?? null`. |
+
+#### Whole-run CI completion filter (`event-normalizer.ts`)
+
+GitHub's CI events are filtered before they reach `EventRouter`, like other events that nobody needs: the webhook answers `200` (`outcome: 'ignored'`) without a transaction or a `ReceivedEvent`. Events of `POST /v1/events` are never filtered this way.
+
+- Drop all `check_run` and `status` events (`reason: 'ci_not_whole_run'`).
+- Drop any `check_suite` or `workflow_run` event unless its `action` and its `status` are `completed` (`reason: 'ci_in_progress'`).
+- Actionable completed conclusions are **failures only**: `'failure'`, `'timed_out'`, `'action_required'`, `'startup_failure'`. Drop `'success'`, `'cancelled'`, `'skipped'`, `'neutral'`, `'stale'`, and `null` (`reason: 'ci_non_actionable'`).
 
 #### Exact processing pipeline in `EventRouter.handle(event)`
 
@@ -424,29 +432,26 @@ export interface NormalizedEvent {
      - If 0 rows returned -> commit no-op, log `{ eventId: dedupKey, source, eventType, outcome: 'deduped' }`, return `{ ok: true, outcome: 'deduped' }`.
      - Because this runs inside the **same transaction** as every routing mutation below, any transient DB error or handler failure rolls back `ReceivedEvent` too, allowing Metorial retries to succeed cleanly!
    - **Safe branch-based PR auto-link (runs BEFORE self-actor loop check):**
-     - When `source === 'github'` and `eventType` is `pull_request.opened` or `pull_request.reopened` with `isSameRepoHead === true`, `repoFullName !== null`, `headBranch !== null`, and PR `externalId`:
+     - When `event.autoLinkBranch` is present (`pull_request.opened` or `pull_request.reopened`) with `isSameRepoHead === true`, `repoFullName !== null`, and `headBranch !== null`:
        - Match the project `Repo` whose `parseRepoUrl(repo.url)` (shared from `apps/api/src/github.ts`) equals `repoFullName` (case-insensitive) AND `repo.access !== 'read'`.
        - Join `WorkspaceBranch` where `WorkspaceBranch.repo = Repo.name`, `WorkspaceBranch.branch = headBranch`, AND `WorkspaceBranch.branch !== Repo.defaultBranch`.
        - Join `Workspace` where `!isAutonomousKind(kind)` (`kind IN ('task', 'desk')`) AND `state NOT IN ('archived', 'proposed', 'failed')`.
        - If matched: **lock the `Workspace` row (`FOR UPDATE`)**, re-check state is still not `archived`/`proposed`/`failed`, and insert `WorkspaceLink(workspaceId, 'github', externalId)` with `ON CONFLICT DO NOTHING` (matching `workspace_link_open_*`).
      - Fork PRs (`isSameRepoHead === false` or `head.repo === null`), read-only repos, default branches (`main`), autonomous workspaces (`triage`/`job`), and `archived`/`proposed`/`failed` workspaces are strictly excluded.
      - Because this runs before the loop guard, PRs created by Sofa's own GitHub App are linked automatically without waking the workspace.
+   - **Link close handling (also runs BEFORE self-actor loop check):**
+     - If `event.closesLink` is present (`pull_request.closed` or GitHub `issue.closed`): find open `WorkspaceLink` matching `(source, externalId)` where `closedAt IS NULL`, lock its `Workspace` (`FOR UPDATE`), then update `WorkspaceLink` setting `closedAt = now()` (preserving `Workspace -> WorkspaceLink` lock order), commit, and return `{ ok: true, outcome: 'ignored', workspaceId, reason: 'link_closed' }`. It wakes nobody and runs no rules, so it is safe for what Sofa closes itself.
+     - Without an open link, routing goes on: the loop guard drops a self-authored close, and any other can match an `EventRule`.
    - **Accurate self-actor loop prevention:**
-     - **CI exemption:** `check_suite.completed` and `workflow_run.completed` are exempt because a workspace pushing a commit via Sofa's GitHub App naturally triggers CI as that app.
+     - **CI exemption:** events with `allowSelfActor` (`check_suite.completed` and `workflow_run.completed` webhooks) are exempt because a workspace pushing a commit via Sofa's GitHub App naturally triggers CI as that app.
      - For all other events, drop (`outcome: 'ignored', reason: 'self_actor'`) if `event.actor` matches ANY of:
        1. `event.actor.githubAppId !== undefined && appId !== undefined && event.actor.githubAppId === appId` (`performed_via_github_app?.id`), OR
        2. `event.actor.login !== undefined && slug !== undefined && event.actor.login.toLowerCase() === \`${slug.toLowerCase()}[bot]\``, OR
        3. `event.actor.email !== undefined && slug !== undefined && new RegExp(\`^\\\\d+\\\\+${escapeRegExp(slug)}\\\\[bot\\\\]@users\\\\.noreply\\\\.github\\\\.com$\`, 'i').test(event.actor.email)`, OR
        4. `event.actor.login` or `event.actor.email` (lowercased) is in `SOFA_SELF_ACTORS`.
-   - **Whole-run CI completion filter (`source === 'github'`):**
-     - Drop all `check_run.*` and `status` events (`reason: 'ci_not_whole_run'`).
-     - Drop any `check_suite.*` or `workflow_run.*` event unless `ciRun?.status === 'completed'` and `eventType.endsWith('.completed')` (`reason: 'ci_in_progress'`).
-     - Actionable completed conclusions are **failures only**: `'failure'`, `'timed_out'`, `'action_required'`, `'startup_failure'`. Drop `'success'`, `'cancelled'`, `'skipped'`, `'neutral'`, `'stale'`, and `null` (`reason: 'ci_non_actionable'`).
-   - **PR / link close handling:**
-     - If `event.closesLink` is present (e.g. `pull_request.closed`): find open `WorkspaceLink` matching `(source, externalId)` where `closedAt IS NULL`, lock its `Workspace` (`FOR UPDATE`), then update `WorkspaceLink` setting `closedAt = now()` (preserving `Workspace -> WorkspaceLink` lock order), commit, and return `{ ok: true, outcome: 'ignored', workspaceId, reason: 'link_closed' }`.
    - **Open `WorkspaceLink` lookup (with safe CI `pull_requests: []` branch fallback):**
      - First look up open `WorkspaceLink` (`closedAt IS NULL`) matching any `(source, externalId)` in `event.links` (ordered most specific first).
-     - If no link matches AND the event is a completed actionable GitHub CI run (`check_suite.completed` / `workflow_run.completed`) with `event.links.length === 0` (`pull_requests: []`), `isSameRepoHead === true`, `repoFullName !== null`, and `headBranch !== null`:
+     - If no link matches AND `event.fallbackToBranch` (an actionable GitHub CI run with `pull_requests: []`), `isSameRepoHead === true`, `repoFullName !== null`, and `headBranch !== null`:
        - Fall back to finding the open workspace via the same safe branch query (matched `Repo` via `parseRepoUrl` with `Repo.access !== 'read'`, `WorkspaceBranch.repo = Repo.name`, `WorkspaceBranch.branch = headBranch`, `WorkspaceBranch.branch !== Repo.defaultBranch`, `!isAutonomousKind(kind)`, `state NOT IN ('archived', 'proposed', 'failed')`).
    - **Delivering to matched open workspace (same TX):**
      - Format compact, untrusted-data-framed message (`<= 16_384` chars, NUL-stripped):
@@ -523,11 +528,11 @@ Every code path in `apps/api/src/workspace-store.ts` that transitions a workspac
 
 #### 3-failure auto-pause, `GET /v1/inbox`, and `ntfy` wiring
 
-- **`apps/api/src/event-rule-failures.ts`** (mirrors `schedule-failures.ts` and shares `MAX_FAILURES_IN_A_ROW = 3`):
-  - `lockEventRuleOfWorkspaceTx(tx, workspaceId)` locks `EventRule FOR UPDATE` **after** `lockScheduleOfWorkspaceTx` and **before** locking `Workspace` inside `markWorkspaceFailed()` and `failJob()` (preserving total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink`).
-  - `recordEventRuleFailureTx` increments `failuresInARow`, sets `paused = true` when `!paused && failuresInARow >= 3`, and returns `EventRulePausedEvent { ruleId, ruleName, projectName, failuresInARow, lastFailureReason, occurredAt }` where `ruleName = label ?? \`${source}/${eventType}\`` (matching `INF-77`'s spec).
-  - `resetEventRuleFailuresTx` resets `failuresInARow = 0` when a triage succeeds (called by `INF-76` on triage completion) or on `POST /v1/event-rules/:id/resume`.
-  - In `main.ts`, `onEventRulePaused` logs the pause and calls `alerter.notify({ kind: 'rule_paused', ruleName, projectName })` (already supported in `apps/api/src/alerts.ts`!).
+- **`apps/api/src/trigger-failures.ts`** (one module for schedules and event rules, with `MAX_FAILURES_IN_A_ROW = 3`):
+  - `lockTriggerOfWorkspaceTx(tx, workspaceId)` reads `scheduleId` and `eventRuleId` once, and locks the `Schedule` or the `EventRule` (`FOR UPDATE`) **before** locking `Workspace` inside `markWorkspaceFailed()` and `failJob()` (preserving total lock order `Project -> Schedule -> EventRule -> Workspace -> WorkspaceLink`).
+  - `recordTriggerFailureTx` increments `failuresInARow`, sets `paused = true` when `!paused && failuresInARow >= 3`, and returns `TriggerPausedEvent { kind, triggerId, triggerName, projectName, failuresInARow, lastFailureReason, occurredAt }` where the `triggerName` of a rule is `label ?? \`${source}/${eventType}\`` (matching `INF-77`'s spec).
+  - `resetTriggerFailuresTx` resets `failuresInARow = 0` when a triage succeeds (called by `INF-76` on triage completion) or on `POST /v1/event-rules/:id/resume`.
+  - In `main.ts`, `onTriggerPaused` logs the pause and, for a rule, calls `alerter.notify({ kind: 'rule_paused', ruleName, projectName })` (already supported in `apps/api/src/alerts.ts`!).
 - **`apps/api/src/inbox-store.ts`:**
   - Add `listPausedRules` to `SOURCES`, querying `EventRule` where `paused = true AND failuresInARow >= MAX_FAILURES_IN_A_ROW`, returning `{ kind: 'rule_paused', id, name: label ?? \`${source}/${eventType}\`, project: project.name, workspaceKind: null, detail: \`${failuresInARow} failures in a row\`, since: updatedAt.toISOString() }`. (`apps/cli/src/inbox.ts` already maps `rule_paused` to `sofa rules resume <id>`!)
 - **Reconciler cleanup (`apps/api/src/reconciler.ts`):**
@@ -624,7 +629,7 @@ metorial-admin events destinations ping <destination-id>
 - [ ] **Atomic dedup, loop guard, branch safety, CI filter & `INF-78` wake wiring (`event-router.test.ts`):**
   - **Atomic `ReceivedEvent` rollback + retry:** when a routing transaction fails (e.g. `EventRuleHandler` throws or DB error occurs), `ReceivedEvent` is rolled back and a subsequent retry with the same `dedupKey` succeeds; an invalid explicit `project` on `POST /v1/events` returns `404` without inserting `ReceivedEvent`; valid repeat delivery returns `200` (`outcome: 'deduped'`).
   - **GitHub self-actor loop guard:** drops events matching `performed_via_github_app.id === appId`, `sender.login === '<slug>[bot]'`, bot noreply email `/^\d+\+<slug>\[bot\]@users\.noreply\.github\.com$/i`, or `SOFA_SELF_ACTORS` (`reason: 'self_actor'`), while completed CI failures triggered by the app's own push still route to the linked workspace.
-  - **Fork-PR & `defaultBranch` rejection:** `pull_request.opened` / `reopened` auto-links a same-repo PR matching a writable non-default `WorkspaceBranch` of an active `task`/`desk` workspace (even when self-authored, without waking), while rejecting fork PRs (`head.repo.full_name !== base.repo.full_name` or `head.repo === null`), `WorkspaceBranch.branch === Repo.defaultBranch`, `Repo.access === 'read'`, autonomous workspaces (`triage`/`job`), and `archived`/`proposed`/`failed` workspaces. `pull_request.closed` soft-closes the open link without waking.
+  - **Fork-PR & `defaultBranch` rejection:** `pull_request.opened` / `reopened` auto-links a same-repo PR matching a writable non-default `WorkspaceBranch` of an active `task`/`desk` workspace (even when self-authored, without waking), while rejecting fork PRs (`head.repo.full_name !== base.repo.full_name` or `head.repo === null`), `WorkspaceBranch.branch === Repo.defaultBranch`, `Repo.access === 'read'`, autonomous workspaces (`triage`/`job`), and `archived`/`proposed`/`failed` workspaces. `pull_request.closed` and `issue.closed` soft-close the open link without waking or running rules, also when self-authored; a self-authored close without an open link is dropped (`self_actor`).
   - **CI whole-run filtering & `pull_requests: []` fallback:** drops `check_run`, `status`, in-progress runs, and `success` / `cancelled` / `skipped` / `neutral` / `stale` conclusions (`ci_non_actionable`); routes `failure`, `timed_out`, `action_required`, `startup_failure`; when `pull_requests: []`, safely falls back to matching a non-default writable `WorkspaceBranch` (with the same fork/defaultBranch/read-only/state guardrails).
   - **`.git` repo URL matching:** shared `parseRepoUrl` from `github.ts` matches `https://github.com/nat-e/app.git` and `https://github.com/nat-e/app/` against `nat-e/app` in both branch auto-link and `EventRule` repo scoping.
   - **`INF-78` wake wiring:** matching open `WorkspaceLink` calls `createMessageTx(..., 'event')`; waking an `asleep` workspace invokes `requestSchedule()` post-commit and returns `outcome: 'woke_workspace'`; reaching INF-78's 5-wake cap invokes `onWorkspaceWakeLimit` post-commit once and returns `outcome: 'messaged_workspace', reason: 'wake_limit'`; already-running workspace returns `outcome: 'messaged_workspace', reason: null`; `PROJECT_PAUSED` and `WORKSPACE_NOT_MESSAGEABLE` (and missing workspace) return `200` (`outcome: 'ignored'`) without falling through to `EventRule`s.

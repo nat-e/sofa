@@ -105,9 +105,11 @@ function event(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
     isSameRepoHead: false,
     links: [PULL_REQUEST],
     closesLink: null,
+    autoLinkBranch: null,
+    fallbackToBranch: false,
     labels: [],
     actor: {login: 'reviewer'},
-    ciRun: null,
+    allowSelfActor: false,
     title: SECRET,
     body: SECRET,
     url: null,
@@ -116,25 +118,26 @@ function event(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
   };
 }
 
-/** Returns the event of a pull request from the branch of the workspace `fix`. */
+/** Returns the event of a pull request that Sofa opened from the branch of the workspace `fix`. */
 function pullRequest(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
   return event({
     eventType: 'pull_request.opened',
     headBranch: 'sofa/fix',
     isSameRepoHead: true,
+    autoLinkBranch: PULL_REQUEST,
     actor: {login: 'sofa-klabs[bot]'},
     ...fields,
   });
 }
 
-/** Returns the event of a run of CI on the branch of the workspace `fix`, started by Sofa's push. */
-function ciRun(conclusion: string | null, fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
+/** Returns the event of a failed run of CI on the branch of the workspace `fix`, after Sofa's push. */
+function ciRun(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
   return event({
     eventType: 'check_suite.completed',
     headBranch: 'sofa/fix',
     isSameRepoHead: true,
     actor: {login: 'sofa-klabs[bot]'},
-    ciRun: {status: 'completed', conclusion, headBranch: 'sofa/fix'},
+    allowSelfActor: true,
     ...fields,
   });
 }
@@ -408,7 +411,7 @@ describe('a pull request', () => {
     ['is from a fork', {isSameRepoHead: false}],
     ['is from another branch', {headBranch: 'sofa/other'}],
     ['is for another repo', {repoFullName: 'nat-e/app2'}],
-    ['is only edited', {eventType: 'pull_request.edited'}],
+    ['is only edited', {eventType: 'pull_request.edited', autoLinkBranch: null}],
   ])('is not linked if it %s', async (_reason, fields) => {
     const id = await addWorkspace('fix');
 
@@ -454,51 +457,37 @@ describe('a pull request', () => {
     expect(await messagesOf(id)).toEqual([]);
     expect(await manager.events.handle(event(closing))).toEqual(answer({outcome: 'no_match'}));
   });
+
+  it('that Sofa closes itself also closes its link, and never reaches the rules', async () => {
+    const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
+    const eventType = 'pull_request.closed';
+    await addRule(null, {eventType});
+    const closing = {eventType, closesLink: PULL_REQUEST, actor: {login: 'sofa-klabs[bot]'}};
+
+    expect(await manager.events.handle(event(closing))).toEqual(
+      answer({workspaceId: id, reason: 'link_closed'}),
+    );
+
+    expect(await linksOf(id)).toEqual([]);
+    expect(await messagesOf(id)).toEqual([]);
+    expect((await findWorkspace(database, id))?.state).toBe('asleep');
+    expect(await manager.events.handle(event(closing))).toEqual(answer({reason: 'self_actor'}));
+  });
 });
 
 describe('a run of CI', () => {
-  it.each(['failure', 'timed_out', 'action_required', 'startup_failure'])(
-    'wakes the workspace when it ends with %s, although Sofa pushed',
-    async conclusion => {
-      const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
+  it('wakes the workspace, although Sofa pushed', async () => {
+    const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
 
-      expect(await manager.events.handle(ciRun(conclusion))).toEqual(
-        answer({outcome: 'woke_workspace', workspaceId: id}),
-      );
-    },
-  );
-
-  it.each(['success', 'cancelled', 'skipped', 'neutral', 'stale', null])(
-    'is dropped when it ends with %s',
-    async conclusion => {
-      const id = await addWorkspace('fix', {links: [PULL_REQUEST]});
-
-      expect(await manager.events.handle(ciRun(conclusion))).toEqual(
-        answer({reason: 'ci_non_actionable'}),
-      );
-      expect(await messagesOf(id)).toEqual([]);
-    },
-  );
-
-  it.each<[Partial<NormalizedEvent>, string]>([
-    [{eventType: 'check_run.completed', ciRun: null}, 'ci_not_whole_run'],
-    [{eventType: 'status', ciRun: null}, 'ci_not_whole_run'],
-    [{eventType: 'check_suite.requested'}, 'ci_in_progress'],
-    [{eventType: 'workflow_run.in_progress'}, 'ci_in_progress'],
-    [{ciRun: null}, 'ci_in_progress'],
-    [{ciRun: {status: 'queued', conclusion: null, headBranch: null}}, 'ci_in_progress'],
-  ])('is dropped before its end: %j', async (fields, reason) => {
-    await addWorkspace('fix', {links: [PULL_REQUEST]});
-
-    expect(
-      await manager.events.handle(ciRun('failure', {actor: {login: 'nathan'}, ...fields})),
-    ).toEqual(answer({reason}));
+    expect(await manager.events.handle(ciRun())).toEqual(
+      answer({outcome: 'woke_workspace', workspaceId: id}),
+    );
   });
 
   it('finds the workspace by its branch if GitHub knows no pull request', async () => {
     const id = await addWorkspace('fix', {columns: `state = 'asleep'`});
 
-    expect(await manager.events.handle(ciRun('failure', {links: []}))).toEqual(
+    expect(await manager.events.handle(ciRun({links: [], fallbackToBranch: true}))).toEqual(
       answer({outcome: 'woke_workspace', workspaceId: id}),
     );
     expect(await messagesOf(id)).toEqual([
@@ -510,16 +499,16 @@ describe('a run of CI', () => {
     ['in a fork', {isSameRepoHead: false}],
     ['on the default branch', {headBranch: 'main'}],
     ['in a repo to read only', {repoFullName: 'nat-e/docs'}],
-    ['with a pull request that has no workspace', {links: [PULL_REQUEST]}],
+    ['with a pull request that has no workspace', {links: [PULL_REQUEST], fallbackToBranch: false}],
   ])('is not found by its branch %s', async (_place, fields) => {
     await addWorkspace('fix');
     if (fields.headBranch) {
       await sql.query(`UPDATE "WorkspaceBranch" SET branch = 'main'`);
     }
 
-    expect(await manager.events.handle(ciRun('failure', {links: [], ...fields}))).toEqual(
-      answer({outcome: 'no_match'}),
-    );
+    expect(
+      await manager.events.handle(ciRun({links: [], fallbackToBranch: true, ...fields})),
+    ).toEqual(answer({outcome: 'no_match'}));
   });
 });
 
@@ -691,6 +680,15 @@ describe('POST /v1/events', () => {
     expect(await countReceived()).toBe(0);
     expect(await (await send({...EVENT, project: 'life'})).json()).toEqual(
       answer({outcome: 'no_match'}),
+    );
+  });
+
+  it('takes the result of CI from a script', async () => {
+    const eventType = 'check_suite.completed';
+    const ruleId = await addRule(null, {eventType});
+
+    expect(await (await send({...EVENT, source: 'github', eventType})).json()).toEqual(
+      answer({outcome: 'matched_rule', ruleId}),
     );
   });
 

@@ -24,6 +24,20 @@ const COMMENT = {
   html_url: 'https://github.com/nat-e/app/pull/42#c1',
   performed_via_github_app: {id: 12345},
 };
+/** A run of CI, in the form that a suite of checks and a workflow share. */
+const FAILED_RUN = {
+  status: 'completed',
+  conclusion: 'failure',
+  head_branch: 'sofa/fix',
+  pull_requests: [{number: 42}],
+};
+const ISSUE = {
+  number: 7,
+  title: 'Broken',
+  body: 'It does not start',
+  html_url: 'https://github.com/nat-e/app/issues/7',
+  labels: [{name: 'Bug'}],
+};
 const GITHUB_LINK = {source: 'github', externalId: 'nat-e/app#42'};
 
 /** Returns the body of a Metorial webhook. */
@@ -69,13 +83,33 @@ describe('an event of GitHub', () => {
       isSameRepoHead: false,
       links: [GITHUB_LINK],
       closesLink: null,
+      autoLinkBranch: null,
+      fallbackToBranch: false,
       labels: [],
       actor: {login: 'reviewer', githubAppId: '12345'},
-      ciRun: null,
+      allowSelfActor: false,
       title: 'Comment on PR #42: Fix the login',
       body: 'Why?',
       url: COMMENT.html_url,
       occurredAt: new Date('2026-12-26T10:00:00Z'),
+    });
+  });
+
+  it.each(['opened', 'reopened', 'labeled', 'closed'])('can be an issue that is %s', action => {
+    const link = {source: 'github', externalId: 'nat-e/app#7'};
+
+    expect(normalizeGitHub('issues', {action, issue: ISSUE})).toMatchObject({
+      source: 'github',
+      eventType: `issue.${action}`,
+      repoFullName: 'nat-e/app',
+      links: [link],
+      closesLink: action === 'closed' ? link : null,
+      autoLinkBranch: null,
+      labels: ['bug'],
+      actor: {login: 'reviewer'},
+      title: 'Broken',
+      body: 'It does not start',
+      url: 'https://github.com/nat-e/app/issues/7',
     });
   });
 
@@ -116,7 +150,7 @@ describe('an event of GitHub', () => {
     });
   });
 
-  it.each(['opened', 'closed', 'labeled', 'synchronize'])(
+  it.each(['opened', 'reopened', 'closed', 'labeled', 'synchronize'])(
     'can be a pull request that is %s',
     action => {
       const payload = {action, pull_request: PULL_REQUEST};
@@ -127,6 +161,7 @@ describe('an event of GitHub', () => {
         isSameRepoHead: true,
         links: [GITHUB_LINK],
         closesLink: action === 'closed' ? GITHUB_LINK : null,
+        autoLinkBranch: ['opened', 'reopened'].includes(action) ? GITHUB_LINK : null,
         labels: ['bug'],
       });
     },
@@ -143,10 +178,11 @@ describe('an event of GitHub', () => {
     },
   );
 
-  it('only blames the app that opened a pull request for its opening', () => {
-    const pullRequest = {...PULL_REQUEST, performed_via_github_app: {id: 12345}};
-    const actorOf = (action: string) =>
-      normalizeGitHub('pull_request', {action, pull_request: pullRequest}).actor;
+  it.each([
+    ['pull_request', {pull_request: {...PULL_REQUEST, performed_via_github_app: {id: 12345}}}],
+    ['issues', {issue: {...ISSUE, performed_via_github_app: {id: 12345}}}],
+  ])('only blames the app that opened one of the %s for its opening', (name, payload) => {
+    const actorOf = (action: string) => normalizeGitHub(name, {action, ...payload}).actor;
 
     expect(actorOf('opened')).toMatchObject({githubAppId: '12345'});
     expect(actorOf('closed')).toMatchObject({githubAppId: undefined});
@@ -171,7 +207,8 @@ describe('an event of GitHub', () => {
         headBranch,
         isSameRepoHead,
         links: headBranch === null ? [] : [GITHUB_LINK, {externalId: 'nat-e/app#43'}],
-        ciRun: {status: 'completed', conclusion: 'failure', headBranch},
+        fallbackToBranch: headBranch === null,
+        allowSelfActor: true,
         url: 'https://github.com/nat-e/app/commit/abc/checks',
       },
     );
@@ -197,18 +234,44 @@ describe('an event of GitHub', () => {
         headBranch: 'sofa/fix',
         isSameRepoHead,
         links: [],
-        ciRun: {status: 'completed', conclusion: 'timed_out', headBranch: 'sofa/fix'},
+        fallbackToBranch: true,
+        allowSelfActor: true,
         title: 'CI timed_out: CI on sofa/fix',
       },
     );
   });
 
-  it('can be a part of a run', () => {
-    expect(normalizeGitHub('check_run', {action: 'completed'}).eventType).toBe(
-      'check_run.completed',
-    );
-    expect(normalizeGitHub('status', {state: 'failure'}).eventType).toBe('status');
+  it.each<[string, object, string]>([
+    ['check_run', {action: 'completed'}, 'ci_not_whole_run'],
+    ['status', {state: 'failure'}, 'ci_not_whole_run'],
+    ['check_suite', {action: 'requested', check_suite: FAILED_RUN}, 'ci_in_progress'],
+    ['workflow_run', {action: 'in_progress', workflow_run: FAILED_RUN}, 'ci_in_progress'],
+    [
+      'check_suite',
+      {action: 'completed', check_suite: {...FAILED_RUN, status: 'queued'}},
+      'ci_in_progress',
+    ],
+    ...['success', 'cancelled', 'skipped', 'neutral', 'stale', null].map(
+      (conclusion): [string, object, string] => [
+        'workflow_run',
+        {action: 'completed', workflow_run: {...FAILED_RUN, conclusion}},
+        'ci_non_actionable',
+      ],
+    ),
+  ])('is ignored if it is the %s %j, which needs nobody', (name, payload, reason) => {
+    expect(ignoredReason('github', name, {repository: REPOSITORY, ...payload})).toBe(reason);
   });
+
+  it.each(['failure', 'timed_out', 'action_required', 'startup_failure'])(
+    'can be a run of CI that ends with %s',
+    conclusion => {
+      const run = {...FAILED_RUN, conclusion};
+
+      expect(
+        normalizeGitHub('check_suite', {action: 'completed', check_suite: run}).eventType,
+      ).toBe('check_suite.completed');
+    },
+  );
 
   it('is named by its header first', () => {
     const payload = {action: 'opened', repository: REPOSITORY, pull_request: PULL_REQUEST};
@@ -220,6 +283,7 @@ describe('an event of GitHub', () => {
   });
 
   it.each<[string, object, string]>([
+    ['issues', {action: 'edited', issue: ISSUE}, 'ignored_action'],
     ['issue_comment', {action: 'edited'}, 'ignored_action'],
     ['pull_request_review', {action: 'dismissed'}, 'ignored_action'],
     ['pull_request_review_comment', {action: 'deleted'}, 'ignored_action'],

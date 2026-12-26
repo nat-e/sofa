@@ -103,7 +103,7 @@ export class Reconciler {
   /** Whether the next pass must come soon, for a workspace that is `sleeping`. */
   private fastPollRequested = false;
   private currentPass = Promise.resolve();
-  /** When old events were last deleted, in milliseconds since 1970. */
+  /** The time of the last deletion of old events, in milliseconds since 1970. */
   private lastPrunedAt = 0;
 
   constructor(options: ReconcilerOptions) {
