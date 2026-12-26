@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
-# workspace clones it and becomes ready, with a repo, Pi and the
-# project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
-# Git and gh get their credentials, that Pi loads the extensions of the image and lists the tools of the
-# project, that a sync applies new
-# dotfiles, and that it stops cleanly and starts again with its files and chat. Also checks that a
-# scheduled job runs once, reports its result and leaves its log.
+# workspace clones it and becomes ready, with a repo, Pi and the project's commands in tmux, that Pi
+# gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
+# that Pi gets the tokens of the model subscriptions, loads the extensions of the image and lists the
+# tools of the project, that a sync applies new dotfiles, and that it stops cleanly and starts again
+# with its files and chat. Also checks that a scheduled job runs once, reports its result and leaves
+# its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -74,6 +74,7 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
   const {setTimeout: sleep} = require("node:timers/promises");
   let command;
+  let etag = "first";
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
@@ -81,6 +82,21 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       const expiresAt = "2100-01-01T00:00:00Z";
       response.end(JSON.stringify({username: "x-access-token", password: "ghs_fake", expiresAt}));
       return;
+    }
+    // The tokens of the subscriptions, which change once, long after the start
+    if (request.url.startsWith("/internal/provider-tokens")) {
+      const known = request.headers["if-none-match"];
+      for (let wait = 0; known === etag && wait < 20; wait++) {
+        await sleep(100);
+      }
+      const access = `access-${etag}`;
+      const providers = {openai: {type: "oauth", access, refresh: "", expires: 4102444800000}};
+      response.writeHead(known === etag ? 304 : 200, {etag});
+      response.end(known === etag ? undefined : JSON.stringify({providers}));
+      return;
+    }
+    if (request.url === "/login") {
+      etag = "second";
     }
     if (request.url === "/internal/messages") {
       response.end(JSON.stringify({messages}));
@@ -266,6 +282,16 @@ mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
 reported 'POST /internal/mcp Bearer secret-token {"'
 tools=$(mcp_config)
 
+# Pi has the tokens of the subscriptions from before it started, and gets new ones while it runs
+auth=/workspace/home/.pi/agent/auth.json
+auth_has() {
+  in_workspace grep --quiet "\"access\": \"access-$1\"" "$auth"
+}
+auth_has first
+[[ $(in_workspace stat -c %a "$auth") == 600 ]]
+docker exec "$name-api" node --eval 'fetch("http://localhost:8082/login")'
+eventually auth_has second
+
 # A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
 tmux_option_is() {
   [[ $(in_workspace tmux show-options -gv @dotfiles) == "$1" ]]
@@ -417,6 +443,7 @@ run_like_pod --volume "$name-job:/workspace" --entrypoint bash "$image" -ec '
   [[ $(grep --count "^--- Job started at " $log) == 2 ]]
   grep --quiet "^Hello from the model$" $log
   grep --quiet "^Job failed: Setup command failed (exit code 3)$" $log
+  grep --quiet "\"access\": \"access-second\"" /workspace/home/.pi/agent/auth.json
   [[ -n $(ls /workspace/home/.pi/agent/sessions) && ! -e /workspace/pwned ]]'
 
 # It stops cleanly with what it runs, and has no result then

@@ -19,6 +19,7 @@ import {
 import {log} from './log.ts';
 import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
 import {authenticatePrepare} from './prepare-store.ts';
+import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
@@ -56,6 +57,8 @@ interface InternalAppOptions {
   github: GitHubApp | null;
   /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
   outpost?: Outpost | null;
+  /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
+  providerTokens?: ProviderTokenManager | null;
   syncs: WorkspaceSyncCoordinator;
   /** The manager that ends the scheduled jobs. */
   workspaces: WorkspaceManager;
@@ -68,6 +71,7 @@ export function createInternalApp({
   database,
   github,
   outpost = null,
+  providerTokens = null,
   syncs,
   workspaces,
   onWorkspaceWaiting = () => undefined,
@@ -179,6 +183,31 @@ export function createInternalApp({
       : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);
   });
 
+  routes.get('/provider-tokens', async c => {
+    if (!providerTokens) {
+      const message = 'Sofa has no key for provider logins';
+      return c.json(errorEnvelope('PROVIDER_TOKENS_NOT_CONFIGURED', message), 503);
+    }
+    const answer = await providerTokens.getPodTokens(c.get('workspace').id, {
+      knownEtag: c.req.header('if-none-match'),
+      wait: c.req.query('wait') === '1',
+      signal: c.req.raw.signal,
+    });
+    if (providerTokens.isClosed) {
+      c.header('Connection', 'close');
+    }
+    c.header('Cache-Control', 'no-store');
+    switch (answer.status) {
+      case 'tokens':
+        c.header('ETag', answer.etag);
+        return c.json(answer.tokens);
+      case 'unchanged':
+        return c.body(null, 304);
+      case 'revoked':
+        return unauthorized(c);
+    }
+  });
+
   routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
     if (!outpost) {
       return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'Sofa has no Metorial Outpost'), 503);
@@ -196,7 +225,9 @@ export function createInternalApp({
     }
   });
 
-  const app = createApp('internal', {quietPaths: ['/internal/commands']});
+  const app = createApp('internal', {
+    quietPaths: ['/internal/commands', '/internal/provider-tokens'],
+  });
   app.route('/internal', routes);
   return app;
 }

@@ -1,14 +1,11 @@
-import {setTimeout as sleep} from 'node:timers/promises';
 import {type PodCommand, type PodCommandResult, PodCommandSchema} from '@sofa/contract';
 import {fetchAsWorkspace} from './agent.ts';
-
-/** The time a request for a command can take: more than the 25 seconds the control plane holds it. */
-const POLL_TIMEOUT_MS = 35_000;
-
-/** An error thrown when the control plane no longer accepts the workspace's token. */
-class RevokedTokenError extends Error {
-  override readonly name = 'RevokedTokenError';
-}
+import {
+  type FollowOptions,
+  followControlPlane,
+  POLL_TIMEOUT_MS,
+  RevokedTokenError,
+} from './follow.ts';
 
 /** The control plane's commands for this workspace. */
 interface CommandSource {
@@ -69,44 +66,23 @@ async function checkAnswer(response: Response): Promise<void> {
   throw response.status === 401 ? new RevokedTokenError(message) : new Error(message);
 }
 
-interface FollowOptions {
-  /** The time to wait after a first failure, which doubles with each other one. */
-  minRetryMs?: number;
-  maxRetryMs?: number;
-  /** The signal to stop. A command that runs still ends, but its result is not sent. */
-  signal?: AbortSignal;
-}
-
 /**
  * Runs the control plane's commands for the workspace with `token`, one after the other, and sends
- * their results. Ends once the token is revoked or `signal` aborts.
+ * their results. Ends once the token is revoked or the signal aborts: a command that runs then still
+ * ends, but its result is not sent.
  */
 export async function followCommands(
   apiUrl: string,
   token: string,
   runCommand: (command: PodCommand) => Promise<PodCommandResult>,
-  {minRetryMs = 1_000, maxRetryMs = 15_000, signal}: FollowOptions = {},
+  options: FollowOptions = {},
 ): Promise<void> {
-  const source = createCommandSource(apiUrl, token, signal);
-  let retryMs = minRetryMs;
-  while (!signal?.aborted) {
-    try {
-      const command = await source.next();
-      if (command) {
-        await source.sendResult(command.id, await runCommand(command));
-      }
-      retryMs = minRetryMs;
-    } catch (error) {
-      if (signal?.aborted) {
-        return;
-      }
-      if (error instanceof RevokedTokenError) {
-        console.error('Stopped waiting for commands', error);
-        return;
-      }
-      console.error('Could not follow the commands', error);
-      await sleep(retryMs, undefined, {signal}).catch(() => undefined);
-      retryMs = Math.min(retryMs * 2, maxRetryMs);
+  const source = createCommandSource(apiUrl, token, options.signal);
+  const runNext = async () => {
+    const command = await source.next();
+    if (command) {
+      await source.sendResult(command.id, await runCommand(command));
     }
-  }
+  };
+  await followControlPlane('commands', runNext, options);
 }

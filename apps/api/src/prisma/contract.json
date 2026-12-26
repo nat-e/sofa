@@ -16,6 +16,10 @@
       "model": "Project",
       "namespace": "public"
     },
+    "ProviderToken": {
+      "model": "ProviderToken",
+      "namespace": "public"
+    },
     "Repo": {
       "model": "Repo",
       "namespace": "public"
@@ -663,6 +667,93 @@
               },
               "namespaceId": "public",
               "table": "Project"
+            }
+          },
+          "ProviderToken": {
+            "fields": {
+              "encryptedBlob": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "expiresAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "lastError": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "needsLogin": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "provider": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "revision": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "fields": {
+                "encryptedBlob": {
+                  "column": "encryptedBlob"
+                },
+                "expiresAt": {
+                  "column": "expiresAt"
+                },
+                "lastError": {
+                  "column": "lastError"
+                },
+                "needsLogin": {
+                  "column": "needsLogin"
+                },
+                "provider": {
+                  "column": "provider"
+                },
+                "revision": {
+                  "column": "revision"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "ProviderToken"
             }
           },
           "Repo": {
@@ -1924,6 +2015,70 @@
                 }
               ]
             },
+            "ProviderToken": {
+              "checks": [
+                {
+                  "expression": "provider IN ('anthropic', 'openai', 'google')",
+                  "name": "provider_token_provider_valid_b0399592",
+                  "prefix": "provider_token_provider_valid"
+                }
+              ],
+              "columns": {
+                "encryptedBlob": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "expiresAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "lastError": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "needsLogin": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "provider": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "revision": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "provider"
+                ]
+              },
+              "uniques": []
+            },
             "Repo": {
               "checks": [
                 {
@@ -2805,10 +2960,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "869147544aca86ec957110a67bf0ea062a7e188328ffafd8a53f14537f9ccc0a"
+    "storageHash": "09094bdf94ce077c3fed70554a19c9c2c7dcc900aaf643675105df4928f31bd1"
   },
   "execution": {
-    "executionHash": "28a1d9589750849cd5a626606e9e25c7cfbdf634e5bf0def37da1b9823165e4c",
+    "executionHash": "7790dc0e13229c8f0abdd612377b9d73af89a2bbc0c16fe42a586580f8c0f4a9",
     "mutations": {
       "defaults": [
         {
@@ -2889,6 +3044,27 @@
           },
           "ref": {
             "entry": "Project",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "ProviderToken",
             "field": "updatedAt",
             "namespace": "public"
           }

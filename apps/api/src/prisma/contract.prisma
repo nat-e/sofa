@@ -268,3 +268,22 @@ model Message {
 
   @@index([workspaceId, deliveredAt, createdAt])
 }
+
+/// The login to a model subscription, whose tokens only the control plane refreshes.
+model ProviderToken {
+  /// `anthropic`, `openai` or `google`.
+  provider      String             @id
+  /// The credentials as JSON, encrypted by `provider-crypto.ts`.
+  encryptedBlob String
+  /// When the access token expires, a minute early in case the clocks differ.
+  expiresAt     DateTime
+  /// Whether the provider refused to refresh it, until the next `sofa login`.
+  needsLogin    Boolean            @default(false)
+  /// Why the last refresh failed, without any token or answer of the provider.
+  lastError     String?
+  /// New with each login, refresh and refusal, so that a change based on an older one fails.
+  revision      Uuid
+  updatedAt     temporal.UpdatedAt
+
+  @@check(expression: sql`provider IN ('anthropic', 'openai', 'google')`, name: "provider_token_provider_valid")
+}

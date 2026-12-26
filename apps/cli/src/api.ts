@@ -11,6 +11,11 @@ import {
   type ProjectListResponse,
   ProjectListResponseSchema,
   ProjectSchema,
+  type ProviderId,
+  type ProviderListResponse,
+  ProviderListResponseSchema,
+  type ProviderStatus,
+  ProviderStatusSchema,
   type Schedule,
   type ScheduleListResponse,
   ScheduleListResponseSchema,
@@ -18,6 +23,7 @@ import {
   type StatusResponse,
   StatusResponseSchema,
   type UpdateScheduleRequest,
+  type UpsertProviderCredentialsRequest,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
@@ -324,9 +330,41 @@ export function runSchedule(apiUrl: string, id: string): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'schedules', id)}/run`);
 }
 
+/**
+ * Returns the state of the login to each model subscription.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchProviders(apiUrl: string): Promise<ProviderListResponse> {
+  return request(ProviderListResponseSchema, 'GET', `${apiUrl}/v1/providers`);
+}
+
+/**
+ * Gives the control plane a new login to a model subscription, and returns its state.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function saveProviderLogin(
+  apiUrl: string,
+  provider: ProviderId,
+  credentials: UpsertProviderCredentialsRequest,
+): Promise<ProviderStatus> {
+  const url = resourceUrl(apiUrl, 'providers', provider);
+  return request(ProviderStatusSchema, 'PUT', url, {body: credentials});
+}
+
+/**
+ * Makes the control plane forget the login to a model subscription, and returns its state.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promise<ProviderStatus> {
+  return request(ProviderStatusSchema, 'DELETE', resourceUrl(apiUrl, 'providers', provider));
+}
+
 function resourceUrl(
   apiUrl: string,
-  collection: 'projects' | 'schedules' | 'workspaces',
+  collection: 'projects' | 'providers' | 'schedules' | 'workspaces',
   name: string,
 ): string {
   // `fetch` resolves these even when encoded, which would request another path

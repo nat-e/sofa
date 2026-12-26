@@ -18,6 +18,8 @@ import {
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
 const REPLY_TIMEOUT_MS = 15_000;
+/** The time to wait for the provider tokens: more than the 15 seconds `sofa-agent` tries to get them. */
+const SYNC_TOKENS_TIMEOUT_MS = 20_000;
 
 interface AgentConnectionOptions {
   /**
@@ -163,6 +165,25 @@ export async function requestGitCredential(
     throw new Error(reply.message);
   }
   return reply.credential;
+}
+
+/**
+ * Waits until Pi's `auth.json` has the tokens of the model subscriptions, which `sofa-agent` writes.
+ * Only logs an error, as the workspace works without.
+ */
+export async function ensureProviderTokens(
+  socketPath: string,
+  {timeoutMs = SYNC_TOKENS_TIMEOUT_MS}: ReplyOptions = {},
+): Promise<void> {
+  try {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const reply = await exchange(socketPath, {type: 'sync-tokens'}, timeout);
+    if (isAgentError(reply)) {
+      throw new Error(reply.message);
+    }
+  } catch (error) {
+    console.error('Pi starts without new provider tokens', error);
+  }
 }
 
 /**
