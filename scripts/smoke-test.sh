@@ -10,7 +10,7 @@ container="sofa-smoke-test-$$"
 options=(
   --network host --read-only --tmpfs /tmp --user 1000:1000
   --env PGHOST=localhost --env PGPORT=5454 --env PGDATABASE=sofa
-  --env PGUSER=postgres --env PGPASSWORD=postgres
+  --env PGUSER=postgres --env PGPASSWORD=postgres --env SOFA_PREVIEW_DOMAIN=preview.example
 )
 export SOFA_API_URL=http://localhost:8081
 XDG_CACHE_HOME=$(mktemp -d)
@@ -35,7 +35,10 @@ repos:
   - name: app
     url: https://github.com/nat-e/app.git
     defaultBranch: main
-    access: branches"
+    access: branches
+previews:
+  - name: web
+    port: 5173"
 "$sofa" project new --file - <<<"$yaml"
 "$sofa" projects | grep "^$project "
 diff <(echo "$yaml") <("$sofa" project export "$project")
@@ -50,6 +53,16 @@ fi
 "$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
 "$sofa" ls | grep "^$project-hi "
 "$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
+
+# The public listener knows the preview's address, but its workspace does not run
+url=$("$sofa" urls "$project-hi" | awk '/^web /{print $3}')
+[[ $url =~ ^https://web-[0-9a-f]{32}\.preview\.example$ ]]
+status() {
+  curl --silent --output /dev/null --write-out '%{http_code}' --header "Host: $1" http://localhost:8080
+}
+[[ $(status "${url#https://}") == 503 ]]
+[[ $(status preview.example) == 404 ]]
+
 "$sofa" rm "$project-hi"
 [[ -z $("$sofa" ls --tsv) ]]
 [[ -z $("$sofa" ls --tsv --live) ]]

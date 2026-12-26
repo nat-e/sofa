@@ -173,15 +173,33 @@ const ServiceConfigSchema = z.strictObject({
   mounts: z.array(MountConfigSchema).superRefine(uniqueBy('path')).default([]),
 });
 
+/** The port of the SSH server in a workspace's pod. */
+export const WORKSPACE_SSH_PORT = 2222;
+
+/**
+ * Returns whether a preview can show this port of a workspace: one that its unprivileged user can
+ * listen on, except for that of SSH. Projects stored by an older API can have others.
+ */
+export function isAllowedPreviewPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1024 && port <= 65_535 && port !== WORKSPACE_SSH_PORT;
+}
+
+/** The name of a preview. Leaves room for "-" and a 32-character token in a DNS label. */
+export const PreviewNameSchema = z
+  .string()
+  .regex(
+    /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/,
+    'Must be 1 to 30 lowercase letters, digits or -, start with a letter and not end with -',
+  );
+
 const PreviewConfigSchema = z.strictObject({
-  // Leaves room for "-" and a 32-character token in a DNS label
-  name: z
-    .string()
-    .regex(
-      /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/,
-      'Must be 1 to 30 lowercase letters, digits or -, start with a letter and not end with -',
+  name: PreviewNameSchema,
+  port: z
+    .int()
+    .refine(
+      port => isAllowedPreviewPort(port),
+      `Must be a port from 1024 to 65535, except for ${WORKSPACE_SSH_PORT}, which SSH uses`,
     ),
-  port: z.int().min(1).max(65_535),
 });
 
 /**
@@ -227,6 +245,11 @@ export function parseProjectConfig(value: unknown): ParseProjectResult {
     : {ok: false, errors: validationDetails(result.error)};
 }
 
+/** A preview of a stored project. Its port can be one that `isAllowedPreviewPort` refuses. */
+export const PreviewSchema = z.object({name: z.string(), port: z.number()});
+/** A port of a project's workspaces to open in a browser. */
+export type Preview = z.infer<typeof PreviewSchema>;
+
 /** The body of `GET /v1/projects/:name`, and of a successful `POST` or `PUT`. */
 export const ProjectSchema = z.object({
   id: z.string(),
@@ -256,7 +279,7 @@ export const ProjectSchema = z.object({
       mounts: z.array(z.object({path: z.string(), folder: z.string().nullable()})),
     }),
   ),
-  previews: z.array(z.object({name: z.string(), port: z.number()})),
+  previews: z.array(PreviewSchema),
   preparedAt: z.iso.datetime().nullable(),
   prepareError: z.string().nullable(),
   prepareState: PrepareStateSchema,

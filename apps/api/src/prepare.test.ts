@@ -10,7 +10,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createGitHubApp, type GitHubApp, prepareUser} from './github.ts';
@@ -932,7 +932,12 @@ describe('the copies that were replaced', () => {
     await sql.query(
       `UPDATE "Workspace" SET state = 'running', version = 3, "agentState" = 'working'`,
     );
-    const start = {version: 2, token: 'token', preparedRunId: OLD_RUN_ID};
+    const start = {
+      version: 2,
+      token: 'token',
+      previewToken: PREVIEW_TOKEN,
+      preparedRunId: OLD_RUN_ID,
+    };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
     cluster.addPvc(buildPvc({...WORKSPACE, id}, RUNTIME));
     expect(await survives()).toBe(true);

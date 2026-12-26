@@ -2,11 +2,13 @@ import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
   type WorkspaceListResponse,
+  type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {buildPreviewUrls} from './preview-url.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type WorkspaceSyncCoordinator,
@@ -14,13 +16,22 @@ import {
   WorkspaceSyncTimeoutError,
 } from './sync.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
-import {findWorkspace, listWorkspaces, WorkspaceRefusalError} from './workspace-store.ts';
+import {
+  findWorkspace,
+  findWorkspacePreviews,
+  listWorkspaces,
+  WorkspaceRefusalError,
+} from './workspace-store.ts';
 
-/** Returns the routes that read workspaces, change their state, sync them, and send them messages. */
+/**
+ * Returns the routes that read workspaces, change their state, sync them, send them messages, and
+ * return the URLs of their previews under `previewDomain`.
+ */
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
   syncs: WorkspaceSyncCoordinator,
+  previewDomain?: string,
 ): Hono {
   const app = new Hono();
 
@@ -65,6 +76,29 @@ export function createWorkspaceRoutes(
     const idOrName = c.req.param('idOrName');
     const target = await manager.connect(idOrName);
     return target ? c.json(target) : workspaceNotFound(c, idOrName);
+  });
+
+  // Apart from the workspace itself, which the CLI keeps in a cache: the URLs are secrets
+  app.get('/:idOrName/urls', async c => {
+    if (previewDomain === undefined) {
+      return c.json(errorEnvelope('PREVIEW_NOT_CONFIGURED', 'Sofa has no preview domain'), 503);
+    }
+    const idOrName = c.req.param('idOrName');
+    const workspace = await findWorkspacePreviews(database, idOrName);
+    if (!workspace) {
+      return workspaceNotFound(c, idOrName);
+    }
+    const {id, name, state, previewToken, previews} = workspace;
+    if (state === 'archived') {
+      return c.json(errorEnvelope('WORKSPACE_ARCHIVED', `Workspace ${name} was removed`), 409);
+    }
+    const urls: WorkspaceUrlsResponse = {
+      workspaceId: id,
+      name,
+      state,
+      previews: buildPreviewUrls(previews, previewToken, previewDomain),
+    };
+    return c.json(urls);
   });
 
   app.post('/:idOrName/sleep', async c => {

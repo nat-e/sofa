@@ -8,7 +8,7 @@ import {
   STOPPED_PREPARE,
 } from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
-import {createToken, hashToken, isSameHash} from './token.ts';
+import {createToken, hashToken, isSameToken} from './token.ts';
 import {findPause, type PrepareRun, toSingleLine} from './workspace-store.ts';
 
 /**
@@ -161,7 +161,7 @@ export async function authenticatePrepare(
       .include('repos', repos => repos.select('url').orderBy(repo => repo.position.asc()))
       .first(),
   );
-  if (!row?.preparingRunId || !isSameHash(row.prepareTokenHash, hash)) {
+  if (!row?.preparingRunId || !isSameToken(row.prepareTokenHash, hash)) {
     return null;
   }
   return {runId: row.preparingRunId, repos: row.repos};

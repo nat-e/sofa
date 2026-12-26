@@ -18,6 +18,8 @@ import {
   WorkspaceReportSchema,
   WorkspaceSchema,
   WorkspaceStateSchema,
+  type WorkspaceUrlsResponse,
+  WorkspaceUrlsResponseSchema,
 } from './workspace.ts';
 
 const PUBLIC_KEY =
@@ -98,6 +100,10 @@ describe('WorkspaceSchema', () => {
     const workspaces = [{...workspace, addedLater: true}];
 
     expect(WorkspaceListResponseSchema.parse({workspaces})).toEqual({workspaces: [workspace]});
+  });
+
+  it('drops the preview token, which must not reach the cache of the CLI', () => {
+    expect(WorkspaceSchema.parse({...workspace, previewToken: 'secret'})).toEqual(workspace);
   });
 
   it.each(Object.keys(workspace))('requires %s', field => {
@@ -194,6 +200,27 @@ describe('WorkspaceConnectResponseSchema', () => {
     {workspaceId: 'taxes'},
   ])('rejects %j', fields => {
     expect(WorkspaceConnectResponseSchema.safeParse({...target, ...fields}).success).toBe(false);
+  });
+});
+
+describe('WorkspaceUrlsResponseSchema', () => {
+  const urls: WorkspaceUrlsResponse = {
+    workspaceId: '0197f3a0-0000-7000-8000-000000000000',
+    name: 'taxes',
+    state: 'asleep',
+    previews: [{name: 'web', port: 5173, url: 'https://web-0123.preview.example'}],
+  };
+
+  it('drops unknown fields, so older CLIs accept newer responses', () => {
+    const previews = urls.previews.map(preview => ({...preview, addedLater: true}));
+
+    expect(WorkspaceUrlsResponseSchema.parse({...urls, previews, addedLater: true})).toEqual(urls);
+  });
+
+  it.each(Object.keys(urls))('requires %s', field => {
+    const response = {...urls, [field]: undefined};
+
+    expect(WorkspaceUrlsResponseSchema.safeParse(response).success).toBe(false);
   });
 });
 

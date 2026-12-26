@@ -18,6 +18,8 @@ import {
   WorkspaceSchema,
   type WorkspaceSyncResponse,
   WorkspaceSyncResponseSchema,
+  type WorkspaceUrlsResponse,
+  WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
 import type {z} from 'zod';
 import {CliError, formatDetails} from './cli-error.ts';
@@ -135,6 +137,16 @@ export function fetchWorkspace(apiUrl: string, name: string): Promise<Workspace>
 export function fetchConnection(apiUrl: string, name: string): Promise<WorkspaceConnectResponse> {
   const url = `${resourceUrl(apiUrl, 'workspaces', name)}/connect`;
   return request(WorkspaceConnectResponseSchema, 'GET', url, {timeoutMs: CONNECTION_TIMEOUT_MS});
+}
+
+/**
+ * Returns the secret URLs of the previews of the workspace with this name or ID.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchWorkspaceUrls(apiUrl: string, name: string): Promise<WorkspaceUrlsResponse> {
+  const url = `${resourceUrl(apiUrl, 'workspaces', name)}/urls`;
+  return request(WorkspaceUrlsResponseSchema, 'GET', url);
 }
 
 /**

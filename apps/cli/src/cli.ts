@@ -5,6 +5,7 @@ import {
   fetchProject,
   fetchProjects,
   fetchWorkspaces,
+  fetchWorkspaceUrls,
   removeWorkspace,
   retryWorkspace,
   sleepWorkspace,
@@ -15,11 +16,17 @@ import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} fro
 import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
-import {formatNewWorkspace, formatWorkspaces, formatWorkspacesTsv} from './workspaces.ts';
+import {
+  formatNewWorkspace,
+  formatWorkspaces,
+  formatWorkspacesTsv,
+  formatWorkspaceUrls,
+} from './workspaces.ts';
 
 const HELP = `Usage: sofa <command>
 
@@ -36,6 +43,7 @@ Commands:
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
+  urls [workspace] [--json]            Print the secret URLs of a workspace's previews
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   wake <workspace> [--json]            Start a workspace that sleeps again
   sync [workspace] [--all] [--json]    Apply the latest dotfiles to a workspace, or pick one with fzf
@@ -153,6 +161,19 @@ export async function runCli(
       rejectArguments(others);
       await attachWorkspace({workspace, useSsh: values.ssh ?? false}, terminal);
       return '';
+    }
+    case 'urls': {
+      allowOptions(values, 'json');
+      const [given, ...others] = rest;
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = given ?? (await pickAnyWorkspace(apiUrl, terminal));
+      if (workspace === null) {
+        return '';
+      }
+      // Never in the cache, as the URLs are secrets
+      const urls = await fetchWorkspaceUrls(apiUrl, workspace);
+      return values.json ? JSON.stringify(urls, null, 2) : formatWorkspaceUrls(urls);
     }
     // Runs in the local tmux session that attach creates, so the help leaves it out
     case '_connect': {

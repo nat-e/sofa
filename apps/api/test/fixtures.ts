@@ -60,6 +60,9 @@ export const WORKSPACE: Workspace = {
   ...DATES,
 };
 
+/** The token in the addresses of the previews of `WORKSPACE`. */
+export const PREVIEW_TOKEN = '0123456789abcdef'.repeat(2);
+
 /** An SSH public key. */
 export const PUBLIC_KEY =
   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+';

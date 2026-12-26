@@ -1,4 +1,5 @@
-import {serve} from '@hono/node-server';
+import {createServer, type Server} from 'node:http';
+import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
@@ -9,7 +10,9 @@ import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {logPrepareFailure} from './prepare-store.ts';
+import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
+import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -31,6 +34,7 @@ const {
   SOFA_API_INTERNAL_URL = 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
   SOFA_CHEZMOI_REPO,
   SOFA_GATEWAY_SSH_PUBLIC_KEY,
+  SOFA_PREVIEW_DOMAIN,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
   SOFA_PREPARE_CRON = '0 3 * * *',
@@ -71,12 +75,27 @@ function parseIdleSleep(minutes: string): number {
   return ms;
 }
 
-function listen(listener: string, app: Hono, port: string) {
-  return serve({fetch: app.fetch, hostname: '0.0.0.0', port: parsePort(port)}, address => {
-    log.info('Listening', {listener, port: address.port});
+function listen(listener: string, server: Server, port: string): void {
+  server.listen(parsePort(port), '0.0.0.0', () => {
+    const address = server.address();
+    log.info('Listening', {listener, port: typeof address === 'object' ? address?.port : address});
   });
 }
 
+/** Returns a server that waits for running requests when it closes, however long they take. */
+function createAppServer(app: Hono): Server {
+  return createServer(getRequestListener(app.fetch));
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise(resolve => {
+    server.close(() => {
+      resolve();
+    });
+  });
+}
+
+const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const github = createGitHubApp(process.env);
 
 const database = new Database(databaseUrl());
@@ -85,12 +104,19 @@ const cluster = createKubernetesCluster({
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const publicServer = createPublicServer({
+  database,
+  cluster,
+  previewDomain,
+  fallbackApp: createApp('public'),
+});
 const syncs = new WorkspaceSyncCoordinator();
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
   syncs.revokeWorkspace(workspaceId);
+  publicServer.revokeWorkspace(workspaceId);
 }
 
 /** Forgets the GitHub tokens of a prepare's pod, whose own token stopped working. */
@@ -113,6 +139,7 @@ const workspaces = new WorkspaceManager({
     internalApiUrl: SOFA_API_INTERNAL_URL,
     chezmoiRepo: SOFA_CHEZMOI_REPO,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
+    previewDomain,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
@@ -134,15 +161,13 @@ const reconciler = new Reconciler({
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),
 });
-const servers = [
-  listen('public', createApp('public'), PUBLIC_PORT),
-  listen(
-    'private',
-    createPrivateApp({database, workspaces, syncs, version: SOFA_VERSION}),
-    PRIVATE_PORT,
-  ),
-  listen('internal', createInternalApp({database, github, syncs}), INTERNAL_PORT),
-];
+const privateServer = createAppServer(
+  createPrivateApp({database, workspaces, syncs, previewDomain, version: SOFA_VERSION}),
+);
+const internalServer = createAppServer(createInternalApp({database, github, syncs}));
+listen('public', publicServer.server, PUBLIC_PORT);
+listen('private', privateServer, PRIVATE_PORT);
+listen('internal', internalServer, INTERNAL_PORT);
 
 let isShuttingDown = false;
 
@@ -159,16 +184,12 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
 
   // The servers wait for all requests, and those of the pods for commands stay open
   syncs.close();
-  const closed = servers.map(
-    server =>
-      new Promise<void>(resolve => {
-        server.close(() => {
-          resolve();
-        });
-      }),
-  );
   try {
-    await Promise.all(closed);
+    await Promise.all([
+      publicServer.close(),
+      closeServer(privateServer),
+      closeServer(internalServer),
+    ]);
     await reconciler.stop();
     await workspaces.stop();
     await database.close();

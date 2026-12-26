@@ -1,4 +1,5 @@
 import type {StatusResponse, Workspace} from '@sofa/contract';
+import type {Terminal} from '../src/terminal.ts';
 
 /** A running workspace with two repositories. */
 export const FIX: Workspace = {
@@ -28,4 +29,13 @@ export const STATUS: StatusResponse = {
   database: 'ok',
   paused: false,
   maxLargeWorkspaces: 4,
+};
+
+/** An interactive terminal whose user does nothing. */
+export const TERMINAL: Terminal = {
+  isInteractive: true,
+  readInput: () => Promise.reject(new Error('Nothing to read')),
+  confirm: () => Promise.reject(new Error('Nothing to confirm')),
+  notify: () => undefined,
+  promptContinue: () => Promise.reject(new Error('Nothing to wait for')),
 };
