@@ -49,7 +49,7 @@ export type EventRuleHandlerResult =
   | {action: 'queued_triage'; workspaceId: string; afterCommit?: AfterCommit}
   | {action: 'logged_only'; afterCommit?: AfterCommit};
 
-/** What reacts to the events that match a rule. */
+/** A listener that reacts to the events that match a rule. */
 export interface EventRuleHandler {
   /**
    * Reacts to a match in the transaction that stores the event: an error undoes both, and the event can
@@ -81,7 +81,7 @@ interface EventRouterOptions {
   workspaces: WorkspaceManager;
   /** The names of Sofa, whose own events are dropped. */
   self: SelfIdentity;
-  /** What reacts to the events that match a rule. By default, they are only logged. */
+  /** The listener for the events that match a rule. By default, they are only logged. */
   ruleHandler?: EventRuleHandler;
 }
 

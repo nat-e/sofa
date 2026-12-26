@@ -41,7 +41,7 @@ const SECRET = 'secret text of a stranger';
 let database: Database;
 let sql: Client;
 let manager: TestManager;
-/** What happened after the commits, in order. */
+/** The things that happened after the commits, in order. */
 let effects: string[];
 let wakeLimits: WorkspaceWakeLimitEvent[];
 let eventCount: number;

@@ -1083,7 +1083,7 @@ export async function ackMessage(
 }
 
 /** A workspace that no other transaction can change until the end of this one. */
-export type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
+type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
 
 /**
  * Runs `change` in a transaction that locks a workspace, so that it decides on the current state.
@@ -1303,7 +1303,7 @@ interface FailureEvents {
   eventRulePaused: EventRulePausedEvent | null;
 }
 
-/** What started a workspace: a schedule, an event rule, or null for both. */
+/** The schedule or the event rule that started a workspace, if either did. */
 interface LockedTrigger {
   schedule: LockedSchedule | null;
   eventRule: LockedEventRule | null;

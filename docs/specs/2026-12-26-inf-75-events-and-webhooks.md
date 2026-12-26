@@ -11,8 +11,8 @@ GitHub, Linear, and Sentry events reach Sofa through Metorial webhooks on `https
 ## Scope & Non-Goals
 
 - **In scope (`nat-e/sofa`):**
-  - **Prisma 8 schema & migration (`apps/api/src/prisma/contract.prisma`):** chained from `20261226T1628_drop_project_size_and_settings`, adding `EventSource` (`github | linear | sentry | custom`), `EventRule` (`onDelete: Cascade` from `Project`, expression unique index `name: "event_rule_unique"`), `WorkspaceLink` (`onDelete: Cascade` from `Workspace`, partial unique index `name: "workspace_link_open"` on `(source, externalId) WHERE "closedAt" IS NULL`), `ReceivedEvent` (matching `docs/spec.md`), and optional `Workspace.eventRuleId` (`onDelete: SetNull`, plus `@@check` `workspace_single_trigger`). Zero unused tables in `INF-75`.
-  - **Shared contract (`packages/contract`):** strictly additive `events.ts` (`EventSourceSchema`, `EventRuleIdSchema`, `EventRuleSchema`, `CreateEventRuleRequestSchema`, `UpdateEventRuleRequestSchema`, `EventRuleListResponseSchema`, `WorkspaceLinkIdSchema`, `WorkspaceLinkSchema`, `WorkspaceLinkInputSchema`, `IngestEventRequestSchema`, `IngestEventResponseSchema`, per-source `externalId` canonicalization/validation and `parseLinkRef()`), additive `event-rule-yaml.ts` (for `sofa rules edit`), additive `links` on `CreateWorkspaceRequestSchema` (rejecting duplicates) and `WorkspaceSchema` (open links ordered `createdAt ASC, id ASC`, default `[]`), and `MIN_CLI_VERSION` staying `'0.3.0'`.
+  - **Prisma 8 schema & migration (`apps/api/src/prisma/contract.prisma`):** chained from `20261226T2020_add_project_desks`, adding `EventSource` (`github | linear | sentry | custom`), `EventRule` (`onDelete: Cascade` from `Project`, expression unique index `name: "event_rule_unique"`), `WorkspaceLink` (`onDelete: Cascade` from `Workspace`, partial unique index `name: "workspace_link_open"` on `(source, externalId) WHERE "closedAt" IS NULL`), `ReceivedEvent` (matching `docs/spec.md`), and optional `Workspace.eventRuleId` (`onDelete: SetNull`, plus `@@check` `workspace_single_trigger`). Zero unused tables in `INF-75`.
+  - **Shared contract (`packages/contract`):** strictly additive `events.ts` (`EventSourceSchema`, `EventRuleIdSchema`, `EventRuleSchema`, `CreateEventRuleRequestSchema`, `UpdateEventRuleRequestSchema`, `EventRuleListResponseSchema`, `WorkspaceLinkIdSchema`, `WorkspaceLinkSchema`, `WorkspaceLinkInputSchema`, `IngestEventRequestSchema`, `IngestEventResponseSchema`, per-source `externalId` canonicalization/validation and `parseLinkRef()`), additive `event-rule-yaml.ts` (for `sofa rules edit`), additive `links` on `CreateWorkspaceRequestSchema` (rejecting duplicates) and `WorkspaceSchema` (open links ordered `createdAt ASC, id ASC`, default `[]`), and `MIN_CLI_VERSION` staying `'0.4.0'`.
   - **Public `:8080` webhook host carve-out & receiver (`apps/api/src/{preview-url.ts,public-server.ts,webhook-routes.ts}`):**
     - Carve out `SOFA_WEBHOOK_HOST` (e.g. `sofa.k-labs.io`) **before** `PreviewProxy` in `public-server.ts` so `SOFA_PREVIEW_DOMAIN=k-labs.io` previews and `sofa.k-labs.io` webhooks coexist safely on `:8080` (with WebSocket `upgrade` rejected `404` on `SOFA_WEBHOOK_HOST`, and non-webhook hosts delegated to `PreviewProxy` for uniform logged `404` responses with `PRIVACY_HEADERS`).
     - `POST /webhooks/metorial` (all signature verification and body reading in `webhook-routes.ts`): startup validation of `SOFA_METORIAL_WEBHOOK_SECRET` (redacted errors, non-blank printable ASCII), `Content-Length` fast-reject + streaming 1 MiB raw-body limit (`413` with `reader.cancel()`) + `10_000 ms` body-read timeout (`408`), Metorial `metorial-signature` (`t=<unix>,v1=<hex>`, rejecting duplicate `t=` and capping `v1` to `<= 8`) HMAC-SHA256 verification over `"<t>.<rawBody>"` with `<= 300 s` replay check and constant-time comparison returning `401` before any JSON parsing, DB access, or queue work (`503` when `SOFA_METORIAL_WEBHOOK_SECRET` is unset), plus `ping` acknowledgement.
@@ -83,7 +83,7 @@ flowchart LR
 
 | Module / Path | Owns | Must not |
 | --- | --- | --- |
-| `packages/contract` (`events.ts`, `event-rule-yaml.ts`, `workspace.ts`) | `EventSource`, `EventRule`, `WorkspaceLink`, `IngestEvent` Zod 4 schemas, per-source `externalId` canonicalization/validation, `parseLinkRef()`, duplicate-link rejection, YAML round-trip for `sofa rules edit` | Import Node, HTTP, or Prisma; break `MIN_CLI_VERSION = '0.3.0'` |
+| `packages/contract` (`events.ts`, `event-rule-yaml.ts`, `workspace.ts`) | `EventSource`, `EventRule`, `WorkspaceLink`, `IngestEvent` Zod 4 schemas, per-source `externalId` canonicalization/validation, `parseLinkRef()`, duplicate-link rejection, YAML round-trip for `sofa rules edit` | Import Node, HTTP, or Prisma; break `MIN_CLI_VERSION = '0.4.0'` |
 | `apps/api/src/preview-url.ts` & `public-server.ts` | `parseWebhookHost()`, routing `SOFA_WEBHOOK_HOST` to `fallbackApp` **before** `PreviewProxy` on `request`, rejecting `upgrade` on `SOFA_WEBHOOK_HOST` via `PreviewProxy` (`404`), delegating all non-webhook hosts to `PreviewProxy` when `SOFA_WEBHOOK_HOST` is set | Route any `*.<previewDomain>` preview host or apex `<previewDomain>` to webhook handlers; emit raw unlogged `404`s without `PRIVACY_HEADERS`; log preview tokens or webhook signatures |
 | `apps/api/src/webhook-routes.ts` | Startup validation of `SOFA_METORIAL_WEBHOOK_SECRET` (and `SOFA_GITHUB_APP_SLUG` requirement when paired with GitHub App), `Content-Length` fast-reject + streaming 1 MiB reader with `10_000 ms` timeout (`408`) and `reader.cancel()`, Metorial `t=<unix>,v1=<hex>` (no dup `t=`, `<= 8` `v1`) HMAC-SHA256 + `<= 300 s` replay verification (`401` before JSON/DB), `ping` handling | Parse JSON or touch Postgres/pg-boss before signature passes; echo secret, raw signature, or raw body in errors or logs |
 | `apps/api/src/event-normalizer.ts` | Unwrapping Metorial `callback.triggered` envelopes and GitHub/Linear/Sentry/private payloads into canonical `NormalizedEvent` + untrusted-content message formatting | Talk to Postgres or Kubernetes; let raw provider JSON leak into routing or DB |
@@ -97,7 +97,7 @@ flowchart LR
 
 ### 1. Prisma 8 Schema & Migration (`apps/api/src/prisma/contract.prisma`)
 
-Migration `add_events_and_rules` chains from `20261226T1628_drop_project_size_and_settings`:
+Migration `add_events_and_webhooks` chains from `20261226T2020_add_project_desks`:
 
 ```mermaid
 erDiagram
@@ -162,7 +162,7 @@ Key declarations in `apps/api/src/prisma/contract.prisma`:
 
 ### 2. Shared Contract (`packages/contract`)
 
-Strictly additive (`MIN_CLI_VERSION` remains `'0.3.0'`):
+Strictly additive (`MIN_CLI_VERSION` remains `'0.4.0'`):
 
 - **`packages/contract/src/events.ts`** (re-exported from `index.ts`):
   - `EventSourceSchema = z.enum(['github', 'linear', 'sentry', 'custom'])`
@@ -466,8 +466,9 @@ export interface NormalizedEvent {
        - Otherwise `createMessageTx` inserts `Message`, updates `autoWakesInARow` / `autoWakeLimitedAt` (INF-78 5-wake cap), and returns `{ message, wakeState, didWake, wakeLimit, wakeLimited }` where `didWake` is `true` **only** when transitioning `asleep -> queued` or `sleeping` (`!wakeRequested -> wakeRequested = true`) — never `true` for already-`running`/`starting`/`queued` or already-waking workspaces.
        - Commit transaction!
      - **Post-commit side effects (strictly outside DB transaction):**
-       - If `wakeLimit !== null`: call `onWorkspaceWakeLimit(wakeLimit)` (errors logged only).
-       - Call `workspaces.continueWaking(wakeState)` (exposed cleanly on `WorkspaceManager`, triggering `requestSchedule()` for `'queued'` and `onSleepActivity()` for `'sleeping'`).
+       - Call `workspaces.finishDelivery(delivery)`, which `sendMessage` uses too:
+         - If `wakeLimit !== null`: call `onWorkspaceWakeLimit(wakeLimit)` (errors logged only).
+         - Continue the wake: `requestSchedule()` for `'queued'` and `onSleepActivity()` for `'sleeping'`.
        - Return:
          - `didWake === true` -> `{ ok: true, outcome: 'woke_workspace', workspaceId, ruleId: null, reason: null }`.
          - `didWake === false` -> `{ ok: true, outcome: 'messaged_workspace', workspaceId, ruleId: null, reason: wakeLimited ? 'wake_limit' : null }`.

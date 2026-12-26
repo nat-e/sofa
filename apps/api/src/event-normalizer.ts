@@ -72,7 +72,7 @@ interface EventContent {
 export type NormalizeResult =
   {ok: true; event: NormalizedEvent} | {ok: false; ignoredReason: string};
 
-/** Thrown for an event that no workspace or rule needs, with the code of the reason. */
+/** An error thrown for an event that no workspace or rule needs, with the code of the reason. */
 class IgnoredEventError extends Error {
   override readonly name = 'IgnoredEventError';
   readonly reason: string;
