@@ -566,8 +566,7 @@ export async function sleepWorkspace(
     }
     const isChanged = state === 'running';
     if (isChanged) {
-      await resetAutoWakes(tx, locked);
-      await fallAsleep(tx, locked);
+      await fallAsleep(tx, locked, NO_AUTO_WAKES);
     }
     return {workspace: await readWorkspace(tx, id), isChanged};
   });
@@ -663,26 +662,12 @@ export interface WorkspaceWakeLimitEvent {
 /** A listener that alerts the user to a workspace that stays asleep. Called once until they use it. */
 export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<void> | void;
 
-/** The effect on a workspace of something that wakes it, and the state it is then in. */
-type WakeResult =
-  | {
-      /** `awake` if it did not sleep, or `already_waking` if something else woke it before. */
-      disposition: 'awake' | 'already_waking' | 'woken';
-      state: WorkspaceState;
-    }
-  | {
-      /** It sleeps on, as events woke it too often. */
-      disposition: 'wake_limited';
-      state: WorkspaceState;
-      /** The event to announce after the commit, or null if an earlier message caused it. */
-      alertEvent: WorkspaceWakeLimitEvent | null;
-    };
-
 /**
  * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. One from an event leaves the
  * workspace asleep if events woke it `MAX_AUTO_WAKES_IN_A_ROW` times since the user last used it: the
- * message then waits. Returns the message and what it did to the workspace, or null if there is none
- * with this ID or name.
+ * message then waits, and the first such message tells `onWorkspaceWakeLimit`, whose errors are only
+ * logged. Returns the message and the state of the workspace, which is null if it stays asleep, or null
+ * if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
  *     start while Sofa or its project is paused.
@@ -693,8 +678,9 @@ export async function createMessage(
   idOrName: string,
   text: string,
   source: MessageSource,
-): Promise<{message: WorkspaceMessage; wake: WakeResult} | null> {
-  return changeWorkspace(database, idOrName, async (tx, locked) => {
+  onWorkspaceWakeLimit: OnWorkspaceWakeLimit,
+): Promise<{message: WorkspaceMessage; wakeState: WorkspaceState | null} | null> {
+  const result = await changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, kind} = locked;
     if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
@@ -710,12 +696,25 @@ export async function createMessage(
     }
     const wake = await wakeLocked(tx, locked, source);
     // Otherwise, it could fall asleep before its pod gets the message
-    if (wake.disposition === 'awake') {
+    if (!isAsleep(locked.state)) {
       await updateLocked(tx, locked, {lastActiveAt: new Date()});
     }
     const message = await tx.orm.public.Message.create({workspaceId: id, text});
-    return {message: toMessage(message), wake};
+    return {message: toMessage(message), ...wake};
   });
+  if (!result) {
+    return null;
+  }
+
+  const {message, wakeState, wakeLimit} = result;
+  if (wakeLimit) {
+    try {
+      await onWorkspaceWakeLimit(wakeLimit);
+    } catch (error) {
+      log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
+    }
+  }
+  return {message, wakeState};
 }
 
 /**
@@ -827,10 +826,15 @@ async function updateLocked(
   await tx.orm.public.Workspace.where({id}).updateAndCount(changes);
 }
 
-/** Makes a running workspace `sleeping`. */
-function fallAsleep(tx: Transaction, locked: LockedWorkspace): Promise<void> {
+/** Makes a running workspace `sleeping`, and counts its wakes by events anew if `autoWakes` says so. */
+function fallAsleep(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  autoWakes: Partial<typeof NO_AUTO_WAKES> = {},
+): Promise<void> {
   return updateLocked(tx, locked, {
     ...STOPPED_AGENT,
+    ...autoWakes,
     state: 'sleeping',
     wakeRequested: false,
     version: locked.version + 1,
@@ -839,33 +843,31 @@ function fallAsleep(tx: Transaction, locked: LockedWorkspace): Promise<void> {
 
 /**
  * Wakes a workspace if it is `asleep` or `sleeping`, unless something is paused. An event only does so
- * a few times in a row, which the user ends.
+ * a few times in a row, which the user ends. Returns the state it is then in, or null if it stays asleep
+ * as events woke it too often, and the event to announce after the commit if this is the first time.
  */
 async function wakeLocked(
   tx: Transaction,
   locked: LockedWorkspace,
   source: MessageSource,
-): Promise<WakeResult> {
+): Promise<{wakeState: WorkspaceState | null; wakeLimit: WorkspaceWakeLimitEvent | null}> {
   const {state, version, wakeRequested, autoWakesInARow} = locked;
-  if (source === 'user') {
-    await resetAutoWakes(tx, locked);
-  }
-  if (state !== 'asleep' && state !== 'sleeping') {
-    return {disposition: 'awake', state};
-  }
-  const pause = await findPauseOf(tx, locked);
+  const pause = isAsleep(state) ? await findPauseOf(tx, locked) : null;
   if (pause) {
     throw pause;
   }
   // Each update delays the end of the sleep, as the reconciler waits after a change
-  if (state === 'sleeping' && wakeRequested) {
-    return {disposition: 'already_waking', state};
+  if (!isAsleep(state) || (state === 'sleeping' && wakeRequested)) {
+    if (source === 'user') {
+      await resetAutoWakes(tx, locked);
+    }
+    return {wakeState: state, wakeLimit: null};
   }
   if (source === 'event' && autoWakesInARow >= MAX_AUTO_WAKES_IN_A_ROW) {
-    return {disposition: 'wake_limited', state, alertEvent: await limitAutoWakes(tx, locked)};
+    return {wakeState: null, wakeLimit: await limitAutoWakes(tx, locked)};
   }
 
-  const autoWakes = source === 'event' ? {autoWakesInARow: autoWakesInARow + 1} : {};
+  const autoWakes = source === 'event' ? {autoWakesInARow: autoWakesInARow + 1} : NO_AUTO_WAKES;
   if (state === 'asleep') {
     await updateLocked(tx, locked, {
       ...autoWakes,
@@ -874,10 +876,10 @@ async function wakeLocked(
       lastActiveAt: new Date(),
       version: version + 1,
     });
-    return {disposition: 'woken', state: 'queued'};
+    return {wakeState: 'queued', wakeLimit: null};
   }
   await updateLocked(tx, locked, {...autoWakes, wakeRequested: true});
-  return {disposition: 'woken', state};
+  return {wakeState: state, wakeLimit: null};
 }
 
 /**
@@ -931,6 +933,11 @@ export async function findPauseOf(tx: Transaction, {projectId}: {projectId: stri
     .first();
   // Without a row, the settings have their defaults
   return project && findPause(settings ?? {paused: false}, project);
+}
+
+/** Returns whether a workspace in this state sleeps, or is about to. */
+function isAsleep(state: WorkspaceState): boolean {
+  return state === 'asleep' || state === 'sleeping';
 }
 
 /** Returns whether a workspace in this state runs, or will once something wakes it. */

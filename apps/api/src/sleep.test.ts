@@ -19,12 +19,7 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import {
-  createMessage,
-  findWorkspace,
-  sleepIfIdle,
-  type WorkspaceWakeLimitEvent,
-} from './workspace-store.ts';
+import {findWorkspace, sleepIfIdle, type WorkspaceWakeLimitEvent} from './workspace-store.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -613,6 +608,11 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
     const response = await post(`taxes/${path}`, {text: 'Do it'});
 
     expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe(code);
+    expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
+  });
+});
+
 it('refuses to use a triage like a workspace of the user', async () => {
   const {id} = await run();
   await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
@@ -654,11 +654,6 @@ it('refuses to use a triage like a workspace of the user', async () => {
     },
   ]);
   expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
-});
-
-    expect(await errorCode(response)).toBe(code);
-    expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
-  });
 });
 
 describe('while something is paused', () => {
@@ -931,9 +926,7 @@ describe('events', () => {
 
     for (const count of [0, 5]) {
       await setAutoWakes(count);
-      await expect(createMessage(database, 'taxes', 'CI failed', 'event')).rejects.toMatchObject({
-        code,
-      });
+      await expect(sendEvent()).rejects.toMatchObject({code});
       expect(await readRow()).toMatchObject({autoWakesInARow: count, autoWakeLimitedAt: null});
     }
   });

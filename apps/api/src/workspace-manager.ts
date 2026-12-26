@@ -323,22 +323,21 @@ export class WorkspaceManager {
     text: string,
     {source = 'user'}: {source?: MessageSource} = {},
   ): Promise<WorkspaceMessage | null> {
-    const result = await createMessage(this.database, idOrName, text, source);
+    const result = await createMessage(
+      this.database,
+      idOrName,
+      text,
+      source,
+      this.onWorkspaceWakeLimit,
+    );
     if (!result) {
       return null;
     }
 
-    const {message, wake} = result;
-    if (wake.disposition !== 'wake_limited') {
-      await this.continueWaking(wake.state);
-    } else if (wake.alertEvent) {
-      try {
-        await this.onWorkspaceWakeLimit(wake.alertEvent);
-      } catch (error) {
-        log.error('Wake limit not announced', {workspaceId: message.workspaceId, error});
-      }
+    if (result.wakeState !== null) {
+      await this.continueWaking(result.wakeState);
     }
-    return message;
+    return result.message;
   }
 
   /** Triggers what a workspace that must wake waits for in this state. */
@@ -434,6 +433,7 @@ export class WorkspaceManager {
     }
     return result?.project ?? null;
   }
+
   /**
    * Pauses a project, or ends its pause, after which what waited can start. Returns the project, or
    * null if there is none with this name.
@@ -463,7 +463,6 @@ export class WorkspaceManager {
     }
     return current;
   }
-
 
   /**
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
