@@ -1,4 +1,8 @@
-import {GitCredentialRequestSchema, WorkspaceReportSchema} from '@sofa/contract';
+import {
+  GitCredentialRequestSchema,
+  PodCommandResultSchema,
+  WorkspaceReportSchema,
+} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {defineMiddleware} from 'hono/handler';
 import {createApp, errorEnvelope} from './app.ts';
@@ -11,6 +15,7 @@ import {
 } from './github.ts';
 import {log} from './log.ts';
 import {invalidBody, readBody} from './request-body.ts';
+import type {WorkspaceSyncCoordinator} from './sync.ts';
 import {
   type AuthenticatedWorkspace,
   authenticateWorkspace,
@@ -28,10 +33,11 @@ interface InternalAppOptions {
   database: Database;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
+  syncs: WorkspaceSyncCoordinator;
 }
 
 /** Returns the app that only workspaces' pods reach, each with its own token. */
-export function createInternalApp({database, github}: InternalAppOptions): Hono {
+export function createInternalApp({database, github, syncs}: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
   routes.use(
@@ -57,8 +63,7 @@ export function createInternalApp({database, github}: InternalAppOptions): Hono 
 
   routes.post('/git-credential', async c => {
     const workspace = c.get('workspace');
-    // The pod of a `sleeping` one is stopping
-    if (workspace.state !== 'starting' && workspace.state !== 'running') {
+    if (!canUsePod(workspace)) {
       return unauthorized(c);
     }
     if (!github) {
@@ -87,9 +92,44 @@ export function createInternalApp({database, github}: InternalAppOptions): Hono 
     }
   });
 
-  const app = createApp('internal');
+  routes.get('/commands', async c => {
+    const workspace = c.get('workspace');
+    if (!canUsePod(workspace)) {
+      return unauthorized(c);
+    }
+    const command = await syncs.nextCommand(workspace.id, c.req.raw.signal);
+    if (command) {
+      return c.json(command);
+    }
+    if (syncs.isClosed) {
+      c.header('Connection', 'close');
+    }
+    return c.body(null, 204);
+  });
+
+  routes.post('/commands/:id/result', async c => {
+    const workspace = c.get('workspace');
+    if (!canUsePod(workspace)) {
+      return unauthorized(c);
+    }
+    const body = await readBody(c, PodCommandResultSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid command result', body.errors);
+    }
+    const isSettled = syncs.settle(workspace.id, c.req.param('id'), body.value);
+    return isSettled
+      ? c.json({ok: true})
+      : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);
+  });
+
+  const app = createApp('internal', {quietPaths: ['/internal/commands']});
   app.route('/internal', routes);
   return app;
+}
+
+/** Returns whether a workspace's pod is there to stay. That of a `sleeping` one is stopping. */
+function canUsePod({state}: AuthenticatedWorkspace): boolean {
+  return state === 'starting' || state === 'running';
 }
 
 function unauthorized(c: Context) {

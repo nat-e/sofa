@@ -20,6 +20,7 @@ import {createInternalApp} from './internal-app.ts';
 import {type ClusterPod, ClusterRefusedError} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
@@ -50,8 +51,13 @@ beforeEach(async () => {
   await sql.connect();
   cluster = new FakeCluster();
   manager = createTestManager(database, cluster);
-  app = createPrivateApp({database, workspaces: manager, version: 'dev'});
-  internalApp = createInternalApp({database, github: null});
+  app = createPrivateApp({
+    database,
+    syncs: new WorkspaceSyncCoordinator(),
+    workspaces: manager,
+    version: 'dev',
+  });
+  internalApp = createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github: null});
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);
 });
@@ -328,7 +334,12 @@ it('is ready once the jobs have started', async () => {
 
 it('answers like other routes when Postgres is unreachable', async () => {
   const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
-  app = createPrivateApp({database: unreachable, workspaces: manager, version: 'dev'});
+  app = createPrivateApp({
+    database: unreachable,
+    workspaces: manager,
+    syncs: new WorkspaceSyncCoordinator(),
+    version: 'dev',
+  });
 
   const response = await request('GET', '/v1/workspaces');
 
@@ -762,6 +773,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
     app = createPrivateApp({
       database,
       workspaces: manager,
+      syncs: new WorkspaceSyncCoordinator(),
       previewDomain: 'preview.example',
       version: 'dev',
     });
@@ -798,7 +810,12 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
   });
 
   it('answers with 503 without a preview domain, whether or not the workspace exists', async () => {
-    app = createPrivateApp({database, workspaces: manager, version: 'dev'});
+    app = createPrivateApp({
+      database,
+      workspaces: manager,
+      syncs: new WorkspaceSyncCoordinator(),
+      version: 'dev',
+    });
 
     for (const idOrName of ['login', 'missing']) {
       const response = await urls(idOrName);

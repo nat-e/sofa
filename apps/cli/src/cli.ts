@@ -15,8 +15,9 @@ import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} fro
 import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
-import {pickWorkspace} from './pick-workspace.ts';
+import {pickAnyWorkspace} from './picker.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
+import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {
   formatNewWorkspace,
@@ -40,12 +41,13 @@ Commands:
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
   urls [workspace] [--json]            Print the secret URLs of a workspace's previews
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
+  sync [workspace] [--all] [--json]    Apply the latest dotfiles to a workspace, or pick one with fzf
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
 
 Options:
       --name <name>  Name the workspace, instead of after its brief
-      --all          List the removed workspaces too
+      --all          List the removed workspaces too, or sync all that run
       --ssh          Connect with SSH instead of mosh, to see images and hidden links
       --json         Print JSON
       --tsv          Print a line for each workspace with tabs between its fields, most urgent first
@@ -63,6 +65,7 @@ or "sshHost", "sshPort", "sshUser" and "sshIdentityFile" there, change how attac
 /**
  * Runs the command `args` describes, and returns what to print.
  *
+ * @throws {PartialFailureError} If a part of the command fails, with what to print all the same.
  * @throws {CliError} If the command fails.
  */
 export async function runCli(
@@ -146,7 +149,7 @@ export async function runCli(
       const [given, ...others] = rest;
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
-      const workspace = given ?? (await pickWorkspace(apiUrl, terminal));
+      const workspace = given ?? (await pickAnyWorkspace(apiUrl, terminal));
       if (workspace === null) {
         return '';
       }
@@ -199,6 +202,19 @@ export async function runCli(
       return values.json
         ? JSON.stringify(workspace, null, 2)
         : `Sleeping workspace ${workspace.name}`;
+    }
+    case 'sync': {
+      allowOptions(values, 'all', 'json');
+      const [workspace, ...others] = rest;
+      rejectArguments(others);
+      const format = values.json ? 'json' : 'text';
+      if (!values.all) {
+        return syncOneWorkspace(await loadApiUrl(), {workspace, format}, terminal);
+      }
+      if (workspace !== undefined) {
+        throw new CliError('Give a workspace or --all, not both. See sofa --help');
+      }
+      return syncAllWorkspaces(await loadApiUrl(), format);
     }
     case REFRESH_COMMAND: {
       allowOptions(values);

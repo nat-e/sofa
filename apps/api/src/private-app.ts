@@ -6,12 +6,14 @@ import type {Database} from './database.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import type {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
 
 interface PrivateAppOptions {
   database: Database;
   workspaces: WorkspaceManager;
+  syncs: WorkspaceSyncCoordinator;
   /** The domain that previews are under. Without it, workspaces have no preview URLs. */
   previewDomain?: string;
   /** The control plane's own version. */
@@ -22,6 +24,7 @@ interface PrivateAppOptions {
 export function createPrivateApp({
   database,
   workspaces,
+  syncs,
   previewDomain,
   version,
 }: PrivateAppOptions): Hono {
@@ -56,7 +59,7 @@ export function createPrivateApp({
     return c.json(status);
   });
   app.route('/v1/projects', createProjectRoutes(database));
-  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, previewDomain));
+  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
 
   return app;
 }

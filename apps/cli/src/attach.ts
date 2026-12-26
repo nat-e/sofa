@@ -1,11 +1,11 @@
-import {type ChildProcess, spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {spawn} from 'node:child_process';
 import {WorkspaceRefSchema} from '@sofa/contract';
 import {fetchWorkspace} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
-import {pickWorkspace} from './pick-workspace.ts';
+import {exitCode} from './exit-code.ts';
+import {pickAnyWorkspace} from './picker.ts';
 import {buildSelfSpawnArgs} from './self-spawn.ts';
 import type {Terminal} from './terminal.ts';
 import {unattachableReason} from './workspaces.ts';
@@ -26,7 +26,7 @@ export async function attachWorkspace(
   {workspace: given, useSsh}: AttachOptions,
   terminal: Terminal,
 ): Promise<void> {
-  const nameOrId = given ?? (await pickWorkspace(await loadApiUrl(), terminal));
+  const nameOrId = given ?? (await pickAnyWorkspace(await loadApiUrl(), terminal));
   if (nameOrId === null) {
     return;
   }
@@ -127,10 +127,4 @@ async function runTmux(args: string[]): Promise<void> {
   if ((await exitCode(spawn('tmux', args, {stdio: 'inherit'}))) !== 0) {
     throw new CliError(`tmux ${args[0]} failed`);
   }
-}
-
-/** Waits until a process ends. Rejects if it cannot start. */
-async function exitCode(process: ChildProcess): Promise<unknown> {
-  const [code]: unknown[] = await once(process, 'exit');
-  return code;
 }

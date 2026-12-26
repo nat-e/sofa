@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import {type ChildProcess, spawn, spawnSync} from 'node:child_process';
+import {generateKeyPairSync} from 'node:crypto';
 import {once} from 'node:events';
 import {type IncomingMessage, request as sendRequest} from 'node:http';
 import {createInterface} from 'node:readline';
-import {API_VERSION_HEADER, MIN_CLI_VERSION} from '@sofa/contract';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {API_VERSION_HEADER, MIN_CLI_VERSION, ProjectConfigSchema} from '@sofa/contract';
 import {afterEach, describe, expect, it} from 'vitest';
+import {Database} from './database.ts';
+import {databaseUrl} from './db-url.ts';
+import {createProject} from './project-store.ts';
+import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 type Listener = 'public' | 'private' | 'internal';
 
@@ -12,6 +18,8 @@ interface Api {
   process: ChildProcess;
   /** Requests a path of a listener, as the current CLI unless `cliVersion` says otherwise. */
   get(listener: Listener, path: string, cliVersion?: string | null): Promise<Response>;
+  /** Asks for a command, as the pod with this token. */
+  pollCommands(token: string): Promise<Response>;
 }
 
 let api: Api | undefined;
@@ -65,7 +73,31 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
       }
       return fetch(`http://localhost:${port}${path}`, {headers});
     },
+    pollCommands(token) {
+      const url = `http://localhost:${ports.get('internal')}/internal/commands`;
+      return fetch(url, {headers: {authorization: `Bearer ${token}`}});
+    },
   };
+}
+
+/** Creates a workspace that waits for its pod, and returns the token of that pod. */
+async function createStartingWorkspace(): Promise<string> {
+  const database = new Database(databaseUrl());
+  try {
+    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    const workspace = await createWorkspace(database, {project: 'life'});
+    let token: string | null = null;
+    await fillSlots(database, async () => undefined);
+    if (workspace) {
+      token = await issueToken(database, {id: workspace.id, version: 2});
+    }
+    if (token === null) {
+      throw new Error('The workspace did not start');
+    }
+    return token;
+  } finally {
+    await database.close();
+  }
 }
 
 afterEach(() => {
@@ -134,6 +166,22 @@ describe('with Postgres', () => {
     expect(await once(api.process, 'exit')).toEqual([0, null]);
   });
 
+  it('exits at once although a pod waits for a command', async () => {
+    api = await startApi();
+    const waiting = api.pollCommands(await createStartingWorkspace());
+    expect(await Promise.race([waiting, sleep(500)])).toBeUndefined();
+
+    const startedAt = performance.now();
+    api.process.kill('SIGTERM');
+
+    const response = await waiting;
+    expect(response.status).toBe(204);
+    expect(response.headers.get('connection')).toBe('close');
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    // Less than the request would have stayed open
+    expect(performance.now() - startedAt).toBeLessThan(15_000);
+  });
+
   it('exits cleanly when both signals arrive', async () => {
     api = await startApi();
     await api.get('private', '/v1/status');
@@ -169,7 +217,7 @@ it('exits cleanly without Postgres', async () => {
   expect(await once(api.process, 'exit')).toEqual([0, null]);
 });
 
-it.each(['/internal/report', '/internal/git-credential'])(
+it.each(['/internal/report', '/internal/git-credential', '/internal/commands'])(
   'only serves %s on the internal listener',
   async path => {
     api = await startApi();
@@ -189,6 +237,24 @@ it('refuses to start with a GitHub App that is not complete', () => {
   expect(status).toBe(1);
   expect(stderr).toContain('SOFA_GITHUB_INSTALLATION_ID, SOFA_GITHUB_OWNER missing');
   expect(stderr).not.toContain('secret-key');
+});
+
+it('refuses to start with dotfiles that no workspace may have', () => {
+  const {privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
+  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {
+      ...process.env,
+      SOFA_GITHUB_APP_ID: '1',
+      SOFA_GITHUB_INSTALLATION_ID: '2',
+      SOFA_GITHUB_OWNER: 'nat-e',
+      SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+      SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/klabs.git',
+    },
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('Invalid SOFA_CHEZMOI_REPO');
 });
 
 it.each(['30s', '0', '-1', '2147483648'])('refuses to start with the interval "%s"', interval => {

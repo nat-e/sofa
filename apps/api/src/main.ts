@@ -13,6 +13,7 @@ import {parsePreviewDomain} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 
@@ -95,15 +96,17 @@ const publicServer = createPublicServer({
   previewDomain,
   fallbackApp: createApp('public'),
 });
+const syncs = new WorkspaceSyncCoordinator();
 
-/** Forgets what a workspace that lost its pod may no longer use. */
-function revokeWorkspace(workspaceId: string): void {
+/** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
+function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearWorkspace(workspaceId);
+  syncs.revokeWorkspace(workspaceId);
   publicServer.revokeWorkspace(workspaceId);
 }
 
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
-  revokeWorkspace(event.workspaceId);
+  onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);
 };
 const workspaces = new WorkspaceManager({
@@ -119,7 +122,7 @@ const workspaces = new WorkspaceManager({
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
     previewDomain,
   },
-  onWorkspaceRevoked: revokeWorkspace,
+  onWorkspaceRevoked,
   onWorkspaceFailed,
 });
 const reconciler = new Reconciler({
@@ -130,9 +133,9 @@ const reconciler = new Reconciler({
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
 });
 const privateServer = createAppServer(
-  createPrivateApp({database, workspaces, previewDomain, version: SOFA_VERSION}),
+  createPrivateApp({database, workspaces, syncs, previewDomain, version: SOFA_VERSION}),
 );
-const internalServer = createAppServer(createInternalApp({database, github}));
+const internalServer = createAppServer(createInternalApp({database, github, syncs}));
 listen('public', publicServer.server, PUBLIC_PORT);
 listen('private', privateServer, PRIVATE_PORT);
 listen('internal', internalServer, INTERNAL_PORT);
@@ -150,6 +153,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
+  // The servers wait for all requests, and those of the pods for commands stay open
+  syncs.close();
   try {
     await Promise.all([
       publicServer.close(),

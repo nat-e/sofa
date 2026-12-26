@@ -15,6 +15,8 @@ import {
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
+  type WorkspaceSyncResponse,
+  WorkspaceSyncResponseSchema,
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
@@ -23,6 +25,8 @@ import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const CONNECTION_TIMEOUT_MS = 3_000;
+/** The time a sync can take: more than the 30 seconds after which the API gives up. */
+const SYNC_TIMEOUT_MS = 40_000;
 
 /** An error thrown when the API answers a request with an error. */
 export class ApiError extends CliError {
@@ -191,6 +195,17 @@ export async function sleepWorkspace(apiUrl: string, name: string): Promise<Work
   }
 }
 
+/**
+ * Applies the latest dotfiles to the running workspace with this name or ID.
+ *
+ * @throws {ApiError} If the workspace is missing or not running, or its pod could not sync.
+ * @throws {CliError} If the API is unreachable or answers something else.
+ */
+export function syncWorkspace(apiUrl: string, name: string): Promise<WorkspaceSyncResponse> {
+  const url = `${resourceUrl(apiUrl, 'workspaces', name)}/sync`;
+  return request(WorkspaceSyncResponseSchema, 'POST', url, {timeoutMs: SYNC_TIMEOUT_MS});
+}
+
 function resourceUrl(apiUrl: string, collection: 'projects' | 'workspaces', name: string): string {
   // `fetch` resolves these even when encoded, which would request another path
   if (name === '.' || name === '..') {
@@ -201,6 +216,7 @@ function resourceUrl(apiUrl: string, collection: 'projects' | 'workspaces', name
 
 interface ApiRequestOptions {
   body?: unknown;
+  /** The time to wait for the whole answer. */
   timeoutMs?: number;
 }
 

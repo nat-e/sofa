@@ -54,12 +54,12 @@ const STOP_TIMEOUT_MS = 20_000;
 
 const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
 
-/** An error thrown when a workspace has no pod to connect to in its state. */
+/** An error thrown when a workspace does not run, or stops meanwhile, so that its pod cannot be used. */
 export class WorkspaceNotRunningError extends Error {
   override readonly name = 'WorkspaceNotRunningError';
 }
 
-/** An error thrown when the pod of a running workspace does not accept connections now. */
+/** An error thrown when the pod of a running workspace cannot be reached now, or Sofa is restarting. */
 export class WorkspaceUnreachableError extends Error {
   override readonly name = 'WorkspaceUnreachableError';
 }

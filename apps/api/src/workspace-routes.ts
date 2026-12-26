@@ -1,14 +1,19 @@
 import {
   CreateWorkspaceRequestSchema,
-  type WorkspaceConnectResponse,
   type WorkspaceListResponse,
   type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
+import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {invalidBody, readBody} from './request-body.ts';
+import {
+  type WorkspaceSyncCoordinator,
+  WorkspaceSyncFailedError,
+  WorkspaceSyncTimeoutError,
+} from './sync.ts';
 import {
   type WorkspaceManager,
   WorkspaceNotRunningError,
@@ -25,23 +30,25 @@ import {
 } from './workspace-store.ts';
 
 /**
- * Returns the routes that list, read, create, connect to, retry and remove workspaces, and that
+ * Returns the routes that list, read, create, connect to, sync, retry and remove workspaces, and that
  * return the URLs of their previews under `previewDomain`.
  */
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
+  syncs: WorkspaceSyncCoordinator,
   previewDomain?: string,
 ): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
-    const code = refusalCode(error);
-    if (!code) {
+    const refusal = findRefusal(error);
+    if (!refusal) {
       // The app that has these routes answers
       throw error;
     }
-    return c.json(errorEnvelope(code, error.message), 409);
+    const [status, code] = refusal;
+    return c.json(errorEnvelope(code, error.message), status);
   });
 
   app.get('/', async c => {
@@ -73,18 +80,7 @@ export function createWorkspaceRoutes(
 
   app.get('/:idOrName/connect', async c => {
     const idOrName = c.req.param('idOrName');
-    let target: WorkspaceConnectResponse | null;
-    try {
-      target = await manager.connect(idOrName);
-    } catch (error) {
-      if (error instanceof WorkspaceNotRunningError) {
-        return c.json(errorEnvelope('WORKSPACE_NOT_RUNNING', error.message), 409);
-      }
-      if (error instanceof WorkspaceUnreachableError) {
-        return c.json(errorEnvelope('WORKSPACE_UNREACHABLE', error.message), 503);
-      }
-      throw error;
-    }
+    const target = await manager.connect(idOrName);
     return target ? c.json(target) : workspaceNotFound(c, idOrName);
   });
 
@@ -111,6 +107,19 @@ export function createWorkspaceRoutes(
     return c.json(urls);
   });
 
+  app.post('/:idOrName/sync', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await findWorkspace(database, idOrName);
+    if (!workspace) {
+      return workspaceNotFound(c, idOrName);
+    }
+    const {id, name, state} = workspace;
+    if (state !== 'running') {
+      throw new WorkspaceNotRunningError(`Workspace ${name} is ${state}`);
+    }
+    return c.json(await syncs.requestSync(id, name));
+  });
+
   app.post('/:idOrName/retry', async c => {
     const idOrName = c.req.param('idOrName');
     const workspace = await manager.retry(idOrName);
@@ -126,19 +135,31 @@ export function createWorkspaceRoutes(
   return app;
 }
 
-/** Returns the code of an error that refuses a request, or null for a failure of the API. */
-function refusalCode(error: Error): ApiErrorCode | null {
+/** Returns the status and code that answer an error, or null for a failure of the API. */
+function findRefusal(error: Error): [ContentfulStatusCode, ApiErrorCode] | null {
   if (error instanceof WorkspaceAlreadyExistsError) {
-    return 'WORKSPACE_ALREADY_EXISTS';
+    return [409, 'WORKSPACE_ALREADY_EXISTS'];
   }
   if (error instanceof WorkspaceNotFailedError) {
-    return 'WORKSPACE_NOT_FAILED';
+    return [409, 'WORKSPACE_NOT_FAILED'];
+  }
+  if (error instanceof WorkspaceNotRunningError) {
+    return [409, 'WORKSPACE_NOT_RUNNING'];
   }
   if (error instanceof SofaPausedError) {
-    return 'SOFA_PAUSED';
+    return [409, 'SOFA_PAUSED'];
   }
   if (error instanceof ProjectPausedError) {
-    return 'PROJECT_PAUSED';
+    return [409, 'PROJECT_PAUSED'];
+  }
+  if (error instanceof WorkspaceSyncFailedError) {
+    return [502, 'WORKSPACE_SYNC_FAILED'];
+  }
+  if (error instanceof WorkspaceUnreachableError) {
+    return [503, 'WORKSPACE_UNREACHABLE'];
+  }
+  if (error instanceof WorkspaceSyncTimeoutError) {
+    return [504, 'WORKSPACE_SYNC_TIMEOUT'];
   }
   return null;
 }
