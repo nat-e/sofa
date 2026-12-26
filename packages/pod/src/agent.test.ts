@@ -304,34 +304,62 @@ describe('activity', () => {
     return reports.map(({activity}) => activity);
   }
 
-  it('is reported after key presses only', async () => {
+  function reportedUserActivity() {
+    return reports.map(({userActivity}) => userActivity);
+  }
+
+  it('is reported after key presses only, not after the start of tmux', async () => {
+    activitySec = 1_000;
     await sendReady(socketPath);
     await expect.poll(reportedActivity).toEqual([false]);
+    await sleep(100);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).not.toHaveProperty('userActivity');
 
-    activitySec = 1_000;
+    activitySec = 1_001;
     await expect.poll(reportedActivity).toEqual([false, true]);
     await sleep(100);
     expect(reports).toHaveLength(2);
 
-    activitySec = 1_001;
+    activitySec = 1_002;
     await expect.poll(reportedActivity).toEqual([false, true, true]);
+    expect(reportedUserActivity()).toEqual([undefined, true, true]);
+  });
+
+  it('is not that of the user when tmux first answers late, or during a report', async () => {
+    const answered = Promise.withResolvers<void>();
+    sendReport = () => answered.promise;
+    await sendReady(socketPath);
+    await expect.poll(reportedActivity).toEqual([false]);
+
+    activitySec = 1_000;
+    await sleep(60);
+    answered.resolve();
+    openTab('working');
+    await expect.poll(reportedActivity).toEqual([false, true]);
+    expect(reportedUserActivity()).toEqual([undefined, undefined]);
+
+    activitySec = 1_001;
+    await expect.poll(reportedUserActivity).toEqual([undefined, undefined, true]);
   });
 
   it('is not new again after tmux did not answer', async () => {
     activitySec = 1_000;
     await sendReady(socketPath);
-    await expect.poll(() => reportedActivity().at(-1)).toBe(true);
-    const {length} = reports;
+    await expect.poll(reportedActivity).toEqual([false]);
+    activitySec = 1_001;
+    await expect.poll(reportedActivity).toEqual([false, true]);
 
     activitySec = null;
     await sleep(60);
-    activitySec = 1_000;
+    activitySec = 1_001;
     await sleep(60);
 
-    expect(reports).toHaveLength(length);
+    expect(reports).toHaveLength(2);
   });
 
   it('is reported again when a report fails', async () => {
+    activitySec = 1_000;
     await sendReady(socketPath);
     await expect.poll(reportedActivity).toEqual([false]);
     let failures = 1;
@@ -342,9 +370,9 @@ describe('activity', () => {
       }
     };
 
-    activitySec = 1_000;
+    activitySec = 1_001;
 
-    await expect.poll(reportedActivity).toEqual([false, true, true]);
+    await expect.poll(reportedUserActivity).toEqual([undefined, true, true]);
     await sleep(100);
     expect(reports).toHaveLength(3);
   });

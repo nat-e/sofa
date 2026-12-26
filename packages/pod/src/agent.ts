@@ -117,7 +117,7 @@ interface AgentOptions {
   controlPlane: ControlPlaneClient;
   /**
    * Returns the time of the last key press in any tab, in seconds since 1970, or null if it is not
-   * known.
+   * known. Before any key press, this is the time at which tmux started.
    */
   readActivitySec?: () => number | null;
   /** The listener for the end of the workspace's setup. Called once. */
@@ -160,8 +160,9 @@ export class Agent {
   });
   private readonly options: Required<AgentOptions>;
   private reported: Summary = {state: 'idle', hasActiveTab: false};
-  /** The time of the last key press seen, and of the last one that was reported. */
-  private lastInputSec = 0;
+  /** The time of the last key press seen, or null until tmux has answered. */
+  private lastInputSec: number | null = null;
+  /** The time up to which key presses were reported, or came before the first answer of tmux. */
   private reportedInputSec = 0;
   /** Whether the reports have begun. */
   private isReporting = false;
@@ -312,6 +313,7 @@ export class Agent {
       this.startReports({});
     } else if (!this.isReporting) {
       this.options.onReady();
+      this.checkInput();
       this.startReports(message);
     }
   }
@@ -330,8 +332,16 @@ export class Agent {
 
   /** Reports soon if there were key presses since the last report. */
   private checkInput(): void {
+    const inputSec = this.options.readActivitySec();
     // Without an answer, the last known time stays: a later one must not seem new again
-    this.lastInputSec = Math.max(this.lastInputSec, this.options.readActivitySec() ?? 0);
+    if (inputSec === null) {
+      return;
+    }
+    // The first time can be that of the session's creation, when nobody has pressed a key
+    if (this.lastInputSec === null) {
+      this.reportedInputSec = inputSec;
+    }
+    this.lastInputSec = Math.max(this.lastInputSec ?? 0, inputSec);
     if (this.lastInputSec > this.reportedInputSec) {
       this.wait.abort();
     }
@@ -423,7 +433,8 @@ export class Agent {
       }
       this.reported = this.summarizeTabs();
       const {state, waitingFor, hasActiveTab} = this.reported;
-      const inputSec = this.lastInputSec;
+      const inputSec = this.lastInputSec ?? 0;
+      const hasInput = inputSec > this.reportedInputSec;
       let delayMs = heartbeatMs;
       try {
         await controlPlane.sendReport({
@@ -431,10 +442,14 @@ export class Agent {
           ready: true,
           agentState: state,
           waitingFor: waitingFor ?? null,
-          activity: hasActiveTab || inputSec > this.reportedInputSec,
+          activity: hasActiveTab || hasInput,
+          ...(hasInput ? {userActivity: true} : {}),
           sshHostPublicKey,
         });
-        this.reportedInputSec = inputSec;
+        // Otherwise, the first answer of tmux may have come during the report
+        if (hasInput) {
+          this.reportedInputSec = inputSec;
+        }
       } catch (error) {
         console.error('Could not report', error);
         delayMs = retryMs;
@@ -507,8 +522,8 @@ function toAgentError(error: unknown): AgentError {
 }
 
 /**
- * Returns the time of the last key press in tmux, or null if tmux does not answer. What the panes print
- * and a terminal that is only connected do not count.
+ * Returns the time of the last key press in tmux, or of the start of its session before any, or null if
+ * tmux does not answer. What the panes print and a terminal that is only connected do not count.
  */
 function readTmuxActivitySec(): number | null {
   let output: string;
