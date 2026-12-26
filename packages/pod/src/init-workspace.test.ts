@@ -97,6 +97,29 @@ describe('a workspace', () => {
     expect(markers()).toEqual(['.sofa-initialized']);
   });
 
+  it('keeps files outside of its folders when there is no copy', async () => {
+    write('volume/pgdata/base', 'mine');
+
+    await initWorkspace({
+      mode: 'workspace',
+      volume,
+      folders: [join(volume, 'repos')],
+      runtimeFolders: [],
+    });
+
+    expect(read('pgdata/base')).toBe('mine');
+    expect(markers()).toEqual(['.sofa-initialized']);
+  });
+
+  it('starts over without a copy when a clone stopped halfway and its copy is gone', async () => {
+    write('volume/.sofa-cloning');
+    write('volume/services/db/data', 'half');
+
+    await initWorkspace({mode: 'workspace', volume, folders: [], runtimeFolders: []});
+
+    expect(readdirSync(volume)).toEqual(['.sofa-initialized']);
+  });
+
   it('keeps its files when it starts again', async () => {
     await init('workspace');
     write('volume/repos/app/README', 'mine');

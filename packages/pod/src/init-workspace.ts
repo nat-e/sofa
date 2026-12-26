@@ -5,7 +5,7 @@ import {CLONING_MARKER, FROM_PREPARED_MARKER, INITIALIZED_MARKER} from './marker
 import {removeTree} from './remove-tree.ts';
 
 interface InitOptions {
-  /** Whether the volume is that of a workspace, which keeps its files, or of a prepare. */
+  /** The owner of the volume: a `workspace` keeps its files, a `prepare` starts over. */
   mode: 'workspace' | 'prepare';
   /** The folder of the volume. */
   volume: string;
@@ -60,7 +60,8 @@ async function fillOnce(volume: string, prepared?: string): Promise<void> {
       ...(await listNames(join(volume, 'repos'))),
       ...(await listNames(join(volume, 'home'))),
     ];
-    if (oldNames.length > 0) {
+    // Without a copy, nothing takes the place of files such as those of a service
+    if (prepared === undefined || oldNames.length > 0) {
       await writeFile(join(volume, INITIALIZED_MARKER), '');
       return;
     }
