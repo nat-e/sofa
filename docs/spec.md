@@ -68,7 +68,7 @@ flowchart LR
 
 | Part | Owns | Must not |
 | --- | --- | --- |
-| **Control plane** | Projects, workspaces, schedules, event rules, limits, model tokens, preview proxy, private tools and who may call them | Run AI or project code |
+| **Control plane** | Projects, workspaces, schedules, event rules, limits, model tokens, preview proxy, private tools | Run AI or project code |
 | **Workspace pod** | Work tree, tmux, Pi, the project's dev stack and every service it needs | Hold a refresh token, or reach the cluster API or other apps |
 | **`sofa-agent`** (one process per pod) | Reporting state, fetching tokens, writing `auth.json`, receiving messages | Contain factory rules |
 | **`pi-bridge`** (Pi extension, one per tab) | Telling `sofa-agent` what Pi is doing, delivering messages to Pi, loading skills | Talk to the control plane |
@@ -217,6 +217,7 @@ erDiagram
     string secretName "a Kubernetes secret, never its value"
     string readToolsUrl
     string writeToolsUrl
+    string deskToolsUrl "the write tools when null"
     int maxWorkspaces
     datetime preparedAt
     string prepareError
@@ -329,7 +330,7 @@ services:
   # and Sonarr, Sportarr, Chaptarr
 ```
 
-Triage uses the project's read-only tools; the other kinds use its write tools, or the read-only ones if there are none.
+Triage uses the project's read-only tools. The other kinds use its write tools, or the read-only ones if there are none. A desk uses its desk tools first, if there are some.
 
 ### API
 
@@ -376,13 +377,14 @@ Pi has one MCP server configured: the Outpost, in the control plane. Metorial's 
 
 **Private tools.** Metorial Cloud can't call into the cluster. The factory's tools are defined in Metorial as custom providers, so a project's endpoint and its filters decide who gets them, as for any tool. The Outpost answers their calls itself, so they never go through Metorial. It knows the workspace from its token, which it removes before forwarding anything to Metorial.
 
-| Tools | task | desk | triage | job |
-| --- | --- | --- | --- | --- |
-| `workspace_propose` | – | – | Yes | Yes |
-| `workspace_start`, `workspace_message` | – | Own project | – | – |
-| `workspace_list`, `workspace_read` | Own project | Own project | – | – |
-| `schedule_*` | – | Own project | – | – |
-| `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md)) | As the endpoint says | As the endpoint says | As the endpoint says | As the endpoint says |
+| Tools | Do | Meant for |
+| --- | --- | --- |
+| `workspace_propose` | Suggest a workspace, which I approve | Triage, jobs |
+| `workspace_list`, `workspace_read`, `workspace_start`, `workspace_message`, `workspace_wake` | Follow and start work in the caller's project | Desks |
+| `schedule_*` | Manage the caller's project's schedules | Desks |
+| `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md)) | Test mobile apps on phones that a Mac lends | Projects with a mobile app |
+
+A tool only ever acts in the project of the workspace that calls it.
 
 An agent can never change a project's settings: a desk reads outside text too, and the settings decide repos, commands and secrets. Private tool calls are written to the logs, which the cluster already collects.
 
