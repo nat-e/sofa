@@ -5,9 +5,10 @@ import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
-import {type Project, ProjectConfigSchema, type ProjectSummary} from '@sofa/contract';
+import type {Project, ProjectSummary} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {z} from 'zod';
+import {projectConfig, RESOURCES} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 import {CliError} from './cli-error.ts';
 import type {Terminal} from './terminal.ts';
@@ -19,9 +20,19 @@ const DATES = {
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',
 } as const;
-const LIFE_YAML = 'name: life\nsize: small\ninstructions: |\n  Be brief.\n';
+const LIFE_YAML = `name: life
+resources:
+  requests:
+    cpu: 250m
+    memory: 3Gi
+  limits:
+    memory: 8Gi
+  storage: 25Gi
+instructions: |
+  Be brief.
+`;
 const LIFE: Project = {
-  ...ProjectConfigSchema.parse({name: 'life', instructions: 'Be brief.\n'}),
+  ...projectConfig({name: 'life', instructions: 'Be brief.\n'}),
   id: '0197f3a0-0000-7000-8000-000000000000',
   ...DATES,
 };
@@ -150,7 +161,7 @@ describe('sofa projects', () => {
   const summary: ProjectSummary = {
     id: LIFE.id,
     name: 'life',
-    size: 'small',
+    resources: RESOURCES,
     paused: false,
     repoCount: 0,
     serviceCount: 0,
@@ -159,16 +170,23 @@ describe('sofa projects', () => {
   };
   const projects = [
     summary,
-    {...summary, name: 'watch_club', size: 'large', paused: true, repoCount: 1, serviceCount: 12},
+    {
+      ...summary,
+      name: 'watch_club',
+      resources: {...RESOURCES, limits: {cpu: '4', memory: '16Gi'}},
+      paused: true,
+      repoCount: 1,
+      serviceCount: 12,
+    },
   ];
 
   it('prints a table', async () => {
     answers = [{status: 200, body: {projects}}];
 
     expect(await runCli(['projects'])).toMatchInlineSnapshot(`
-      "NAME        SIZE   REPOS  SERVICES  PREVIEWS  PAUSED  PREPARED
-      life        small  0      0         0         no      -
-      watch_club  large  1      12        0         yes     -"
+      "NAME        CPU     MEMORY    DISK  REPOS  SERVICES  PREVIEWS  PAUSED  PREPARED
+      life        250m/-  3Gi/8Gi   25Gi  0      0         0         no      -
+      watch_club  250m/4  3Gi/16Gi  25Gi  1      12        0         yes     -"
     `);
     expect(requests).toEqual([{method: 'GET', url: '/v1/projects'}]);
   });
@@ -228,7 +246,7 @@ describe('sofa project export', () => {
 
 describe('sofa project new', () => {
   it('creates what the user writes in the editor', async () => {
-    await useEditor({replace: ['size: small', 'size: large']});
+    await useEditor({replace: ['memory: 1Gi', 'memory: 2Gi']});
     answers = [{status: 201, body: {...LIFE, name: 'work'}}];
 
     expect(await runCli(['project', 'new', 'work'], terminal)).toBe('Created project work');
@@ -237,7 +255,14 @@ describe('sofa project new', () => {
       {
         method: 'POST',
         url: '/v1/projects',
-        body: ProjectConfigSchema.parse({name: 'work', size: 'large'}),
+        body: projectConfig({
+          name: 'work',
+          resources: {
+            requests: {cpu: '100m', memory: '128Mi'},
+            limits: {cpu: null, memory: '2Gi'},
+            storage: '5Gi',
+          },
+        }),
       },
     ]);
   });
@@ -253,8 +278,8 @@ describe('sofa project new', () => {
   );
 
   it('opens the editor again with the same text after each error', async () => {
-    const invalid = LIFE_YAML.replace('size', 'sise');
-    await useEditor({write: invalid}, {replace: ['\nsise', '\nsize']}, {}, {}, {});
+    const invalid = LIFE_YAML.replace('instructions', 'instruction');
+    await useEditor({write: invalid}, {replace: ['\ninstruction', '\ninstructions']}, {}, {}, {});
     answers = [
       {status: 409, body: CONFLICT},
       {status: 503, body: UNAVAILABLE},
@@ -266,13 +291,13 @@ describe('sofa project new', () => {
 
     const [, ...reopened] = await opened();
     expect(reopened).toEqual([
-      `# ! Invalid project:\n# !   sise: Unknown field\n${invalid}`,
+      `# ! Invalid project:\n# !   instruction: Unknown field\n${invalid}`,
       `# ! ${apiUrl} refused the request: Project life already exists\n${LIFE_YAML}`,
       `# ! ${apiUrl} refused the request: The database is unavailable\n${LIFE_YAML}`,
       `# ! Cannot reach ${apiUrl}/v1/projects. Check that Tailscale is connected\n${LIFE_YAML}`,
     ]);
     expect(questions).toHaveLength(4);
-    expect(questions[0]).toBe('Invalid project:\n  sise: Unknown field\nEdit again?');
+    expect(questions[0]).toBe('Invalid project:\n  instruction: Unknown field\nEdit again?');
   });
 
   it('fails when the user does not want to fix an error', async () => {
@@ -307,7 +332,7 @@ describe('sofa project edit', () => {
       {
         method: 'PUT',
         url: '/v1/projects/life',
-        body: ProjectConfigSchema.parse({name: 'life', instructions: 'Be nice.\n'}),
+        body: projectConfig({name: 'life', instructions: 'Be nice.\n'}),
       },
     ]);
   });
@@ -321,7 +346,7 @@ describe('sofa project edit', () => {
   });
 
   it('sends nothing when the user undoes a refused change', async () => {
-    await useEditor({replace: ['small', 'large']}, {replace: ['large', 'small']});
+    await useEditor({replace: ['brief', 'nice']}, {replace: ['nice', 'brief']});
     answers = [
       {status: 200, body: LIFE},
       {status: 400, body: VALIDATION_ERROR},
@@ -333,7 +358,7 @@ describe('sofa project edit', () => {
   });
 
   it('fails when the editor does', async () => {
-    await useEditor({replace: ['small', 'large'], exitCode: 1});
+    await useEditor({replace: ['brief', 'nice'], exitCode: 1});
     answers = [{status: 200, body: LIFE}];
 
     const run = runCli(['project', 'edit', 'life'], terminal);
@@ -367,7 +392,7 @@ describe('--file', () => {
     answers = [{status: 200, body: LIFE}];
 
     expect(await runCli(['project', action, 'life', '--file', path], terminal)).toBe(output);
-    const body = ProjectConfigSchema.parse({name: 'life', instructions: 'Be brief.\n'});
+    const body = projectConfig({name: 'life', instructions: 'Be brief.\n'});
     expect(requests).toEqual([{method, url, body}]);
   });
 
@@ -379,12 +404,12 @@ describe('--file', () => {
   });
 
   it('can have no name when the command has one', async () => {
-    const path = await writeYaml('size: large');
+    const path = await writeYaml(LIFE_YAML.replace('name: life\n', ''));
     answers = [{status: 201, body: LIFE}];
 
     await runCli(['project', 'new', 'life', '--file', path], terminal);
 
-    expect(requests[0]?.body).toMatchObject({name: 'life', size: 'large'});
+    expect(requests[0]?.body).toMatchObject({name: 'life', resources: RESOURCES});
   });
 
   it.each(['new', 'edit'])('must have the same name as %s', async action => {
@@ -397,7 +422,7 @@ describe('--file', () => {
   });
 
   it('prints the invalid fields', async () => {
-    const path = await writeYaml('name: life\npreviews: [{name: web, port: 0}]\nrepo: []');
+    const path = await writeYaml(`${LIFE_YAML}previews: [{name: web, port: 0}]\nrepo: []`);
 
     await expect(runCli(['project', 'new', '--file', path], terminal)).rejects.toThrow(
       /^Invalid project:\n {2}previews\.0\.port: .+\n {2}repo: Unknown field$/,

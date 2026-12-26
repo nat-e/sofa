@@ -3,6 +3,7 @@ import {
   isAutonomousKind,
   type PrepareConfig,
   type Project,
+  type Resources,
   WORKSPACE_SSH_PORT,
   type Workspace,
 } from '@sofa/contract';
@@ -58,8 +59,6 @@ export interface WorkspaceRuntime {
   image: string;
   storageClass: string;
   priorityClass: string;
-  /** The volume's size for each size of project. */
-  volumeSizes: Record<Project['size'], string>;
   /** The URL at which pods reach the internal listener. */
   internalApiUrl: string;
   /** The dotfiles repo to apply, for chezmoi. */
@@ -152,8 +151,12 @@ export function prepareResourceName(runId: string): string {
 }
 
 /** Returns the volume claim of a workspace, which holds its repos, home and services' data. */
-export function buildPvc(workspace: Workspace, runtime: WorkspaceRuntime): PvcManifest {
-  return buildVolumeClaim(buildMetadata(workspace), workspace.size, runtime);
+export function buildPvc(
+  workspace: Workspace,
+  project: Project,
+  runtime: WorkspaceRuntime,
+): PvcManifest {
+  return buildVolumeClaim(buildMetadata(workspace), project.resources, runtime);
 }
 
 /** Returns the volume claim that a prepare fills, and that new workspaces then clone. */
@@ -162,10 +165,10 @@ export function buildPreparePvc(
   runId: string,
   runtime: WorkspaceRuntime,
 ): PvcManifest {
-  return buildVolumeClaim(buildPrepareMetadata(project, runId), project.size, runtime);
+  return buildVolumeClaim(buildPrepareMetadata(project, runId), project.resources, runtime);
 }
 
-function buildVolumeClaim(metadata: Metadata, size: Project['size'], runtime: WorkspaceRuntime) {
+function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: WorkspaceRuntime) {
   return {
     apiVersion: 'v1',
     kind: 'PersistentVolumeClaim',
@@ -173,7 +176,7 @@ function buildVolumeClaim(metadata: Metadata, size: Project['size'], runtime: Wo
     spec: {
       storageClassName: runtime.storageClass,
       accessModes: ['ReadWriteOnce'],
-      resources: {requests: {storage: runtime.volumeSizes[size]}},
+      resources: {requests: {storage}},
     },
   };
 }
@@ -224,7 +227,7 @@ export function buildPod(
 
   return assemblePod({
     metadata: buildMetadata(workspace, {[START_VERSION_LABEL]: `${version}`}),
-    size: workspace.size,
+    resources: project.resources,
     preparedRunId,
     lifecycle: {
       ...(isAutonomous
@@ -277,7 +280,7 @@ export function buildPreparePod(
 
   return assemblePod({
     metadata: buildPrepareMetadata(project, runId),
-    size: project.size,
+    resources: project.resources,
     preparedRunId,
     lifecycle: {
       restartPolicy: 'Never',
@@ -297,7 +300,7 @@ export function buildPreparePod(
 interface PodParts {
   /** Its name is also that of the volume claim the pod works in. */
   metadata: Metadata;
-  size: Project['size'];
+  resources: Resources;
   preparedRunId: string | null;
   lifecycle: {
     restartPolicy: 'Always' | 'Never';
@@ -312,7 +315,7 @@ interface PodParts {
 /** Returns a pod with everything that those of workspaces and prepares share, such as its isolation. */
 function assemblePod({
   metadata,
-  size,
+  resources: {requests, limits},
   preparedRunId,
   lifecycle,
   initContainers,
@@ -359,10 +362,10 @@ function assemblePod({
         seccompProfile: {type: 'RuntimeDefault'},
       },
       // Shared by all the containers
-      resources:
-        size === 'large'
-          ? {requests: {cpu: '250m', memory: '256Mi'}, limits: {memory: '8Gi'}}
-          : {requests: {cpu: '100m', memory: '128Mi'}, limits: {memory: '1Gi'}},
+      resources: {
+        requests: {cpu: requests.cpu, memory: requests.memory},
+        limits: {memory: limits.memory, ...(limits.cpu === null ? {} : {cpu: limits.cpu})},
+      },
       initContainers,
       containers,
       volumes,
@@ -441,7 +444,7 @@ function buildServiceSidecars(project: Project): Container[] {
 }
 
 function buildMetadata(
-  {id, name, project, size}: Workspace,
+  {id, name, project}: Workspace,
   labels: Record<string, string> = {},
 ): Metadata {
   return {
@@ -451,20 +454,18 @@ function buildMetadata(
       [WORKSPACE_ID_LABEL]: id,
       'sofa.k-labs.io/workspace-name': name,
       'sofa.k-labs.io/project': project,
-      'sofa.k-labs.io/size': size,
       ...labels,
     },
   };
 }
 
-function buildPrepareMetadata({name, size}: Project, runId: string): Metadata {
+function buildPrepareMetadata({name}: Project, runId: string): Metadata {
   return {
     name: prepareResourceName(runId),
     labels: {
       [MANAGED_BY_LABEL]: 'sofa',
       [PREPARE_RUN_ID_LABEL]: runId,
       'sofa.k-labs.io/project': name,
-      'sofa.k-labs.io/size': size,
     },
   };
 }

@@ -1479,7 +1479,7 @@ function workspaceKey(idOrName: string): WorkspaceKey | null {
 function selectWorkspaces(client: Client | Transaction) {
   return client.orm.public.Workspace.include('project', project =>
     project
-      .select('name', 'size', 'preparedRunId')
+      .select('name', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   ).include('branches', branches =>
     branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
@@ -1503,7 +1503,6 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     id: row.id,
     name: row.name,
     project: project.name,
-    size: project.size,
     kind: row.kind,
     state: row.state,
     agentState: row.agentState,

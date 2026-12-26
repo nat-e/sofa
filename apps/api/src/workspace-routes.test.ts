@@ -1,7 +1,6 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type Workspace,
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
@@ -22,6 +21,7 @@ import {
   PREVIEW_TOKEN,
   PROJECT,
   PUBLIC_KEY,
+  projectConfig,
   RUNTIME,
   WORKSPACE,
 } from '../test/fixtures.ts';
@@ -41,13 +41,12 @@ import {
   type WorkspaceVersion,
 } from './workspace-store.ts';
 
-const WATCH_CLUB = ProjectConfigSchema.parse({
+const WATCH_CLUB = projectConfig({
   name: PROJECT.name,
-  size: PROJECT.size,
   repos: PROJECT.repos,
   services: PROJECT.services,
 });
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 let database: Database;
 let sql: Client;
@@ -182,7 +181,6 @@ describe('POST /v1/workspaces', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       name: 'login',
       project: 'watch_club',
-      size: 'large',
       kind: 'task',
       state: 'queued',
       agentState: 'idle',
@@ -815,7 +813,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       {name: 'web', port: 5173},
       {name: 'admin-api', port: 8080},
     ];
-    await createProject(database, ProjectConfigSchema.parse({name: 'app', previews}));
+    await createProject(database, projectConfig({name: 'app', previews}));
     ({id} = await create({project: 'app', name: 'login'}));
     const {rows} = await sql.query('SELECT "previewToken" FROM "Workspace"');
     [{previewToken}] = rows;

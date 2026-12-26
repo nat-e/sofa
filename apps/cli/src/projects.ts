@@ -24,16 +24,21 @@ export function formatProjects({projects}: ProjectListResponse): string {
   }
 
   return formatTable([
-    ['NAME', 'SIZE', 'REPOS', 'SERVICES', 'PREVIEWS', 'PAUSED', 'PREPARED'],
-    ...projects.map(project => [
-      project.name,
-      project.size,
-      `${project.repoCount}`,
-      `${project.serviceCount}`,
-      `${project.previewCount}`,
-      project.paused ? 'yes' : 'no',
-      formatPrepared(project),
-    ]),
+    ['NAME', 'CPU', 'MEMORY', 'DISK', 'REPOS', 'SERVICES', 'PREVIEWS', 'PAUSED', 'PREPARED'],
+    ...projects.map(project => {
+      const {requests, limits, storage} = project.resources;
+      return [
+        project.name,
+        `${requests.cpu}/${limits.cpu ?? '-'}`,
+        `${requests.memory}/${limits.memory}`,
+        storage,
+        `${project.repoCount}`,
+        `${project.serviceCount}`,
+        `${project.previewCount}`,
+        project.paused ? 'yes' : 'no',
+        formatPrepared(project),
+      ];
+    }),
   ]);
 }
 

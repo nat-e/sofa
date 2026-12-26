@@ -1,7 +1,6 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   WorkspaceMessageSchema,
@@ -11,7 +10,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {PUBLIC_KEY} from '../test/fixtures.ts';
+import {PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -75,8 +74,8 @@ beforeEach(async () => {
     idleSleepMs: IDLE_SLEEP_MS,
     jobTimeoutMs: 120 * MINUTE,
   });
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
-  await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
+  await createProject(database, projectConfig({name: 'life'}));
+  await createProject(database, projectConfig({name: 'watch_club'}));
   await manager.start();
 });
 
@@ -543,6 +542,27 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
     // Its activity counts from the wake, so it does not fall asleep again
     await reconciler.reconcileOnce();
     expect(await stateOf()).toBe('running');
+  });
+
+  it('gives the workspace the new CPU and memory of its project, but not the new storage', async () => {
+    const {id} = await run();
+    const pvc = cluster.pvcs.get(`ws-${id}`);
+    await post('taxes/sleep');
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    const resources = {
+      requests: {cpu: '1', memory: '4Gi'},
+      limits: {cpu: '2', memory: '16Gi'},
+      storage: '50Gi',
+    };
+    await manager.replaceProject(projectConfig({name: 'life', resources}));
+
+    await post('taxes/wake');
+    await becomeReady(id);
+
+    const {requests, limits} = resources;
+    expect(cluster.pods.get(`ws-${id}`)?.spec.resources).toEqual({requests, limits});
+    expect(cluster.pvcs.get(`ws-${id}`)).toBe(pvc);
   });
 
   it('makes a sleeping workspace start once its pod is gone', async () => {

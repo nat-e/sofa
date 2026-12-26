@@ -1,23 +1,12 @@
 import type {Project} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 
 const LIFE: Project = {
+  ...projectConfig({name: 'life', paused: true}),
   id: '0197f3a0-0000-7000-8000-000000000001',
-  name: 'life',
-  size: 'small',
-  setupCommand: null,
-  devCommand: null,
-  instructions: null,
-  secretName: null,
-  readToolsUrl: null,
-  writeToolsUrl: null,
-  maxWorkspaces: null,
-  paused: true,
-  repos: [],
-  services: [],
-  previews: [],
   preparedAt: null,
   prepareError: null,
   prepareState: 'idle',

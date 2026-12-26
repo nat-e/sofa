@@ -19,7 +19,6 @@ const TAXES: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000001',
   name: 'taxes',
   project: 'life',
-  size: 'small',
   agentState: 'waiting',
   waitingFor: 'Which\tyear?\r\nThis one?',
   branches: [],
@@ -72,7 +71,7 @@ async function cachedStates(): Promise<Array<[string, string]> | undefined> {
 
 /** Runs the CLI in its own process, and returns what it prints. */
 async function runProcess(...args: string[]): Promise<string> {
-  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.2.0'`;
+  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.3.0'`;
   const main = join(import.meta.dirname, 'main.ts');
   const {stdout} = await promisify(execFile)(process.execPath, [
     ...['--import', version, main],

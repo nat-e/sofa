@@ -30,7 +30,13 @@ echo
 
 project="smoke-test-$$"
 yaml="name: $project
-size: large
+resources:
+  requests:
+    cpu: 250m
+    memory: 3Gi
+  limits:
+    memory: 8Gi
+  storage: 25Gi
 repos:
   - name: app
     url: https://github.com/nat-e/app.git
@@ -42,8 +48,8 @@ previews:
 "$sofa" project new --file - <<<"$yaml"
 "$sofa" projects | grep "^$project "
 diff <(echo "$yaml") <("$sofa" project export "$project")
-"$sofa" project export "$project" | sed 's/large/small/' | "$sofa" project edit "$project" --file -
-"$sofa" project export "$project" | grep --quiet '^size: small$'
+"$sofa" project export "$project" | sed 's/8Gi/4Gi/' | "$sofa" project edit "$project" --file -
+"$sofa" project export "$project" | grep --quiet '^    memory: 4Gi$'
 if "$sofa" project new --file - <<<"$yaml"; then
   echo "The CLI must fail when the project already exists" >&2
   exit 1
@@ -66,19 +72,14 @@ job=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{prin
 "$sofa" schedules rm "$project/morning"
 [[ $("$sofa" schedules --project "$project") == "No schedules." ]]
 
-# The pauses and the limit, which also change the cached status
-"$sofa" settings --max-large 3 | grep --quiet "^Max large workspaces:  3$"
-"$sofa" pause
-"$sofa" status | grep "^Paused: *yes$"
-if "$sofa" new "$project"; then
-  echo "No workspace must be created while Sofa is paused" >&2
-  exit 1
-fi
-"$sofa" resume
+# The pause of a project
 "$sofa" pause "$project"
 "$sofa" projects | grep --quiet "^$project .* yes "
+if "$sofa" new "$project"; then
+  echo "No workspace must be created while its project is paused" >&2
+  exit 1
+fi
 "$sofa" resume "$project"
-"$sofa" settings --max-large 4 --json | grep --quiet '"paused": false'
 
 # The public listener knows the preview's address, but its workspace does not run
 url=$("$sofa" urls "$project-hi" | awk '/^web /{print $3}')

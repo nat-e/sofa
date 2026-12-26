@@ -3,7 +3,6 @@ import {
   type CreateScheduleRequest,
   type JobResult,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type Schedule,
   ScheduleListResponseSchema,
   ScheduleSchema,
@@ -20,7 +19,7 @@ import {
   FakeCluster,
   type TestManager,
 } from '../test/fake-cluster.ts';
-import {PUBLIC_KEY} from '../test/fixtures.ts';
+import {PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -38,7 +37,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
-const MEDIA = ProjectConfigSchema.parse({
+const MEDIA = projectConfig({
   name: 'media',
   setupCommand: 'make',
   repos: [
@@ -47,7 +46,7 @@ const MEDIA = ProjectConfigSchema.parse({
   ],
   services: [{name: 'db', image: 'postgres:18.3-trixie'}],
 });
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 const STUCK: CreateScheduleRequest = {
   project: 'media',
   name: 'stuck-downloads',

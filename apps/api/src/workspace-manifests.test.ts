@@ -3,6 +3,7 @@ import {
   BootConfigSchema,
   PrepareConfigSchema,
   type Project,
+  type Resources,
   type Workspace,
 } from '@sofa/contract';
 import {describe, expect, it} from 'vitest';
@@ -23,7 +24,6 @@ const LABELS = {
   'sofa.k-labs.io/workspace-id': WORKSPACE.id,
   'sofa.k-labs.io/workspace-name': 'fix-login',
   'sofa.k-labs.io/project': 'watch_club',
-  'sofa.k-labs.io/size': 'large',
 };
 const SECURITY = {allowPrivilegeEscalation: false, capabilities: {drop: ['ALL']}};
 
@@ -61,24 +61,51 @@ function expand(text: string): string {
 }
 
 describe('buildPvc', () => {
-  it.each([
-    ['small', '5Gi'],
-    ['large', '25Gi'],
-  ] as const)('gives a %s workspace %s', (size, storage) => {
-    expect(buildPvc({...WORKSPACE, size}, RUNTIME)).toEqual({
+  it("has the storage of the workspace's project", () => {
+    expect(buildPvc(WORKSPACE, PROJECT, RUNTIME)).toEqual({
       apiVersion: 'v1',
       kind: 'PersistentVolumeClaim',
       metadata: {
         name: `ws-${WORKSPACE.id}`,
-        labels: {...LABELS, 'sofa.k-labs.io/size': size},
+        labels: LABELS,
       },
       spec: {
         storageClassName: 'sofa-workspace',
         accessModes: ['ReadWriteOnce'],
-        resources: {requests: {storage}},
+        resources: {requests: {storage: '25Gi'}},
       },
     });
   });
+});
+
+describe('the resources of the whole pod', () => {
+  const resources: Resources = {
+    requests: {cpu: '0.5', memory: '3Gi'},
+    limits: {cpu: null, memory: '8Gi'},
+    storage: '25Gi',
+  };
+  const builders: Array<[string, (project: Partial<Project>) => ReturnType<typeof build>]> = [
+    ['a workspace', project => build(project)],
+    ['a job', project => build(project, {kind: 'job'})],
+    ['a prepare', project => buildPrepare(project).spec],
+  ];
+
+  it.each(builders)(
+    'are those of the project of %s, without a limit of CPU by default',
+    (_name, buildSpec) => {
+      const limited = {...resources, limits: {cpu: '4', memory: '8Gi'}};
+
+      // `toStrictEqual`, as Kubernetes must get no field for a limit that is missing
+      expect(buildSpec({resources}).resources).toStrictEqual({
+        requests: {cpu: '0.5', memory: '3Gi'},
+        limits: {memory: '8Gi'},
+      });
+      expect(buildSpec({resources: limited}).resources).toStrictEqual({
+        requests: {cpu: '0.5', memory: '3Gi'},
+        limits: {cpu: '4', memory: '8Gi'},
+      });
+    },
+  );
 });
 
 describe('buildPod', () => {
@@ -111,17 +138,6 @@ describe('buildPod', () => {
     for (const {securityContext} of [...spec.initContainers, ...spec.containers]) {
       expect(securityContext).toEqual(SECURITY);
     }
-  });
-
-  it('limits the memory of the whole pod by size', () => {
-    expect(build().resources).toEqual({
-      requests: {cpu: '250m', memory: '256Mi'},
-      limits: {memory: '8Gi'},
-    });
-    expect(build({}, {size: 'small'}).resources).toEqual({
-      requests: {cpu: '100m', memory: '128Mi'},
-      limits: {memory: '1Gi'},
-    });
   });
 
   it('runs the services next to the workspace, with their mounts', () => {
@@ -372,14 +388,13 @@ describe('a prepare', () => {
     'app.kubernetes.io/managed-by': 'sofa',
     'sofa.k-labs.io/prepare-run-id': RUN_ID,
     'sofa.k-labs.io/project': 'watch_club',
-    'sofa.k-labs.io/size': 'large',
   };
 
   it('gets a volume like those of the workspaces that clone it', () => {
     const pvc = buildPreparePvc(PROJECT, RUN_ID, RUNTIME);
 
     expect(pvc.metadata).toEqual({name: `prep-${RUN_ID}`, labels});
-    expect(pvc.spec).toEqual(buildPvc(WORKSPACE, RUNTIME).spec);
+    expect(pvc.spec).toEqual(buildPvc(WORKSPACE, PROJECT, RUNTIME).spec);
   });
 
   it('runs once, isolated like a workspace, with the time to stop its services', () => {

@@ -35,7 +35,7 @@ const POD = buildPod(
   {version: 2, token: 'secret-token', previewToken: PREVIEW_TOKEN, preparedRunId: null},
   RUNTIME,
 );
-const PVC = buildPvc(WORKSPACE, RUNTIME);
+const PVC = buildPvc(WORKSPACE, PROJECT, RUNTIME);
 const NAME = `ws-${WORKSPACE.id}`;
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREPARE_NAME = `prep-${RUN_ID}`;

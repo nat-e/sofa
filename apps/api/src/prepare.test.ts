@@ -4,13 +4,12 @@ import {
   MIN_CLI_VERSION,
   type Project,
   type ProjectConfig,
-  ProjectConfigSchema,
   ProjectSchema,
 } from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createGitHubApp, type GitHubApp, prepareUser} from './github.ts';
@@ -40,15 +39,14 @@ const REPOS = [
   {name: 'infra', url: 'https://github.com/nat-e/klabs.git', access: 'direct'},
   {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
 ] as const;
-const WATCH_CLUB = ProjectConfigSchema.parse({
+const WATCH_CLUB = projectConfig({
   name: 'watch_club',
-  size: 'large',
   setupCommand: './setup.sh',
   repos: REPOS,
   services: PROJECT.services,
 });
 /** A project with nothing to prepare. */
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
   .privateKey.export({type: 'pkcs8', format: 'pem'})
@@ -457,11 +455,11 @@ describe('the slots', () => {
   }
 
   it('go to one prepare at a time, never prepared ones first, then the oldest', async () => {
-    await add('b-new', {size: 'small'});
-    await add('a-new', {size: 'small'});
-    await add('old', {size: 'small'}, ago(2 * MINUTE));
-    await add('recent', {size: 'small'}, ago(MINUTE));
-    await add('paused', {size: 'small', paused: true});
+    await add('b-new', {});
+    await add('a-new', {});
+    await add('old', {}, ago(2 * MINUTE));
+    await add('recent', {}, ago(MINUTE));
+    await add('paused', {paused: true});
 
     const names: string[] = [];
     for (;;) {
@@ -507,7 +505,7 @@ describe('the slots', () => {
     expect(results.flatMap(({prepares}) => prepares)).toHaveLength(1);
   });
 
-  it('go to every workspace and a prepare next to them, whatever their size', async () => {
+  it('go to every workspace and a prepare next to them', async () => {
     await requestPrepare(database, 'watch_club', {fresh: false});
     for (const name of ['a', 'b', 'c', 'd', 'e']) {
       await createWorkspace(database, {project: 'watch_club', name});
@@ -986,7 +984,7 @@ describe('the copies that were replaced', () => {
       preparedRunId: OLD_RUN_ID,
     };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
-    cluster.addPvc(buildPvc({...WORKSPACE, id}, RUNTIME));
+    cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME));
     expect(await survives()).toBe(true);
 
     await sql.query(`UPDATE "Workspace" SET state = 'asleep'`);

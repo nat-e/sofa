@@ -1,6 +1,6 @@
-import {ProjectConfigSchema} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, type Transaction, withSavepoint} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject, listProjects} from './project-store.ts';
@@ -151,7 +151,7 @@ describe('tryWithAdvisoryLock', () => {
 
 describe('withSavepoint', () => {
   beforeEach(async () => {
-    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    await createProject(database, projectConfig({name: 'life'}));
   });
 
   /** Changes the instructions of the project, then fails if asked to. */

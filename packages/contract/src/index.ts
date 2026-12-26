@@ -56,6 +56,7 @@ export {
   parseProjectYaml,
   renderProjectTemplate,
 } from './project-yaml.ts';
+export type {Resources} from './resources.ts';
 export {
   type CreateScheduleRequest,
   CreateScheduleRequestSchema,
@@ -129,7 +130,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.2.0';
+export const MIN_CLI_VERSION = '0.3.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

@@ -1,9 +1,9 @@
 import {generateKeyPairSync} from 'node:crypto';
-import {ProjectConfigSchema} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createGitHubApp} from './github.ts';
@@ -17,7 +17,7 @@ const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
   .privateKey.export({type: 'pkcs8', format: 'pem'})
   .toString();
 
-const MIXED = ProjectConfigSchema.parse({
+const MIXED = projectConfig({
   name: 'mixed',
   repos: [
     {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'branches'},
@@ -29,7 +29,7 @@ const MIXED = ProjectConfigSchema.parse({
     {name: 'other', url: 'https://github.com/someone/other.git', access: 'direct'},
   ],
 });
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 const fetchMock = vi.fn<typeof fetch>();
 

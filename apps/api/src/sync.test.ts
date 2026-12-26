@@ -9,7 +9,6 @@ import {
   type PodCommand,
   type PodCommandResult,
   PodCommandSchema,
-  ProjectConfigSchema,
   type Workspace,
   WorkspaceSyncResponseSchema,
 } from '@sofa/contract';
@@ -17,7 +16,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {NO_LISTENERS} from '../test/fixtures.ts';
+import {NO_LISTENERS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -53,7 +52,7 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+  await createProject(database, projectConfig({name: 'life'}));
   useTimeouts({connectMs: 200, resultMs: 5_000, holdMs: 5_000});
   ({workspace, token} = await startWorkspace('taxes'));
 });

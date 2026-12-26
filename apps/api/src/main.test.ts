@@ -5,14 +5,10 @@ import {once} from 'node:events';
 import {type IncomingMessage, request as sendRequest} from 'node:http';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {
-  API_VERSION_HEADER,
-  MIN_CLI_VERSION,
-  ProjectConfigSchema,
-  type WorkspaceReport,
-} from '@sofa/contract';
+import {API_VERSION_HEADER, MIN_CLI_VERSION, type WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, describe, expect, it} from 'vitest';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {requestPrepare} from './prepare-store.ts';
@@ -107,7 +103,7 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
 async function createStartingWorkspace(): Promise<string> {
   const database = new Database(databaseUrl());
   try {
-    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    await createProject(database, projectConfig({name: 'life'}));
     const workspace = await createWorkspace(database, {project: 'life'});
     let token: string | null = null;
     await fillSlots(database, async () => undefined);
@@ -129,7 +125,7 @@ async function createThirdJob(): Promise<string> {
   const sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   try {
-    await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
+    await createProject(database, projectConfig({name: 'life'}));
     const schedule = await createSchedule(database, {
       project: 'life',
       name: 'taxes',
@@ -151,7 +147,7 @@ async function createThirdJob(): Promise<string> {
 async function requestFailingPrepare(): Promise<void> {
   const database = new Database(databaseUrl());
   try {
-    await createProject(database, ProjectConfigSchema.parse({name: 'life', setupCommand: 'make'}));
+    await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
     await requestPrepare(database, 'life', {fresh: false});
   } finally {
     await database.close();
@@ -208,7 +204,7 @@ describe('with Postgres', () => {
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {
     api = await startApi();
 
-    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.1.0']) {
+    for (const cliVersion of [null, 'latest', `${MIN_CLI_VERSION}-beta.1`, '0.2.0']) {
       const response = await api.get('private', '/v1/status', cliVersion);
       expect(response.status).toBe(426);
       expect(await response.json()).toEqual({

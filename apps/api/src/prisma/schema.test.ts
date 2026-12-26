@@ -24,7 +24,15 @@ async function insert(table: string, row: Record<string, unknown>): Promise<void
 
 const NOW = new Date();
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
-const PROJECT = {name: 'life', createdAt: NOW, updatedAt: NOW};
+const PROJECT = {
+  name: 'life',
+  cpuRequest: '100m',
+  memoryRequest: '128Mi',
+  memoryLimit: '1Gi',
+  storage: '5Gi',
+  createdAt: NOW,
+  updatedAt: NOW,
+};
 const RUN = {preparedRunId: RUN_ID, preparingRunId: RUN_ID, prepareTokenHash: 'hash'};
 const REPO = {projectId: PROJECT_ID, name: 'app', url: 'https://github.com/nat-e/app', position: 0};
 const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
@@ -73,7 +81,6 @@ afterEach(() => sql.end());
 
 it.each([
   ['Project', {...PROJECT, name: 'a', maxWorkspaces: 0}, 'project_max_workspaces_positive'],
-  ['Project', {...PROJECT, name: 'a', size: 'medium'}, 'Project_size_check'],
   ['Repo', {...REPO, name: 'a', position: -1}, 'repo_position_non_negative'],
   ['Repo', {...REPO, name: 'a', position: 1, access: 'write'}, 'Repo_access_check'],
   ['Preview', {...PREVIEW, name: 'a', port: 0}, 'preview_port_range'],
@@ -96,7 +103,6 @@ it.each([
   ['Workspace', {...OTHER_WORKSPACE, scheduleId: SERVICE_ID}, 'Workspace_scheduleId_fkey'],
   ['Workspace', {...OTHER_WORKSPACE, version: 0}, 'workspace_version_positive'],
   ['Workspace', {...OTHER_WORKSPACE, autoWakesInARow: -1}, 'workspace_auto_wakes_non_negative'],
-  ['Settings', {id: 1, maxLargeWorkspaces: 0, updatedAt: NOW}, 'settings_max_large_positive'],
   ['Workspace', {...OTHER_WORKSPACE, kind: 'chore'}, 'Workspace_kind_check'],
   ['Workspace', {...OTHER_WORKSPACE, state: 'stopped'}, 'Workspace_state_check'],
   ['Workspace', {...OTHER_WORKSPACE, agentState: 'busy'}, 'Workspace_agentState_check'],

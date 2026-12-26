@@ -1,13 +1,13 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   ProjectSchema,
   type WorkspaceState,
 } from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, type MockInstance, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -15,13 +15,13 @@ import {createProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {fillSlots, findWorkspace} from './workspace-store.ts';
 
-const LIFE = ProjectConfigSchema.parse({
+const LIFE = projectConfig({
   name: 'life',
   setupCommand: 'make',
   repos: [{name: 'notes', url: 'https://github.com/nat-e/notes.git'}],
   previews: [{name: 'web', port: 5173}],
 });
-const MEDIA = ProjectConfigSchema.parse({name: 'media', size: 'large'});
+const MEDIA = projectConfig({name: 'media'});
 
 let database: Database;
 let sql: Client;

@@ -10,11 +10,17 @@ import {
 import {type AddressInfo, connect, type Socket} from 'node:net';
 import type {Duplex} from 'node:stream';
 import {buffer, text} from 'node:stream/consumers';
-import {ProjectConfigSchema} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {NO_LISTENERS, PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {
+  NO_LISTENERS,
+  PREVIEW_TOKEN,
+  PROJECT,
+  projectConfig,
+  RUNTIME,
+  WORKSPACE,
+} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -103,7 +109,7 @@ beforeEach(async () => {
     {name: 'web', port: podPort},
     {name: 'admin-api', port: podPort === 5173 ? 5174 : 5173},
   ];
-  await createProject(database, ProjectConfigSchema.parse({name: 'life', previews}));
+  await createProject(database, projectConfig({name: 'life', previews}));
   id = (await createWorkspace(database, {project: 'life', name: 'taxes'}))?.id ?? '';
   await fillSlots(database, async () => undefined);
   previewToken = (await findWorkspacePreviews(database, id))?.previewToken ?? '';

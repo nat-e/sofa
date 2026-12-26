@@ -1,12 +1,29 @@
-import type {StatusResponse, Workspace} from '@sofa/contract';
+import {
+  type ProjectConfig,
+  ProjectConfigSchema,
+  type Resources,
+  type StatusResponse,
+  type Workspace,
+} from '@sofa/contract';
 import type {Terminal} from '../src/terminal.ts';
+
+/** The resources of the projects in tests. */
+export const RESOURCES: Resources = {
+  requests: {cpu: '250m', memory: '3Gi'},
+  limits: {cpu: null, memory: '8Gi'},
+  storage: '25Gi',
+};
+
+/** Returns the config of a project with these fields, the resources above and the other defaults. */
+export function projectConfig(fields: {name: string; [field: string]: unknown}): ProjectConfig {
+  return ProjectConfigSchema.parse({resources: RESOURCES, ...fields});
+}
 
 /** A running workspace with two repositories. */
 export const FIX: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000000',
   name: 'fix-login',
   project: 'watch_club',
-  size: 'large',
   kind: 'task',
   state: 'running',
   agentState: 'working',
@@ -29,7 +46,7 @@ export const FIX: Workspace = {
 /** The status of a control plane that works. */
 export const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.2.0',
+  minCliVersion: '0.3.0',
   database: 'ok',
 };
 

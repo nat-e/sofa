@@ -558,7 +558,7 @@ export class WorkspaceManager {
     }
     const start = {version: version.version, token, previewToken, preparedRunId};
     const pod = buildPod(workspace, project, start, this.runtime);
-    await this.cluster.createPvc(buildPvc(workspace, this.runtime));
+    await this.cluster.createPvc(buildPvc(workspace, project, this.runtime));
     try {
       await this.cluster.createPod(pod);
     } catch (error) {

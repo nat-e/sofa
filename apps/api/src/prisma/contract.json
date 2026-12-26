@@ -36,10 +36,6 @@
       "model": "ServiceVariable",
       "namespace": "public"
     },
-    "Settings": {
-      "model": "Settings",
-      "namespace": "public"
-    },
     "Workspace": {
       "model": "Workspace",
       "namespace": "public"
@@ -92,19 +88,6 @@
               {
                 "name": "fresh",
                 "value": "fresh"
-              }
-            ]
-          },
-          "ProjectSize": {
-            "codecId": "pg/text@1",
-            "members": [
-              {
-                "name": "small",
-                "value": "small"
-              },
-              {
-                "name": "large",
-                "value": "large"
               }
             ]
           },
@@ -339,6 +322,20 @@
           },
           "Project": {
             "fields": {
+              "cpuLimit": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "cpuRequest": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -374,6 +371,20 @@
                 "nullable": true,
                 "type": {
                   "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "memoryLimit": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "memoryRequest": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -473,17 +484,11 @@
                   "kind": "scalar"
                 }
               },
-              "size": {
+              "storage": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
-                },
-                "valueSet": {
-                  "entityKind": "enum",
-                  "entityName": "ProjectSize",
-                  "namespaceId": "public",
-                  "plane": "domain"
                 }
               },
               "updatedAt": {
@@ -583,6 +588,12 @@
             },
             "storage": {
               "fields": {
+                "cpuLimit": {
+                  "column": "cpuLimit"
+                },
+                "cpuRequest": {
+                  "column": "cpuRequest"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -597,6 +608,12 @@
                 },
                 "maxWorkspaces": {
                   "column": "maxWorkspaces"
+                },
+                "memoryLimit": {
+                  "column": "memoryLimit"
+                },
+                "memoryRequest": {
+                  "column": "memoryRequest"
                 },
                 "name": {
                   "column": "name"
@@ -634,8 +651,8 @@
                 "setupCommand": {
                   "column": "setupCommand"
                 },
-                "size": {
-                  "column": "size"
+                "storage": {
+                  "column": "storage"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -1146,60 +1163,6 @@
               },
               "namespaceId": "public",
               "table": "ServiceVariable"
-            }
-          },
-          "Settings": {
-            "fields": {
-              "id": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/int4@1",
-                  "kind": "scalar"
-                }
-              },
-              "maxLargeWorkspaces": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/int4@1",
-                  "kind": "scalar"
-                }
-              },
-              "paused": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/bool@1",
-                  "kind": "scalar"
-                }
-              },
-              "updatedAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              }
-            },
-            "relations": {},
-            "storage": {
-              "fields": {
-                "id": {
-                  "column": "id"
-                },
-                "maxLargeWorkspaces": {
-                  "column": "maxLargeWorkspaces"
-                },
-                "paused": {
-                  "column": "paused"
-                },
-                "updatedAt": {
-                  "column": "updatedAt"
-                }
-              },
-              "namespaceId": "public",
-              "table": "Settings"
             }
           },
           "Workspace": {
@@ -1782,17 +1745,22 @@
                   "prefix": "Project_prepareRequest_check"
                 },
                 {
-                  "expression": "\"size\" IN ('small', 'large')",
-                  "name": "Project_size_check_f6a2b7cc",
-                  "prefix": "Project_size_check"
-                },
-                {
                   "expression": "\"maxWorkspaces\" IS NULL OR \"maxWorkspaces\" >= 1",
                   "name": "project_max_workspaces_positive_25b98f39",
                   "prefix": "project_max_workspaces_positive"
                 }
               ],
               "columns": {
+                "cpuLimit": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "cpuRequest": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -1820,6 +1788,16 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": true
+                },
+                "memoryLimit": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "memoryRequest": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
                 },
                 "name": {
                   "codecId": "pg/text@1",
@@ -1897,20 +1875,10 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
-                "size": {
+                "storage": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
-                  "default": {
-                    "kind": "literal",
-                    "value": "small"
-                  },
-                  "nullable": false,
-                  "valueSet": {
-                    "entityKind": "valueSet",
-                    "entityName": "ProjectSize",
-                    "namespaceId": "public",
-                    "plane": "storage"
-                  }
+                  "nullable": false
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -2411,65 +2379,6 @@
                 }
               ]
             },
-            "Settings": {
-              "checks": [
-                {
-                  "expression": "\"maxLargeWorkspaces\" >= 1",
-                  "name": "settings_max_large_positive_9d1de5e3",
-                  "prefix": "settings_max_large_positive"
-                },
-                {
-                  "expression": "id = 1",
-                  "name": "settings_single_row_7faf435e",
-                  "prefix": "settings_single_row"
-                }
-              ],
-              "columns": {
-                "id": {
-                  "codecId": "pg/int4@1",
-                  "dataType": "pg/int4",
-                  "default": {
-                    "kind": "literal",
-                    "value": 1
-                  },
-                  "nullable": false
-                },
-                "maxLargeWorkspaces": {
-                  "codecId": "pg/int4@1",
-                  "dataType": "pg/int4",
-                  "default": {
-                    "kind": "literal",
-                    "value": 4
-                  },
-                  "nullable": false
-                },
-                "paused": {
-                  "codecId": "pg/bool@1",
-                  "dataType": "pg/bool",
-                  "default": {
-                    "kind": "literal",
-                    "value": false
-                  },
-                  "nullable": false
-                },
-                "updatedAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "foreignKeys": [],
-              "indexes": [],
-              "primaryKey": {
-                "columns": [
-                  "id"
-                ]
-              },
-              "uniques": []
-            },
             "Workspace": {
               "checks": [
                 {
@@ -2860,13 +2769,6 @@
                 "fresh"
               ]
             },
-            "ProjectSize": {
-              "kind": "valueSet",
-              "values": [
-                "small",
-                "large"
-              ]
-            },
             "RepoAccess": {
               "kind": "valueSet",
               "values": [
@@ -2903,10 +2805,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "15e6ecacd7fdc7963fa910d5837471bd6b35c1b73888c51d3d928aab1af9dab0"
+    "storageHash": "869147544aca86ec957110a67bf0ea062a7e188328ffafd8a53f14537f9ccc0a"
   },
   "execution": {
-    "executionHash": "9ee85d632660ba5f9e145e76704dc9721ecf0c872a5a12d9ed6bc6b194e66d58",
+    "executionHash": "28a1d9589750849cd5a626606e9e25c7cfbdf634e5bf0def37da1b9823165e4c",
     "mutations": {
       "defaults": [
         {
@@ -3078,27 +2980,6 @@
           "ref": {
             "entry": "ServiceVariable",
             "field": "id",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "onUpdate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "ref": {
-            "entry": "Settings",
-            "field": "updatedAt",
             "namespace": "public"
           }
         },

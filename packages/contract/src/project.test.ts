@@ -9,9 +9,15 @@ import {
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
+const RESOURCES = {
+  requests: {cpu: '250m', memory: '3Gi'},
+  limits: {cpu: null, memory: '8Gi'},
+  storage: '25Gi',
+};
+
 /** Returns the paths of the invalid fields of a project with these fields. */
 function invalidPaths(fields: Record<string, unknown>): string[] {
-  const result = parseProjectConfig({name: 'life', ...fields});
+  const result = parseProjectConfig({name: 'life', resources: RESOURCES, ...fields});
   return result.ok ? [] : result.errors.map(({path}) => path);
 }
 
@@ -23,10 +29,10 @@ function service(fields: Record<string, unknown> = {}) {
   return {name: 'db', image: 'postgres:18.3', ...fields};
 }
 
-it('fills in the defaults of a project with only a name', () => {
-  expect(ProjectConfigSchema.parse({name: 'life'})).toEqual({
+it('fills in the defaults of a project with only a name and resources', () => {
+  expect(ProjectConfigSchema.parse({name: 'life', resources: RESOURCES})).toEqual({
     name: 'life',
-    size: 'small',
+    resources: RESOURCES,
     setupCommand: null,
     devCommand: null,
     instructions: null,
@@ -42,7 +48,12 @@ it('fills in the defaults of a project with only a name', () => {
 });
 
 it('fills in the defaults of repos and services', () => {
-  const config = ProjectConfigSchema.parse({name: 'app', repos: [repo()], services: [service()]});
+  const config = ProjectConfigSchema.parse({
+    name: 'app',
+    resources: RESOURCES,
+    repos: [repo()],
+    services: [service()],
+  });
 
   expect(config.repos).toEqual([{...repo(), defaultBranch: 'main', access: 'branches'}]);
   expect(config.services).toEqual([{...service(), variables: {}, mounts: []}]);
@@ -54,7 +65,6 @@ describe('project fields', () => {
     {name: 'watch-club'},
     {name: '1'},
     {name: 'a'.repeat(63)},
-    {size: 'large'},
     {setupCommand: null},
     {secretName: 'sofa-project-life'},
     {secretName: 'a.b-c.d'},
@@ -73,7 +83,8 @@ describe('project fields', () => {
       'name',
       ['', 'Life', '-life', 'life-', '_life', 'li fe', 'life\n', '../life', 'a'.repeat(64), 1],
     ],
-    ['size', ['medium', '', null]],
+    ['size', ['small', 'large']],
+    ['resources', [undefined, null, '8Gi']],
     ['setupCommand', ['', ' \n', 'a\0b', 1]],
     ['devCommand', ['', '\t']],
     ['instructions', ['', '\n']],
@@ -264,7 +275,7 @@ describe('services', () => {
   it('says which names variables can have', () => {
     const services = [service({variables: {'A-B': ''}})];
 
-    expect(parseProjectConfig({name: 'life', services})).toMatchObject({
+    expect(parseProjectConfig({name: 'life', resources: RESOURCES, services})).toMatchObject({
       errors: [{message: expect.stringMatching(/^A variable name/)}],
     });
   });
@@ -283,7 +294,7 @@ describe('services', () => {
   it('has no folder in the workspace when it is left out', () => {
     const services = [service({mounts: [{path: '/run'}]})];
 
-    expect(parseProjectConfig({name: 'life', services})).toMatchObject({
+    expect(parseProjectConfig({name: 'life', resources: RESOURCES, services})).toMatchObject({
       config: {services: [{mounts: [{path: '/run', folder: null}]}]},
     });
   });
@@ -399,7 +410,7 @@ it('reports the path of every duplicate', () => {
 
 it('drops unknown fields from responses, so older CLIs accept newer ones', () => {
   const project: Project = {
-    ...ProjectConfigSchema.parse({name: 'life', repos: [repo()]}),
+    ...ProjectConfigSchema.parse({name: 'life', resources: RESOURCES, repos: [repo()]}),
     id: '0197f3a0-0000-7000-8000-000000000000',
     preparedAt: null,
     prepareError: null,

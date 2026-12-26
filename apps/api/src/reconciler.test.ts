@@ -1,4 +1,4 @@
-import {ProjectConfigSchema, type WorkspaceState} from '@sofa/contract';
+import type {WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -7,7 +7,7 @@ import {
   FakeCluster,
   type TestManager,
 } from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -46,8 +46,8 @@ beforeEach(async () => {
   onSlotsFreed = vi.fn(async () => undefined);
   manager = createTestManager(database, cluster, {onWorkspaceFailed});
   reconciler = createReconciler();
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
-  await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
+  await createProject(database, projectConfig({name: 'life'}));
+  await createProject(database, projectConfig({name: 'watch_club'}));
 });
 
 afterEach(async () => {
@@ -88,7 +88,7 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
 }
 
 function addPvc(id: string, changes?: Partial<ClusterPvc>): ClusterPvc {
-  return cluster.addPvc(buildPvc({...WORKSPACE, id}, RUNTIME), changes);
+  return cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME), changes);
 }
 
 /** Changes the time at which a workspace last changed. */

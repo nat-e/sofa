@@ -1,6 +1,7 @@
-import {ProjectConfigSchema, type WorkspaceReport} from '@sofa/contract';
+import type {WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject} from './project-store.ts';
@@ -36,7 +37,7 @@ beforeEach(async () => {
   onWorkspaceWaiting = vi.fn<OnWorkspaceWaiting>();
   await createProject(
     database,
-    ProjectConfigSchema.parse({name: 'life', previews: [{name: 'web', port: 5173}]}),
+    projectConfig({name: 'life', previews: [{name: 'web', port: 5173}]}),
   );
   await createWorkspace(database, {project: 'life', name: 'taxes'});
   await fillSlots(database, async (_transaction, workspace) => {
