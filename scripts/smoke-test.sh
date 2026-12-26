@@ -66,6 +66,20 @@ job=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{prin
 "$sofa" schedules rm "$project/morning"
 [[ $("$sofa" schedules --project "$project") == "No schedules." ]]
 
+# The pauses and the limit, which also change the cached status
+"$sofa" settings --max-large 3 | grep --quiet "^Max large workspaces:  3$"
+"$sofa" pause
+"$sofa" status | grep "^Paused: *yes$"
+if "$sofa" new "$project"; then
+  echo "No workspace must be created while Sofa is paused" >&2
+  exit 1
+fi
+"$sofa" resume
+"$sofa" pause "$project"
+"$sofa" projects | grep --quiet "^$project .* yes "
+"$sofa" resume "$project"
+"$sofa" settings --max-large 4 --json | grep --quiet '"paused": false'
+
 # The public listener knows the preview's address, but its workspace does not run
 url=$("$sofa" urls "$project-hi" | awk '/^web /{print $3}')
 [[ $url =~ ^https://web-[0-9a-f]{32}\.preview\.example$ ]]
