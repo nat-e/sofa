@@ -157,6 +157,7 @@ const POD: ClusterPod = {
   podIp: '10.0.0.1',
   reason: null,
   message: null,
+  unschedulableMessage: null,
   pvcClaimNames: [],
   ...withContainer('none', {}),
 };
@@ -493,6 +494,32 @@ it.each([
     );
   }
 });
+
+it.each([
+  [290 * SECOND, 'starting', null],
+  [
+    310 * SECOND,
+    'failed',
+    'Not scheduled within 5 minutes: 0/3 nodes are available: 1 Insufficient memory.',
+  ],
+])(
+  'gives a pod without a server that is %i ms old the state %s',
+  async (age, state, failureReason) => {
+    const id = await addWorkspace('taxes', 'starting', {
+      createdAt: ago(age),
+      phase: 'Pending',
+      unschedulableMessage: '0/3 nodes are available: 1 Insufficient memory.',
+      initContainers: [],
+      containers: [],
+    });
+
+    await reconciler.reconcileOnce();
+
+    expect(await findWorkspace(database, id)).toMatchObject({state, failureReason});
+    expect(cluster.pods.has(`ws-${id}`)).toBe(state === 'starting');
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
+  },
+);
 
 describe('a retried workspace', () => {
   /** Retries a workspace, and gives it a slot. */

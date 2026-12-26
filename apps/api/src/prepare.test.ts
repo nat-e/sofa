@@ -855,6 +855,52 @@ describe('a prepare that ends', () => {
     expect(cluster.pods.size).toBe(0);
   });
 
+  describe('after its pod has waited for a server for over 31 minutes', () => {
+    beforeEach(async () => {
+      await setColumns({preparingStartedAt: ago(45 * MINUTE)});
+      cluster.changePod(`prep-${runId}`, {
+        createdAt: ago(45 * MINUTE),
+        phase: 'Pending',
+        unschedulableMessage: '0/3 nodes are available: 1 Insufficient memory.',
+      });
+      await reconciler.reconcileOnce();
+      expect(await readProject()).toMatchObject({prepareState: 'running'});
+    });
+
+    it('succeeds once it got one', async () => {
+      cluster.changePod(`prep-${runId}`, {phase: 'Running', unschedulableMessage: null});
+      await finishSetup(runId);
+
+      await reconciler.reconcileOnce();
+
+      expect(await readRow()).toMatchObject({preparedRunId: runId, prepareError: null});
+    });
+
+    it('ends when the project is edited, and another one starts', async () => {
+      await createProject(database, {...WATCH_CLUB, name: 'other'});
+      await requestPrepare(database, 'other', {fresh: false});
+      expect((await fill()).prepares).toEqual([]);
+
+      await request('PUT', 'watch_club', WATCH_CLUB);
+
+      expect(cluster.pods.has(`prep-${runId}`)).toBe(false);
+      expect((await fill()).prepares).toHaveLength(1);
+      expect(onPrepareFailed).not.toHaveBeenCalled();
+    });
+  });
+
+  it('fails when Kubernetes stops its pod at the limit, and keeps the previous copy', async () => {
+    cluster.changePod(`prep-${runId}`, {phase: 'Failed', reason: 'DeadlineExceeded'});
+
+    await reconciler.reconcileOnce();
+
+    expect(await readRow()).toMatchObject({
+      preparedRunId: OLD_RUN_ID,
+      preparedAt,
+      prepareError: 'Prepare did not finish within 30 minutes',
+    });
+  });
+
   it('fails when its pod is missing for 3 minutes', async () => {
     cluster.losePod(`prep-${runId}`);
     await reconciler.reconcileOnce();

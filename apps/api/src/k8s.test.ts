@@ -250,6 +250,7 @@ describe('reading', () => {
     podIp: null,
     reason: null,
     message: null,
+    unschedulableMessage: null,
     initContainers: [],
     containers: [],
     pvcClaimNames: [],
@@ -316,6 +317,28 @@ describe('reading', () => {
     expect(requests).toMatchObject([
       {method: 'GET', url: `/api/v1/namespaces/sofa-workspaces/pods/${NAME}`, body: ''},
     ]);
+  });
+
+  it.each<[string, string, object, string | null]>([
+    ['fits on no server', 'Pending', {}, '0/3 nodes are available'],
+    ['fits on no server, without a message', 'Pending', {message: undefined}, 'Unschedulable'],
+    ['is on a server', 'Pending', {status: 'True', reason: undefined}, null],
+    ['waits for something else', 'Pending', {reason: 'SchedulingGated'}, null],
+    ['has another condition', 'Pending', {type: 'Ready'}, null],
+    ['has failed since', 'Failed', {}, null],
+  ])('tells whether a pod %s', async (_name, phase, changes, unschedulableMessage) => {
+    const cluster = await connect();
+    const condition = {
+      type: 'PodScheduled',
+      status: 'False',
+      reason: 'Unschedulable',
+      message: '0/3 nodes are available',
+      ...changes,
+    };
+    const conditions = [{type: 'PodReadyToStartContainers', status: 'False'}, condition];
+    answerStatus(200, {metadata, spec: {}, status: {phase, conditions}});
+
+    expect(await cluster.getPod(NAME)).toEqual({...emptyPod, phase, unschedulableMessage});
   });
 
   it('returns null for a pod that is missing', async () => {

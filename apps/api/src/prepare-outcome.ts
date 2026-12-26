@@ -8,8 +8,6 @@ import {PREPARE_CONTAINER_NAME, PREPARE_INIT_CONTAINER_NAME} from './workspace-m
 
 /** The time a prepare can lack a pod: more than its job needs to survive a crash. */
 const POD_CREATION_TIMEOUT_MS = 180_000;
-/** The time a prepare can take: a minute more than Kubernetes gives its pod. */
-const PREPARE_TIMEOUT_MS = 1_860_000;
 
 /**
  * The exit codes of a service that stopped by itself when asked to: 130 and 143 are those of a
@@ -22,8 +20,9 @@ export type PrepareOutcome =
   {state: 'running'} | {state: 'succeeded'} | {state: 'failed'; reason: string};
 
 /**
- * Returns the outcome of a prepare that has run for `elapsedMs`, from its pod, or null without one.
- * It only succeeds if its setup did, and if every service then stopped cleanly.
+ * Returns the outcome of a prepare that got its slot `elapsedMs` ago, from its pod, or null without
+ * one. It only succeeds if its setup did, and if every service then stopped cleanly. It has no time
+ * limit while its pod waits for room on a server: Kubernetes limits it from then on.
  */
 export function judgePrepare(pod: ClusterPreparePod | null, elapsedMs: number): PrepareOutcome {
   if (pod?.phase === 'Succeeded') {
@@ -38,9 +37,6 @@ export function judgePrepare(pod: ClusterPreparePod | null, elapsedMs: number): 
     reason = describePodFailure(pod);
   } else {
     reason = findFatalProblem(pod);
-  }
-  if (reason === null && elapsedMs > PREPARE_TIMEOUT_MS) {
-    reason = 'Prepare did not finish within 30 minutes';
   }
   return reason === null ? {state: 'running'} : {state: 'failed', reason};
 }
