@@ -52,14 +52,45 @@ interface WorkspaceToolsOptions {
 }
 
 /**
- * Makes a registry answer all of `WORKSPACE_TOOLS`. They only see and change the project of the
+ * Returns what `answer` says to a call, or why the call is refused: its arguments are invalid, or
+ * `answer` throws an error that the agent can act on.
+ */
+export async function answerCall<Input extends z.ZodType>(
+  input: Input,
+  args: Record<string, unknown>,
+  answer: (value: z.infer<Input>) => Promise<Answer>,
+): Promise<PrivateToolResult> {
+  const parsed = input.safeParse(args);
+  if (!parsed.success) {
+    const problems = validationDetails(parsed.error).map(({path, message}) =>
+      path === '' ? message : `${path}: ${message}`,
+    );
+    return refuse('VALIDATION_ERROR', problems.join('\n'));
+  }
+  try {
+    const {text, logFields} = await answer(parsed.data);
+    return {
+      content: [{type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)}],
+      logFields: {...logFields, outcome: 'OK'},
+    };
+  } catch (error) {
+    const code = refusalCode(error);
+    if (code === null || !(error instanceof Error)) {
+      throw error;
+    }
+    return refuse(code, error.message);
+  }
+}
+
+/**
+ * Makes a registry answer all of `WORKSPACE_TOOLS` but the one for proposals, which
+ * `createProposeWorkspaceTool` returns. They only see and change the project of the
  * workspace that calls them: another project's workspace or schedule is like one that does not exist.
  */
 export function registerWorkspaceTools(
   registry: PrivateToolRegistry,
   {database, workspaces, schedules}: WorkspaceToolsOptions,
 ): void {
-  /** Adds a tool, whose errors that the agent can act on become its answer. */
   function register<Input extends z.ZodType>(
     {name, input}: ToolDefinition<Input>,
     answer: (value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
@@ -67,28 +98,7 @@ export function registerWorkspaceTools(
     registry.register({
       name,
       providerSlug: WORKSPACE_TOOLS_PROVIDER,
-      async execute(args, caller) {
-        const parsed = input.safeParse(args);
-        if (!parsed.success) {
-          const problems = validationDetails(parsed.error).map(({path, message}) =>
-            path === '' ? message : `${path}: ${message}`,
-          );
-          return refuse('VALIDATION_ERROR', problems.join('\n'));
-        }
-        try {
-          const {text, logFields} = await answer(parsed.data, caller);
-          return {
-            content: [{type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)}],
-            logFields: {...logFields, outcome: 'OK'},
-          };
-        } catch (error) {
-          const code = refusalCode(error);
-          if (code === null || !(error instanceof Error)) {
-            throw error;
-          }
-          return refuse(code, error.message);
-        }
-      },
+      execute: (args, caller) => answerCall(input, args, value => answer(value, caller)),
     });
   }
 
@@ -210,7 +220,8 @@ function refusalCode(error: unknown): string | null {
   return error instanceof InvalidCronError ? 'VALIDATION_ERROR' : null;
 }
 
-function refuse(code: string, reason: string): PrivateToolResult {
+/** Returns the answer to a call that is refused, for the reason with this code. */
+export function refuse(code: string, reason: string): PrivateToolResult {
   return {
     content: [{type: 'text', text: truncate(`${code}: ${reason}`, MAX_ANSWER_LENGTH)}],
     isError: true,

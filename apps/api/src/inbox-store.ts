@@ -95,11 +95,12 @@ async function listFailedWorkspaces(client: Client): Promise<InboxItem[]> {
 async function listProposedWorkspaces(client: Client): Promise<InboxItem[]> {
   const rows = await selectWorkspaces(client)
     .where({state: 'proposed'})
-    .select('id', 'name', 'kind', 'prompt', 'createdAt')
+    .select('id', 'name', 'kind', 'proposalSummary', 'prompt', 'createdAt')
     .all();
   return rows.map(row => {
     const firstLine = row.prompt?.split(/[\r\n]/).find(line => toDetail(line) !== null);
-    return workspaceItem('workspace_proposed', row, toDetail(firstLine), row.createdAt);
+    const detail = toDetail(row.proposalSummary ?? firstLine);
+    return workspaceItem('workspace_proposed', row, detail, row.createdAt);
   });
 }
 

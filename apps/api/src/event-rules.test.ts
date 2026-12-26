@@ -17,7 +17,11 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {TriggerPausedEvent} from './trigger-failures.ts';
-import {completeJob, createWorkspace, markWorkspaceFailed} from './workspace-store.ts';
+import {
+  completeAutonomousWorkspace,
+  createWorkspace,
+  markWorkspaceFailed,
+} from './workspace-store.ts';
 
 const RULE = {project: 'life', source: 'linear', eventType: 'issue.created', prompt: 'Look'};
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
@@ -256,7 +260,7 @@ describe('the failures of the workspaces of a rule', () => {
     await fail(await start());
     const id = await start();
 
-    await completeJob(database, {id, tokenHash: id});
+    await completeAutonomousWorkspace(database, {id, tokenHash: id});
 
     expect(await list()).toMatchObject([{paused: false, failuresInARow: 0}]);
   });

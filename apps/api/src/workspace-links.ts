@@ -17,9 +17,7 @@ export async function insertLinksTx(
   links: readonly WorkspaceLinkInput[],
 ): Promise<WorkspaceLink[]> {
   const inserted: WorkspaceLink[] = [];
-  // In the same order everywhere, as two transactions with the same links could wait for each other
-  const sortedLinks = links.toSorted((a, b) => (refOf(a) < refOf(b) ? -1 : 1));
-  for (const {source, externalId} of sortedLinks) {
+  for (const {source, externalId} of inLockOrder(links)) {
     try {
       const row = await tx.orm.public.WorkspaceLink.create({workspaceId, source, externalId});
       inserted.push(toWorkspaceLink(row));
@@ -35,6 +33,15 @@ export async function insertLinksTx(
     }
   }
   return inserted;
+}
+
+/**
+ * Returns the links by source, then external ID, each once. All transactions write rows about several of
+ * them in this order, as two could otherwise wait for each other.
+ */
+export function inLockOrder(links: readonly WorkspaceLinkInput[]): WorkspaceLinkInput[] {
+  const byRef = new Map(links.map(link => [refOf(link), link]));
+  return [...byRef.entries()].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([, link]) => link);
 }
 
 /**
@@ -75,11 +82,30 @@ export async function closeLinkTx(
   return row && toWorkspaceLink(row);
 }
 
-/** Closes the links of a workspace that the caller has just archived. */
-export async function closeLinksOfTx(tx: Transaction, workspaceId: string): Promise<void> {
-  await tx.orm.public.WorkspaceLink.where({workspaceId, closedAt: null}).updateAndCount({
-    closedAt: new Date(),
-  });
+/**
+ * Closes the open links of a workspace that the caller has locked, as it has ended. Returns what they
+ * were about.
+ */
+export async function closeLinksOfTx(
+  tx: Transaction,
+  workspaceId: string,
+): Promise<WorkspaceLinkInput[]> {
+  return tx.orm.public.WorkspaceLink.where({workspaceId, closedAt: null})
+    .select('source', 'externalId')
+    .updateAll({closedAt: new Date()});
+}
+
+/** Gives the open links of a workspace to another one. The caller must have locked the first. */
+export async function moveLinksTx(
+  tx: Transaction,
+  fromWorkspaceId: string,
+  toWorkspaceId: string,
+): Promise<void> {
+  // In one statement, so that no event can come between and find neither
+  await tx.orm.public.WorkspaceLink.where({
+    workspaceId: fromWorkspaceId,
+    closedAt: null,
+  }).updateAndCount({workspaceId: toWorkspaceId});
 }
 
 /** Returns whether a query failed because a link to the same thing is open. */

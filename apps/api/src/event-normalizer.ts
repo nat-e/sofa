@@ -659,8 +659,8 @@ export function formatEventMessage(event: NormalizedEvent): string {
   return text.replaceAll('\0', '').slice(0, MAX_MESSAGE_LENGTH).toWellFormed();
 }
 
-/** Returns a text as one line, so that it cannot add another field to the message. */
-function toFieldLine(text: string): string {
+/** Returns the start of a text as one line, so that it cannot add another field to a message. */
+export function toFieldLine(text: string): string {
   return text
     .replaceAll(/[\s\p{Cc}]+/gu, ' ')
     .trim()

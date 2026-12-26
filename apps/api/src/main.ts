@@ -24,6 +24,7 @@ import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import {createProposeWorkspaceTool, TriageManager} from './triage-manager.ts';
 import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -229,10 +230,18 @@ const schedules = new ScheduleManager({
   boss,
   onWorkspaceQueued: () => workspaces.requestSchedule(),
 });
-const events = new EventRouter({database, workspaces, self: selfIdentity});
+const triages = new TriageManager({
+  database,
+  onWorkspaceQueued: () => workspaces.requestSchedule(),
+  onWorkspaceProposed({workspaceName, projectName}) {
+    alerter.notify({kind: 'workspace_proposed', workspaceName, projectName});
+  },
+});
+const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHandler: triages});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
 registerWorkspaceTools(privateTools, {database, workspaces, schedules});
+privateTools.register(createProposeWorkspaceTool(triages));
 const reconciler = new Reconciler({
   database,
   cluster,

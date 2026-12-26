@@ -2,12 +2,16 @@ import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
   isAutonomousKind,
+  ProjectNameSchema,
+  validationDetails,
   WorkspaceLinkInputSchema,
   type WorkspaceListResponse,
+  WorkspaceStateSchema,
   type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import type {ContentfulStatusCode} from 'hono/utils/http-status';
+import {z} from 'zod';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {buildPreviewUrls} from './preview-url.ts';
@@ -20,12 +24,19 @@ import {
 } from './sync.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
 import {
+  dismissWorkspace,
   findWorkspace,
   findWorkspacePreviews,
   linkWorkspace,
   listWorkspaces,
   unlinkWorkspace,
 } from './workspace-store.ts';
+
+/** The filters of `GET /v1/workspaces`. A `state` counts more than `includeArchived`. */
+const WorkspaceQuerySchema = z.object({
+  state: WorkspaceStateSchema.optional(),
+  project: ProjectNameSchema.optional(),
+});
 
 /**
  * Returns the routes that read workspaces, change their state, sync them, send them messages, link them
@@ -51,8 +62,12 @@ export function createWorkspaceRoutes(
 
   app.get('/', async c => {
     const includeArchived = c.req.query('includeArchived') === 'true';
+    const query = WorkspaceQuerySchema.safeParse(c.req.query());
+    if (!query.success) {
+      return invalidBody(c, 'Invalid query', validationDetails(query.error));
+    }
     const workspaces: WorkspaceListResponse = {
-      workspaces: await listWorkspaces(database, {includeArchived}),
+      workspaces: await listWorkspaces(database, {includeArchived, ...query.data}),
     };
     return c.json(workspaces);
   });
@@ -163,6 +178,18 @@ export function createWorkspaceRoutes(
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
     return c.json(await syncs.requestSync(id, name));
+  });
+
+  app.post('/:idOrName/approve', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.approve(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/dismiss', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await dismissWorkspace(database, idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
   });
 
   app.post('/:idOrName/retry', async c => {

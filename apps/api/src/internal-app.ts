@@ -1,5 +1,6 @@
 import {
   GitCredentialRequestSchema,
+  isAutonomousKind,
   PodCommandResultSchema,
   type WorkspaceMessageListResponse,
   WorkspaceReportSchema,
@@ -60,7 +61,7 @@ interface InternalAppOptions {
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   syncs: WorkspaceSyncCoordinator;
-  /** The manager that ends the scheduled jobs. */
+  /** The manager that ends the scheduled jobs and triages. */
   workspaces: WorkspaceManager;
   /** Does nothing by default. */
   onWorkspaceWaiting?: OnWorkspaceWaiting;
@@ -130,8 +131,10 @@ export function createInternalApp({
     }
     const workspace = c.get('workspace');
     const {jobResult} = body.value;
-    if (jobResult && workspace.kind !== 'job') {
-      const details = [{path: 'jobResult', message: 'Only a scheduled job has a result'}];
+    if (jobResult && !isAutonomousKind(workspace.kind)) {
+      const details = [
+        {path: 'jobResult', message: 'Only a scheduled job or a triage has a result'},
+      ];
       return invalidBody(c, 'Invalid report', details);
     }
     const isRecorded = jobResult

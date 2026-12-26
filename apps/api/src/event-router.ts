@@ -30,7 +30,9 @@ export interface RuleMatch {
 /** The result of a match, which counts once the transaction is committed. */
 export type EventRuleHandlerResult =
   | {action: 'queued_triage'; workspaceId: string; afterCommit?: AfterCommit}
-  | {action: 'logged_only'; afterCommit?: AfterCommit};
+  | {action: 'logged_only'; afterCommit?: AfterCommit}
+  /** Nothing happens, for the reason with this code. */
+  | {action: 'ignored'; reason: string};
 
 /** A listener that reacts to the events that match a rule. */
 export interface EventRuleHandler {
@@ -200,21 +202,29 @@ export class EventRouter {
   /** Gives an event to the handler for each rule that it matches, at most one for each project. */
   private async applyRules(tx: Transaction, event: NormalizedEvent): Promise<Routing> {
     const afterCommit: AfterCommit[] = [];
-    let first: Routing | undefined;
+    const routings: Routing[] = [];
     for (const rule of await matchEventRulesTx(tx, event)) {
       const {projectId} = rule;
       const result = await this.ruleHandler.handleMatchedRule(tx, {rule, event, projectId});
+      if (result.action === 'ignored') {
+        routings.push({outcome: 'ignored', reason: result.reason});
+        continue;
+      }
       if (result.afterCommit) {
         afterCommit.push(result.afterCommit);
       }
-      // The answer only has room for one: the first triage, or else the first match
-      if (result.action === 'queued_triage' && first?.outcome !== 'queued_triage') {
-        const {workspaceId} = result;
-        first = {outcome: 'queued_triage', workspaceId, ruleId: rule.id};
-      }
-      first ??= {outcome: 'matched_rule', ruleId: rule.id};
+      routings.push(
+        result.action === 'queued_triage'
+          ? {outcome: 'queued_triage', workspaceId: result.workspaceId, ruleId: rule.id}
+          : {outcome: 'matched_rule', ruleId: rule.id},
+      );
     }
-    return {...(first ?? {outcome: 'no_match'}), afterCommit};
+    // The answer only has room for one: the first triage, or else the first match
+    const answer =
+      routings.find(({outcome}) => outcome === 'queued_triage') ??
+      routings.find(({outcome}) => outcome === 'matched_rule') ??
+      routings[0];
+    return {...(answer ?? {outcome: 'no_match'}), afterCommit};
   }
 }
 
