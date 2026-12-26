@@ -3,7 +3,7 @@ import type { Contract as Start } from '../../snapshots/15e6ecacd7fdc7963fa910d5
 import startContract from '../../snapshots/15e6ecacd7fdc7963fa910d5837471bd6b35c1b73888c51d3d928aab1af9dab0/contract.json' with { type: 'json' };
 import type { Contract as End } from '../../snapshots/672ac951452434dbb1d563a30695a1752be37e15e758d15fee03923ac3432582/contract';
 import endContract from '../../snapshots/672ac951452434dbb1d563a30695a1752be37e15e758d15fee03923ac3432582/contract.json' with { type: 'json' };
-import type { WhereFilter } from '@prisma/orm-family-sql/builder/types';
+import type { WhereFilter } from '@prisma/orm-postgres/builder/types';
 import { Migration, MigrationCLI, col } from '@prisma/orm-postgres/migration';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
