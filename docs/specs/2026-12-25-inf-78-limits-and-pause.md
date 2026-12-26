@@ -37,9 +37,10 @@ flowchart LR
   EVT["Event router (INF-75)\nsendMessage(source: 'event')"] --> WMGR
 
   subgraph cp ["apps/api (Node 26)"]
-    PRIV --> SSTORE["settings-store.ts\ngetOrCreate · updateSettings"]
-    PRIV --> PSTORE["project-store.ts\nsetProjectPaused"]
-    SSTORE & PSTORE -->|"on unpause / limit raise"| WMGR["WorkspaceManager\nrequestSchedule · sendMessage · wake · connect"]
+    PRIV --> WMGR["WorkspaceManager\nupdateSettings · setProjectPaused · sendMessage · wake · connect\nrequestSchedule on unpause / limit raise"]
+    PRIV -->|"reads"| SSTORE
+    WMGR --> SSTORE["settings-store.ts\ngetOrCreate · updateSettings"]
+    WMGR --> PSTORE["project-store.ts\nsetProjectPaused"]
     WMGR --> WSTORE["workspace-store.ts\nautoWakesInARow · OnWorkspaceWakeLimit"]
     INT["internal-app.ts (:8082)\nPOST /internal/report"] -->|"userActivity: true resets streak"| WSTORE
     REC["Reconciler\n2h timeout for job & triage"] --> WSTORE
@@ -53,9 +54,9 @@ flowchart LR
 | Module / Path | Owns | Must not |
 | --- | --- | --- |
 | `packages/contract` (`settings.ts`, `limits.ts`, `workspace.ts`) | `Settings` & `UpdateSettingsRequest` schemas, `MAX_AUTO_WAKES_IN_A_ROW`, additive `userActivity` / `autoWakesInARow` / `autoWakeLimitedAt` | Import Node/HTTP/Prisma; break `MIN_CLI_VERSION = '0.2.0'` |
-| `apps/api/src/settings-store.ts` & `private-app.ts` | Reusing `@sofa/contract`'s `Settings`, atomic `FOR UPDATE` `updateSettings()`, `GET/PATCH /v1/settings`, triggering `requestSchedule()` on unpause or raised `maxLargeWorkspaces` | Duplicate `Settings` type; kill active workspaces when paused or lowered |
-| `apps/api/src/project-store.ts` & `project-routes.ts` | Atomic `FOR UPDATE` `setProjectPaused()`, idempotent `POST /v1/projects/:name/{pause,resume}`, `requestSchedule()` on resume & non-paused `PUT` | Mutate repos, services, previews, or prepare metadata on pause/resume |
-| `apps/api/src/workspace-store.ts` & `workspace-manager.ts` | `MessageSource` (`'user' \| 'event'`) on `sendMessage`, 5-wake check returning wake disposition, `OnWorkspaceWakeLimit`, user-interaction streak reset, `Settings` read inside `fillSlots()`'s locked tx | Reset `autoWakesInARow` on Pi-only `activity: true`, on `sleepIfIdle`, or on idempotent `POST /sleep` for already-`asleep`/`sleeping` workspaces; drop messages when wake-limited |
+| `apps/api/src/settings-store.ts` & `private-app.ts` | Reusing `@sofa/contract`'s `Settings`, atomic `FOR UPDATE` `updateSettings()`, `GET/PATCH /v1/settings` | Duplicate `Settings` type; kill active workspaces when paused or lowered |
+| `apps/api/src/project-store.ts` & `project-routes.ts` | Atomic `FOR UPDATE` `setProjectPaused()`, idempotent `POST /v1/projects/:name/{pause,resume}` | Mutate repos, services, previews, or prepare metadata on pause/resume |
+| `apps/api/src/workspace-store.ts` & `workspace-manager.ts` | `MessageSource` (`'user' \| 'event'`) on `sendMessage`, 5-wake check, `OnWorkspaceWakeLimit`, `requestSchedule()` on unpause, raised `maxLargeWorkspaces`, resume & non-paused `PUT`, user-interaction streak reset, `Settings` read inside `fillSlots()`'s locked tx | Reset `autoWakesInARow` on Pi-only `activity: true`, on `sleepIfIdle`, or on idempotent `POST /sleep` for already-`asleep`/`sleeping` workspaces; drop messages when wake-limited |
 | `apps/api/src/workspace-manifests.ts` & `reconciler.ts` | `isAutonomousKind(kind)` across all of `buildPod()` (`restartPolicy: 'Never'`, `activeDeadlineSeconds: 7200`, native sidecars, no SSH), shared `autonomousTimeoutMessage(kind)`, idle-sleep exemption | Leave `triage` services as regular containers under `restartPolicy: 'Never'` |
 | `packages/pod/src/agent.ts` | Baselining `lastSeenInputSec` on first non-null `readActivitySec()` (`hasInput = false`), emitting `userActivity: true` strictly on later advances | Emit `userActivity: true` from initial tmux session creation epoch or `hasActiveTab` |
 | `apps/cli` (`cli.ts`, `api.ts`, `cache.ts`) | `sofa pause`, `sofa resume`, `sofa settings`, `statusCache.patch()` | Duplicate pause flags (`--off`/`--resume`) or talk to Postgres/K8s |
@@ -86,9 +87,9 @@ Strictly additive (`MIN_CLI_VERSION = '0.2.0'`):
 | `POST /v1/projects/:name/pause` | — | `200` `Project` (idempotent) | `404 NOT_FOUND`, `426`, `503` |
 | `POST /v1/projects/:name/resume` | — | `200` `Project` (idempotent) | `404 NOT_FOUND`, `426`, `503` |
 
-- **`updateSettings(database, patch)`:** ensures singleton `id = 1`, locks `FOR UPDATE`, applies defined fields, returns `{ previous, current }`; post-commit triggers `workspaces.requestSchedule()` when unpaused or when `!current.paused && current.maxLargeWorkspaces > previous.maxLargeWorkspaces`.
+- **`updateSettings(database, patch)`:** ensures singleton `id = 1`, locks `FOR UPDATE`, applies defined fields, returns `{ previous, current }`; post-commit, `WorkspaceManager.updateSettings(changes)` calls `requestSchedule()` when unpaused or when `!current.paused && current.maxLargeWorkspaces > previous.maxLargeWorkspaces`.
 - **`fillSlots()`:** reads `Settings` **inside** its `pg_advisory_xact_lock` transaction (closing the read race with `PATCH /v1/settings`).
-- **`setProjectPaused(database, name, paused)`:** validates `name` with `ProjectNameSchema` (`null` -> `404`), locks `Project FOR UPDATE`, updates `paused` if changed, reloads via `readProject(tx, name)`. `POST /:name/resume` calls `workspaces.requestSchedule()` when `wasPaused`, and `WorkspaceManager.replaceProject()` does so on `PUT /:name` when `!project.paused` (no `onProjectUnblocked` callback: the routes already have the `WorkspaceManager`).
+- **`setProjectPaused(database, name, paused)`:** validates `name` with `ProjectNameSchema` (`null` -> `404`), locks `Project FOR UPDATE`, updates `paused` if changed, reloads via `readProject(tx, name)`. `WorkspaceManager.setProjectPaused(name, paused)` calls `requestSchedule()` when a pause ended, and `WorkspaceManager.replaceProject()` does so on `PUT /:name` when `!project.paused` (no `onProjectUnblocked` callback: the routes delegate to the `WorkspaceManager`).
 - **Event wake-limit enforcement (`sendMessage` & user streak resets):**
   - `sendMessage(idOrName, text, { source?: 'user' | 'event' })` (private HTTP `POST /messages` always passes `source: 'user'`; INF-75 event router passes `source: 'event'`).
   - Inside `createMessage`'s `FOR UPDATE` transaction:

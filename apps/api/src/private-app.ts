@@ -15,7 +15,7 @@ import {createProjectRoutes} from './project-routes.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
-import {getOrCreateSettings, updateSettings} from './settings-store.ts';
+import {getOrCreateSettings} from './settings-store.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
@@ -76,13 +76,7 @@ export function createPrivateApp({
     if (!body.ok) {
       return invalidBody(c, 'Invalid settings', body.errors);
     }
-    const {previous, current} = await updateSettings(database, body.value);
-    const hasMoreSlots =
-      previous.paused || current.maxLargeWorkspaces > previous.maxLargeWorkspaces;
-    if (!current.paused && hasMoreSlots) {
-      await workspaces.requestSchedule();
-    }
-    return c.json(current);
+    return c.json(await workspaces.updateSettings(body.value));
   });
   app.get('/v1/inbox', async c =>
     c.json({items: await listInbox(database)} satisfies InboxResponse),

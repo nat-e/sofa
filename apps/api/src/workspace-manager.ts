@@ -5,6 +5,8 @@ import {
   type PrepareProjectRequest,
   type Project,
   type ProjectConfig,
+  type Settings,
+  type UpdateSettingsRequest,
   WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceConnectResponse,
@@ -32,8 +34,9 @@ import {
   requestPrepare,
   type StartingPrepare,
 } from './prepare-store.ts';
-import {findProject, replaceProject} from './project-store.ts';
+import {findProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
+import {updateSettings} from './settings-store.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -431,6 +434,36 @@ export class WorkspaceManager {
     }
     return result?.project ?? null;
   }
+  /**
+   * Pauses a project, or ends its pause, after which what waited can start. Returns the project, or
+   * null if there is none with this name.
+   *
+   * @throws {DatabaseUnavailableError}
+   */
+  async setProjectPaused(name: string, paused: boolean): Promise<Project | null> {
+    const result = await setProjectPaused(this.database, name, paused);
+    if (result?.wasPaused && !paused) {
+      await this.requestSchedule();
+    }
+    return result?.project ?? null;
+  }
+
+  /**
+   * Changes the given settings, after which what waited for the end of a pause or a higher limit can
+   * start. Returns all settings.
+   *
+   * @throws {DatabaseUnavailableError}
+   */
+  async updateSettings(changes: UpdateSettingsRequest): Promise<Settings> {
+    const {previous, current} = await updateSettings(this.database, changes);
+    const hasMoreSlots =
+      previous.paused || current.maxLargeWorkspaces > previous.maxLargeWorkspaces;
+    if (!current.paused && hasMoreSlots) {
+      await this.requestSchedule();
+    }
+    return current;
+  }
+
 
   /**
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace

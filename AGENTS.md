@@ -20,7 +20,7 @@ A schedule starts workspaces of the kind `job`, which run their prompt once with
 
 A triage is like a job for `isAutonomousKind`: its pod runs once, without SSH, for at most `SOFA_JOB_TIMEOUT_MS`, and never sleeps. The API refuses to put either to sleep, message, attach to, sync or retry it.
 
-`settings-store.ts` has the global pause and the limit of large workspaces, and `Project.paused` the pause of a project. A pause only keeps workspaces, prepares and jobs from starting: those that run go on. `fillSlots` reads the settings after it got its lock. Call `requestSchedule` after each change that can free a slot.
+`settings-store.ts` has the global pause and the limit of large workspaces, and `Project.paused` the pause of a project. A pause only keeps workspaces, prepares and jobs from starting: those that run go on. `fillSlots` reads the settings after it got its lock. Change both through `WorkspaceManager`, which then looks for free slots. Call `requestSchedule` after each other change that can free a slot.
 
 The messages of events, `sendMessage` with `source: 'event'`, wake a workspace at most 5 times in a row. Then they only wait, and the first one sends an alert. Only what the user does resets the count, in `workspace-store.ts`: a wake, a message, a connection, a retry, a sleep of a running workspace, or a key press, which `sofa-agent` reports as `userActivity`. The work of Pi, `activity`, must never reset it, nor must the first time that tmux gives, which is that of its session's creation.
 

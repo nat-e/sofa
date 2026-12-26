@@ -15,7 +15,6 @@ import {
   ProjectHasWorkspacesError,
   ProjectNotPreparableError,
   ProjectPreparingError,
-  setProjectPaused,
 } from './project-store.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
@@ -78,17 +77,14 @@ export function createProjectRoutes(
 
   app.post('/:name/pause', async c => {
     const name = c.req.param('name');
-    const result = await setProjectPaused(database, name, /* paused= */ true);
-    return result ? c.json(result.project) : projectNotFound(c, name);
+    const project = await workspaces.setProjectPaused(name, /* paused= */ true);
+    return project ? c.json(project) : projectNotFound(c, name);
   });
 
   app.post('/:name/resume', async c => {
     const name = c.req.param('name');
-    const result = await setProjectPaused(database, name, /* paused= */ false);
-    if (result?.wasPaused) {
-      await workspaces.requestSchedule();
-    }
-    return result ? c.json(result.project) : projectNotFound(c, name);
+    const project = await workspaces.setProjectPaused(name, /* paused= */ false);
+    return project ? c.json(project) : projectNotFound(c, name);
   });
 
   app.post('/:name/prepare', async c => {
