@@ -13,6 +13,8 @@ const OPTIONS: BuildOptions = {
 await build({
   ...OPTIONS,
   entryPoints: {
+    'init-workspace': 'src/bin/init-workspace.ts',
+    'prepare': 'src/bin/prepare.ts',
     'boot': 'src/bin/boot.ts',
     'sofa-agent': 'src/bin/sofa-agent.ts',
     'pi-bridge/index': 'src/bin/pi-bridge.ts',

@@ -288,22 +288,11 @@ export class Agent {
       this.reloads.get(socket)?.(message);
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
-      void this.answerGitCredential(socket, {host, path});
+      void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
     } else if (!this.isReady) {
       this.isReady = true;
       this.options.onReady();
       void this.reportForever(message);
-    }
-  }
-
-  /** Answers a credential request without rejecting, as the process that asks gets the error. */
-  private async answerGitCredential(socket: Socket, request: GitCredentialRequest): Promise<void> {
-    try {
-      const credential = await this.options.controlPlane.getGitCredential(request);
-      send(socket, {ok: true, credential});
-    } catch (error) {
-      console.error('Could not get a Git credential', error);
-      send(socket, toAgentError(error));
     }
   }
 
@@ -423,6 +412,21 @@ export class Agent {
         await sleep(debounceMs);
       }
     }
+  }
+}
+
+/** Answers a credential request without rejecting, as the process that asks gets the error. */
+export async function answerCredentialRequest(
+  socket: Socket,
+  controlPlane: Pick<ControlPlaneClient, 'getGitCredential'>,
+  request: GitCredentialRequest,
+): Promise<void> {
+  try {
+    const credential = await controlPlane.getGitCredential(request);
+    send(socket, {ok: true, credential});
+  } catch (error) {
+    console.error('Could not get a Git credential', error);
+    send(socket, toAgentError(error));
   }
 }
 

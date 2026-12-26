@@ -32,6 +32,7 @@ beforeEach(() => {
   mkdirSync(home);
   mkdirSync(join(directory, 'tmp'));
   paths = {
+    volume: directory,
     repos: join(directory, 'repos'),
     home,
     tmp: join(directory, 'tmp'),
@@ -187,6 +188,91 @@ describe('repos', () => {
       setUp({repos: [{...repo(), url: `--upload-pack=touch ${directory}/pwned`}]}),
     ).rejects.toThrow();
     expect(existsSync(join(directory, 'pwned'))).toBe(false);
+  });
+});
+
+describe('a prepared copy', () => {
+  const app = () => join(paths.repos, 'app');
+  const marker = () => join(directory, '.sofa-from-prepared');
+
+  /** Leaves the volume as a clone of a copy that was prepared before the last commit. */
+  async function clonePreparedCopy(): Promise<void> {
+    writeFileSync(join(origin, '.gitignore'), 'target\n');
+    commit('removed-later', '');
+    await setUp({repos: [repo('trunk')]});
+    rmSync(join(paths.home, '.local'), {recursive: true});
+    writeFileSync(marker(), '');
+
+    mkdirSync(join(app(), 'target'));
+    writeFileSync(join(app(), 'target/binary'), 'built');
+    writeFileSync(join(app(), 'README'), 'changed by the setup');
+    rmSync(join(origin, 'removed-later'));
+    commit('README', 'second');
+  }
+
+  it('gets the latest commit on the branch, and keeps the built files', async () => {
+    await clonePreparedCopy();
+
+    await setUp({repos: [repo()], prompt: 'Fix it'});
+
+    expect(git(app(), 'branch', '--show-current')).toBe('sofa/fix');
+    expect(git(app(), 'rev-parse', 'HEAD')).toBe(git(origin, 'rev-parse', 'HEAD'));
+    expect(git(app(), 'status', '--porcelain')).toBe('');
+    expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('second');
+    expect(existsSync(join(app(), 'removed-later'))).toBe(false);
+    expect(readFileSync(join(app(), 'target/binary'), 'utf8')).toBe('built');
+    expect(existsSync(join(app(), '.git/hooks/pre-push'))).toBe(true);
+    expect(existsSync(marker())).toBe(false);
+    // Pi has not started before
+    expect(tmuxArguments()).toContain('SOFA_INITIAL_PROMPT=1');
+  });
+
+  it('follows a repo that moved, and gets one that the copy lacks', async () => {
+    await clonePreparedCopy();
+    git(app(), 'remote', 'set-url', 'origin', 'file:///missing');
+
+    await setUp({repos: [repo(), {...repo(), name: 'docs'}]});
+
+    expect(git(app(), 'remote', 'get-url', 'origin')).toBe(`file://${origin}`);
+    for (const name of ['app', 'docs']) {
+      expect(git(join(paths.repos, name), 'log', '--format=%s', '-1')).toBe('README');
+    }
+  });
+
+  it('is only used by the first start, even if Pi never started', async () => {
+    await clonePreparedCopy();
+    fakeCommand(bin, 'tmux', 'exit 1');
+    await expect(setUp({repos: [repo()]})).rejects.toThrow();
+    fakeCommand(bin, 'tmux');
+    writeFileSync(join(app(), 'committed'), 'mine');
+    git(app(), 'add', 'committed');
+    git(app(), 'commit', '--quiet', '--message=mine');
+    const head = git(app(), 'rev-parse', 'HEAD');
+    writeFileSync(join(app(), 'README'), 'not committed');
+    commit('README', 'third');
+
+    await setUp({repos: [repo()]});
+
+    expect(existsSync(join(paths.home, '.local/state/sofa/started'))).toBe(true);
+    expect(git(app(), 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('not committed');
+  });
+
+  it('is checked out again when the first start stopped halfway', async () => {
+    await clonePreparedCopy();
+    await expect(
+      setUp({repos: [repo(), {...repo(), name: 'docs', url: 'file:///missing'}]}),
+    ).rejects.toThrow('git failed');
+    expect(existsSync(marker())).toBe(true);
+    // Left by a Git that was killed
+    writeFileSync(join(app(), '.git/index.lock'), '');
+    writeFileSync(join(app(), '.git/shallow.lock'), '');
+    commit('README', 'third');
+
+    await setUp({repos: [repo()]});
+
+    expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('third');
+    expect(existsSync(marker())).toBe(false);
   });
 });
 
