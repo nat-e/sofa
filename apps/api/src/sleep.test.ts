@@ -9,7 +9,7 @@ import {
   type WorkspaceState,
 } from '@sofa/contract';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {PUBLIC_KEY} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
@@ -19,7 +19,7 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import {findWorkspace, sleepIfIdle} from './workspace-store.ts';
+import {findWorkspace, sleepIfIdle, type WorkspaceWakeLimitEvent} from './workspace-store.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -35,6 +35,7 @@ let syncs: WorkspaceSyncCoordinator;
 let revoked: string[];
 let sleepActivityCount: number;
 let onSleepActivity: () => void;
+let wakeLimits: WorkspaceWakeLimitEvent[];
 
 beforeEach(async () => {
   database = new Database(databaseUrl());
@@ -46,6 +47,7 @@ beforeEach(async () => {
   revoked = [];
   sleepActivityCount = 0;
   onSleepActivity = () => undefined;
+  wakeLimits = [];
   const onWorkspaceRevoked = (id: string) => {
     revoked.push(id);
   };
@@ -54,6 +56,10 @@ beforeEach(async () => {
     onSleepActivity() {
       sleepActivityCount++;
       onSleepActivity();
+    },
+    onWorkspaceWakeLimit(event) {
+      wakeLimits.push(event);
+      throw new Error('Not announced');
     },
   });
   reconciler = new Reconciler({
@@ -607,6 +613,49 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
   });
 });
 
+it('refuses to use a triage like a workspace of the user', async () => {
+  const {id} = await run();
+  await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
+  const before = await readRow();
+
+  const answers = [
+    await post('taxes/sleep'),
+    await post('taxes/messages', {text: 'Do it'}),
+    await post('taxes/sync'),
+    await post('taxes/retry'),
+  ];
+  await expect(manager.connect(id)).rejects.toMatchObject({
+    code: 'WORKSPACE_NOT_ATTACHABLE',
+    message: 'Workspace taxes is a triage, which nobody can attach to',
+  });
+  expect(await readRow()).toEqual(before);
+  await setState('failed');
+  answers.push(await post('taxes/retry'));
+
+  expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409, 409]);
+  const errors = await Promise.all(answers.map(async answer => (await answer.json()).error));
+  expect(errors).toEqual([
+    {
+      code: 'WORKSPACE_NOT_SLEEPABLE',
+      message: 'Workspace taxes is a triage, which cannot sleep',
+    },
+    {
+      code: 'WORKSPACE_NOT_MESSAGEABLE',
+      message: 'Workspace taxes is a triage, which cannot get messages',
+    },
+    {code: 'WORKSPACE_NOT_SYNCABLE', message: 'Workspace taxes is a triage, which cannot sync'},
+    {
+      code: 'WORKSPACE_NOT_FAILED',
+      message: 'Workspace taxes is a triage, which cannot be retried',
+    },
+    {
+      code: 'WORKSPACE_NOT_FAILED',
+      message: 'Workspace taxes is a triage, which cannot be retried',
+    },
+  ]);
+  expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
+});
+
 describe('while something is paused', () => {
   it.each(PAUSES)('nothing wakes: %s', async (code, pause) => {
     await run();
@@ -757,6 +806,219 @@ describe('messages', () => {
 
     expect(response.status).toBe(404);
     expect(await errorCode(response)).toBe('NOT_FOUND');
+  });
+});
+
+describe('events', () => {
+  /** Sends a message to the workspace `taxes` as an event does. */
+  function sendEvent(text = 'CI failed'): Promise<WorkspaceMessage | null> {
+    return manager.sendMessage('taxes', text, {source: 'event'});
+  }
+
+  /** Makes the workspace `taxes` fall asleep as if nobody used it, and waits until its pod is gone. */
+  async function fallAsleep(id: string): Promise<void> {
+    await sql.query('UPDATE "Message" SET "deliveredAt" = now()');
+    await age();
+    expect(await sleepIfIdle(database, id, new Date())).toBe(true);
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('asleep');
+  }
+
+  /** Stores that events woke the workspace `taxes` this often, and whether one more told the user. */
+  async function setAutoWakes(count: number, isLimited = false): Promise<void> {
+    await sql.query(
+      `UPDATE "Workspace" SET "autoWakesInARow" = $1,
+         "autoWakeLimitedAt" = CASE WHEN $2 THEN now() END`,
+      [count, isLimited],
+    );
+  }
+
+  it('wake a workspace 5 times in a row, then leave it asleep and tell the user once', async () => {
+    const {id} = await run();
+    for (let count = 1; count <= 5; count++) {
+      await fallAsleep(id);
+      await sendEvent();
+      await becomeReady(id);
+      // Neither the event that arrives now nor the work of Pi matters
+      await sendEvent();
+      await report(podToken(id) ?? '', {agentState: 'working', activity: true});
+      await report(podToken(id) ?? '');
+      expect(await readRow()).toMatchObject({
+        state: 'running',
+        autoWakesInARow: count,
+        autoWakeLimitedAt: null,
+      });
+    }
+    await fallAsleep(id);
+    expect(await readRow()).toMatchObject({autoWakesInARow: 5});
+    const requestSchedule = vi.spyOn(manager, 'requestSchedule');
+    const {version} = await readRow();
+
+    expect(await sendEvent('sixth')).toMatchObject({text: 'sixth', deliveredAt: null});
+    const limited = await readRow();
+    await sendEvent('seventh');
+
+    expect(limited).toMatchObject({
+      state: 'asleep',
+      autoWakesInARow: 5,
+      autoWakeLimitedAt: expect.any(Date),
+      wakeRequested: false,
+      version,
+    });
+    expect(await readRow()).toEqual(limited);
+    expect(requestSchedule).not.toHaveBeenCalled();
+    expect(wakeLimits).toEqual([
+      {
+        workspaceId: id,
+        workspaceName: 'taxes',
+        projectName: 'life',
+        occurredAt: limited.autoWakeLimitedAt,
+      },
+    ]);
+
+    expect(await (await post('taxes/wake')).json()).toMatchObject({
+      state: 'queued',
+      autoWakesInARow: 0,
+      autoWakeLimitedAt: null,
+    });
+    expect(await pendingTexts(await becomeReady(id))).toEqual(['sixth', 'seventh']);
+  });
+
+  it('count once during a sleep, whose end they do not delay', async () => {
+    await run();
+    await post('taxes/sleep');
+
+    await sendEvent();
+    const before = await readRow();
+    expect(before).toMatchObject({state: 'sleeping', wakeRequested: true, autoWakesInARow: 1});
+
+    await sendEvent();
+    expect(await readRow()).toEqual(before);
+  });
+
+  it('do not wake a workspace that still falls asleep after the limit', async () => {
+    const {id} = await run();
+    await post('taxes/sleep');
+    await setAutoWakes(5);
+    sleepActivityCount = 0;
+
+    await Promise.all([sendEvent(), sendEvent(), sendEvent()]);
+
+    expect(await readRow()).toMatchObject({state: 'sleeping', wakeRequested: false});
+    expect(sleepActivityCount).toBe(0);
+    expect(wakeLimits).toHaveLength(1);
+    expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(3);
+
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    expect(await readRow()).toMatchObject({
+      state: 'asleep',
+      autoWakesInARow: 5,
+      autoWakeLimitedAt: expect.any(Date),
+    });
+  });
+
+  it.each(PAUSES)('are refused while something is paused: %s', async (code, pause) => {
+    await run();
+    await setState('asleep');
+    await sql.query(pause);
+
+    for (const count of [0, 5]) {
+      await setAutoWakes(count);
+      await expect(sendEvent()).rejects.toMatchObject({code});
+      expect(await readRow()).toMatchObject({autoWakesInARow: count, autoWakeLimitedAt: null});
+    }
+  });
+
+  describe('can wake a workspace again after', () => {
+    let token: string;
+
+    beforeEach(async () => {
+      ({token} = await run());
+      await setAutoWakes(5, /* isLimited= */ true);
+    });
+
+    async function expectReset(): Promise<void> {
+      expect(await readRow()).toMatchObject({autoWakesInARow: 0, autoWakeLimitedAt: null});
+    }
+
+    it.each(['asleep', 'sleeping', 'running'])('a wake while %s', async state => {
+      await setState(state);
+      await post('taxes/wake');
+      await expectReset();
+    });
+
+    it.each(['asleep', 'sleeping', 'running'])('a message of the user while %s', async state => {
+      await setState(state);
+      await send('Do it');
+      await expectReset();
+    });
+
+    it('a wake during a sleep that an event ends', async () => {
+      await setState('sleeping');
+      await sql.query('UPDATE "Workspace" SET "wakeRequested" = true');
+      await post('taxes/wake');
+      await expectReset();
+    });
+
+    it('a connection', async () => {
+      await manager.connect('taxes');
+      await expectReset();
+    });
+
+    it('a retry', async () => {
+      await setState('failed');
+      await post('taxes/retry');
+      await expectReset();
+    });
+
+    it('a sleep that the user asks for', async () => {
+      await post('taxes/sleep');
+      await expectReset();
+    });
+
+    it('a key press, which also keeps the workspace awake', async () => {
+      await age();
+      await report(token, {userActivity: true});
+
+      await expectReset();
+      await reconciler.reconcileOnce();
+      expect(await stateOf()).toBe('running');
+    });
+  });
+
+  it('cannot wake a workspace again after a connection that fails', async () => {
+    const {id} = await run();
+    await setAutoWakes(5);
+    cluster.losePod(`ws-${id}`);
+
+    await expect(manager.connect('taxes')).rejects.toThrow('does not accept connections');
+
+    expect(await readRow()).toMatchObject({autoWakesInARow: 5});
+  });
+
+  it.each(['asleep', 'sleeping'])(
+    'cannot wake a workspace again after a sleep while it is %s',
+    async state => {
+      await run();
+      await setState(state);
+      await setAutoWakes(5, /* isLimited= */ true);
+      const before = await readRow();
+
+      expect((await post('taxes/sleep')).status).toBe(200);
+
+      expect(await readRow()).toEqual(before);
+    },
+  );
+
+  it('leave no limit on a workspace that is removed', async () => {
+    await run();
+    await setAutoWakes(5, /* isLimited= */ true);
+
+    await manager.remove('taxes');
+
+    expect(await readRow()).toMatchObject({autoWakeLimitedAt: null});
   });
 });
 

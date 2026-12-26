@@ -7,6 +7,17 @@ export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
 /** The purpose of a workspace: a task, a project's desk, the triage of an event or a scheduled job. */
 export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
 
+/** The kind of a workspace that works without the user, for a limited time. */
+export type AutonomousKind = 'job' | 'triage';
+
+/**
+ * Returns whether workspaces of this kind work without the user. Such a workspace runs once and ends by
+ * itself: it never falls asleep, and nobody connects to it.
+ */
+export function isAutonomousKind(kind: WorkspaceKind): kind is AutonomousKind {
+  return kind === 'job' || kind === 'triage';
+}
+
 /** The states of a workspace. */
 export const WorkspaceStateSchema = z.enum([
   'queued',
@@ -82,6 +93,10 @@ export const WorkspaceSchema = z.object({
   scheduleId: z.string().nullable().default(null),
   /** The time at which it failed or was removed, or null while it can still run. */
   endedAt: z.iso.datetime().nullable().default(null),
+  /** The times that events woke it since the user last used it. */
+  autoWakesInARow: z.number().int().default(0),
+  /** The time from which events no longer wake it, or null while they can. */
+  autoWakeLimitedAt: z.iso.datetime().nullable().default(null),
   lastActiveAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -163,6 +178,8 @@ export const WorkspaceReportSchema = z.strictObject({
     .optional(),
   /** Whether Pi is at work, which keeps the workspace active. */
   activity: z.boolean().optional(),
+  /** Whether the user pressed a key since the last report, which also keeps the workspace active. */
+  userActivity: z.boolean().optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
   /** The end of a job, which is its last report. Only a workspace of the kind `job` has one. */

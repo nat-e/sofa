@@ -170,6 +170,9 @@ const workspaces = new WorkspaceManager({
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
+  onWorkspaceWakeLimit({workspaceName, projectName}) {
+    alerter.notify({kind: 'workspace_wake_limit', workspaceName, projectName});
+  },
   prepareSchedule: {cron: SOFA_PREPARE_CRON, timezone: SOFA_PREPARE_TIMEZONE},
   onPrepareRevoked,
   onPrepareFailed,

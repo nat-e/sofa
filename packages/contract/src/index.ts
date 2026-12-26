@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {SettingsSchema} from './settings.ts';
 
 export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
@@ -22,6 +23,7 @@ export {
   type InboxResponse,
   InboxResponseSchema,
 } from './inbox.ts';
+export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
   type PrepareConfig,
   PrepareConfigSchema,
@@ -75,6 +77,12 @@ export {
   parseScheduleYaml,
 } from './schedule-yaml.ts';
 export {
+  type Settings,
+  SettingsSchema,
+  type UpdateSettingsRequest,
+  UpdateSettingsRequestSchema,
+} from './settings.ts';
+export {
   MAX_COMMAND_ERROR_LENGTH,
   type PodCommand,
   type PodCommandResult,
@@ -87,10 +95,12 @@ export {
 export {
   type AgentState,
   AgentStateSchema,
+  type AutonomousKind,
   type CreateWorkspaceMessageRequest,
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  isAutonomousKind,
   type JobResult,
   JobResultSchema,
   type PreviewUrl,
@@ -148,8 +158,7 @@ export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
-  paused: z.boolean(),
-  maxLargeWorkspaces: z.number().int().positive(),
+  ...SettingsSchema.shape,
 });
 /** The control plane's version, settings and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

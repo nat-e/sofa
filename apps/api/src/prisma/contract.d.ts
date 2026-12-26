@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'61815c18714557a289a8a4cc8cf5f948ed6da78ce92bc1079d6f3bf8e742530f'>;
+  StorageHashBase<'15e6ecacd7fdc7963fa910d5837471bd6b35c1b73888c51d3d928aab1af9dab0'>;
 export type ExecutionHash =
   ExecutionHashBase<'9ee85d632660ba5f9e145e76704dc9721ecf0c872a5a12d9ed6bc6b194e66d58'>;
 export type ProfileHash =
@@ -525,6 +525,8 @@ export namespace Models {
   };
   export type public_Workspace = {
     agentState: FieldOutputTypes['public']['Workspace']['agentState'];
+    autoWakeLimitedAt: FieldOutputTypes['public']['Workspace']['autoWakeLimitedAt'];
+    autoWakesInARow: FieldOutputTypes['public']['Workspace']['autoWakesInARow'];
     createdAt: FieldOutputTypes['public']['Workspace']['createdAt'];
     endedAt: FieldOutputTypes['public']['Workspace']['endedAt'];
     failureReason: FieldOutputTypes['public']['Workspace']['failureReason'];
@@ -1260,6 +1262,23 @@ type ContractBase = Omit<
                   readonly default: {
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/text@1', 'idle'>;
+                  };
+                  readonly many: false;
+                };
+                readonly autoWakeLimitedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly autoWakesInARow: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
                   };
                   readonly many: false;
                 };
@@ -2225,6 +2244,18 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly autoWakeLimitedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly autoWakesInARow: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -2375,6 +2406,8 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly agentState: { readonly column: 'agentState' };
+                readonly autoWakeLimitedAt: { readonly column: 'autoWakeLimitedAt' };
+                readonly autoWakesInARow: { readonly column: 'autoWakesInARow' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly endedAt: { readonly column: 'endedAt' };
                 readonly failureReason: { readonly column: 'failureReason' };

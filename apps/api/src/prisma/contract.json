@@ -1217,6 +1217,23 @@
                   "plane": "domain"
                 }
               },
+              "autoWakeLimitedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "autoWakesInARow": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -1446,6 +1463,12 @@
               "fields": {
                 "agentState": {
                   "column": "agentState"
+                },
+                "autoWakeLimitedAt": {
+                  "column": "autoWakeLimitedAt"
+                },
+                "autoWakesInARow": {
+                  "column": "autoWakesInARow"
                 },
                 "createdAt": {
                   "column": "createdAt"
@@ -2391,6 +2414,11 @@
             "Settings": {
               "checks": [
                 {
+                  "expression": "\"maxLargeWorkspaces\" >= 1",
+                  "name": "settings_max_large_positive_9d1de5e3",
+                  "prefix": "settings_max_large_positive"
+                },
+                {
                   "expression": "id = 1",
                   "name": "settings_single_row_7faf435e",
                   "prefix": "settings_single_row"
@@ -2460,6 +2488,11 @@
                   "prefix": "Workspace_state_check"
                 },
                 {
+                  "expression": "\"autoWakesInARow\" >= 0",
+                  "name": "workspace_auto_wakes_non_negative_f2806e18",
+                  "prefix": "workspace_auto_wakes_non_negative"
+                },
+                {
                   "expression": "version >= 1",
                   "name": "workspace_version_positive_c2490804",
                   "prefix": "workspace_version_positive"
@@ -2480,6 +2513,23 @@
                     "namespaceId": "public",
                     "plane": "storage"
                   }
+                },
+                "autoWakeLimitedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "autoWakesInARow": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
                 },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -2853,7 +2903,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "61815c18714557a289a8a4cc8cf5f948ed6da78ce92bc1079d6f3bf8e742530f"
+    "storageHash": "15e6ecacd7fdc7963fa910d5837471bd6b35c1b73888c51d3d928aab1af9dab0"
   },
   "execution": {
     "executionHash": "9ee85d632660ba5f9e145e76704dc9721ecf0c872a5a12d9ed6bc6b194e66d58",

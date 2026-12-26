@@ -235,6 +235,9 @@ describe('with Postgres', () => {
         '/v1/projects',
         '/v1/schedules',
         '/v1/inbox',
+        '/v1/settings',
+        '/v1/projects/life/pause',
+        '/v1/projects/life/resume',
       ]) {
         const response = await api.get(listener, path);
         expect(response.status).toBe(404);

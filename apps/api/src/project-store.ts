@@ -176,6 +176,39 @@ export function replaceProject(
 }
 
 /**
+ * Pauses a project, or ends its pause. Returns it and whether it was paused before, or null if there
+ * is none with this name.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function setProjectPaused(
+  database: Database,
+  name: string,
+  paused: boolean,
+): Promise<{project: Project; wasPaused: boolean} | null> {
+  // No project has an invalid name, and Postgres refuses some, such as those with NUL
+  if (!ProjectNameSchema.safeParse(name).success) {
+    return null;
+  }
+  return database.run(client =>
+    client.transaction(async tx => {
+      const locked = await tx.orm.public.Project.where({name})
+        .select('id', 'paused')
+        .forUpdate()
+        .first();
+      if (!locked) {
+        return null;
+      }
+      if (locked.paused !== paused) {
+        await tx.orm.public.Project.where({id: locked.id}).updateAndCount({paused});
+      }
+      const project = await readProject(tx, name);
+      return project && {project, wasPaused: locked.paused};
+    }),
+  );
+}
+
+/**
  * Deletes a project with its config and schedules. Returns the IDs of these schedules, which must no
  * longer be triggered, or null if there is no project with this name. The reconciler then deletes its
  * prepared copy.

@@ -1,4 +1,4 @@
-import type {InboxItem, InboxResponse} from '@sofa/contract';
+import {type InboxItem, type InboxResponse, isAutonomousKind} from '@sofa/contract';
 import {formatTable, stripControls} from './table.ts';
 
 const MAX_DETAIL_LENGTH = 60;
@@ -35,7 +35,7 @@ function actionFor({kind, id, name, project, workspaceKind}: InboxItem): string 
       return `sofa attach ${name}`;
     case 'workspace_failed':
       // A schedule or an event started these, and will start others instead of a retry
-      return workspaceKind === 'job' || workspaceKind === 'triage'
+      return workspaceKind !== null && isAutonomousKind(workspaceKind)
         ? `sofa rm ${name}`
         : `sofa retry ${name}`;
     case 'workspace_proposed':

@@ -1,3 +1,5 @@
+import type {AutonomousKind} from '@sofa/contract';
+
 /** The reasons to refuse to create or change a workspace or a schedule, or to connect to one. */
 export type WorkspaceRefusalCode =
   | 'PROJECT_PAUSED'
@@ -22,6 +24,11 @@ export class WorkspaceRefusalError extends Error {
     super(message, options);
     this.code = code;
   }
+}
+
+/** Returns the name of a kind for the message of a refusal, such as `a scheduled job`. */
+export function describeAutonomousKind(kind: AutonomousKind): string {
+  return kind === 'job' ? 'a scheduled job' : 'a triage';
 }
 
 /** Returns the error that keeps the workspaces and prepares of a project from starting, or null. */

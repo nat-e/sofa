@@ -1,10 +1,10 @@
-import {ProjectConfigSchema} from '@sofa/contract';
+import {ProjectConfigSchema, type Settings} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {Database, DatabaseUnavailableError, type Transaction, withSavepoint} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject} from './project-store.ts';
-import {getOrCreateSettings, type Settings} from './settings-store.ts';
+import {getOrCreateSettings} from './settings-store.ts';
 
 const DEFAULT_SETTINGS: Settings = {paused: false, maxLargeWorkspaces: 4};
 const LOCK_KEY = 1234;

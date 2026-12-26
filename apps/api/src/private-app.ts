@@ -3,6 +3,7 @@ import {
   type InboxResponse,
   MIN_CLI_VERSION,
   type StatusResponse,
+  UpdateSettingsRequestSchema,
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
@@ -11,6 +12,7 @@ import type {Database} from './database.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createProjectRoutes} from './project-routes.ts';
+import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
 import {getOrCreateSettings} from './settings-store.ts';
@@ -67,6 +69,14 @@ export function createPrivateApp({
       maxLargeWorkspaces,
     };
     return c.json(status);
+  });
+  app.get('/v1/settings', async c => c.json(await getOrCreateSettings(database)));
+  app.patch('/v1/settings', async c => {
+    const body = await readBody(c, UpdateSettingsRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid settings', body.errors);
+    }
+    return c.json(await workspaces.updateSettings(body.value));
   });
   app.get('/v1/inbox', async c =>
     c.json({items: await listInbox(database)} satisfies InboxResponse),
