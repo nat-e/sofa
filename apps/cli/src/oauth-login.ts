@@ -54,11 +54,11 @@ interface LoginSecrets {
   verifier: string;
 }
 
-/** What the provider's answer lets this process ask tokens for. */
+/** The provider's permission to ask for tokens. */
 interface Authorization extends LoginSecrets {
   code: string;
-  /** The client that the provider issued, if it did. */
-  clientId: string | null;
+  /** All parameters of the provider's answer to this login. */
+  params: URLSearchParams;
   redirectUri: string;
 }
 
@@ -72,7 +72,7 @@ interface LoginFlow {
   callbackPath: string;
   /** The ports to listen on, of which the first free one is used. 0 is any free port. */
   ports: readonly number[];
-  /** What the user can paste, for the prompt. */
+  /** The things that the user can paste, for the prompt. */
   pasteHint: string;
   /**
    * Returns the parameters in what the user pasted. Only a code alone can come without a state.
@@ -139,7 +139,8 @@ const FLOWS: Record<ProviderId, LoginFlow> = {
     ports: [1455],
     pasteHint: 'the address it ends at',
     parsePaste: parseRedirect,
-    async exchange({code, clientId, verifier, redirectUri}, signal) {
+    async exchange({code, params, verifier, redirectUri}, signal) {
+      const clientId = params.get('client_id');
       if (!clientId) {
         throw new CliError('openai did not issue a client for this login. Try again');
       }
@@ -248,8 +249,7 @@ export async function signIn(
     answered.abort();
     const code = readCode(provider, params, secrets.state);
     terminal.notify('Getting the tokens…');
-    const clientId = params.get('client_id');
-    return await flow.exchange({...secrets, code, clientId, redirectUri}, ending.signal);
+    return await flow.exchange({...secrets, code, params, redirectUri}, ending.signal);
   } catch (error) {
     // Whatever failed because of it, such as a request
     ending.signal.throwIfAborted();

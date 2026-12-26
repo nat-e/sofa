@@ -156,7 +156,7 @@ async function browse(url: string): Promise<Response> {
   return fetch(url.replace('//localhost:', '//127.0.0.1:'));
 }
 
-/** Signs in with the browser on this machine. */
+/** A terminal whose user signs in with the browser on this machine. */
 const WITH_BROWSER = terminalOf(async url => {
   expect((await browse(redirect(url))).status).toBe(200);
   return null;
@@ -306,8 +306,10 @@ describe('sofa login', () => {
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 28_740_000);
   });
 
-  it('prints only JSON with --json', async () => {
-    const output = await login('anthropic', WITH_BROWSER, '--json');
+  it('prints only JSON with --json, also into another program', async () => {
+    const terminal = {...WITH_BROWSER, isInteractive: false};
+
+    const output = await login('anthropic', terminal, '--json');
 
     expect(JSON.parse(output)).toMatchObject({provider: 'anthropic', status: 'ready'});
   });
@@ -484,7 +486,7 @@ describe('sofa login', () => {
   });
 
   it('needs a terminal', async () => {
-    const run = login('openai', {...TERMINAL, isInteractive: false});
+    const run = login('openai', {...TERMINAL, canPrompt: false});
 
     await expect(run).rejects.toThrow('Signing in needs a terminal');
     expect(api.requests).toEqual([]);

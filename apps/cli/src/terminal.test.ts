@@ -24,6 +24,32 @@ it.each([
   expect(write.mock.calls).toEqual([[output]]);
 });
 
+describe.each([
+  {stdin: true, stdout: true, stderr: true, isInteractive: true, canPrompt: true},
+  {stdin: true, stdout: false, stderr: true, isInteractive: false, canPrompt: true},
+  {stdin: true, stdout: true, stderr: false, isInteractive: true, canPrompt: false},
+  {stdin: false, stdout: true, stderr: true, isInteractive: false, canPrompt: false},
+])('with the terminal as $stdin, $stdout, $stderr', ({isInteractive, canPrompt, ...ttys}) => {
+  const {stdout, stderr} = process;
+  const previous = [stdout.isTTY, stderr.isTTY] as const;
+
+  afterEach(() => {
+    [stdout.isTTY, stderr.isTTY] = previous;
+    vi.resetModules();
+  });
+
+  it('knows whether it can prompt and run an editor', async () => {
+    process.stdin.isTTY = ttys.stdin;
+    stdout.isTTY = ttys.stdout;
+    stderr.isTTY = ttys.stderr;
+    vi.resetModules();
+
+    const {processTerminal: terminal} = await import('./terminal.ts');
+
+    expect(terminal).toMatchObject({isInteractive, canPrompt});
+  });
+});
+
 describe('promptLine', () => {
   let input: PassThrough;
   let output: string;

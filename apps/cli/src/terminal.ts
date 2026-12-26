@@ -10,8 +10,10 @@ const LEAVE_KEYS = ['q', 'Q', '\u0003', '\u0004'];
 
 /** The parts of the terminal that commands need, besides their output. */
 export interface Terminal {
-  /** Whether the user can use an editor and answer questions. */
+  /** Whether the user can use a program that needs the whole terminal, such as an editor. */
   readonly isInteractive: boolean;
+  /** Whether the user can see messages and answer them, even if the output goes elsewhere. */
+  readonly canPrompt: boolean;
   /** Reads the standard input until its end. */
   readInput(): Promise<string>;
   /** Asks a question whose default answer is yes. Leaving, such as with Ctrl+C, means no. */
@@ -33,6 +35,7 @@ export interface Terminal {
 /** The terminal that runs this process. */
 export const processTerminal: Terminal = {
   isInteractive: process.stdin.isTTY && process.stdout.isTTY,
+  canPrompt: Boolean(process.stdin.isTTY && process.stderr.isTTY),
 
   readInput() {
     return text(process.stdin);

@@ -39,7 +39,7 @@ export async function logInToProvider(
   {opensBrowser}: {opensBrowser: boolean},
   terminal: Terminal,
 ): Promise<ProviderStatus> {
-  if (!terminal.isInteractive) {
+  if (!terminal.canPrompt) {
     throw new CliError('Signing in needs a terminal');
   }
   // Fails now if the API could not store the login
