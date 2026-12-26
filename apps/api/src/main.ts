@@ -73,12 +73,13 @@ function listen(listener: string, app: Hono, port: string) {
   });
 }
 
+const github = createGitHubApp(process.env);
+
 /** Forgets the GitHub tokens of a workspace whose own token no longer works. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearWorkspace(workspaceId);
 }
 
-const github = createGitHubApp(process.env);
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
   namespace: SOFA_WORKSPACES_NAMESPACE,

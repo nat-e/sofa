@@ -410,7 +410,13 @@ describe('a message', () => {
   });
 
   it.each<[string, () => void, number]>([
-    ['fails', () => pi.emit('input', {source: 'interactive'}), 10_000],
+    [
+      'fails',
+      () => {
+        pi.emit('input', {source: 'interactive'});
+      },
+      10_000,
+    ],
     ['is only a command', () => undefined, 30_000],
   ])(
     'waits no longer when the prompt that Pi was opened with %s',
