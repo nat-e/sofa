@@ -145,6 +145,8 @@ export function createPublicServer({
       });
       proxy.closeWebSockets();
       const timer = setTimeout(() => {
+        // Destroys the sockets that are still sending a refusal, which the server no longer tracks
+        proxy.closeWebSockets();
         server.closeAllConnections();
       }, drainTimeoutMs);
       await closed;

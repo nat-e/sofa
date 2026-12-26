@@ -52,7 +52,7 @@ export function buildPreviewUrls(
     .map(({name, port}) => ({name, port, url: `https://${name}-${previewToken}.${previewDomain}`}));
 }
 
-/** What a `Host` header has to do with previews. */
+/** The result of matching a `Host` header against the preview domain. */
 interface PreviewHostMatch {
   /** Whether it is the domain of previews or anything under it. */
   isUnderDomain: boolean;
