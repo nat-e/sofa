@@ -81,12 +81,16 @@ export interface WorkspaceVersion {
   version: number;
 }
 
-/** A workspace in one of its versions, with what the cluster should have for it. */
-export interface WorkspaceSnapshot extends WorkspaceVersion {
+/** The part of a workspace that decides whether it is idle. */
+interface WorkspaceActivity {
   kind: WorkspaceKind;
   state: WorkspaceState;
   agentState: AgentState;
   lastActiveAt: Date;
+}
+
+/** A workspace in one of its versions, with what the cluster should have for it. */
+export interface WorkspaceSnapshot extends WorkspaceVersion, WorkspaceActivity {
   /** The time at which it failed or was removed, or null. */
   endedAt: Date | null;
   /** The time of the last change to anything about it, not only its version. */
@@ -119,12 +123,7 @@ export function isPodOfWorkspace(
  * idle, as it ends by itself.
  */
 export function isIdle(
-  {
-    kind,
-    state,
-    agentState,
-    lastActiveAt,
-  }: Pick<WorkspaceSnapshot, 'kind' | 'state' | 'agentState' | 'lastActiveAt'>,
+  {kind, state, agentState, lastActiveAt}: WorkspaceActivity,
   cutoff: Date,
 ): boolean {
   return (
@@ -873,7 +872,7 @@ export interface FailureListeners {
 /** The events to announce once the failure of a workspace is committed. */
 interface FailureEvents {
   workspaceFailed: WorkspaceFailedEvent;
-  /** Null unless the workspace is a job, and its failure paused its schedule. */
+  /** The pause of the job's schedule, or null if the failure did not cause one. */
   schedulePaused: SchedulePausedEvent | null;
 }
 
@@ -965,7 +964,11 @@ async function announceFailure(
 }
 
 /** The proof of a pod that it belongs to a workspace: the hash of the token that it sent. */
-type PodCredential = Pick<AuthenticatedWorkspace, 'id' | 'tokenHash'>;
+interface PodCredential {
+  /** The ID of the workspace. */
+  id: string;
+  tokenHash: string;
+}
 
 /**
  * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of its
@@ -1238,10 +1241,9 @@ export async function issueToken(
 }
 
 /** A workspace whose pod proved who it is with its token. */
-export interface AuthenticatedWorkspace extends WorkspaceVersion {
+export interface AuthenticatedWorkspace extends WorkspaceVersion, PodCredential {
   kind: WorkspaceKind;
   state: ServingState;
-  tokenHash: string;
   projectName: string;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;

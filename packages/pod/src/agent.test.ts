@@ -592,7 +592,7 @@ describe('reloadTabs', () => {
 });
 
 describe('the result of a job', () => {
-  const FAILURE = {status: 'failed', reason: 'Pi failed'} as const;
+  const failure = {status: 'failed', reason: 'Pi failed'} as const;
 
   beforeEach(() => {
     vi.spyOn(console, 'error').mockReturnValue(undefined);
@@ -635,15 +635,15 @@ describe('the result of a job', () => {
     await sendReady(socketPath);
     await expect.poll(() => reports.length).toBeGreaterThan(0);
 
-    await sendJobResult(socketPath, FAILURE);
+    await sendJobResult(socketPath, failure);
 
-    expect(lastReport()).toEqual({ready: true, agentState: 'error', jobResult: FAILURE});
+    expect(lastReport()).toEqual({ready: true, agentState: 'error', jobResult: failure});
   });
 
   it('is reported although the workspace was never ready', async () => {
-    await sendJobResult(socketPath, FAILURE);
+    await sendJobResult(socketPath, failure);
 
-    expect(reports).toEqual([{ready: true, agentState: 'error', jobResult: FAILURE}]);
+    expect(reports).toEqual([{ready: true, agentState: 'error', jobResult: failure}]);
     expect(readyCount).toBe(0);
   });
 
@@ -657,7 +657,7 @@ describe('the result of a job', () => {
       }
     };
 
-    await sendJobResult(socketPath, FAILURE);
+    await sendJobResult(socketPath, failure);
 
     expect(reports).toHaveLength(3);
   });
@@ -665,7 +665,7 @@ describe('the result of a job', () => {
   it('has arrived when the token no longer works', async () => {
     sendReport = () => Promise.reject(new ControlPlaneError('UNAUTHORIZED', 'Revoked', 401));
 
-    await sendJobResult(socketPath, FAILURE);
+    await sendJobResult(socketPath, failure);
 
     expect(reports).toHaveLength(1);
   });
@@ -673,7 +673,7 @@ describe('the result of a job', () => {
   it.each([400, 404, 422])('is refused at once with the status %i', async status => {
     sendReport = () => Promise.reject(new ControlPlaneError('REFUSED', 'Refused', status));
 
-    await expect(sendJobResult(socketPath, FAILURE)).rejects.toThrow('Refused');
+    await expect(sendJobResult(socketPath, failure)).rejects.toThrow('Refused');
 
     await sleep(100);
     expect(reports).toHaveLength(1);
@@ -681,7 +681,7 @@ describe('the result of a job', () => {
 
   it('fails when the agent stops before the control plane has it', async () => {
     sendReport = () => new Promise(() => undefined);
-    const failed = expect(sendJobResult(socketPath, FAILURE)).rejects.toThrow('sofa-agent stopped');
+    const failed = expect(sendJobResult(socketPath, failure)).rejects.toThrow('sofa-agent stopped');
     await expect.poll(() => reports).toHaveLength(1);
 
     agent.close();

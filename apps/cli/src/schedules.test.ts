@@ -144,15 +144,15 @@ describe('the schedule of a command', () => {
 });
 
 describe('sofa schedules new', () => {
-  const ARGS = ['new', 'media', 'stuck', '--cron', '0 9 * * *'];
-  const REQUEST = {project: 'media', name: 'stuck', cron: '0 9 * * *', timeZone: 'UTC'};
+  const args = ['new', 'media', 'stuck', '--cron', '0 9 * * *'];
+  const request = {project: 'media', name: 'stuck', cron: '0 9 * * *', timeZone: 'UTC'};
 
   it('creates a schedule with the prompt of an option', async () => {
-    const output = await run(...ARGS, '--tz', 'Europe/Paris', '--prompt', 'Look');
+    const output = await run(...args, '--tz', 'Europe/Paris', '--prompt', 'Look');
 
     expect(output).toBe('Created schedule media/stuck');
     expect(api.requests).toEqual(['POST /v1/schedules']);
-    expect(api.bodies).toEqual([{...REQUEST, timeZone: 'Europe/Paris', prompt: 'Look'}]);
+    expect(api.bodies).toEqual([{...request, timeZone: 'Europe/Paris', prompt: 'Look'}]);
   });
 
   it('reads the prompt from a file or the standard input', async () => {
@@ -164,37 +164,37 @@ describe('sofa schedules new', () => {
       readInput: () => Promise.resolve('From stdin'),
     };
 
-    expect(JSON.parse(await run(...ARGS, '--file', path, '--json'))).toEqual(STUCK);
-    await runCli(['schedules', ...ARGS, '-f', '-'], terminal);
+    expect(JSON.parse(await run(...args, '--file', path, '--json'))).toEqual(STUCK);
+    await runCli(['schedules', ...args, '-f', '-'], terminal);
 
     expect(api.bodies).toEqual([
-      {...REQUEST, prompt: 'From a file\n'},
-      {...REQUEST, prompt: 'From stdin'},
+      {...request, prompt: 'From a file\n'},
+      {...request, prompt: 'From stdin'},
     ]);
-    await expect(run(...ARGS, '--file', join(directory, 'missing'))).rejects.toThrow('Cannot read');
+    await expect(run(...args, '--file', join(directory, 'missing'))).rejects.toThrow('Cannot read');
   });
 
   it('opens an editor without a prompt', async () => {
     const opened = await useEditor('# Look\n\nfor downloads\n');
 
-    expect(await run(...ARGS)).toBe('Created schedule media/stuck');
+    expect(await run(...args)).toBe('Created schedule media/stuck');
 
     expect(await opened()).toBe('');
     expect(await readFile(join(directory, 'path'), 'utf8')).toMatch(/\/prompt\.md\n$/);
-    expect(api.bodies).toEqual([{...REQUEST, prompt: '# Look\n\nfor downloads\n'}]);
+    expect(api.bodies).toEqual([{...request, prompt: '# Look\n\nfor downloads\n'}]);
   });
 
   it.each(['', ' \n'])('creates nothing when the prompt is %j', async text => {
     await useEditor(text);
 
-    expect(await run(...ARGS)).toBe('Aborted; no schedule created.');
+    expect(await run(...args)).toBe('Aborted; no schedule created.');
     expect(api.requests).toEqual([]);
   });
 
   it('needs a prompt without a terminal', async () => {
     const terminal: Terminal = {...TERMINAL, isInteractive: false};
 
-    await expect(runCli(['schedules', ...ARGS], terminal)).rejects.toThrow(
+    await expect(runCli(['schedules', ...args], terminal)).rejects.toThrow(
       'Pass the prompt with --prompt <text> or --file <path>',
     );
   });
@@ -206,7 +206,7 @@ describe('sofa schedules new', () => {
       {error: {code: 'VALIDATION_ERROR', message: 'Invalid schedule', details}},
     ];
 
-    await expect(run(...ARGS, '--prompt', 'Look')).rejects.toThrow(
+    await expect(run(...args, '--prompt', 'Look')).rejects.toThrow(
       /Invalid schedule\n {2}cron: Must match a date that exists$/,
     );
   });

@@ -286,9 +286,16 @@ async function readSchedule(
   return row && toSchedule(row);
 }
 
-interface ScheduleRow extends Omit<Schedule, 'project' | 'lastRunAt' | 'createdAt' | 'updatedAt'> {
-  /** Never null, as Postgres does not allow it, which the types cannot tell. */
+interface ScheduleRow {
+  id: string;
+  /** The project, which Postgres does not allow to be null, though the types cannot tell. */
   project: {name: string} | null;
+  name: string;
+  cron: string;
+  timeZone: string;
+  prompt: string;
+  paused: boolean;
+  failuresInARow: number;
   lastRunAt: Date | null;
   createdAt: Date;
   updatedAt: Date;

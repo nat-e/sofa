@@ -36,7 +36,7 @@ interface JobOptions {
  */
 export class Job {
   private readonly config: BootConfig;
-  private readonly options: Required<Omit<JobOptions, 'chezmoiRepo'>> & {chezmoiRepo?: string};
+  private readonly options: {chezmoiRepo?: string; paths: WorkspacePaths; socketPath: string};
   private readonly commands: JobCommands;
 
   constructor(

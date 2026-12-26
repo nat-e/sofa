@@ -1,11 +1,9 @@
 import {
-  type CreateScheduleRequest,
   formatScheduleYaml,
   parseScheduleYaml,
   type Schedule,
   ScheduleIdSchema,
   type ScheduleListResponse,
-  type UpdateScheduleRequest,
 } from '@sofa/contract';
 import {createSchedule, fetchSchedule, fetchSchedules, updateSchedule} from './api.ts';
 import {CliError, formatDetails} from './cli-error.ts';
@@ -63,15 +61,21 @@ export async function resolveScheduleId(apiUrl: string, ref: string): Promise<st
   return schedule.id;
 }
 
-/** The place that a prompt comes from: an option, a file, or null for the user's editor. */
-type PromptSource = {text: string} | {file: string} | null;
+/** The place that a prompt comes from: an option or a file. */
+type PromptSource = {text: string} | {file: string};
 
 /**
- * Returns where the options say that the prompt is.
+ * Returns where the options say that the prompt is, or null if they do not.
  *
  * @throws {CliError} If they name two places.
  */
-export function readPromptOptions({prompt, file}: {prompt?: string; file?: string}): PromptSource {
+export function readPromptOptions({
+  prompt,
+  file,
+}: {
+  prompt?: string;
+  file?: string;
+}): PromptSource | null {
   if (prompt !== undefined && file !== undefined) {
     throw new CliError('Choose --prompt or --file. See sofa --help');
   }
@@ -82,8 +86,16 @@ export function readPromptOptions({prompt, file}: {prompt?: string; file?: strin
 }
 
 /** Returns the prompt that an option has or refers to. */
-async function readPrompt(source: NonNullable<PromptSource>, terminal: Terminal): Promise<string> {
+async function readPrompt(source: PromptSource, terminal: Terminal): Promise<string> {
   return 'text' in source ? source.text : readTextFile(source.file, terminal);
+}
+
+/** The fields of a new schedule, besides its prompt. */
+interface NewScheduleFields {
+  project: string;
+  name: string;
+  cron: string;
+  timeZone: string;
 }
 
 /**
@@ -94,8 +106,8 @@ async function readPrompt(source: NonNullable<PromptSource>, terminal: Terminal)
  */
 export async function createScheduleWithPrompt(
   apiUrl: string,
-  fields: Omit<CreateScheduleRequest, 'prompt'>,
-  promptSource: PromptSource,
+  fields: NewScheduleFields,
+  promptSource: PromptSource | null,
   terminal: Terminal,
 ): Promise<Schedule | null> {
   if (promptSource) {
@@ -111,6 +123,13 @@ export async function createScheduleWithPrompt(
   );
 }
 
+/** The changes to a schedule, besides its prompt. */
+interface ScheduleFieldChanges {
+  name?: string;
+  cron?: string;
+  timeZone?: string;
+}
+
 /**
  * Changes the given fields of a schedule, or those that the user changes in an editor if there are
  * none. Returns the schedule, or null if the user changed nothing.
@@ -120,8 +139,8 @@ export async function createScheduleWithPrompt(
 export async function editSchedule(
   apiUrl: string,
   id: string,
-  fields: Omit<UpdateScheduleRequest, 'prompt'>,
-  promptSource: PromptSource,
+  fields: ScheduleFieldChanges,
+  promptSource: PromptSource | null,
   terminal: Terminal,
 ): Promise<Schedule | null> {
   if (promptSource || Object.values(fields).some(value => value !== undefined)) {

@@ -1,3 +1,4 @@
+import type {WorkspaceKind} from '@sofa/contract';
 import {ADVISORY_LOCKS, type Database} from './database.ts';
 import {
   type ClusterContainerStatus,
@@ -500,7 +501,7 @@ function findMissingPodFailure(state: FailableState, unchangedMs: number): strin
 /** Returns why a workspace with this pod failed, or null if it runs or can still become ready. */
 function findPodFailure(
   pod: ClusterPod,
-  {kind, state}: Pick<WorkspaceSnapshot, 'kind'> & {state: FailableState},
+  {kind, state}: {kind: WorkspaceKind; state: FailableState},
   listedAt: number,
   jobTimeoutMs: number,
 ): string | null {
