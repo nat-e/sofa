@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'4d7905716490f6e9b1af819939261ae73ae91633c72139447317e5272b187e3e'>;
+  StorageHashBase<'61815c18714557a289a8a4cc8cf5f948ed6da78ce92bc1079d6f3bf8e742530f'>;
 export type ExecutionHash =
-  ExecutionHashBase<'b64e6e0790c05851a1376137d1b3a1b4229f762f291338eda766b5cf84eea956'>;
+  ExecutionHashBase<'9ee85d632660ba5f9e145e76704dc9721ecf0c872a5a12d9ed6bc6b194e66d58'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -458,9 +458,10 @@ export namespace Models {
     writeToolsUrl: FieldOutputTypes['public']['Project']['writeToolsUrl'];
     previews: public_Preview[];
     repos: public_Repo[];
+    schedules: public_Schedule[];
     services: public_Service[];
     workspaces: public_Workspace[];
-    readonly [RelationKeys]?: 'previews' | 'repos' | 'services' | 'workspaces';
+    readonly [RelationKeys]?: 'previews' | 'repos' | 'schedules' | 'services' | 'workspaces';
   };
   export type public_Repo = {
     access: FieldOutputTypes['public']['Repo']['access'];
@@ -472,6 +473,22 @@ export namespace Models {
     url: FieldOutputTypes['public']['Repo']['url'];
     project: public_Project;
     readonly [RelationKeys]?: 'project';
+  };
+  export type public_Schedule = {
+    createdAt: FieldOutputTypes['public']['Schedule']['createdAt'];
+    cron: FieldOutputTypes['public']['Schedule']['cron'];
+    failuresInARow: FieldOutputTypes['public']['Schedule']['failuresInARow'];
+    id: FieldOutputTypes['public']['Schedule']['id'];
+    lastRunAt: FieldOutputTypes['public']['Schedule']['lastRunAt'];
+    name: FieldOutputTypes['public']['Schedule']['name'];
+    paused: FieldOutputTypes['public']['Schedule']['paused'];
+    projectId: FieldOutputTypes['public']['Schedule']['projectId'];
+    prompt: FieldOutputTypes['public']['Schedule']['prompt'];
+    timeZone: FieldOutputTypes['public']['Schedule']['timeZone'];
+    updatedAt: FieldOutputTypes['public']['Schedule']['updatedAt'];
+    project: public_Project;
+    workspaces: public_Workspace[];
+    readonly [RelationKeys]?: 'project' | 'workspaces';
   };
   export type public_Service = {
     id: FieldOutputTypes['public']['Service']['id'];
@@ -509,6 +526,7 @@ export namespace Models {
   export type public_Workspace = {
     agentState: FieldOutputTypes['public']['Workspace']['agentState'];
     createdAt: FieldOutputTypes['public']['Workspace']['createdAt'];
+    endedAt: FieldOutputTypes['public']['Workspace']['endedAt'];
     failureReason: FieldOutputTypes['public']['Workspace']['failureReason'];
     firstStartedAt: FieldOutputTypes['public']['Workspace']['firstStartedAt'];
     id: FieldOutputTypes['public']['Workspace']['id'];
@@ -518,6 +536,7 @@ export namespace Models {
     previewToken: FieldOutputTypes['public']['Workspace']['previewToken'];
     projectId: FieldOutputTypes['public']['Workspace']['projectId'];
     prompt: FieldOutputTypes['public']['Workspace']['prompt'];
+    scheduleId: FieldOutputTypes['public']['Workspace']['scheduleId'];
     sshHostPublicKey: FieldOutputTypes['public']['Workspace']['sshHostPublicKey'];
     state: FieldOutputTypes['public']['Workspace']['state'];
     tokenHash: FieldOutputTypes['public']['Workspace']['tokenHash'];
@@ -528,7 +547,8 @@ export namespace Models {
     branches: public_WorkspaceBranch[];
     messages: public_Message[];
     project: public_Project;
-    readonly [RelationKeys]?: 'branches' | 'messages' | 'project';
+    schedule: public_Schedule | null;
+    readonly [RelationKeys]?: 'branches' | 'messages' | 'project' | 'schedule';
   };
   export type public_WorkspaceBranch = {
     branch: FieldOutputTypes['public']['WorkspaceBranch']['branch'];
@@ -546,6 +566,7 @@ export declare const models: {
     Preview: Models.public_Preview;
     Project: Models.public_Project;
     Repo: Models.public_Repo;
+    Schedule: Models.public_Schedule;
     Service: Models.public_Service;
     ServiceMount: Models.public_ServiceMount;
     ServiceVariable: Models.public_ServiceVariable;
@@ -920,6 +941,115 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly Schedule: {
+              columns: {
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly cron: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly failuresInARow: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly lastRunAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly paused: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly projectId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly prompt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly timeZone: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'UTC'>;
+                  };
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['projectId', 'name'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'Schedule_projectId_idx_a96e4d92';
+                  readonly prefix: 'Schedule_projectId_idx';
+                  readonly columns: readonly ['projectId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Schedule';
+                    readonly columns: readonly ['projectId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Project';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly Service: {
               columns: {
                 readonly id: {
@@ -1140,6 +1270,13 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly endedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly failureReason: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1197,6 +1334,12 @@ type ContractBase = Omit<
                 readonly prompt: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly scheduleId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -1270,6 +1413,18 @@ type ContractBase = Omit<
                   readonly unique: false;
                 },
                 {
+                  readonly name: 'Workspace_scheduleId_idx_5a3bfbcb';
+                  readonly prefix: 'Workspace_scheduleId_idx';
+                  readonly columns: readonly ['scheduleId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Workspace_scheduleId_state_idx_4af886f2';
+                  readonly prefix: 'Workspace_scheduleId_state_idx';
+                  readonly columns: readonly ['scheduleId', 'state'];
+                  readonly unique: false;
+                },
+                {
                   readonly name: 'Workspace_state_createdAt_idx_f9712fdb';
                   readonly prefix: 'Workspace_state_createdAt_idx';
                   readonly columns: readonly ['state', 'createdAt'];
@@ -1286,6 +1441,18 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'Project';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['scheduleId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Schedule';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -1400,6 +1567,7 @@ type ContractBase = Omit<
     readonly Preview: { readonly namespace: 'public' & NamespaceId; readonly model: 'Preview' };
     readonly Project: { readonly namespace: 'public' & NamespaceId; readonly model: 'Project' };
     readonly Repo: { readonly namespace: 'public' & NamespaceId; readonly model: 'Repo' };
+    readonly Schedule: { readonly namespace: 'public' & NamespaceId; readonly model: 'Schedule' };
     readonly Service: { readonly namespace: 'public' & NamespaceId; readonly model: 'Service' };
     readonly ServiceMount: {
       readonly namespace: 'public' & NamespaceId;
@@ -1640,6 +1808,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['projectId'];
                 };
               };
+              readonly schedules: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Schedule';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['projectId'];
+                };
+              };
               readonly services: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -1746,6 +1925,108 @@ type ContractBase = Omit<
                 readonly position: { readonly column: 'position' };
                 readonly projectId: { readonly column: 'projectId' };
                 readonly url: { readonly column: 'url' };
+              };
+            };
+          };
+          readonly Schedule: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly cron: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly failuresInARow: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly lastRunAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly name: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly paused: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly projectId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly prompt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly timeZone: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: {
+              readonly project: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Project';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['projectId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly workspaces: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['scheduleId'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'Schedule';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly cron: { readonly column: 'cron' };
+                readonly failuresInARow: { readonly column: 'failuresInARow' };
+                readonly id: { readonly column: 'id' };
+                readonly lastRunAt: { readonly column: 'lastRunAt' };
+                readonly name: { readonly column: 'name' };
+                readonly paused: { readonly column: 'paused' };
+                readonly projectId: { readonly column: 'projectId' };
+                readonly prompt: { readonly column: 'prompt' };
+                readonly timeZone: { readonly column: 'timeZone' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
           };
@@ -1952,6 +2233,14 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly endedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly failureReason: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1995,6 +2284,10 @@ type ContractBase = Omit<
               readonly prompt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly scheduleId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
               };
               readonly sshHostPublicKey: {
                 readonly nullable: true;
@@ -2064,6 +2357,18 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['id'];
                 };
               };
+              readonly schedule: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Schedule';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['scheduleId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
             };
             readonly storage: {
               readonly table: 'Workspace';
@@ -2071,6 +2376,7 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly agentState: { readonly column: 'agentState' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly endedAt: { readonly column: 'endedAt' };
                 readonly failureReason: { readonly column: 'failureReason' };
                 readonly firstStartedAt: { readonly column: 'firstStartedAt' };
                 readonly id: { readonly column: 'id' };
@@ -2080,6 +2386,7 @@ type ContractBase = Omit<
                 readonly previewToken: { readonly column: 'previewToken' };
                 readonly projectId: { readonly column: 'projectId' };
                 readonly prompt: { readonly column: 'prompt' };
+                readonly scheduleId: { readonly column: 'scheduleId' };
                 readonly sshHostPublicKey: { readonly column: 'sshHostPublicKey' };
                 readonly state: { readonly column: 'state' };
                 readonly tokenHash: { readonly column: 'tokenHash' };
@@ -2334,6 +2641,43 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'Repo';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Schedule';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'Schedule';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Schedule';
+            readonly field: 'updatedAt';
             readonly namespace: 'public';
           };
         },

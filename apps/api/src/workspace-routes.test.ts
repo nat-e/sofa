@@ -180,6 +180,8 @@ describe('POST /v1/workspaces', () => {
         {repo: 'watch_club', branch: 'sofa/login'},
         {repo: 'docs', branch: 'main'},
       ],
+      scheduleId: null,
+      endedAt: null,
       lastActiveAt: expect.any(String),
       createdAt: expect.any(String),
       updatedAt: expect.any(String),

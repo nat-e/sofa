@@ -31,6 +31,15 @@ const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
 const VARIABLE = {serviceId: SERVICE_ID, name: 'A', value: ''};
 const MOUNT = {serviceId: SERVICE_ID, path: '/data', folder: 'data'};
 const PREVIEW = {projectId: PROJECT_ID, name: 'web', port: 80};
+const SCHEDULE_ID = '0197f3a0-0000-7000-8000-000000000005';
+const SCHEDULE = {
+  projectId: PROJECT_ID,
+  name: 'morning',
+  cron: '0 9 * * *',
+  prompt: 'Look',
+  createdAt: NOW,
+  updatedAt: NOW,
+};
 const WORKSPACE = {
   projectId: PROJECT_ID,
   name: 'fix',
@@ -54,7 +63,8 @@ beforeEach(async () => {
   await insert('ServiceVariable', VARIABLE);
   await insert('ServiceMount', MOUNT);
   await insert('Preview', PREVIEW);
-  await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE});
+  await insert('Schedule', {id: SCHEDULE_ID, ...SCHEDULE});
+  await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE, scheduleId: SCHEDULE_ID});
   await insert('WorkspaceBranch', BRANCH);
   await insert('Message', MESSAGE);
 });
@@ -80,6 +90,10 @@ it.each([
   ['ServiceMount', MOUNT, 'ServiceMount_serviceId_path_key'],
   ['Preview', {...PREVIEW, port: 81}, 'Preview_projectId_name_key'],
   ['Preview', {...PREVIEW, name: 'a'}, 'Preview_projectId_port_key'],
+  ['Schedule', SCHEDULE, 'Schedule_projectId_name_key'],
+  ['Schedule', {...SCHEDULE, name: 'a', projectId: SERVICE_ID}, 'Schedule_projectId_fkey'],
+  ['Schedule', {...SCHEDULE, name: 'a', failuresInARow: -1}, 'schedule_failures_non_negative'],
+  ['Workspace', {...OTHER_WORKSPACE, scheduleId: SERVICE_ID}, 'Workspace_scheduleId_fkey'],
   ['Workspace', {...OTHER_WORKSPACE, version: 0}, 'workspace_version_positive'],
   ['Workspace', {...OTHER_WORKSPACE, kind: 'chore'}, 'Workspace_kind_check'],
   ['Workspace', {...OTHER_WORKSPACE, state: 'stopped'}, 'Workspace_state_check'],
@@ -108,6 +122,28 @@ it('creates a workspace that is queued', async () => {
   ]);
 });
 
+it('creates a schedule that is active, in UTC', async () => {
+  const {rows} = await sql.query(
+    'SELECT "timeZone", paused, "failuresInARow", "lastRunAt" FROM "Schedule"',
+  );
+
+  expect(rows).toEqual([{timeZone: 'UTC', paused: false, failuresInARow: 0, lastRunAt: null}]);
+});
+
+it('gives the schedules of two projects the same name', async () => {
+  const projectId = '0197f3a0-0000-7000-8000-000000000006';
+  await insert('Project', {...PROJECT, id: projectId, name: 'media'});
+
+  await insert('Schedule', {...SCHEDULE, projectId});
+});
+
+it('keeps the workspaces of a schedule that is deleted', async () => {
+  await sql.query('DELETE FROM "Schedule"');
+
+  const {rows} = await sql.query('SELECT id, "scheduleId" FROM "Workspace"');
+  expect(rows).toEqual([{id: WORKSPACE_ID, scheduleId: null}]);
+});
+
 it('creates a message that waits', async () => {
   const {rows} = await sql.query('SELECT text, "deliveredAt" FROM "Message"');
 
@@ -133,7 +169,8 @@ it('deletes the config of a project with it', async () => {
   await sql.query('DELETE FROM "Workspace"');
   await sql.query('DELETE FROM "Project"');
 
-  for (const table of ['Repo', 'Service', 'ServiceVariable', 'ServiceMount', 'Preview']) {
+  const tables = ['Repo', 'Service', 'ServiceVariable', 'ServiceMount', 'Preview', 'Schedule'];
+  for (const table of tables) {
     const {rowCount} = await sql.query(`SELECT FROM "${table}"`);
     expect(rowCount, table).toBe(0);
   }

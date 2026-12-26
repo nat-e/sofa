@@ -20,6 +20,10 @@
       "model": "Repo",
       "namespace": "public"
     },
+    "Schedule": {
+      "model": "Schedule",
+      "namespace": "public"
+    },
     "Service": {
       "model": "Service",
       "namespace": "public"
@@ -531,6 +535,21 @@
                   "namespace": "public"
                 }
               },
+              "schedules": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "projectId"
+                  ]
+                },
+                "to": {
+                  "model": "Schedule",
+                  "namespace": "public"
+                }
+              },
               "services": {
                 "cardinality": "1:N",
                 "on": {
@@ -731,6 +750,168 @@
               },
               "namespaceId": "public",
               "table": "Repo"
+            }
+          },
+          "Schedule": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "cron": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "failuresInARow": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "lastRunAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "paused": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "projectId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "prompt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "timeZone": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "project": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "projectId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Project",
+                  "namespace": "public"
+                }
+              },
+              "workspaces": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "scheduleId"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "cron": {
+                  "column": "cron"
+                },
+                "failuresInARow": {
+                  "column": "failuresInARow"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "lastRunAt": {
+                  "column": "lastRunAt"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "paused": {
+                  "column": "paused"
+                },
+                "projectId": {
+                  "column": "projectId"
+                },
+                "prompt": {
+                  "column": "prompt"
+                },
+                "timeZone": {
+                  "column": "timeZone"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "Schedule"
             }
           },
           "Service": {
@@ -1046,6 +1227,16 @@
                   }
                 }
               },
+              "endedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "failureReason": {
                 "nullable": true,
                 "type": {
@@ -1118,6 +1309,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "scheduleId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
                   "kind": "scalar"
                 }
               },
@@ -1226,6 +1424,22 @@
                   "model": "Project",
                   "namespace": "public"
                 }
+              },
+              "schedule": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "scheduleId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Schedule",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -1235,6 +1449,9 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "endedAt": {
+                  "column": "endedAt"
                 },
                 "failureReason": {
                   "column": "failureReason"
@@ -1262,6 +1479,9 @@
                 },
                 "prompt": {
                   "column": "prompt"
+                },
+                "scheduleId": {
+                  "column": "scheduleId"
                 },
                 "sshHostPublicKey": {
                   "column": "sshHostPublicKey"
@@ -1829,6 +2049,138 @@
                 }
               ]
             },
+            "Schedule": {
+              "checks": [
+                {
+                  "expression": "\"failuresInARow\" >= 0",
+                  "name": "schedule_failures_non_negative_6468139a",
+                  "prefix": "schedule_failures_non_negative"
+                }
+              ],
+              "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "cron": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "failuresInARow": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "lastRunAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "paused": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "projectId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "prompt": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "timeZone": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "UTC"
+                  },
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "Schedule_projectId_idx_a96e4d92"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "projectId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Schedule"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Project"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "Schedule_projectId_idx_a96e4d92",
+                  "prefix": "Schedule_projectId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "projectId",
+                    "name"
+                  ]
+                }
+              ]
+            },
             "Service": {
               "columns": {
                 "id": {
@@ -2137,6 +2489,14 @@
                     "precision": 3
                   }
                 },
+                "endedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "failureReason": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -2196,6 +2556,11 @@
                 "prompt": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
+                  "nullable": true
+                },
+                "scheduleId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
                   "nullable": true
                 },
                 "sshHostPublicKey": {
@@ -2275,6 +2640,26 @@
                     "namespaceId": "public",
                     "tableName": "Project"
                   }
+                },
+                {
+                  "index": {
+                    "name": "Workspace_scheduleId_idx_5a3bfbcb"
+                  },
+                  "onDelete": "setNull",
+                  "source": {
+                    "columns": [
+                      "scheduleId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Schedule"
+                  }
                 }
               ],
               "indexes": [
@@ -2284,6 +2669,23 @@
                   ],
                   "name": "Workspace_projectId_idx_a96e4d92",
                   "prefix": "Workspace_projectId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "scheduleId"
+                  ],
+                  "name": "Workspace_scheduleId_idx_5a3bfbcb",
+                  "prefix": "Workspace_scheduleId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "scheduleId",
+                    "state"
+                  ],
+                  "name": "Workspace_scheduleId_state_idx_4af886f2",
+                  "prefix": "Workspace_scheduleId_state_idx",
                   "unique": false
                 },
                 {
@@ -2451,10 +2853,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "4d7905716490f6e9b1af819939261ae73ae91633c72139447317e5272b187e3e"
+    "storageHash": "61815c18714557a289a8a4cc8cf5f948ed6da78ce92bc1079d6f3bf8e742530f"
   },
   "execution": {
-    "executionHash": "b64e6e0790c05851a1376137d1b3a1b4229f762f291338eda766b5cf84eea956",
+    "executionHash": "9ee85d632660ba5f9e145e76704dc9721ecf0c872a5a12d9ed6bc6b194e66d58",
     "mutations": {
       "defaults": [
         {
@@ -2547,6 +2949,52 @@
           "ref": {
             "entry": "Repo",
             "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Schedule",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "Schedule",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Schedule",
+            "field": "updatedAt",
             "namespace": "public"
           }
         },

@@ -71,6 +71,7 @@ model Project {
   repos      Repo[]
   services   Service[]
   previews   Preview[]
+  schedules  Schedule[]
   workspaces Workspace[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
@@ -147,6 +148,31 @@ model Preview {
   @@check(expression: sql`port BETWEEN 1 AND 65535`, name: "preview_port_range")
 }
 
+/// A prompt that a project runs regularly, each time in a new workspace of the kind `job`.
+model Schedule {
+  id             Uuid               @id @onCreate(uuid(7))
+  projectId      Uuid
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name           String
+  /// 5 numeric fields, in the time zone below.
+  cron           String
+  timeZone       String             @default("UTC")
+  prompt         String
+  paused         Boolean            @default(false)
+  /// The third one pauses the schedule. A success or a resume resets it.
+  failuresInARow Int                @default(0)
+  /// When its last job was created.
+  lastRunAt      DateTime?
+  createdAt      temporal.CreatedAt
+  updatedAt      temporal.UpdatedAt
+
+  workspaces Workspace[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@check(expression: sql`"failuresInARow" >= 0`, name: "schedule_failures_non_negative")
+}
+
 /// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.
 enum WorkspaceKind {
   @@type("pg/text@1")
@@ -200,11 +226,16 @@ model Workspace {
   /// The host key of its pod's SSH server, new each time the pod starts. Null when it has no pod.
   sshHostPublicKey String?
   previewToken     String             @unique
+  /// The schedule that started a job. Null once it is deleted.
+  scheduleId       Uuid?
+  schedule         Schedule?          @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
   failureReason    String?
   /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
   wakeRequested    Boolean            @default(false)
   /// When it first became `running`. Until then, it starts from its project's prepared copy.
   firstStartedAt   DateTime?
+  /// When it failed or was removed. The volume of a failed job is deleted 7 days later.
+  endedAt          DateTime?
   lastActiveAt     DateTime
   createdAt        temporal.CreatedAt
   updatedAt        temporal.UpdatedAt
@@ -214,6 +245,7 @@ model Workspace {
 
   @@index([projectId])
   @@index([state, createdAt])
+  @@index([scheduleId, state])
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
 }
 
