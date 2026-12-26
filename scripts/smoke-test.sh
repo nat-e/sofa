@@ -11,6 +11,7 @@ options=(
   --network host --read-only --tmpfs /tmp --user 1000:1000
   --env PGHOST=localhost --env PGPORT=5454 --env PGDATABASE=sofa
   --env PGUSER=postgres --env PGPASSWORD=postgres --env SOFA_PREVIEW_DOMAIN=preview.example
+  --env SOFA_TOKEN_ENCRYPTION_KEY="$(printf 'ab%.0s' {1..32})"
 )
 export SOFA_API_URL=http://localhost:8081
 XDG_CACHE_HOME=$(mktemp -d)
@@ -27,6 +28,12 @@ echo
 "$sofa" status
 "$sofa" status --live --json | grep --quiet '"database": "ok"'
 "$sofa" status | grep "^Cached: "
+
+"$sofa" providers | grep '^google  *not_configured '
+if "$sofa" logout google; then
+  echo "The CLI must fail to delete a login that does not exist" >&2
+  exit 1
+fi
 
 project="smoke-test-$$"
 yaml="name: $project

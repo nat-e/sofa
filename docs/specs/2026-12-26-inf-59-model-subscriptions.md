@@ -13,7 +13,7 @@ Every workspace pod (interactive tasks, desks, triage, and `pi --print` schedule
 ## Scope & Non-Goals
 
 - **In scope (`nat-e/sofa`):**
-  - **Shared contract (`packages/contract/src/provider.ts`, `index.ts`):** additive `ProviderIdSchema` (`anthropic`, `openai`, `google`), `ProviderStatusStateSchema`, `ProviderStatusSchema`, `ProviderListResponseSchema`, `UpsertProviderCredentialsRequestSchema`, `PodProviderCredentialSchema`, and `PodProviderTokensResponseSchema`. `MIN_CLI_VERSION` stays `'0.2.0'`.
+  - **Shared contract (`packages/contract/src/provider.ts`, `index.ts`):** additive `ProviderIdSchema` (`anthropic`, `openai`, `google`), `ProviderStatusStateSchema`, `ProviderStatusSchema`, `ProviderListResponseSchema`, `UpsertProviderCredentialsRequestSchema`, `PodProviderCredentialSchema`, and `PodProviderTokensResponseSchema`. `MIN_CLI_VERSION` stays as it is (`'0.3.0'` since `INF-81`).
   - **Database schema & migration (`apps/api/src/prisma/contract.prisma`, `apps/api/migrations/`):** standalone `ProviderToken` table (`provider` PK with `CHECK` constraint, `encryptedBlob`, `expiresAt`, `needsLogin`, `lastError`, `revision Uuid`, `updatedAt`); update `apps/api/test/empty-tables.ts`.
   - **Encryption, single-refresher store & background loop (`apps/api/src/provider-crypto.ts`, `provider-tokens.ts`, `database.ts`, `app.ts`, `inbox-store.ts`, `main.ts`):**
     - AES-256-GCM encryption (`SOFA_TOKEN_ENCRYPTION_KEY`, 64 hex chars / 32 bytes) with versioned envelope `v1:<iv>:<tag>:<ciphertext>`, exact 12-byte IV + 16-byte authTag verification, and provider-bound AAD.
@@ -124,7 +124,8 @@ sequenceDiagram
 | `packages/contract/src/provider.ts` | `ProviderIdSchema`, status/upsert/pod-token Zod 4 schemas | Import Node, HTTP, or Prisma; expose refresh tokens in status schemas |
 | `apps/api/src/prisma/contract.prisma` | `ProviderToken` model (`revision Uuid`) & `CHECK` constraint | Store plaintext tokens or spread raw `ProviderToken` rows into API responses |
 | `apps/api/src/provider-crypto.ts` | `SOFA_TOKEN_ENCRYPTION_KEY` startup parser, AES-256-GCM `encryptCredential` / `decryptCredential` with `v1:` envelope, 12-byte IV + 16-byte tag checks, and provider AAD | Log or echo the encryption key, IV/plaintext, or credentials in errors |
-| `apps/api/src/provider-tokens.ts` | Per-provider OAuth refresh adapters (verified against Pi `1.11.0` & `@cortexkit/pi-antigravity-auth@3.2.14`), in-process singleflight + Postgres session advisory lock, optimistic `revision` commits, 5-min loop, permanent vs transient classification, `ETag` + `workspaceId`-keyed `?wait=1` waiters, `revokeWorkspace`, graceful `closeWaiters()` / `stop()` | Hold a Postgres transaction open during HTTP calls; follow redirects (`redirect: 'error'`); send refresh tokens to pods; retry after `needsLogin = true`; abort an already-sent rotation before persistence |
+| `apps/api/src/provider-refresh.ts` | Per-provider OAuth refresh adapters (verified against Pi `1.11.0` & `@cortexkit/pi-antigravity-auth@3.2.14`), permanent vs transient classification | Follow redirects; put any part of an answer other than a safe error code in a reason |
+| `apps/api/src/provider-tokens.ts` | In-process singleflight + Postgres session advisory lock, optimistic `revision` commits, 5-min loop, `ETag` + `workspaceId`-keyed `?wait=1` waiters, `revokeWorkspace`, graceful `closeWaiters()` / `stop()` | Hold a Postgres transaction open during HTTP calls; follow redirects (`redirect: 'error'`); send refresh tokens to pods; retry after `needsLogin = true`; abort an already-sent rotation before persistence |
 | `apps/api/src/provider-routes.ts`, `private-app.ts` | `:8081` `GET /v1/providers`, `PUT /v1/providers/:provider`, `DELETE /v1/providers/:provider` | Expose provider management on `:8080` or `:8082`; return access or refresh tokens in `/v1` responses |
 | `apps/api/src/internal-app.ts`, `inbox-store.ts`, `main.ts` | `:8082` `GET /internal/provider-tokens` behind `authenticateWorkspace`, rank-`0` `listProviderLoginNeeded`, wiring `onProviderLoginNeeded` -> `alerter.notify`, `onWorkspaceRevoked` -> `providerTokens.revokeWorkspace`, and `SIGTERM` shutdown order | Allow `prepare` or revoked workspace tokens on `/internal/provider-tokens`; log noisy `304` long-polls; return `200 {}` when encryption is unconfigured |
 | `packages/pod/src/provider-tokens.ts`, `agent.ts`, `boot.ts`, `bin/boot.ts`, `job.ts`, `bin/sofa-agent.ts` | Boot + `?wait=1` token sync loop, atomic `0600` `auth.json` merge/replace, `sync-tokens` Unix-socket RPC awaited by `writeWorkspace()` when `socketPath` is set | Write `SOFA_WORKSPACE_TOKEN` to disk; clobber non-Sofa entries or wipe `auth.json` on `503`; block workspace boot indefinitely if no providers are logged in |
@@ -171,7 +172,7 @@ model ProviderToken {
 ```
 
 - Using `revision Uuid` (fresh `randomUUID()` generated on every `PUT`, refresh commit, and `needsLogin` transition) eliminates both the integer-reset ABA race (`logout` + `login` during an in-flight refresh) and `ETag` collisions across `logout` + `login` between pod polls.
-- `apps/api/test/empty-tables.ts` updates `TRUNCATE` to `TRUNCATE "Settings", "Project", "ProviderToken" CASCADE`.
+- `apps/api/test/empty-tables.ts` updates `TRUNCATE` to `TRUNCATE "Project", "ProviderToken" CASCADE` (`INF-81` dropped `Settings`).
 
 ### 2. Encryption at Rest (`apps/api/src/provider-crypto.ts`)
 
@@ -193,7 +194,7 @@ model ProviderToken {
 
 ### 3. Shared Contract (`packages/contract/src/provider.ts`)
 
-Strictly additive (`MIN_CLI_VERSION` stays `'0.2.0'`):
+Strictly additive (`MIN_CLI_VERSION` stays as it is, `'0.3.0'` since `INF-81`). `packages/contract/src/oauth.ts` (`@sofa/contract/oauth`) has the token URLs and OAuth clients that the API and the CLI share:
 
 ```ts
 export const ProviderIdSchema = z.enum(['anthropic', 'openai', 'google']);
@@ -265,7 +266,7 @@ export type PodProviderTokensResponse = z.infer<typeof PodProviderTokensResponse
 2. **Double-checked rotation & optimistic `revision` commit:**
    - Inside the advisory lock: read `ProviderToken` row. If closing, missing, `needsLogin === true`, or `expiresAt - now > refreshLeadMs`, return immediately. Decrypt `encryptedBlob` (if decryption fails for this row, log a redacted `error` with provider name only and skip without aborting other providers).
    - Call the provider's token endpoint with `AbortSignal.timeout(15_000)` and `redirect: 'error'`. Do **not** cancel an already-started HTTP refresh on caller abort or `SIGTERM` (the provider may have already rotated the refresh token).
-   - Commit right after the HTTP response returns, using `WHERE provider = $1 AND revision = $2` in every branch:
+   - Commit right after the HTTP response returns (up to 3 tries, 1 s apart, if Postgres does not answer, as a rotated refresh token would be lost), using `WHERE provider = $1 AND revision = $2` in every branch:
      - **Success (`200` + valid fields):** compute `expiresAt = now + expires_in * 1000 - 60_000`, re-encrypt `{ access, refresh: newRefresh, ...metadata }` with a new 12-byte IV, and run `UPDATE ProviderToken SET encryptedBlob = $3, expiresAt = $4, needsLogin = false, lastError = null, revision = $5 WHERE provider = $1 AND revision = $2` (fresh `randomUUID()` for `$5`). If `count === 0` (Nathan ran `sofa login` or `sofa logout` mid-refresh), discard the stale refresh and log `info`. Otherwise clear backoff and wake all `?wait=1` waiters with `'changed'`.
      - **Permanent refusal (`status === 400 || status === 401`, or JSON `403` carrying an OAuth refusal error such as `invalid_grant`, `invalid_token`, `unauthorized_client`, `invalid_client`, `access_denied`, `refresh_token_reused`, `refresh_token_expired`, `refresh_token_revoked`):**
        - `UPDATE ProviderToken SET needsLogin = true, lastError = $3, revision = $4 WHERE provider = $1 AND revision = $2 AND needsLogin = false` (fresh `randomUUID()` for `$4`, sanitized summary `<= 200` chars for `$3`).
@@ -273,7 +274,7 @@ export type PodProviderTokensResponse = z.infer<typeof PodProviderTokensResponse
      - **Transient failure (network error, timeout, `408`, `429`, `5xx`, or non-JSON `403` WAF block):**
        - Never set `needsLogin = true` and never send an alert.
        - Run `UPDATE ProviderToken SET lastError = $3 WHERE provider = $1 AND revision = $2` (leaving `encryptedBlob`, `expiresAt`, `needsLogin`, and `revision` untouched).
-       - **Only when `count > 0`:** apply per-provider in-memory exponential backoff (`30 s -> 1 m -> 2 m -> 5 m`, cleared on success, `PUT`, or `DELETE`). If `count === 0`, a concurrent `PUT`/`DELETE` replaced the row — do not apply backoff.
+       - **Only when `count > 0`:** apply per-provider in-memory exponential backoff (`30 s -> 1 m -> 2 m -> 5 m`, cleared on success, `PUT`, or `DELETE`), and try again as soon as it ends, without waiting for the next sweep. If `count === 0`, a concurrent `PUT`/`DELETE` replaced the row — do not apply backoff.
    - **Zero-secret logging rule:** never log raw upstream error bodies, request bodies, `access`, `refresh`, ciphertext, or `SOFA_TOKEN_ENCRYPTION_KEY`. Parse only the short OAuth `error` code (e.g., `invalid_grant`) and HTTP status.
 3. **Keyed `?wait=1` waiters (`Map<string, (reason: WaiterWakeup) => void>`):**
    - Keyed by `workspaceId` (matching `WorkspaceSyncCoordinator` in `sync.ts`). If the same `workspaceId` opens a new `?wait=1` request, the previous waiter resolves immediately with `'timeout'` before registering the new one.
@@ -330,7 +331,7 @@ Add `'/internal/provider-tokens'` to `quietPaths` in `createInternalApp` (matchi
       3. Sets every returned provider entry and deletes any managed provider key absent from the response (so `sofa logout` or token expiry immediately strips credentials).
       4. Compares serialized JSON (`JSON.stringify(next, null, 2) + '\n'`) against existing file content; skips write when byte-identical (avoids redundant inode churn).
       5. Writes `~/.pi/agent/.auth.json.<pid>.<randomHex>.tmp` (`mode: 0o600`), then `renameSync(tmpPath, authPath)`. Cleans up `.tmp` on error.
-  - **Background loop (`follow()`):** one clean loop matching `commands.ts`, calling `GET /internal/provider-tokens?wait=1` with `If-None-Match: <lastEtag>` (`timeoutMs = 35_000`).
+  - **Background loop (`follow()`):** one clean loop shared with `commands.ts` (`follow.ts`), calling `GET /internal/provider-tokens?wait=1` with `If-None-Match: <lastEtag>` (`timeoutMs = 35_000`).
     - On `200`: updates `lastEtag` and runs the atomic merge; resets retry delay.
     - On `304`: resets retry delay and loops immediately (naturally re-syncing within <= 25 s across API restarts without any extra expiry timer).
     - On `401`: stops cleanly (`RevokedTokenError`).
