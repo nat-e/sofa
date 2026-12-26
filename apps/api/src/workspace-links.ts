@@ -37,6 +37,30 @@ export async function insertLinksTx(
   return inserted;
 }
 
+/**
+ * Links a workspace to a thing, unless a workspace has an open link to it. The caller must have locked
+ * the workspace, as for `insertLinksTx`.
+ */
+export async function insertLinkIfOpenTx(
+  tx: Transaction,
+  workspaceId: string,
+  {source, externalId}: WorkspaceLinkInput,
+): Promise<void> {
+  await tx.orm.public.WorkspaceLink.createAndCount([{workspaceId, source, externalId}], {
+    onConflict: 'skip',
+  });
+}
+
+/** Returns the IDs of the open link to a thing and of its workspace, or null if there is none. */
+export function findOpenLinkTx(
+  tx: Transaction,
+  {source, externalId}: WorkspaceLinkInput,
+): Promise<{id: string; workspaceId: string} | null> {
+  return tx.orm.public.WorkspaceLink.where({source, externalId, closedAt: null})
+    .select('id', 'workspaceId')
+    .first();
+}
+
 /** Closes a link of a workspace that the caller has locked. Returns it, or null if there is none. */
 export async function closeLinkTx(
   tx: Transaction,

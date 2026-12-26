@@ -2,7 +2,7 @@ import type {EventSource, WorkspaceLinkInput} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import type {NormalizedEvent} from './event-normalizer.ts';
 import {parseRepoUrl} from './github.ts';
-import {closeLinkTx} from './workspace-links.ts';
+import {closeLinkTx, findOpenLinkTx, insertLinkIfOpenTx} from './workspace-links.ts';
 import {isMessageable, lockWorkspaceTx} from './workspace-store.ts';
 
 /**
@@ -37,7 +37,7 @@ export async function findLinkedWorkspaceTx(
   links: readonly WorkspaceLinkInput[],
 ): Promise<string | null> {
   for (const link of links) {
-    const open = await findOpenLink(tx, link);
+    const open = await findOpenLinkTx(tx, link);
     if (open) {
       return open.workspaceId;
     }
@@ -50,7 +50,7 @@ export async function closeOpenLinkTx(
   tx: Transaction,
   link: WorkspaceLinkInput,
 ): Promise<string | null> {
-  const open = await findOpenLink(tx, link);
+  const open = await findOpenLinkTx(tx, link);
   // All transactions lock a workspace before its links
   if (!open || !(await lockWorkspaceTx(tx, open.workspaceId))) {
     return null;
@@ -69,18 +69,14 @@ export async function linkWorkspaceOfBranchTx(
   link: WorkspaceLinkInput,
 ): Promise<void> {
   // First, so as to lock only one workspace
-  if (await findOpenLink(tx, link)) {
+  if (await findOpenLinkTx(tx, link)) {
     return;
   }
   const workspaceId = await findWorkspaceOfBranchTx(tx, event);
   const locked = workspaceId === null ? null : await lockWorkspaceTx(tx, workspaceId);
   // It may have been removed before the lock
   if (locked && isMessageable(locked)) {
-    const {source, externalId} = link;
-    await tx.orm.public.WorkspaceLink.createAndCount(
-      [{workspaceId: locked.id, source, externalId}],
-      {onConflict: 'skip'},
-    );
+    await insertLinkIfOpenTx(tx, locked.id, link);
   }
 }
 
@@ -172,12 +168,6 @@ export async function projectExists(database: Database, name: string): Promise<b
     client.orm.public.Project.where({name}).select('id').first(),
   );
   return project !== null;
-}
-
-function findOpenLink(tx: Transaction, {source, externalId}: WorkspaceLinkInput) {
-  return tx.orm.public.WorkspaceLink.where({source, externalId, closedAt: null})
-    .select('id', 'workspaceId')
-    .first();
 }
 
 /** Returns whether the URL of a project's repo is that of a GitHub repo, `<owner>/<repo>` in lowercase. */
