@@ -32,6 +32,7 @@ import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {findPause, WorkspaceRefusalError} from './refusal.ts';
 import {
+  type LockedSchedule,
   lockScheduleOfWorkspaceTx,
   type OnSchedulePaused,
   recordScheduleFailureTx,
@@ -839,7 +840,10 @@ export async function markWorkspaceFailed(
   listeners: FailureListeners,
 ): Promise<boolean> {
   const events = await database.run(client =>
-    client.transaction(tx => markWorkspaceFailedTx(tx, workspace, failureReason)),
+    client.transaction(async tx => {
+      const schedule = await lockScheduleOfWorkspaceTx(tx, workspace.id);
+      return markWorkspaceFailedTx(tx, workspace, failureReason, schedule);
+    }),
   );
   if (events) {
     await announceFailure(events, listeners);
@@ -848,17 +852,18 @@ export async function markWorkspaceFailed(
 }
 
 /**
- * Does the part of `markWorkspaceFailed` that must be all or nothing. Returns what to announce once it
- * is committed, or null if the workspace's state or version has changed.
+ * Does the part of `markWorkspaceFailed` that must be all or nothing. Takes the schedule that started
+ * the workspace, or null if none did, as it must be locked before the workspace. Returns what to
+ * announce once it is committed, or null if the workspace's state or version has changed.
  */
 async function markWorkspaceFailedTx(
   tx: Transaction,
   {id, version, state}: FailableWorkspace,
   failureReason: string,
+  schedule: LockedSchedule | null,
 ): Promise<FailureEvents | null> {
   const reason = toSingleLine(failureReason);
   const occurredAt = new Date();
-  const schedule = await lockScheduleOfWorkspaceTx(tx, id);
   const count = await tx.orm.public.Workspace.where({id, version, state}).updateAndCount({
     ...STOPPED_AGENT,
     state: 'failed',
@@ -953,9 +958,9 @@ export async function failJob(
 ): Promise<boolean> {
   const events = await database.run(client =>
     client.transaction(async tx => {
-      await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
-      return running && markWorkspaceFailedTx(tx, running, failureReason);
+      return running && markWorkspaceFailedTx(tx, running, failureReason, schedule);
     }),
   );
   if (events) {

@@ -18,7 +18,7 @@ export interface SchedulePausedEvent {
 export type OnSchedulePaused = (event: SchedulePausedEvent) => Promise<void> | void;
 
 /** A schedule that no other transaction can change until the end of this one. */
-type LockedSchedule = NonNullable<Awaited<ReturnType<typeof lockScheduleOfWorkspaceTx>>>;
+export type LockedSchedule = NonNullable<Awaited<ReturnType<typeof lockScheduleOfWorkspaceTx>>>;
 
 /**
  * Locks the schedule that started a workspace, and returns it, or null if there is none. Must come
