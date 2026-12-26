@@ -1,9 +1,9 @@
-import {ProjectConfigSchema} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {FakeMetorial} from '../test/fake-metorial.ts';
+import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -32,7 +32,7 @@ beforeEach(async () => {
   outpost = createOutpost(metorial.env, new PrivateToolRegistry());
   app = createTestApp(outpost);
 
-  await createProject(database, ProjectConfigSchema.parse({name: 'life', setupCommand: 'make'}));
+  await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
   await setToolsUrl('writeToolsUrl', `${metorial.origin}/connect/magic/life`);
   const workspace = await createWorkspace(database, {project: 'life'});
   await fillSlots(database, async () => undefined);
