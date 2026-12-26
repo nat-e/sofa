@@ -48,6 +48,7 @@ import {
   type AuthenticatedWorkspace,
   archiveWorkspace,
   authenticateWorkspace,
+  type CreateWorkspaceOptions,
   completeJob,
   createMessage,
   createWorkspace,
@@ -60,13 +61,14 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
-  type MessageSource,
+  type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceWakeLimit,
   openDesk,
   recordConnection,
   retryWorkspace,
   sleepWorkspace,
+  type WorkspaceScope,
   type WorkspaceVersion,
   wakeWorkspace,
 } from './workspace-store.ts';
@@ -239,11 +241,15 @@ export class WorkspaceManager {
    * Creates a workspace, which starts when there is a slot for it. Returns null if its project does
    * not exist.
    *
-   * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused.
+   * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused or has too many open
+   *     tasks.
    * @throws {DatabaseUnavailableError}
    */
-  async create(request: CreateWorkspaceRequest): Promise<Workspace | null> {
-    const workspace = await createWorkspace(this.database, request);
+  async create(
+    request: CreateWorkspaceRequest,
+    options?: CreateWorkspaceOptions,
+  ): Promise<Workspace | null> {
+    const workspace = await createWorkspace(this.database, request, options);
     if (workspace) {
       await this.requestSchedule();
     }
@@ -309,12 +315,12 @@ export class WorkspaceManager {
    * Wakes a workspace, which then starts on the volume it had. One that is still `sleeping` does so
    * once its pod is gone. Returns it, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while its
-   *     project is paused.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
+   *     start while its project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async wake(idOrName: string): Promise<Workspace | null> {
-    const workspace = await wakeWorkspace(this.database, idOrName);
+  async wake(idOrName: string, scope?: WorkspaceScope): Promise<Workspace | null> {
+    const workspace = await wakeWorkspace(this.database, idOrName, scope);
     if (workspace) {
       await this.continueWaking(workspace.state);
     }
@@ -328,20 +334,20 @@ export class WorkspaceManager {
    * After 5 wakes in a row by events, the message of another event waits until the user wakes the
    * workspace, and the first such message tells `onWorkspaceWakeLimit`. Its errors are only logged.
    *
-   * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
-   *     start while its project is paused.
+   * @throws {WorkspaceRefusalError} If it is the sender, a job or a triage, can no longer or not yet
+   *     run, or must start while its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async sendMessage(
     idOrName: string,
     text: string,
-    {source = 'user'}: {source?: MessageSource} = {},
+    options: MessageOptions,
   ): Promise<WorkspaceMessage | null> {
     const result = await createMessage(
       this.database,
       idOrName,
       text,
-      source,
+      options,
       this.onWorkspaceWakeLimit,
     );
     if (!result) {

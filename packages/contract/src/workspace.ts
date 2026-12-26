@@ -1,5 +1,9 @@
 import {z} from 'zod';
-import {MAX_JOB_FAILURE_REASON_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
+import {
+  MAX_JOB_FAILURE_REASON_LENGTH,
+  MAX_LAST_OUTPUT_LENGTH,
+  MAX_WAITING_FOR_LENGTH,
+} from './limits.ts';
 import {ProjectNameSchema, TextSchema} from './project.ts';
 
 /** The kinds of workspaces. */
@@ -179,6 +183,8 @@ export const WorkspaceReportSchema = z.strictObject({
   activity: z.boolean().optional(),
   /** Whether the user pressed a key since the last report, which also keeps the workspace active. */
   userActivity: z.boolean().optional(),
+  /** The start of Pi's last answer, only when it is new. */
+  lastOutput: TextSchema.trim().min(1).max(MAX_LAST_OUTPUT_LENGTH).optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
   /** The end of a job, which is its last report. Only a workspace of the kind `job` has one. */

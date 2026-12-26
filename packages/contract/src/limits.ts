@@ -4,6 +4,9 @@
  */
 export const MAX_WAITING_FOR_LENGTH = 200;
 
+/** The most characters of what a workspace's Pi last said, which its project's desk can read. */
+export const MAX_LAST_OUTPUT_LENGTH = 4_000;
+
 /** The most characters of the reason why a job failed. */
 export const MAX_JOB_FAILURE_REASON_LENGTH = 500;
 

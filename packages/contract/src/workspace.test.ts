@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {MAX_JOB_FAILURE_REASON_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
+import {
+  MAX_JOB_FAILURE_REASON_LENGTH,
+  MAX_LAST_OUTPUT_LENGTH,
+  MAX_WAITING_FOR_LENGTH,
+} from './limits.ts';
 import {
   AgentStateSchema,
   CreateWorkspaceMessageRequestSchema,
@@ -151,6 +155,7 @@ describe('WorkspaceReportSchema', () => {
       waitingFor: 'Deploy?',
       activity: false,
       userActivity: true,
+      lastOutput: 'Done.\nIt works.',
       sshHostPublicKey: PUBLIC_KEY,
       jobResult: {status: 'succeeded'},
     };
@@ -172,6 +177,10 @@ describe('WorkspaceReportSchema', () => {
     {agentState: 'waiting', waitingFor: '\u009b31mDeploy?'},
     {agentState: 'waiting', waitingFor: 'a'.repeat(MAX_WAITING_FOR_LENGTH + 1)},
     {agentState: 'idle', state: 'running'},
+    ...['', ' \n', 'a\0', 'a'.repeat(MAX_LAST_OUTPUT_LENGTH + 1), null].map(lastOutput => ({
+      agentState: 'done',
+      lastOutput,
+    })),
     {agentState: 'idle', sshHostPublicKey: null},
     {agentState: 'idle', sshHostPublicKey: `${PUBLIC_KEY} root@pod`},
     {agentState: 'done', jobResult: {status: 'stopped'}},

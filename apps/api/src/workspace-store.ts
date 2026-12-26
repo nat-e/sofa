@@ -82,6 +82,15 @@ const MAX_JOB_NAME_LENGTH = 21;
 const MAX_DESK_PROJECT_LENGTH = 25;
 const MAX_NAME_ATTEMPTS = 10;
 
+/** The most messages of a workspace to read at once. */
+const MAX_RECENT_MESSAGES = 20;
+
+/** The workspaces that a caller can see and change. All others are missing for it. */
+export interface WorkspaceScope {
+  /** The only project whose workspaces to consider. Without it, those of all projects. */
+  projectId?: string;
+}
+
 /** A workspace in one of its versions. Every change of state makes a new version. */
 export interface WorkspaceVersion {
   id: string;
@@ -203,6 +212,84 @@ export async function findWorkspace(
   });
 }
 
+interface ProjectWorkspacesOptions {
+  includeArchived: boolean;
+  /** The most workspaces to return. */
+  limit: number;
+}
+
+/**
+ * Returns the newest workspaces of a project, newest first, and how many there are without the limit.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export function listProjectWorkspaces(
+  database: Database,
+  projectId: string,
+  {includeArchived, limit}: ProjectWorkspacesOptions,
+): Promise<{workspaces: Workspace[]; total: number}> {
+  return database.run(async client => {
+    const rows = await selectWorkspaces(client)
+      .where({projectId})
+      .with(workspaces => !includeArchived && workspaces.where(({state}) => state.neq('archived')))
+      .orderBy([workspace => workspace.createdAt.desc(), workspace => workspace.id.desc()])
+      .limit(limit)
+      .all();
+    const {total} = await client.orm.public.Workspace.where({projectId})
+      .with(workspaces => !includeArchived && workspaces.where(({state}) => state.neq('archived')))
+      .aggregate(aggregate => ({total: aggregate.count()}));
+    return {workspaces: rows.map(row => toWorkspace(row)), total};
+  });
+}
+
+/** A workspace with what was said in it. */
+export interface WorkspaceDetail {
+  workspace: Workspace;
+  /** The start of Pi's last answer that it finished, or null if it reported none. */
+  lastOutput: string | null;
+  /** The latest messages that were sent to it, oldest first. */
+  messages: WorkspaceMessage[];
+  /** The number of all messages that were sent to it. */
+  messageCount: number;
+}
+
+/**
+ * Returns the workspace of a project with this ID or name, with its latest messages, or null if the
+ * project has none.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findProjectWorkspaceDetail(
+  database: Database,
+  projectId: string,
+  idOrName: string,
+): Promise<WorkspaceDetail | null> {
+  const key = workspaceKey(idOrName, {projectId});
+  if (!key) {
+    return null;
+  }
+  return database.run(async client => {
+    const row = await selectWorkspaces(client).where(key).first();
+    if (!row) {
+      return null;
+    }
+    const messages = client.orm.public.Message.where({workspaceId: row.id});
+    const {messageCount} = await messages.aggregate(aggregate => ({
+      messageCount: aggregate.count(),
+    }));
+    const latest = await messages
+      .orderBy([message => message.createdAt.desc(), message => message.id.desc()])
+      .limit(MAX_RECENT_MESSAGES)
+      .all();
+    return {
+      workspace: toWorkspace(row),
+      lastOutput: row.lastOutput,
+      messages: latest.map(message => toMessage(message)).toReversed(),
+      messageCount,
+    };
+  });
+}
+
 /** The part of a workspace that decides whether, and with which host key, to connect to it. */
 interface WorkspaceSshHost {
   id: string;
@@ -321,16 +408,24 @@ function selectPreviews(client: Client) {
   );
 }
 
+/** The limits to the creation of a workspace by something else than the user. */
+export interface CreateWorkspaceOptions {
+  /** The number of open tasks at which its project gets no other one. Without it, there is no limit. */
+  maxOpenTasks?: number;
+}
+
 /**
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
  *
- * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused.
+ * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused or has too many open
+ *     tasks.
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
   database: Database,
   {project: projectName, name, prompt}: CreateWorkspaceRequest,
+  options: CreateWorkspaceOptions = {},
 ): Promise<Workspace | null> {
   const project = await findProject(database, projectName);
   if (!project) {
@@ -342,12 +437,12 @@ export async function createWorkspace(
   }
 
   if (name !== undefined) {
-    return insertWorkspace(database, project, name, prompt);
+    return insertTask(database, project, {name, prompt}, options);
   }
   const derivedName = deriveName(prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
   return insertUnderFreeName(
     attempt => (attempt === 1 ? derivedName : `${derivedName}-${randomBytes(2).toString('hex')}`),
-    freeName => insertWorkspace(database, project, freeName, prompt),
+    freeName => insertTask(database, project, {name: freeName, prompt}, options),
   );
 }
 
@@ -499,23 +594,26 @@ function deriveName(text: string, maxLength: number): string {
   return name || 'ws';
 }
 
-/** Stores a new workspace and returns it, or null if its project was deleted meanwhile. */
-async function insertWorkspace(
+/** Stores a new task and returns it, or null if its project was deleted meanwhile. */
+async function insertTask(
   database: Database,
   project: Project,
-  name: string,
-  prompt?: string,
+  {name, prompt}: {name: string; prompt?: string},
+  {maxOpenTasks}: CreateWorkspaceOptions,
 ): Promise<Workspace | null> {
   try {
     return await database.run(client =>
-      client.transaction(tx =>
-        insertWorkspaceTx(tx, project, {
+      client.transaction(async tx => {
+        if (maxOpenTasks !== undefined) {
+          await checkOpenTasksTx(tx, project, maxOpenTasks);
+        }
+        return insertWorkspaceTx(tx, project, {
           name,
           prompt: prompt ?? null,
           kind: 'task',
           scheduleId: null,
-        }),
-      ),
+        });
+      }),
     );
   } catch (error) {
     if (
@@ -526,6 +624,29 @@ async function insertWorkspace(
       return null;
     }
     throw error;
+  }
+}
+
+/**
+ * Refuses another task in a project that has `maxOpenTasks` or more. Locks the project, so that
+ * concurrent calls count each other's task.
+ *
+ * @throws {WorkspaceRefusalError}
+ */
+async function checkOpenTasksTx(
+  tx: Transaction,
+  {id: projectId, name}: Project,
+  maxOpenTasks: number,
+): Promise<void> {
+  await tx.orm.public.Project.where({id: projectId}).select('id').forNoKeyUpdate().first();
+  const {count} = await tx.orm.public.Workspace.where({projectId, kind: 'task'})
+    .where(({state}) => state.neq('archived'))
+    .aggregate(aggregate => ({count: aggregate.count()}));
+  if (count >= maxOpenTasks) {
+    throw new WorkspaceRefusalError(
+      'DESK_TASK_LIMIT_REACHED',
+      `Project ${name} has ${count} open tasks. The user must remove some before another can start`,
+    );
   }
 }
 
@@ -606,7 +727,7 @@ export async function retryWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<Workspace | null> {
-  return changeWorkspace(database, idOrName, async (tx, locked) => {
+  return changeWorkspace(database, workspaceKey(idOrName), async (tx, locked) => {
     const {id, name, kind, state, version} = locked;
     // A job could run next to another one of its schedule
     if (isAutonomousKind(kind)) {
@@ -650,7 +771,7 @@ export async function sleepWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<{workspace: Workspace; isChanged: boolean} | null> {
-  return changeWorkspace(database, idOrName, async (tx, locked) => {
+  return changeWorkspace(database, workspaceKey(idOrName), async (tx, locked) => {
     const {id, name, kind, state} = locked;
     if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
@@ -679,7 +800,7 @@ export async function sleepWorkspace(
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepIfIdle(database: Database, id: string, cutoff: Date): Promise<boolean> {
-  const hasSlept = await changeWorkspace(database, id, async (tx, locked) => {
+  const hasSlept = await changeWorkspace(database, workspaceKey(id), async (tx, locked) => {
     if (!isIdle(locked, cutoff)) {
       return false;
     }
@@ -706,7 +827,7 @@ export async function completeSleepingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<boolean> {
-  const isCompleted = await changeWorkspace(database, id, async (tx, locked) => {
+  const isCompleted = await changeWorkspace(database, workspaceKey(id), async (tx, locked) => {
     if (locked.state !== 'sleeping' || locked.version !== version) {
       return false;
     }
@@ -727,16 +848,24 @@ export async function completeSleepingWorkspace(
  * Leaves one that runs, or is about to, as it is. Events can then wake it again. Returns the workspace,
  * or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while its project
- *     is paused.
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
+ *     start while its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function wakeWorkspace(
   database: Database,
   idOrName: string,
+  scope: WorkspaceScope = {},
 ): Promise<Workspace | null> {
-  return changeWorkspace(database, idOrName, async (tx, locked) => {
-    const {id, name, state} = locked;
+  return changeWorkspace(database, workspaceKey(idOrName, scope), async (tx, locked) => {
+    const {id, name, kind, state} = locked;
+    // Both checks come before that of the pause, which does not matter to such a workspace
+    if (isAutonomousKind(kind)) {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_WAKEABLE',
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot wake`,
+      );
+    }
     if (!canRun(state)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_WAKEABLE',
@@ -750,6 +879,13 @@ export async function wakeWorkspace(
 
 /** The sender of a message. Events can only wake a workspace a few times without the user. */
 export type MessageSource = 'user' | 'event';
+
+/** The sender of a message, and the workspaces that it can send one to. */
+export interface MessageOptions extends WorkspaceScope {
+  source: MessageSource;
+  /** The ID of the workspace that sends it, if one does. It cannot send any to itself. */
+  senderWorkspaceId?: string;
+}
 
 /** A workspace that stays asleep, as events woke it too often without the user. */
 export interface WorkspaceWakeLimitEvent {
@@ -769,19 +905,26 @@ export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<v
  * logged. Returns the message and the state of the workspace, which is null if it stays asleep, or null
  * if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
- *     start while its project is paused.
+ * @throws {WorkspaceRefusalError} If it is the sender, a job or a triage, can no longer or not yet run,
+ *     or must start while its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createMessage(
   database: Database,
   idOrName: string,
   text: string,
-  source: MessageSource,
+  {source, senderWorkspaceId, ...scope}: MessageOptions,
   onWorkspaceWakeLimit: OnWorkspaceWakeLimit,
 ): Promise<{message: WorkspaceMessage; wakeState: WorkspaceState | null} | null> {
-  const result = await changeWorkspace(database, idOrName, async (tx, locked) => {
+  const key = workspaceKey(idOrName, scope);
+  const result = await changeWorkspace(database, key, async (tx, locked) => {
     const {id, name, kind} = locked;
+    if (id === senderWorkspaceId) {
+      throw new WorkspaceRefusalError(
+        'CANNOT_MESSAGE_SELF',
+        'A workspace cannot send a message to itself',
+      );
+    }
     if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_MESSAGEABLE',
@@ -875,14 +1018,13 @@ type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
 
 /**
  * Runs `change` in a transaction that locks a workspace, so that it decides on the current state.
- * Returns its result, or null if there is no workspace with this ID or name.
+ * Returns its result, or null if there is no workspace with this key.
  */
 async function changeWorkspace<Result>(
   database: Database,
-  idOrName: string,
+  key: WorkspaceKey | null,
   change: (tx: Transaction, locked: LockedWorkspace) => Promise<Result>,
 ): Promise<Result | null> {
-  const key = workspaceKey(idOrName);
   if (!key) {
     return null;
   }
@@ -1520,7 +1662,8 @@ export type OnWorkspaceWaiting = (event: WorkspaceWaitingEvent) => Promise<void>
 
 /**
  * Stores what a workspace's pod reports. A `starting` workspace that is ready is then `running`, and
- * active. After a key press, events can wake it again. Tells `onWorkspaceWaiting` if the workspace runs
+ * active. After a key press, events can wake it again. Keeps the last output of an earlier report if this
+ * one has none. Tells `onWorkspaceWaiting` if the workspace runs
  * and has just begun to wait for the user. An error of `onWorkspaceWaiting` is only logged.
  * Returns false if its token was revoked since it authenticated.
  *
@@ -1535,6 +1678,7 @@ export async function recordReport(
     waitingFor = null,
     activity = false,
     userActivity = false,
+    lastOutput,
     sshHostPublicKey,
   }: WorkspaceReport,
   onWorkspaceWaiting: OnWorkspaceWaiting,
@@ -1561,6 +1705,7 @@ export async function recordReport(
         ...(isActive ? {lastActiveAt: new Date()} : {}),
         // Not after the work of Pi, which also follows from events
         ...(userActivity ? NO_AUTO_WAKES : {}),
+        ...(lastOutput === undefined ? {} : {lastOutput}),
         ...(sshHostPublicKey === undefined ? {} : {sshHostPublicKey}),
         ...(isStarted
           ? {
@@ -1591,15 +1736,18 @@ export async function recordReport(
   return true;
 }
 
-type WorkspaceKey = {id: string} | {name: string};
+type WorkspaceKey = ({id: string} | {name: string}) & WorkspaceScope;
 
 /** Returns the filter that finds a workspace by its ID or name, or null if it can be neither. */
-function workspaceKey(idOrName: string): WorkspaceKey | null {
+function workspaceKey(idOrName: string, {projectId}: WorkspaceScope = {}): WorkspaceKey | null {
   // No workspace has an invalid name, and Postgres refuses some, such as those with NUL
   if (!WorkspaceRefSchema.safeParse(idOrName).success) {
     return null;
   }
-  return WorkspaceIdSchema.safeParse(idOrName).success ? {id: idOrName} : {name: idOrName};
+  return {
+    ...(WorkspaceIdSchema.safeParse(idOrName).success ? {id: idOrName} : {name: idOrName}),
+    ...(projectId === undefined ? {} : {projectId}),
+  };
 }
 
 /** Returns the query of workspaces with everything `toWorkspace` needs. */

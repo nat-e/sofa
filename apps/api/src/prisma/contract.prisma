@@ -233,7 +233,7 @@ model Workspace {
   /// When it failed or was removed. The volume of a failed job is deleted 7 days later.
   endedAt           DateTime?
   lastActiveAt      DateTime
-  /// The end of Pi's last answer that it finished, for a desk to read.
+  /// The start of Pi's last answer that it finished, for a desk to read.
   lastOutput        String?
   createdAt         temporal.CreatedAt
   updatedAt         temporal.UpdatedAt
