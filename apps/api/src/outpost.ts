@@ -252,7 +252,7 @@ interface RequestContext extends ToolSession {
   message: MessageHead | null;
   /** The way of Metorial's events to the client, or null if they are not for it. */
   events: EventRelay | null;
-  /** What the packages would not tell the client. Shared by all that is sent for its request. */
+  /** Outcomes the packages would not tell the client. Shared by all that is sent for its request. */
   outcome: {
     /** Whether Metorial no longer knows the request's MCP session. */
     isSessionGone: boolean;
