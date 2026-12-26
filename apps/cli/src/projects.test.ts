@@ -166,11 +166,30 @@ describe('sofa projects', () => {
     answers = [{status: 200, body: {projects}}];
 
     expect(await runCli(['projects'])).toMatchInlineSnapshot(`
-      "NAME        SIZE   REPOS  SERVICES  PREVIEWS  PAUSED
-      life        small  0      0         0         no
-      watch_club  large  1      12        0         yes"
+      "NAME        SIZE   REPOS  SERVICES  PREVIEWS  PAUSED  PREPARED
+      life        small  0      0         0         no      -
+      watch_club  large  1      12        0         yes     -"
     `);
     expect(requests).toEqual([{method: 'GET', url: '/v1/projects'}]);
+  });
+
+  it('shows the most important state of each copy', async () => {
+    const prepared = {preparedAt: '2026-12-25T03:09:59.000Z'};
+    const failed = {...prepared, prepareError: 'Exit code 1'};
+    const states: Array<[Partial<ProjectSummary>, string]> = [
+      [{...failed, prepareState: 'running'}, 'running'],
+      [{...failed, prepareState: 'queued'}, 'queued'],
+      [failed, 'failed'],
+      [prepared, '2026-12-25 03:09'],
+      [{}, '-'],
+    ];
+    answers = [
+      {status: 200, body: {projects: states.map(([fields]) => ({...summary, ...fields}))}},
+    ];
+
+    const [, ...lines] = (await runCli(['projects'])).split('\n');
+
+    expect(lines.map(line => line.split(/ {2,}/).at(-1))).toEqual(states.map(([, text]) => text));
   });
 
   it('says when there are none', async () => {

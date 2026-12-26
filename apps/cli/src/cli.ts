@@ -15,6 +15,7 @@ import {REFRESH_COMMAND, runBackgroundRefresh, statusCache, workspacesCache} fro
 import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
+import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
@@ -28,6 +29,8 @@ Commands:
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
   project export <name>                Print a project as YAML
+  prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
+      [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
       [--name <name>] [--json]
   ls [--all] [--live]                  List the workspaces
@@ -43,6 +46,8 @@ Options:
       --name <name>  Name the workspace, instead of after its brief
       --all          List the removed workspaces too, or sync all that run
       --ssh          Connect with SSH instead of mosh, to see images and hidden links
+      --fresh        Prepare from nothing, instead of from the previous copy
+      --wait         Wait until the copy is ready
       --json         Print JSON
       --tsv          Print a line for each workspace with tabs between its fields, most urgent first
       --live         Wait for the API, instead of printing its last known answer
@@ -96,6 +101,17 @@ export async function runCli(
       rejectArguments(rest);
       const projects = await fetchProjects(await loadApiUrl());
       return values.json ? JSON.stringify(projects, null, 2) : formatProjects(projects);
+    }
+    case 'prepare': {
+      allowOptions(values, 'fresh', 'json', 'wait');
+      const [name, ...others] = rest;
+      const project = requireName(name, 'project');
+      rejectArguments(others);
+      return runPrepare(await loadApiUrl(), project, {
+        fresh: values.fresh ?? false,
+        wait: values.wait ?? false,
+        format: values.json ? 'json' : 'text',
+      });
     }
     case 'new': {
       allowOptions(values, 'name', 'json');
@@ -295,6 +311,7 @@ function parseCliArgs(args: string[]) {
       options: {
         all: {type: 'boolean'},
         file: {type: 'string', short: 'f'},
+        fresh: {type: 'boolean'},
         help: {type: 'boolean', short: 'h'},
         json: {type: 'boolean'},
         live: {type: 'boolean'},
@@ -302,6 +319,7 @@ function parseCliArgs(args: string[]) {
         ssh: {type: 'boolean'},
         tsv: {type: 'boolean'},
         version: {type: 'boolean', short: 'V'},
+        wait: {type: 'boolean'},
       },
     });
   } catch (error) {

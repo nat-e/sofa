@@ -1,6 +1,7 @@
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
+import {text} from 'node:stream/consumers';
 import type {Workspace, WorkspaceConnectResponse} from '@sofa/contract';
 
 /** An answer of the API: its status and JSON. */
@@ -11,6 +12,8 @@ export interface FakeApi {
   url: string;
   /** The method and path of each request so far. */
   requests: string[];
+  /** The JSON of each request that had any, so far. */
+  bodies: unknown[];
   /** Answers a request, given its method and path. */
   answer: (request: string) => Answer;
   close(): void;
@@ -18,15 +21,20 @@ export interface FakeApi {
 
 /** Starts a control plane that knows no workspace. */
 export async function startFakeApi(): Promise<FakeApi> {
-  const server = createServer(({method, url}, response) => {
-    const request = `${method} ${url}`;
+  const server = createServer(async (message, response) => {
+    const request = `${message.method} ${message.url}`;
     api.requests.push(request);
+    const sent = await text(message);
+    if (sent !== '') {
+      api.bodies.push(JSON.parse(sent));
+    }
     const [status, body] = api.answer(request);
     response.writeHead(status).end(JSON.stringify(body));
   });
   const api: FakeApi = {
     url: '',
     requests: [],
+    bodies: [],
     answer: () => refusal(404, 'Not found'),
     close() {
       server.closeAllConnections();

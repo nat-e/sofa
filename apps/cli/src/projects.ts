@@ -5,6 +5,7 @@ import {
   type ProjectConfig,
   type ProjectListResponse,
   ProjectNameSchema,
+  type ProjectSummary,
   parseProjectYaml,
   renderProjectTemplate,
 } from '@sofa/contract';
@@ -21,16 +22,28 @@ export function formatProjects({projects}: ProjectListResponse): string {
   }
 
   return formatTable([
-    ['NAME', 'SIZE', 'REPOS', 'SERVICES', 'PREVIEWS', 'PAUSED'],
-    ...projects.map(({name, size, repoCount, serviceCount, previewCount, paused}) => [
-      name,
-      size,
-      `${repoCount}`,
-      `${serviceCount}`,
-      `${previewCount}`,
-      paused ? 'yes' : 'no',
+    ['NAME', 'SIZE', 'REPOS', 'SERVICES', 'PREVIEWS', 'PAUSED', 'PREPARED'],
+    ...projects.map(project => [
+      project.name,
+      project.size,
+      `${project.repoCount}`,
+      `${project.serviceCount}`,
+      `${project.previewCount}`,
+      project.paused ? 'yes' : 'no',
+      formatPrepared(project),
     ]),
   ]);
+}
+
+/** Returns what happens to the copy of a project, or else when it was made, in UTC. */
+function formatPrepared({prepareState, prepareError, preparedAt}: ProjectSummary): string {
+  if (prepareState !== 'idle') {
+    return prepareState;
+  }
+  if (prepareError !== null) {
+    return 'failed';
+  }
+  return preparedAt?.slice(0, 16).replace('T', ' ') ?? '-';
 }
 
 interface NewProjectOptions {
