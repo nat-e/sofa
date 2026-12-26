@@ -613,6 +613,49 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
     const response = await post(`taxes/${path}`, {text: 'Do it'});
 
     expect(response.status).toBe(409);
+it('refuses to use a triage like a workspace of the user', async () => {
+  const {id} = await run();
+  await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
+  const before = await readRow();
+
+  const answers = [
+    await post('taxes/sleep'),
+    await post('taxes/messages', {text: 'Do it'}),
+    await post('taxes/sync'),
+    await post('taxes/retry'),
+  ];
+  await expect(manager.connect(id)).rejects.toMatchObject({
+    code: 'WORKSPACE_NOT_ATTACHABLE',
+    message: 'Workspace taxes is a triage, which nobody can attach to',
+  });
+  expect(await readRow()).toEqual(before);
+  await setState('failed');
+  answers.push(await post('taxes/retry'));
+
+  expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409, 409]);
+  const errors = await Promise.all(answers.map(async answer => (await answer.json()).error));
+  expect(errors).toEqual([
+    {
+      code: 'WORKSPACE_NOT_SLEEPABLE',
+      message: 'Workspace taxes is a triage, which cannot sleep',
+    },
+    {
+      code: 'WORKSPACE_NOT_MESSAGEABLE',
+      message: 'Workspace taxes is a triage, which cannot get messages',
+    },
+    {code: 'WORKSPACE_NOT_SYNCABLE', message: 'Workspace taxes is a triage, which cannot sync'},
+    {
+      code: 'WORKSPACE_NOT_FAILED',
+      message: 'Workspace taxes is a triage, which cannot be retried',
+    },
+    {
+      code: 'WORKSPACE_NOT_FAILED',
+      message: 'Workspace taxes is a triage, which cannot be retried',
+    },
+  ]);
+  expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
+});
+
     expect(await errorCode(response)).toBe(code);
     expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
   });

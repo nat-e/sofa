@@ -1,6 +1,7 @@
 import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
+  isAutonomousKind,
   type WorkspaceListResponse,
   type WorkspaceUrlsResponse,
 } from '@sofa/contract';
@@ -9,7 +10,7 @@ import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {buildPreviewUrls} from './preview-url.ts';
-import {WorkspaceRefusalError} from './refusal.ts';
+import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type WorkspaceSyncCoordinator,
@@ -127,10 +128,10 @@ export function createWorkspaceRoutes(
     }
     const {id, name, kind, state} = workspace;
     // It has no tmux or Pi tab to reload
-    if (kind === 'job') {
+    if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_SYNCABLE',
-        `Workspace ${name} is a scheduled job, which cannot sync`,
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot sync`,
       );
     }
     if (state !== 'running') {

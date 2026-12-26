@@ -18,7 +18,7 @@ Each night (`SOFA_PREPARE_CRON`, in `SOFA_PREPARE_TIMEZONE`) and on `sofa prepar
 
 A schedule starts workspaces of the kind `job`, which run their prompt once with `pi --print`, without tmux or SSH, and end by themselves. `schedule-store.ts` has the queries and `schedule-manager.ts` the actions. Postgres says when schedules run, and `ScheduleManager` makes pg-boss follow: call its `applyChanges` after each change of a schedule from elsewhere, never `boss.schedule` directly. A job ends with the `jobResult` of its last report, or `Reconciler` fails it: at `SOFA_JOB_TIMEOUT_MS`, the same limit as its pod's, or when its pod does. A job that succeeded is archived with its volume. One that failed keeps its volume, with `~/.local/state/sofa/job.log`, for 7 days. The third failure in a row pauses the schedule, in the same transaction as the failure. All transactions lock a project, then its schedule, then the workspace, or they could deadlock.
 
-A triage is like a job for `isAutonomousKind`: its pod runs once, without SSH, for at most `SOFA_JOB_TIMEOUT_MS`, and never sleeps.
+A triage is like a job for `isAutonomousKind`: its pod runs once, without SSH, for at most `SOFA_JOB_TIMEOUT_MS`, and never sleeps. The API refuses to put either to sleep, message, attach to, sync or retry it.
 
 `settings-store.ts` has the global pause and the limit of large workspaces, and `Project.paused` the pause of a project. A pause only keeps workspaces, prepares and jobs from starting: those that run go on. `fillSlots` reads the settings after it got its lock. Call `requestSchedule` after each change that can free a slot.
 

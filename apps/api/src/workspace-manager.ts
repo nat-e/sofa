@@ -1,5 +1,6 @@
 import {
   type CreateWorkspaceRequest,
+  isAutonomousKind,
   type JobResult,
   type PrepareProjectRequest,
   type Project,
@@ -32,7 +33,7 @@ import {
   type StartingPrepare,
 } from './prepare-store.ts';
 import {findProject, replaceProject} from './project-store.ts';
-import {WorkspaceRefusalError} from './refusal.ts';
+import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -252,8 +253,8 @@ export class WorkspaceManager {
    * Queues a failed workspace again, which then starts on the volume it had. Returns it, or null if
    * there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it is a job or has not failed, or Sofa or its project is
-   *     paused.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or Sofa or its
+   *     project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async retry(idOrName: string): Promise<Workspace | null> {
@@ -268,7 +269,7 @@ export class WorkspaceManager {
    * Puts a running workspace to sleep: its pod stops, and its volume stays. The reconciler ends the
    * sleep once the pod is gone. Returns the workspace, or null if there is none with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If it is a job, or has no pod to stop.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, or has no pod to stop.
    * @throws {DatabaseUnavailableError}
    */
   async sleep(idOrName: string): Promise<Workspace | null> {
@@ -310,8 +311,8 @@ export class WorkspaceManager {
    * After 5 wakes in a row by events, the message of another event waits until the user wakes the
    * workspace, and the first such message tells `onWorkspaceWakeLimit`. Its errors are only logged.
    *
-   * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
-   *     Sofa or its project is paused.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
+   *     start while Sofa or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async sendMessage(
@@ -435,7 +436,7 @@ export class WorkspaceManager {
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
    * with this ID or name. Events can then wake the workspace again, as the user is about to use it.
    *
-   * @throws {WorkspaceRefusalError} If it is a job, or does not run.
+   * @throws {WorkspaceRefusalError} If it is a job or a triage, or does not run.
    * @throws {WorkspaceUnreachableError}
    * @throws {DatabaseUnavailableError}
    */
@@ -445,10 +446,10 @@ export class WorkspaceManager {
       return null;
     }
     const {id, name, kind, state, sshHostPublicKey} = host;
-    if (kind === 'job') {
+    if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_ATTACHABLE',
-        `Workspace ${name} is a scheduled job, which nobody can attach to`,
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which nobody can attach to`,
       );
     }
     if (state !== 'running') {

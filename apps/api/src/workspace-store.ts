@@ -33,7 +33,7 @@ import {log} from './log.ts';
 import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
-import {findPause, WorkspaceRefusalError} from './refusal.ts';
+import {describeAutonomousKind, findPause, WorkspaceRefusalError} from './refusal.ts';
 import {
   type LockedSchedule,
   lockScheduleOfWorkspaceTx,
@@ -498,7 +498,8 @@ async function insertWorkspaceTx(
 /**
  * Queues a failed workspace again, and returns it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it is a job or has not failed, or Sofa or its project is paused.
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or Sofa or its project
+ *     is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function retryWorkspace(
@@ -507,11 +508,13 @@ export async function retryWorkspace(
 ): Promise<Workspace | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, kind, state, version} = locked;
-    // It could run next to another job of its schedule
-    if (kind === 'job') {
+    // A job could run next to another one of its schedule
+    if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_FAILED',
-        'Scheduled jobs cannot be retried; use sofa schedules run',
+        kind === 'job'
+          ? 'Scheduled jobs cannot be retried; use sofa schedules run'
+          : `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot be retried`,
       );
     }
     // Comes before the pauses, which do not matter to a workspace that cannot be retried
@@ -540,7 +543,7 @@ export async function retryWorkspace(
  * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call
  * changed it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it is a job, or has no pod to stop.
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, or has no pod to stop.
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepWorkspace(
@@ -549,10 +552,10 @@ export async function sleepWorkspace(
 ): Promise<{workspace: Workspace; isChanged: boolean} | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, kind, state} = locked;
-    if (kind === 'job') {
+    if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_SLEEPABLE',
-        `Workspace ${name} is a scheduled job, which cannot sleep`,
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot sleep`,
       );
     }
     if (state !== 'running' && state !== 'sleeping' && state !== 'asleep') {
@@ -681,8 +684,8 @@ type WakeResult =
  * message then waits. Returns the message and what it did to the workspace, or null if there is none
  * with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
- *     Sofa or its project is paused.
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
+ *     start while Sofa or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createMessage(
@@ -693,10 +696,10 @@ export async function createMessage(
 ): Promise<{message: WorkspaceMessage; wake: WakeResult} | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
     const {id, name, kind} = locked;
-    if (kind === 'job') {
+    if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_MESSAGEABLE',
-        `Workspace ${name} is a scheduled job, which cannot get messages`,
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get messages`,
       );
     }
     if (!canRun(locked.state)) {
