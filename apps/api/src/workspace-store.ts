@@ -13,6 +13,9 @@ import {
   type Workspace,
   WorkspaceIdSchema,
   type WorkspaceKind,
+  type WorkspaceLink,
+  WorkspaceLinkIdSchema,
+  type WorkspaceLinkInput,
   type WorkspaceMessage,
   WorkspaceMessageIdSchema,
   WorkspaceRefSchema,
@@ -45,7 +48,7 @@ import {
 } from './schedule-failures.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
-import {toWorkspaceLink} from './workspace-links.ts';
+import {closeLinksOfTx, closeLinkTx, insertLinksTx, toWorkspaceLink} from './workspace-links.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -419,13 +422,13 @@ export interface CreateWorkspaceOptions extends WorkspaceScope {
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist, or is not the one of the scope.
  *
- * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused or has too many open
- *     tasks.
+ * @throws {WorkspaceRefusalError} If its name is taken, another open workspace has one of its links, or
+ *     its project is paused or has too many open tasks.
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
   database: Database,
-  {project: projectName, name, prompt}: CreateWorkspaceRequest,
+  {project: projectName, name, ...content}: CreateWorkspaceRequest,
   options: CreateWorkspaceOptions = {},
 ): Promise<Workspace | null> {
   const project = await findProject(database, projectName);
@@ -438,12 +441,12 @@ export async function createWorkspace(
   }
 
   if (name !== undefined) {
-    return insertTask(database, project, {name, prompt}, options);
+    return insertTask(database, project, {name, ...content}, options);
   }
-  const derivedName = deriveName(prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
+  const derivedName = deriveName(content.prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
   return insertUnderFreeName(
     attempt => (attempt === 1 ? derivedName : `${derivedName}-${randomBytes(2).toString('hex')}`),
-    freeName => insertTask(database, project, {name: freeName, prompt}, options),
+    freeName => insertTask(database, project, {name: freeName, ...content}, options),
   );
 }
 
@@ -604,11 +607,18 @@ function deriveName(text: string, maxLength: number): string {
   return name || 'ws';
 }
 
+/** The fields of a new task. */
+interface NewTask {
+  name: string;
+  prompt?: string;
+  links?: WorkspaceLinkInput[];
+}
+
 /** Stores a new task and returns it, or null if its project was deleted or renamed meanwhile. */
 async function insertTask(
   database: Database,
   project: Project,
-  {name, prompt}: {name: string; prompt?: string},
+  {name, prompt, links}: NewTask,
   {projectId, maxOpenTasks}: CreateWorkspaceOptions,
 ): Promise<Workspace | null> {
   try {
@@ -632,6 +642,7 @@ async function insertTask(
           prompt: prompt ?? null,
           kind: 'task',
           scheduleId: null,
+          links,
         });
       }),
     );
@@ -687,18 +698,20 @@ interface NewWorkspace {
   kind: WorkspaceKind;
   /** The schedule that starts it, if there is one. */
   scheduleId: string | null;
+  /** The things that it is about. None by default. */
+  links?: readonly WorkspaceLinkInput[];
 }
 
 /**
  * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it. A
  * desk works on the default branches.
  *
- * @throws {WorkspaceRefusalError} If its name is taken.
+ * @throws {WorkspaceRefusalError} If its name is taken, or another open workspace has one of its links.
  */
 async function insertWorkspaceTx(
   tx: Transaction,
   {id: projectId, repos}: {id: string; repos: BranchedRepo[]},
-  {name, prompt, kind, scheduleId}: NewWorkspace,
+  {name, prompt, kind, scheduleId, links = []}: NewWorkspace,
 ): Promise<Workspace> {
   let id: string;
   try {
@@ -732,6 +745,7 @@ async function insertWorkspaceTx(
       branch: repo.access === 'read' || kind === 'desk' ? repo.defaultBranch : `sofa/${name}`,
     })),
   );
+  await insertLinksTx(tx, id, links);
   return readWorkspace(tx, id);
 }
 
@@ -1360,6 +1374,7 @@ export function completeJob(database: Database, credential: PodCredential): Prom
         endedAt: new Date(),
         version: running.version + 1,
       });
+      await closeLinksOfTx(tx, running.id);
       if (schedule) {
         await resetScheduleFailuresTx(tx, schedule);
       }
@@ -1419,13 +1434,67 @@ export async function archiveFailedJob(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<boolean> {
-  const count = await database.run(client =>
-    client.orm.public.Workspace.where({id, version, kind: 'job', state: 'failed'}).updateAndCount({
-      state: 'archived',
-      version: version + 1,
+  return database.run(client =>
+    client.transaction(async tx => {
+      const count = await tx.orm.public.Workspace.where({
+        id,
+        version,
+        kind: 'job',
+        state: 'failed',
+      }).updateAndCount({state: 'archived', version: version + 1});
+      if (count > 0) {
+        await closeLinksOfTx(tx, id);
+      }
+      return count > 0;
     }),
   );
-  return count > 0;
+}
+
+/**
+ * Links a workspace to a thing, whose events then go to it. Returns the link, or null if there is no
+ * workspace with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If the workspace was removed, is a job or a triage, or another open
+ *     workspace or this one has such a link.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function linkWorkspace(
+  database: Database,
+  idOrName: string,
+  link: WorkspaceLinkInput,
+): Promise<WorkspaceLink | null> {
+  return changeWorkspace(database, idOrName, {}, async (tx, {id, name, kind, state}) => {
+    if (state === 'archived') {
+      throw new WorkspaceRefusalError('WORKSPACE_ARCHIVED', `Workspace ${name} was removed`);
+    }
+    if (isAutonomousKind(kind)) {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_MESSAGEABLE',
+        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot get events`,
+      );
+    }
+    const [created] = await insertLinksTx(tx, id, [link]);
+    return created ?? null;
+  });
+}
+
+/**
+ * Closes a link of a workspace, whose events then no longer go to it, and returns the link. Keeps the
+ * time at which it was closed before. Returns null if there is no such workspace, or it has no such
+ * link.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function unlinkWorkspace(
+  database: Database,
+  idOrName: string,
+  linkId: string,
+): Promise<WorkspaceLink | null> {
+  // Postgres refuses to compare it
+  if (!WorkspaceLinkIdSchema.safeParse(linkId).success) {
+    return null;
+  }
+  return changeWorkspace(database, idOrName, {}, (tx, {id}) => closeLinkTx(tx, id, linkId));
 }
 
 /** Logs the failure of a workspace. */
@@ -1439,7 +1508,7 @@ export function logWorkspaceFailure({
 }
 
 /**
- * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this
+ * Archives a workspace, which revokes its token and host key, and closes its links. Returns the workspace and whether this
  * call archived it, or null if there is none with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
@@ -1467,6 +1536,9 @@ export async function archiveWorkspace(
           endedAt: fns.raw`COALESCE(${workspace.endedAt}, now())`.returns('pg/timestamptz-date@1'),
           version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
         }));
+      if (archived) {
+        await closeLinksOfTx(tx, archived.id);
+      }
       const row = await selectWorkspaces(tx).where(key).first();
       return row && {workspace: toWorkspace(row), isChanged: archived !== null};
     }),
