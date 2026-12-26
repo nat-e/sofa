@@ -1,6 +1,5 @@
 import type {InboxItem, InboxResponse} from '@sofa/contract';
-import {formatTable} from './table.ts';
-import {stripControls} from './workspaces.ts';
+import {formatTable, stripControls} from './table.ts';
 
 const MAX_DETAIL_LENGTH = 60;
 
@@ -16,16 +15,14 @@ export function formatInbox({items}: InboxResponse): string {
   const now = Date.now();
   return formatTable([
     ['KIND', 'NAME', 'PROJECT', 'DETAIL', 'SINCE', 'ACTION'],
-    ...items.map(item =>
-      [
-        item.kind,
-        item.name,
-        item.project ?? '-',
-        truncate(stripControls(item.detail ?? '-')),
-        formatAge(item.since, now),
-        actionFor(item),
-      ].map(cell => stripControls(cell)),
-    ),
+    ...items.map(item => [
+      item.kind,
+      item.name,
+      item.project ?? '-',
+      truncate(stripControls(item.detail ?? '-')),
+      formatAge(item.since, now),
+      actionFor(item),
+    ]),
   ]);
 }
 

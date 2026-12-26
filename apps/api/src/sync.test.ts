@@ -78,7 +78,6 @@ function useTimeouts(timeouts: ConstructorParameters<typeof WorkspaceSyncCoordin
     database,
     github: null,
     syncs,
-    onWorkspaceWaiting: () => undefined,
   });
 }
 

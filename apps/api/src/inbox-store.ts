@@ -123,7 +123,7 @@ function workspaceItem(
 }
 
 /** Returns a text as a short line without control characters, or null if it says nothing. */
-function toDetail(text: string | null | undefined): string | null {
+function toDetail(text?: string | null): string | null {
   const line = (text ?? '').replaceAll(/[\s\p{Cc}]+/gu, ' ').trim();
   // By code points, as half of an emoji is not valid text
   return Array.from(line).slice(0, MAX_DETAIL_LENGTH).join('') || null;

@@ -224,7 +224,6 @@ it('is only for CLIs that are recent enough, on the private listener', async () 
     database,
     github: null,
     syncs: new WorkspaceSyncCoordinator(),
-    onWorkspaceWaiting: () => undefined,
   });
   for (const other of [createApp('public'), internalApp]) {
     expect((await other.request('/v1/inbox', {headers: HEADERS})).status).toBe(404);

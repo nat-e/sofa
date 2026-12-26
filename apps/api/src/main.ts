@@ -195,7 +195,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await reconciler.stop();
     await workspaces.stop();
     // Comes after all that can send alerts
-    await alerter.drain(2_000);
+    await alerter.drain();
     await database.close();
   } catch (error) {
     log.error('Shutdown failed', {error});

@@ -61,7 +61,6 @@ beforeEach(async () => {
     database,
     syncs: new WorkspaceSyncCoordinator(),
     github: null,
-    onWorkspaceWaiting: () => undefined,
   });
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);

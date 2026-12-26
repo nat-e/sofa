@@ -53,7 +53,6 @@ beforeEach(async () => {
     database,
     syncs: new WorkspaceSyncCoordinator(),
     github,
-    onWorkspaceWaiting: () => undefined,
   });
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
@@ -169,7 +168,6 @@ describe('the order of the checks', () => {
         database,
         syncs: new WorkspaceSyncCoordinator(),
         github: null,
-        onWorkspaceWaiting: () => undefined,
       }),
     );
     expect(unconfigured.status).toBe(status === 200 ? 503 : 401);
@@ -180,7 +178,6 @@ describe('the order of the checks', () => {
       database,
       syncs: new WorkspaceSyncCoordinator(),
       github: null,
-      onWorkspaceWaiting: () => undefined,
     });
     const forbidden = {host: 'gitlab.com', path: '../klabs'};
 

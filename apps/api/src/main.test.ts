@@ -70,7 +70,9 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
     }
   }
   const logs: string[] = [];
-  createInterface({input: child.stdout}).on('line', line => logs.push(line));
+  createInterface({input: child.stdout}).on('line', line => {
+    logs.push(line);
+  });
 
   return {
     process: child,

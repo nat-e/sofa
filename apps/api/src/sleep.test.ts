@@ -107,7 +107,6 @@ async function requestAsPod(
     database,
     github: null,
     syncs,
-    onWorkspaceWaiting: () => undefined,
   }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},

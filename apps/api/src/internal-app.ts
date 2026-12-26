@@ -38,7 +38,8 @@ interface InternalAppOptions {
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
   syncs: WorkspaceSyncCoordinator;
-  onWorkspaceWaiting: OnWorkspaceWaiting;
+  /** Does nothing by default. */
+  onWorkspaceWaiting?: OnWorkspaceWaiting;
 }
 
 /** Returns the app that only workspaces' pods reach, each with its own token. */
@@ -46,7 +47,7 @@ export function createInternalApp({
   database,
   github,
   syncs,
-  onWorkspaceWaiting,
+  onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 

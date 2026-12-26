@@ -25,7 +25,7 @@ export type Alert =
   | {kind: 'schedule_paused'; scheduleName: string; projectName: string}
   | {kind: 'rule_paused'; ruleName: string; projectName: string};
 
-/** How the `ntfy` app shows a kind of alert. */
+/** The appearance of a kind of alert in the `ntfy` app. */
 interface AlertStyle {
   /** In ASCII, since it goes in a header. */
   title: string;
@@ -51,6 +51,17 @@ interface NtfyTopic {
   token: string | null;
 }
 
+/** A background sender of alerts, at most once each. */
+export interface Alerter {
+  /** Sends an alert, without waiting for it. Never throws: a failure is only logged. */
+  notify(alert: Alert): void;
+  /**
+   * Waits until all alerts are sent, and gives up on those that are not after `timeoutMs`, 2 seconds
+   * by default.
+   */
+  drain(timeoutMs?: number): Promise<void>;
+}
+
 /**
  * Returns what sends alerts to the `ntfy` topic at `SOFA_NTFY_URL`, with `SOFA_NTFY_TOKEN` if it is
  * set. Without a URL, alerts are only logged.
@@ -64,13 +75,13 @@ export function createAlerter(env: NodeJS.ProcessEnv): Alerter {
     if (token !== '') {
       throw new Error('SOFA_NTFY_TOKEN needs SOFA_NTFY_URL');
     }
-    return new Alerter(null);
+    return new NtfyAlerter(null);
   }
   // fetch refuses other characters with an error that shows them
   if (token !== '' && !/^[\x21-\x7e]+$/.test(token)) {
     throw new Error('Invalid SOFA_NTFY_TOKEN: it must be printable ASCII without spaces');
   }
-  return new Alerter({url: parseTopicUrl(url), token: token || null});
+  return new NtfyAlerter({url: parseTopicUrl(url), token: token || null});
 }
 
 function parseTopicUrl(value: string): URL {
@@ -92,8 +103,8 @@ function parseTopicUrl(value: string): URL {
   return url;
 }
 
-/** Sends alerts in the background, at most once each. */
-export class Alerter {
+/** An `Alerter` that sends to an `ntfy` topic, or only logs without one. */
+class NtfyAlerter implements Alerter {
   private readonly topic: NtfyTopic | null;
   /** The alerts being sent. None of these promises rejects. */
   private readonly inFlight = new Set<Promise<void>>();
@@ -103,7 +114,6 @@ export class Alerter {
     this.topic = topic;
   }
 
-  /** Sends an alert, without waiting for it. Never throws: a failure is only logged. */
   notify(alert: Alert): void {
     const {kind} = alert;
     if (!this.topic) {
@@ -120,7 +130,6 @@ export class Alerter {
     this.inFlight.add(delivery);
   }
 
-  /** Waits until all alerts are sent, and gives up on those that are not after `timeoutMs`. */
   async drain(timeoutMs = 2_000): Promise<void> {
     const expired = Promise.withResolvers<void>();
     const timer = setTimeout(() => {
@@ -137,8 +146,9 @@ export class Alerter {
     const {kind} = alert;
     const {origin} = url;
     const {title, priority, tag} = STYLES[kind];
+    let response: Response;
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
@@ -155,12 +165,13 @@ export class Alerter {
       });
       // Frees the connection. The answer could repeat the topic, so nothing reads it
       await response.body?.cancel();
-      if (!response.ok) {
-        log.warn('Alert refused', {kind, origin, status: response.status});
-      }
     } catch (error) {
       // Never log the error itself: its message, stack or cause can have the topic's URL
       log.warn('Alert not sent', {kind, origin, ...describeError(error)});
+      return;
+    }
+    if (!response.ok) {
+      log.warn('Alert refused', {kind, origin, status: response.status});
     }
   }
 }

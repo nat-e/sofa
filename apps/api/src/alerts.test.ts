@@ -67,7 +67,9 @@ function hangFetch(): void {
   fetchMock.mockImplementation(
     (_url, init) =>
       new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason);
+        });
       }),
   );
 }
@@ -298,7 +300,12 @@ describe('notify', () => {
   it('drops alerts while 32 are being sent', async () => {
     const answers: Array<() => void> = [];
     fetchMock.mockImplementation(
-      () => new Promise(resolve => answers.push(() => resolve(new Response(null)))),
+      () =>
+        new Promise(resolve => {
+          answers.push(() => {
+            resolve(new Response(null));
+          });
+        }),
     );
     const alerter = createAlerter(URL_AND_TOKEN);
 
