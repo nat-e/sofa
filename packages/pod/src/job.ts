@@ -90,7 +90,7 @@ export class Job {
       mkdirSync(dirname(this.logPath), {recursive: true});
       this.log(`--- Job started at ${new Date().toISOString()} ---\n`);
 
-      await writeWorkspace(this.config, this.commands, {chezmoiRepo, mcpUrl, paths});
+      await writeWorkspace(this.config, this.commands, {chezmoiRepo, mcpUrl, paths, socketPath});
       await sendReady(socketPath);
 
       const cwd = startFolder(this.config, paths);

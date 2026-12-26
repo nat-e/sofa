@@ -4,6 +4,7 @@ import {Agent, createControlPlaneClient} from '../agent.ts';
 import {followCommands} from '../commands.ts';
 import {startMcpProxy} from '../mcp-proxy.ts';
 import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
+import {ProviderTokenFollower} from '../provider-tokens.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {syncWorkspace} from '../sync.ts';
 
@@ -17,9 +18,18 @@ delete env.SOFA_BOOT_CONFIG;
 
 const mcpProxy = env.SOFA_MCP_ENABLED === '1' ? await startMcpProxy(apiUrl, token) : null;
 const shutdown = new AbortController();
+const providerTokens = new ProviderTokenFollower({
+  apiUrl,
+  token,
+  home: homedir(),
+  signal: shutdown.signal,
+});
+// Now, as `boot.ts` waits for the tokens once it has set up the rest
+void providerTokens.follow();
 const agent = new Agent({
   socketPath: SOCKET_PATH,
   controlPlane: createControlPlaneClient(apiUrl, token),
+  syncTokens: () => providerTokens.sync(),
   // Not before, as the setup applies the dotfiles too
   onReady() {
     void followCommands(

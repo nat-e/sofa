@@ -63,8 +63,9 @@ export type TabDirective = DeliveryRequest | ReloadRequest;
 
 /**
  * A message to `sofa-agent`: the state of a Pi tab, its answer to a `TabDirective`, that the workspace
- * is set up, a request for a Git credential, or the end of a scheduled job. Only the last two have an
- * answer: a `GitCredentialReply`, and a `JobResultReply` once the control plane has the result.
+ * is set up, a request for a Git credential, a request to wait for the provider tokens, or the end of a
+ * scheduled job. Only the last three have an answer: a `GitCredentialReply`, a `SyncTokensReply` once
+ * `auth.json` has the tokens, and a `JobResultReply` once the control plane has the result.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
@@ -72,6 +73,7 @@ export type AgentMessage =
   | ({type: 'reload-ack'} & ReloadAck)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest)
+  | {type: 'sync-tokens'}
   | {type: 'job-result'; result: JobResult};
 
 /** A failed request, with the control plane's error or one of `sofa-agent`'s own. */
@@ -84,12 +86,15 @@ export interface AgentError {
 /** The answer of `sofa-agent` to a request for a Git credential. */
 export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} | AgentError;
 
+/** The answer of `sofa-agent` to a request to wait for the provider tokens. */
+export type SyncTokensReply = {ok: true} | AgentError;
+
 /** The answer of `sofa-agent` to the result of a job. */
 export type JobResultReply = {ok: true} | AgentError;
 
 /** Returns the line that carries a message or its answer. */
 export function encodeMessage(
-  message: AgentMessage | GitCredentialReply | JobResultReply | TabDirective,
+  message: AgentMessage | GitCredentialReply | SyncTokensReply | JobResultReply | TabDirective,
 ): string {
   // Node's readline also ends a line at these two, which JSON leaves as they are
   const json = JSON.stringify(message)

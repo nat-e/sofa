@@ -32,6 +32,7 @@ import {
   parseJson,
   type Readiness,
   type ReloadAck,
+  type SyncTokensReply,
   type TabDirective,
   type TabState,
 } from './protocol.ts';
@@ -74,6 +75,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
   }),
   z.object({type: z.literal('git-credential'), ...GitCredentialRequestSchema.shape}),
+  z.object({type: z.literal('sync-tokens')}),
   z.object({type: z.literal('job-result'), result: JobResultSchema}),
 ]) satisfies z.ZodType<AgentMessage>;
 
@@ -122,6 +124,8 @@ interface AgentOptions {
   readActivitySec?: () => number | null;
   /** The listener for the end of the workspace's setup. Called once. */
   onReady?: () => void;
+  /** Waits until Pi's `auth.json` has the provider tokens. Does nothing by default. */
+  syncTokens?: () => Promise<void>;
   /** The time between two looks for key presses and messages. */
   pollMs?: number;
   /** The time a tab has to answer when it gets a message. */
@@ -146,8 +150,8 @@ interface AgentOptions {
  *
  * Gives the control plane the result of a scheduled job, which is the last report.
  *
- * Also asks the tabs to reload their config, and gets Git credentials for the pod's other processes,
- * which do not have the workspace's token.
+ * Also asks the tabs to reload their config, and gets Git credentials and the provider tokens for the
+ * pod's other processes, which do not have the workspace's token.
  */
 export class Agent {
   /** All the connections, those of tabs included. */
@@ -181,6 +185,7 @@ export class Agent {
     controlPlane,
     readActivitySec = readTmuxActivitySec,
     onReady = () => undefined,
+    syncTokens = () => Promise.resolve(),
     pollMs = 10_000,
     ackTimeoutMs = 5_000,
     debounceMs = 200,
@@ -193,6 +198,7 @@ export class Agent {
       controlPlane,
       readActivitySec,
       onReady,
+      syncTokens,
       pollMs,
       ackTimeoutMs,
       debounceMs,
@@ -306,6 +312,8 @@ export class Agent {
     } else if (message.type === 'git-credential') {
       const {host, path} = message;
       void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
+    } else if (message.type === 'sync-tokens') {
+      void this.answerSyncTokens(socket);
     } else if (message.type === 'job-result') {
       this.finishedJob = {socket, result: message.result};
       this.wait.abort();
@@ -315,6 +323,16 @@ export class Agent {
       this.options.onReady();
       this.checkInput();
       this.startReports(message);
+    }
+  }
+
+  /** Tells a process once Pi's `auth.json` has the provider tokens, or that it does not get them. */
+  private async answerSyncTokens(socket: Socket): Promise<void> {
+    try {
+      await this.options.syncTokens();
+      send(socket, {ok: true});
+    } catch (error) {
+      send(socket, toAgentError(error));
     }
   }
 
@@ -509,7 +527,10 @@ export async function answerCredentialRequest(
 }
 
 /** Sends a message to a process, unless it is gone. */
-function send(socket: Socket, message: GitCredentialReply | JobResultReply | TabDirective): void {
+function send(
+  socket: Socket,
+  message: GitCredentialReply | SyncTokensReply | JobResultReply | TabDirective,
+): void {
   if (socket.writable) {
     socket.write(encodeMessage(message));
   }
@@ -593,6 +614,7 @@ interface WorkspaceRequest {
   method: 'GET' | 'POST';
   /** A value to send as JSON. */
   body?: unknown;
+  headers?: Record<string, string>;
   timeoutMs?: number;
   /** The signal that ends the request early. */
   signal?: AbortSignal;
@@ -602,12 +624,16 @@ interface WorkspaceRequest {
 export function fetchAsWorkspace(
   url: string,
   token: string,
-  {method, body, timeoutMs = REQUEST_TIMEOUT_MS, signal}: WorkspaceRequest,
+  {method, body, headers, timeoutMs = REQUEST_TIMEOUT_MS, signal}: WorkspaceRequest,
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(timeoutMs);
   return fetch(url, {
     method,
-    headers: {'authorization': `Bearer ${token}`, 'content-type': 'application/json'},
+    headers: {
+      ...headers,
+      'authorization': `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
     body: JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });

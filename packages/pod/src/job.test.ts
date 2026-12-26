@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
 import type {BootConfig, WorkspaceReport} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {fakeCommand} from '../test/fake-command.ts';
@@ -28,6 +29,7 @@ let bin: string;
 let agent: Agent;
 let reports: WorkspaceReport[];
 let sendReport: (report: WorkspaceReport) => Promise<void>;
+let syncTokens: (() => Promise<void>) | undefined;
 
 beforeEach(async () => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), 'sofa-job-')));
@@ -59,6 +61,7 @@ beforeEach(async () => {
 
   reports = [];
   sendReport = () => Promise.resolve();
+  syncTokens = undefined;
   socketPath = join(directory, 'agent.sock');
   agent = new Agent({
     socketPath,
@@ -72,6 +75,7 @@ beforeEach(async () => {
       getGitCredential: () => Promise.reject(new Error('No credential')),
     },
     readActivitySec: () => null,
+    syncTokens: () => syncTokens?.() ?? Promise.resolve(),
     debounceMs: 10,
     retryMs: 20,
   });
@@ -180,6 +184,32 @@ describe('a job that succeeds', () => {
     await createJob({}, mcpUrl).run();
 
     expect(readLog()).toContain(`"url": "${mcpUrl}"`);
+    expect(results()).toEqual([{status: 'succeeded'}]);
+  });
+
+  it('gives Pi the provider tokens before it starts', async () => {
+    fakeCommand(bin, 'pi', 'cat .pi/agent/auth.json');
+    syncTokens = async () => {
+      // After the dotfiles, which Pi's config is part of
+      expect(existsSync(join(paths.home, '.pi/agent/extensions'))).toBe(true);
+      await sleep(100);
+      writeFileSync(join(paths.home, '.pi/agent/auth.json'), 'the tokens\n');
+    };
+
+    await createJob().run();
+
+    expect(readLog()).toContain('\nthe tokens\n');
+    expect(results()).toEqual([{status: 'succeeded'}]);
+  });
+
+  it('runs without the provider tokens if they do not come', async () => {
+    const piCalls = fakeCommand(bin, 'pi');
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    syncTokens = () => Promise.reject(new Error('Down'));
+
+    await createJob().run();
+
+    expect(piCalls()).toHaveLength(1);
     expect(results()).toEqual([{status: 'succeeded'}]);
   });
 
