@@ -15,9 +15,10 @@ import type {Terminal} from './terminal.ts';
 const DATES = {
   preparedAt: null,
   prepareError: null,
+  prepareState: 'idle',
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',
-};
+} as const;
 const LIFE_YAML = 'name: life\nsize: small\ninstructions: |\n  Be brief.\n';
 const LIFE: Project = {
   ...ProjectConfigSchema.parse({name: 'life', instructions: 'Be brief.\n'}),

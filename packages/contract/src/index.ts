@@ -15,6 +15,14 @@ export {
   GitCredentialResponseSchema,
 } from './git-credential.ts';
 export {
+  type PrepareConfig,
+  PrepareConfigSchema,
+  type PrepareProjectRequest,
+  PrepareProjectRequestSchema,
+  type PrepareState,
+  PrepareStateSchema,
+} from './prepare.ts';
+export {
   type ParseProjectResult,
   type Project,
   type ProjectConfig,

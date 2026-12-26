@@ -161,6 +161,7 @@ it('leaves out what only a stored project has', () => {
     id: '0197f3a0-0000-7000-8000-000000000000',
     preparedAt: '2026-12-25T10:00:00.000Z',
     prepareError: 'Failed',
+    prepareState: 'running',
     createdAt: '2026-12-25T10:00:00.000Z',
     updatedAt: '2026-12-25T10:00:00.000Z',
   };

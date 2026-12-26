@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {type ValidationDetail, validationDetails} from './error.ts';
+import {PrepareStateSchema} from './prepare.ts';
 
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DNS_LABEL_PATTERN = new RegExp(`^${DNS_LABEL}$`);
@@ -258,6 +259,7 @@ export const ProjectSchema = z.object({
   previews: z.array(z.object({name: z.string(), port: z.number()})),
   preparedAt: z.iso.datetime().nullable(),
   prepareError: z.string().nullable(),
+  prepareState: PrepareStateSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -275,6 +277,7 @@ export const ProjectSummarySchema = z.object({
   previewCount: z.number(),
   preparedAt: z.iso.datetime().nullable(),
   prepareError: z.string().nullable(),
+  prepareState: PrepareStateSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
