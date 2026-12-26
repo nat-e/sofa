@@ -269,7 +269,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   // The servers wait for all requests, and those of the pods for commands, tokens and tools stay
   // open
   syncs.close();
-  providerTokens?.closeWaiters();
+  providerTokens?.close();
   const outpostClosed = outpost?.close();
   try {
     await Promise.all([
@@ -281,7 +281,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await reconciler.stop();
     await stopJobQueue(boss);
     // Only the answer of a provider has the new refresh token
-    await providerTokens?.stop(PROVIDER_REFRESH_STOP_MS);
+    await providerTokens?.drain(PROVIDER_REFRESH_STOP_MS);
     // Comes after all that can send alerts
     await alerter.drain();
     await database.close();

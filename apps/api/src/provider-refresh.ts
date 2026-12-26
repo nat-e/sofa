@@ -27,10 +27,10 @@ const REFUSAL_CODES: readonly string[] = [
 
 const TokenResponseSchema = z.object({
   access_token: z.string().min(1),
-  /** Missing if the old one stays valid, as with `google`. */
+  /** The new refresh token, missing if the old one stays valid, as with `google`. */
   refresh_token: z.string().min(1).optional(),
   expires_in: z.number().positive(),
-  /** Missing if it has not changed. */
+  /** The rights of the new token, missing if they have not changed. */
   scope: z.string().optional(),
 });
 
@@ -122,7 +122,7 @@ function refreshRequest(
   switch (provider) {
     case 'anthropic':
       return {
-        headers: {accept, 'content-type': 'application/json'},
+        headers: {'accept': accept, 'content-type': 'application/json'},
         body: JSON.stringify({...grant, client_id: ANTHROPIC_CLIENT_ID}),
       };
     // `fetch` sets the content type of a form

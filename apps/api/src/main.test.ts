@@ -14,11 +14,17 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
+import {encryptCredential} from './provider-crypto.ts';
 import {createSchedule, spawnScheduledWorkspace} from './schedule-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 /** A valid key for the provider logins. */
 const ENCRYPTION_KEY = 'ab'.repeat(32);
+
+/** A module that makes every request of the API fail with a refusal of OAuth. */
+const REFUSING_FETCH = `data:text/javascript,${encodeURIComponent(
+  "globalThis.fetch = async () => Response.json({error: 'invalid_grant'}, {status: 400});",
+)}`;
 
 type Listener = 'public' | 'private' | 'internal';
 
@@ -167,6 +173,23 @@ async function createThirdJob(): Promise<string> {
   } finally {
     await sql.end();
     await database.close();
+  }
+}
+
+/** Stores a login to `openai` whose access token has expired. */
+async function createExpiredLogin(): Promise<void> {
+  const credential = {access: 'secret-access', refresh: 'secret-refresh', clientId: 'app_1'};
+  const key = Buffer.from(ENCRYPTION_KEY, 'hex');
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    await sql.query(
+      `INSERT INTO "ProviderToken" (provider, "encryptedBlob", "expiresAt", revision, "updatedAt")
+       VALUES ('openai', $1, now(), gen_random_uuid(), now())`,
+      [encryptCredential(key, 'openai', credential)],
+    );
+  } finally {
+    await sql.end();
   }
 }
 
@@ -323,6 +346,25 @@ describe('with Postgres', () => {
           subject: 'life',
         },
       ]);
+  });
+
+  it('alerts the user to a provider that refuses its login, without a token', async () => {
+    await createExpiredLogin();
+    api = await startApi({
+      SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY,
+      NODE_OPTIONS: `--import=${REFUSING_FETCH}`,
+    });
+
+    await expect.poll(loggedAlerts).toEqual([
+      {
+        time: expect.any(String),
+        level: 'info',
+        message: 'Alert',
+        kind: 'provider_login',
+        subject: 'openai',
+      },
+    ]);
+    expect(api.logs.join('')).not.toContain('secret');
   });
 
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {

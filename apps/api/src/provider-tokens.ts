@@ -6,7 +6,10 @@ import {
   type ProviderId,
   ProviderIdSchema,
   type ProviderStatus,
+  type UpsertProviderCredentialsRequest,
+  type ValidationDetail,
 } from '@sofa/contract';
+import {OPENAI_DIRECT_SCOPE} from '@sofa/contract/oauth';
 import {type Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
 import {log} from './log.ts';
 import {
@@ -39,6 +42,21 @@ const COMMIT_RETRY_MS = 1_000;
 
 /** The length from which a refresh token cannot be in an answer by chance. */
 const MIN_LEAKED_LENGTH = 8;
+
+/** The start of what the extension for `google` stores in place of a token that it gave away. */
+const TOMBSTONE_PREFIX = 'claustrum-tombstone:v1:';
+
+/** An error thrown when a login breaks the rules of its provider. Never has a token. */
+export class InvalidProviderCredentialError extends Error {
+  override readonly name = 'InvalidProviderCredentialError';
+  /** The field that is wrong, and the reason. */
+  readonly detail: ValidationDetail;
+
+  constructor(path: string, message: string) {
+    super(`${path}: ${message}`);
+    this.detail = {path, message};
+  }
+}
 
 /** The listener for a provider that refuses to refresh a login. Called once for each login. */
 type OnProviderLoginNeeded = (event: {provider: ProviderId}) => void;
@@ -144,7 +162,7 @@ export class ProviderTokenManager {
     this.urgentRefreshMs = urgentRefreshMs;
   }
 
-  /** Whether `closeWaiters` was called, after which pods should connect to another API. */
+  /** Whether `close` was called, after which pods should connect to another API. */
   get isClosed(): boolean {
     return this.hasClosed;
   }
@@ -178,16 +196,17 @@ export class ProviderTokenManager {
   /**
    * Stores a new login in place of the provider's last one, and gives it to the pods.
    *
+   * @throws {InvalidProviderCredentialError}
    * @throws {DatabaseUnavailableError}
    */
   async save(
     provider: ProviderId,
-    credential: StoredProviderCredential,
-    expiresAt: Date,
+    login: UpsertProviderCredentialsRequest,
   ): Promise<ProviderStatus> {
+    const credential = toStoredCredential(provider, login);
     const fields = {
       encryptedBlob: encryptCredential(this.encryptionKey, provider, credential),
-      expiresAt,
+      expiresAt: new Date(login.expiresAt),
       needsLogin: false,
       lastError: null,
       revision: randomUUID(),
@@ -237,6 +256,10 @@ export class ProviderTokenManager {
       await this.refreshForPod();
       return this.readPodTokens(knownEtag);
     }
+    // An aborted signal has no event anymore, which would end the wait
+    if (signal.aborted) {
+      return {status: 'unchanged'};
+    }
 
     // Comes before the first read, so as not to miss a change right after it
     const waiter = this.openWaiter(workspaceId, signal);
@@ -265,7 +288,7 @@ export class ProviderTokenManager {
   }
 
   /** Ends all waits, and starts no refresh anymore, so that the API's servers can close. */
-  closeWaiters(): void {
+  close(): void {
     this.hasClosed = true;
     clearInterval(this.sweepTimer);
     for (const provider of ProviderIdSchema.options) {
@@ -278,8 +301,8 @@ export class ProviderTokenManager {
    * Starts no refresh anymore, and waits until those that run are stored, but no longer than
    * `timeoutMs`: a provider may already have replaced the refresh token.
    */
-  async stop(timeoutMs: number): Promise<void> {
-    this.closeWaiters();
+  async drain(timeoutMs: number): Promise<void> {
+    this.close();
     if (!(await settlesWithin(this.inFlight.values(), timeoutMs))) {
       log.warn('Stopped before all provider logins were refreshed', {
         providers: [...this.inFlight.keys()],
@@ -540,6 +563,76 @@ export class ProviderTokenManager {
       wake(reason);
     }
   }
+}
+
+/**
+ * Returns the parts of a login to store.
+ *
+ * @throws {InvalidProviderCredentialError} If the login breaks its provider's rules.
+ */
+function toStoredCredential(
+  provider: ProviderId,
+  {access, refresh, expiresAt, clientId, scopes, projectSegments}: UpsertProviderCredentialsRequest,
+): StoredProviderCredential {
+  if (Date.parse(expiresAt) <= Date.now()) {
+    throw new InvalidProviderCredentialError('expiresAt', 'Must be in the future');
+  }
+  // Pods get the one, and never the other
+  if (access === refresh) {
+    throw new InvalidProviderCredentialError('access', 'Must not be the refresh token');
+  }
+
+  switch (provider) {
+    case 'anthropic':
+      return {access, refresh};
+    case 'openai':
+      if (clientId === undefined) {
+        throw new InvalidProviderCredentialError('clientId', 'Required for openai');
+      }
+      if (!scopes?.includes(OPENAI_DIRECT_SCOPE)) {
+        throw new InvalidProviderCredentialError('scopes', `Must include ${OPENAI_DIRECT_SCOPE}`);
+      }
+      return {access, refresh, clientId, scopes};
+    case 'google':
+      return toGoogleCredential(access, refresh, projectSegments);
+  }
+}
+
+/**
+ * Returns the parts of a login to `google`, whose extension for Pi packs its projects into the refresh
+ * token.
+ *
+ * @throws {InvalidProviderCredentialError} If a part is missing, or would give pods the refresh token.
+ */
+function toGoogleCredential(
+  access: string,
+  refresh: string,
+  projectSegments?: string,
+): StoredProviderCredential {
+  const [bareRefresh = '', ...embeddedSegments] = refresh.split('|');
+  if (bareRefresh === '' || refresh.startsWith(TOMBSTONE_PREFIX)) {
+    throw new InvalidProviderCredentialError('refresh', 'Must have a refresh token');
+  }
+  if (access === bareRefresh) {
+    throw new InvalidProviderCredentialError('access', 'Must not be the refresh token');
+  }
+
+  const segments = projectSegments || embeddedSegments.join('|');
+  if (segments === '') {
+    return {access, refresh: bareRefresh};
+  }
+  if (segments.includes(bareRefresh)) {
+    throw new InvalidProviderCredentialError('projectSegments', 'Must not have the refresh token');
+  }
+  const [projectId, managedProjectId = projectId, ...others] = segments.split('|');
+  if (!projectId || !managedProjectId || others.length > 0) {
+    throw new InvalidProviderCredentialError(
+      'projectSegments',
+      'Must be one or two project IDs, separated by |',
+    );
+  }
+  // Without the second one, each pod would ask Google for it
+  return {access, refresh: bareRefresh, projectSegments: `${projectId}|${managedProjectId}`};
 }
 
 /** Returns whether a token should be refreshed now. */

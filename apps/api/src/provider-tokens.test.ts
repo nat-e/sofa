@@ -100,7 +100,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await Promise.all(managers.splice(0).map(created => created.stop(5_000)));
+  await Promise.all(managers.splice(0).map(created => created.drain(5_000)));
   oauth.close();
   await database.close();
   await sql.end();
@@ -279,6 +279,11 @@ describe('/v1/providers', () => {
     ['google', {refresh: '|proj'}, 'refresh'],
     ['google', {refresh: '|proj|proj'}, 'refresh'],
     ['google', {refresh: 'claustrum-tombstone:v1:abc'}, 'refresh'],
+    ['google', {access: 'same', refresh: 'same|proj'}, 'access'],
+    ['google', {access: 'same|proj', refresh: 'same|proj'}, 'access'],
+    ['google', {projectSegments: 'old-refresh-google'}, 'projectSegments'],
+    ['google', {projectSegments: 'proj|x-old-refresh-google'}, 'projectSegments'],
+    ['google', {refresh: 'same|same'}, 'projectSegments'],
     ['google', {projectSegments: 'a|'}, 'projectSegments'],
     ['google', {projectSegments: '|a'}, 'projectSegments'],
     ['google', {projectSegments: 'a|b|c'}, 'projectSegments'],
@@ -386,7 +391,7 @@ describe('a refresh', () => {
     const otherDatabase = new Database(databaseUrl());
     onTestFinished(() => otherDatabase.close());
     const other = createManager({database: otherDatabase});
-    onTestFinished(() => other.stop(5_000));
+    onTestFinished(() => other.drain(5_000));
     const {finish} = holdAnswers();
     const request = {wait: false, signal: new AbortController().signal};
 
@@ -455,7 +460,7 @@ describe('a refresh', () => {
 
     await save('anthropic', 480, {access: 'old-access-2', refresh: 'old-refresh-2'});
     finish();
-    await manager.stop(5_000);
+    await manager.drain(5_000);
 
     expect(await readCredential('anthropic')).toEqual({
       access: 'old-access-2',
@@ -473,7 +478,7 @@ describe('a refresh', () => {
     await call('DELETE', '/anthropic');
     await save('anthropic', 1);
     finish();
-    await manager.stop(5_000);
+    await manager.drain(5_000);
 
     expect((await readCredential('anthropic')).access).toBe('old-access-anthropic');
     expect((await readRow('anthropic')).revision).not.toBe(rows[0].revision);
@@ -487,7 +492,7 @@ describe('a refresh', () => {
 
     await call('DELETE', '/anthropic');
     finish();
-    await manager.stop(5_000);
+    await manager.drain(5_000);
 
     expect(await readRow('anthropic')).toBeUndefined();
   });
@@ -569,7 +574,7 @@ describe('a refused refresh', () => {
 
     await save('openai');
     finish();
-    await manager.stop(5_000);
+    await manager.drain(5_000);
 
     expect(await readRow('openai')).toMatchObject({needsLogin: false, lastError: null});
     expect(alerts).toEqual([]);
@@ -662,7 +667,7 @@ describe('/internal/provider-tokens', () => {
   it.each<[ProviderId, object]>([
     ['openai', {clientId: 'app-old-refresh-openai'}],
     ['openai', {access: 'jwt.old-refresh-openai'}],
-    ['google', {projectSegments: 'old-refresh-google'}],
+    ['google', {access: 'jwt.old-refresh-google'}],
     ['openai', {refresh: 'quoted"refresh', clientId: 'quoted"refresh'}],
   ])('refuses to send a refresh token in %s %j', async (provider, fields) => {
     await save(provider, 480, fields);
@@ -786,6 +791,15 @@ describe('a pod that waits', () => {
     expect(await answer).toMatchObject({status: 304, connection: null});
   });
 
+  it('gets an answer at once if it has already disconnected', async () => {
+    const {etag} = await poll();
+    const request = {knownEtag: etag ?? '', wait: true, signal: AbortSignal.abort()};
+
+    const answer = await Promise.race([manager.getPodTokens(workspaceId, request), sleep(1_000)]);
+
+    expect(answer).toEqual({status: 'unchanged'});
+  });
+
   it('replaces its last request', async () => {
     const {answer, etag} = await startWaiting();
     const next = poll({etag, wait: true});
@@ -808,7 +822,7 @@ describe('a pod that waits', () => {
   it('connects to another API once this one stops', async () => {
     const {answer, etag} = await startWaiting();
 
-    manager.closeWaiters();
+    manager.close();
 
     expect(await answer).toMatchObject({status: 304, connection: 'close'});
     expect(await poll({etag, wait: true})).toMatchObject({status: 304, connection: 'close'});
@@ -822,10 +836,10 @@ describe('the end of the API', () => {
     manager.start();
     await waitForRequest();
 
-    manager.closeWaiters();
+    manager.close();
     await save('openai', 1);
     await poll();
-    const stopping = manager.stop(5_000);
+    const stopping = manager.drain(5_000);
     expect(await Promise.race([stopping.then(() => 'stopped'), sleep(100)])).toBeUndefined();
     finish();
     await stopping;
@@ -841,7 +855,7 @@ describe('the end of the API', () => {
     await waitForRequest();
     const startedAt = performance.now();
 
-    await manager.stop(100);
+    await manager.drain(100);
 
     expect(performance.now() - startedAt).toBeLessThan(2_000);
     finish();

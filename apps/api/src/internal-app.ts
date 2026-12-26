@@ -19,7 +19,6 @@ import {
 import {log} from './log.ts';
 import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
 import {authenticatePrepare} from './prepare-store.ts';
-import {providerTokensNotConfigured} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
@@ -186,7 +185,8 @@ export function createInternalApp({
 
   routes.get('/provider-tokens', async c => {
     if (!providerTokens) {
-      return providerTokensNotConfigured(c);
+      const message = 'Sofa has no key for provider logins';
+      return c.json(errorEnvelope('PROVIDER_TOKENS_NOT_CONFIGURED', message), 503);
     }
     const answer = await providerTokens.getPodTokens(c.get('workspace').id, {
       knownEtag: c.req.header('if-none-match'),
