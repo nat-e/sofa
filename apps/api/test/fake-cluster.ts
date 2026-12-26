@@ -48,6 +48,8 @@ export class FakeCluster implements WorkspaceCluster {
   readonly deletions: Array<{method: Method; name: string; uid?: string}> = [];
   /** Runs before a method does its work, and makes it fail by throwing. */
   before: (method: Method) => Promise<void> | void = () => undefined;
+  /** Whether a deleted pod is only stopping until `losePod`, instead of gone at once. */
+  stopsSlowly = false;
 
   private readonly podStates = new Map<string, ClusterPod>();
   private readonly pvcStates = new Map<string, ClusterPvc>();
@@ -127,7 +129,13 @@ export class FakeCluster implements WorkspaceCluster {
   async deletePod(name: string, {uid}: DeleteResourceOptions = {}): Promise<void> {
     this.deletions.push({method: 'deletePod', name, uid});
     await this.record('deletePod');
-    if (uid === undefined || uid === this.podStates.get(name)?.uid) {
+    const pod = this.podStates.get(name);
+    if (!pod || (uid !== undefined && uid !== pod.uid)) {
+      return;
+    }
+    if (this.stopsSlowly) {
+      this.changePod(name, {deletionTimestamp: pod.deletionTimestamp ?? new Date()});
+    } else {
       this.losePod(name);
     }
   }
@@ -167,13 +175,14 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
+  onSleepActivity?: () => void;
 }
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
 export function createTestManager(
   database: Database,
   cluster: WorkspaceCluster,
-  {onWorkspaceRevoked, onWorkspaceFailed = () => undefined}: ManagerListeners = {},
+  {onWorkspaceRevoked, onWorkspaceFailed = () => undefined, onSleepActivity}: ManagerListeners = {},
 ): WorkspaceManager {
   return new WorkspaceManager({
     database,
@@ -181,5 +190,6 @@ export function createTestManager(
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
+    onSleepActivity,
   });
 }

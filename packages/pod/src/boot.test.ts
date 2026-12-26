@@ -299,6 +299,7 @@ describe('tmux', () => {
       ...['set-option', '-g', 'remain-on-exit', 'on'],
       ';',
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', app],
+      ...['env', 'SOFA_PRIMARY_TAB=1'],
       ...['bash', '-lc', expect.stringContaining('exec pi'), 'pi', ''],
     ]);
   });
@@ -339,8 +340,12 @@ describe('tmux', () => {
     expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
     expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(TRICKY);
 
+    expect(tmuxArguments()).toContain('SOFA_INITIAL_PROMPT=1');
+
     await setUp({prompt: TRICKY});
     expect(scriptArguments('pi')).toEqual(['']);
+    expect(tmuxArguments()).not.toContain('SOFA_INITIAL_PROMPT=1');
+    expect(tmuxArguments()).toContain('SOFA_PRIMARY_TAB=1');
   });
 
   it('gives Pi the prompt again if tmux did not start', async () => {

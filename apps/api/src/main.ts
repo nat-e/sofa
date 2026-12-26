@@ -31,6 +31,7 @@ const {
   SOFA_CHEZMOI_REPO,
   SOFA_GATEWAY_SSH_PUBLIC_KEY,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
+  SOFA_IDLE_SLEEP_MINUTES = '30',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -58,6 +59,15 @@ function parseInterval(value: string): number {
   return interval;
 }
 
+/** Returns the time that a workspace can be idle, in milliseconds. */
+function parseIdleSleep(minutes: string): number {
+  const ms = Number(minutes) * 60_000;
+  if (!/^\d+$/.test(minutes) || !Number.isSafeInteger(ms) || ms < 60_000) {
+    throw new Error(`Invalid SOFA_IDLE_SLEEP_MINUTES "${minutes}": it must be an integer from 1`);
+  }
+  return ms;
+}
+
 function listen(listener: string, app: Hono, port: string) {
   return serve({fetch: app.fetch, hostname: '0.0.0.0', port: parsePort(port)}, address => {
     log.info('Listening', {listener, port: address.port});
@@ -65,6 +75,7 @@ function listen(listener: string, app: Hono, port: string) {
 }
 
 const github = createGitHubApp(process.env);
+
 const database = new Database(databaseUrl());
 const cluster = createKubernetesCluster({
   namespace: SOFA_WORKSPACES_NAMESPACE,
@@ -97,13 +108,18 @@ const workspaces = new WorkspaceManager({
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
+  onSleepActivity() {
+    reconciler.onSleepActivity();
+  },
 });
 const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
+  onWorkspaceRevoked,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
+  idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),

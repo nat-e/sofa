@@ -1,6 +1,6 @@
 import {setTimeout as sleep} from 'node:timers/promises';
 import {type PodCommand, type PodCommandResult, PodCommandSchema} from '@sofa/contract';
-import {post} from './agent.ts';
+import {fetchAsWorkspace} from './agent.ts';
 
 /** The time a request for a command can take: more than the 25 seconds the control plane holds it. */
 const POLL_TIMEOUT_MS = 35_000;
@@ -31,9 +31,9 @@ function createCommandSource(apiUrl: string, token: string): CommandSource {
   const url = `${apiUrl}/internal/commands`;
   return {
     async next() {
-      const response = await fetch(url, {
-        headers: {authorization: `Bearer ${token}`},
-        signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+      const response = await fetchAsWorkspace(url, token, {
+        method: 'GET',
+        timeoutMs: POLL_TIMEOUT_MS,
       });
       if (response.status === 204) {
         return null;
@@ -43,7 +43,10 @@ function createCommandSource(apiUrl: string, token: string): CommandSource {
     },
 
     async sendResult(id, result) {
-      const response = await post(`${url}/${id}/result`, token, result);
+      const response = await fetchAsWorkspace(`${url}/${id}/result`, token, {
+        method: 'POST',
+        body: result,
+      });
       if (response.status === 404) {
         await response.body?.cancel();
         console.error('The control plane no longer waits for the result of a command');

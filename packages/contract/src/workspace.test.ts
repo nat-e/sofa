@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {
   AgentStateSchema,
+  CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
   SshEd25519PublicKeySchema,
@@ -9,6 +10,9 @@ import {
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
+  type WorkspaceMessage,
+  WorkspaceMessageListResponseSchema,
+  WorkspaceMessageSchema,
   WorkspaceNameSchema,
   WorkspaceRefSchema,
   WorkspaceReportSchema,
@@ -190,5 +194,55 @@ describe('WorkspaceConnectResponseSchema', () => {
     {workspaceId: 'taxes'},
   ])('rejects %j', fields => {
     expect(WorkspaceConnectResponseSchema.safeParse({...target, ...fields}).success).toBe(false);
+  });
+});
+
+describe('CreateWorkspaceMessageRequestSchema', () => {
+  it.each(['/compact', 'Do "my" $(taxes)\n; please', 'a'.repeat(32_768)])('accepts %j', text => {
+    expect(CreateWorkspaceMessageRequestSchema.parse({text})).toEqual({text});
+  });
+
+  it('trims the text', () => {
+    expect(CreateWorkspaceMessageRequestSchema.parse({text: ' \nDo it\n'})).toEqual({
+      text: 'Do it',
+    });
+  });
+
+  it.each([
+    {},
+    {text: ''},
+    {text: ' \n'},
+    {text: 'a\0b'},
+    {text: 'a'.repeat(32_769)},
+    {text: 'Do it', deliverAs: 'steer'},
+  ])('rejects %j', request => {
+    expect(CreateWorkspaceMessageRequestSchema.safeParse(request).success).toBe(false);
+  });
+});
+
+describe('WorkspaceMessageSchema', () => {
+  const message: WorkspaceMessage = {
+    id: '0197f3a0-0000-7000-8000-000000000001',
+    workspaceId: '0197f3a0-0000-7000-8000-000000000000',
+    text: 'Do it',
+    deliveredAt: null,
+    createdAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  it('describes a message, whether or not it was delivered', () => {
+    const delivered = {...message, deliveredAt: '2026-12-25T10:01:00.000Z'};
+
+    expect(WorkspaceMessageSchema.parse(message)).toEqual(message);
+    expect(WorkspaceMessageSchema.parse(delivered)).toEqual(delivered);
+  });
+
+  it('drops unknown fields, so older pods accept newer responses', () => {
+    const messages = [{...message, addedLater: true}];
+
+    expect(WorkspaceMessageListResponseSchema.parse({messages})).toEqual({messages: [message]});
+  });
+
+  it.each(Object.keys(message))('requires %s', field => {
+    expect(WorkspaceMessageSchema.safeParse({...message, [field]: undefined}).success).toBe(false);
   });
 });

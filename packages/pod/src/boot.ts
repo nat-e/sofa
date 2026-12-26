@@ -4,6 +4,7 @@ import {dirname, join} from 'node:path';
 import type {BootConfig} from '@sofa/contract';
 import {bootDotfiles} from './dotfiles.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
+import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE} from './protocol.ts';
 
 type BootRepo = BootConfig['repos'][number];
 
@@ -175,6 +176,8 @@ function startTmux(
     ['set-option', '-g', 'remain-on-exit', 'on'],
     [
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', folder],
+      ...['env', `${PRIMARY_TAB_VARIABLE}=1`],
+      ...(promptPath ? [`${INITIAL_PROMPT_VARIABLE}=1`] : []),
       ...['bash', '-lc', PI_SCRIPT, 'pi', promptPath],
     ],
   ];

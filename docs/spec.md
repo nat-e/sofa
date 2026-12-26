@@ -241,7 +241,7 @@ erDiagram
 erDiagram
   Project ||--o{ Workspace : has
   Workspace ||--o{ WorkspaceBranch : "works on"
-  Workspace ||--o{ Message : "receives (phase 3)"
+  Workspace ||--o{ Message : receives
   Workspace ||--o{ WorkspaceLink : "is about (phase 4)"
   Project ||--o{ Schedule : "has (phase 3)"
   Project ||--o{ EventRule : "has (phase 4)"
@@ -329,7 +329,7 @@ A workspace's token is created when its pod starts and stops working when it sle
 
 ### CLI
 
-`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `rm`, `sync`, `inbox`, `approve`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause`, `login <provider>`. Picking uses `fzf`.
+`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `approve`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause`, `login <provider>`. Picking uses `fzf`.
 
 ## Model subscriptions
 

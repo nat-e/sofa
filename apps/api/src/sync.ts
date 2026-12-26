@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PodCommand, PodCommandResult, WorkspaceSyncResponse} from '@sofa/contract';
-import {WorkspaceNotRunningError, WorkspaceUnreachableError} from './workspace-manager.ts';
+import {WorkspaceUnreachableError} from './workspace-manager.ts';
+import {WorkspaceRefusalError} from './workspace-store.ts';
 
 /** An error thrown when a pod takes a sync, but does not say in time how it went. */
 export class WorkspaceSyncTimeoutError extends Error {
@@ -57,7 +58,7 @@ export class WorkspaceSyncCoordinator {
    * @throws {WorkspaceUnreachableError} If the pod does not ask for commands, or the API stops.
    * @throws {WorkspaceSyncTimeoutError}
    * @throws {WorkspaceSyncFailedError}
-   * @throws {WorkspaceNotRunningError} If the workspace stops meanwhile.
+   * @throws {WorkspaceRefusalError} If the workspace stops meanwhile.
    */
   async requestSync(workspaceId: string, workspaceName: string): Promise<WorkspaceSyncResponse> {
     if (this.hasClosed) {
@@ -157,7 +158,10 @@ export class WorkspaceSyncCoordinator {
     if (sync) {
       this.fail(
         workspaceId,
-        new WorkspaceNotRunningError(`Workspace ${sync.workspaceName} stopped`),
+        new WorkspaceRefusalError(
+          'WORKSPACE_NOT_RUNNING',
+          `Workspace ${sync.workspaceName} stopped`,
+        ),
       );
     }
   }

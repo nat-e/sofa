@@ -399,6 +399,25 @@ describe('the end of a workspace', () => {
     ]);
   });
 
+  it('ends its sync and the request of its pod when it falls asleep', async () => {
+    const other = await startWorkspace('other');
+    const waiting = poll(other.token);
+    expect(await isOpen(waiting)).toBe(true);
+    const answer = sync();
+    await takeCommand();
+
+    await manager.sleep('taxes');
+    await manager.sleep('other');
+
+    expect(await errorOf(await answer)).toEqual([
+      409,
+      'WORKSPACE_NOT_RUNNING',
+      'Workspace taxes stopped',
+    ]);
+    expect((await waiting).status).toBe(204);
+    expect((await poll()).status).toBe(401);
+  });
+
   it('refuses the sync that runs when it fails', async () => {
     const answer = sync();
     await takeCommand();

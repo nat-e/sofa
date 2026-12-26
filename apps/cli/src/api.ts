@@ -122,9 +122,9 @@ export function fetchConnection(apiUrl: string, name: string): Promise<Workspace
 }
 
 /**
- * Asks for a workspace that is asleep to run again.
+ * Wakes the workspace with this name or ID if it sleeps, and returns it.
  *
- * @throws {ApiError} If the API refuses the request, or cannot wake workspaces yet.
+ * @throws {ApiError} If the API refuses the request, or is too old to wake workspaces.
  * @throws {CliError} If the API is unreachable or answers something else.
  */
 export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> {

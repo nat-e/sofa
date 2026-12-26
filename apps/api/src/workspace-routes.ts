@@ -1,4 +1,8 @@
-import {CreateWorkspaceRequestSchema, type WorkspaceListResponse} from '@sofa/contract';
+import {
+  CreateWorkspaceMessageRequestSchema,
+  CreateWorkspaceRequestSchema,
+  type WorkspaceListResponse,
+} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
@@ -9,21 +13,10 @@ import {
   WorkspaceSyncFailedError,
   WorkspaceSyncTimeoutError,
 } from './sync.ts';
-import {
-  type WorkspaceManager,
-  WorkspaceNotRunningError,
-  WorkspaceUnreachableError,
-} from './workspace-manager.ts';
-import {
-  findWorkspace,
-  listWorkspaces,
-  ProjectPausedError,
-  SofaPausedError,
-  WorkspaceAlreadyExistsError,
-  WorkspaceNotFailedError,
-} from './workspace-store.ts';
+import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
+import {findWorkspace, listWorkspaces, WorkspaceRefusalError} from './workspace-store.ts';
 
-/** Returns the routes that list, read, create, connect to, sync, retry and remove workspaces. */
+/** Returns the routes that read workspaces, change their state, sync them, and send them messages. */
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
@@ -74,6 +67,28 @@ export function createWorkspaceRoutes(
     return target ? c.json(target) : workspaceNotFound(c, idOrName);
   });
 
+  app.post('/:idOrName/sleep', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.sleep(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/wake', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.wake(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
+  app.post('/:idOrName/messages', async c => {
+    const body = await readBody(c, CreateWorkspaceMessageRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid message', body.errors);
+    }
+    const idOrName = c.req.param('idOrName');
+    const message = await manager.sendMessage(idOrName, body.value.text);
+    return message ? c.json(message, 201) : workspaceNotFound(c, idOrName);
+  });
+
   app.post('/:idOrName/sync', async c => {
     const idOrName = c.req.param('idOrName');
     const workspace = await findWorkspace(database, idOrName);
@@ -82,7 +97,7 @@ export function createWorkspaceRoutes(
     }
     const {id, name, state} = workspace;
     if (state !== 'running') {
-      throw new WorkspaceNotRunningError(`Workspace ${name} is ${state}`);
+      throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
     return c.json(await syncs.requestSync(id, name));
   });
@@ -104,20 +119,8 @@ export function createWorkspaceRoutes(
 
 /** Returns the status and code that answer an error, or null for a failure of the API. */
 function findRefusal(error: Error): [ContentfulStatusCode, ApiErrorCode] | null {
-  if (error instanceof WorkspaceAlreadyExistsError) {
-    return [409, 'WORKSPACE_ALREADY_EXISTS'];
-  }
-  if (error instanceof WorkspaceNotFailedError) {
-    return [409, 'WORKSPACE_NOT_FAILED'];
-  }
-  if (error instanceof WorkspaceNotRunningError) {
-    return [409, 'WORKSPACE_NOT_RUNNING'];
-  }
-  if (error instanceof SofaPausedError) {
-    return [409, 'SOFA_PAUSED'];
-  }
-  if (error instanceof ProjectPausedError) {
-    return [409, 'PROJECT_PAUSED'];
+  if (error instanceof WorkspaceRefusalError) {
+    return [409, error.code];
   }
   if (error instanceof WorkspaceSyncFailedError) {
     return [502, 'WORKSPACE_SYNC_FAILED'];

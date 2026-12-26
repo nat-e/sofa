@@ -3,7 +3,7 @@ import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-age
 import type {AgentState} from '@sofa/contract';
 import {MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
-import type {TabState} from './protocol.ts';
+import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE, type TabState} from './protocol.ts';
 
 /** The file with the project's instructions, which only exists when there are some. */
 export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
@@ -14,18 +14,33 @@ const RELOAD_COMMAND = 'sofa-reload';
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
 const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subagents:resumed'];
 
+// Pi does not tell when the prompt it was opened with fails, such as without credentials, or is only a
+// command. These limit how long messages wait for its run
+/** The time Pi has to submit that prompt. */
+const OPENING_PROMPT_TIMEOUT_MS = 30_000;
+/** The time Pi then has to start its run. */
+const RUN_START_TIMEOUT_MS = 10_000;
+
 interface BridgeOptions {
   socketPath: string;
   instructionsPath: string;
 }
 
 /**
- * Tells `sofa-agent` what Pi does in this tab, reloads Pi's config when it asks, and adds the project's
- * instructions to its prompt. Does nothing in a Pi that is not a tab, such as a subagent.
+ * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, reloads Pi's config when it asks,
+ * and adds the project's instructions to its prompt. Does nothing in a Pi that is not a tab, such as a
+ * subagent.
  */
 export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
   let connection: AgentConnection | undefined;
   let context: ExtensionContext | undefined;
+  let isPrimary = false;
+  /** The time until which Pi may still start the prompt it was opened with, or 0 if it cannot. */
+  let openingPromptDeadline = 0;
+  /** The time until which Pi may still start its run for a message, or 0 if it cannot. */
+  let messageRunDeadline = 0;
+  /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
+  const deliveredIds = new Set<string>();
   let instructions: string | undefined;
   let isBusy = false;
   let isPrompting = false;
@@ -39,13 +54,51 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   const unsubscribe: Array<() => void> = [];
 
   function connect(): void {
-    connection = new AgentConnection(socketPath, tabState, {onReloadRequest});
+    connection = new AgentConnection(socketPath, tabState, {onMessage: deliver, onReloadRequest});
   }
 
   /** Reports the state, or that Pi waits for the user if it asks something. */
   function report(state: AgentState): void {
-    tabState = isPrompting ? {state: 'waiting', waitingFor: question} : {state};
+    tabState = withPrimary(isPrompting ? {state: 'waiting', waitingFor: question} : {state});
     connection?.send(tabState);
+  }
+
+  /** Returns the state with whether this is the workspace's first tab. */
+  function withPrimary(state: TabState): TabState {
+    return isPrimary ? {...state, primary: true} : state;
+  }
+
+  /** Gives Pi a message, once. Returns whether Pi has it. */
+  function deliver(id: string, text: string): boolean {
+    if (deliveredIds.has(id)) {
+      return true;
+    }
+    // Pi would lose its first prompt if another one ran before it
+    if (Date.now() < openingPromptDeadline) {
+      return false;
+    }
+    try {
+      // Without a model or while it compacts, which is when it is neither idle nor in a run, Pi would
+      // lose this message
+      if (!context?.model || (!isBusy && !context.isIdle())) {
+        return false;
+      }
+      // The reload that is about to begin would interrupt the start of the run
+      if (isReloadPending && canReload()) {
+        return false;
+      }
+      // Always as a follow-up, as a run may start at any moment. By default, Pi does not take a text
+      // that starts with / for a command, which must stay so: others than the user write messages
+      pi.sendUserMessage(text, {deliverAs: 'followUp'});
+    } catch {
+      // Such as when the session has just been replaced
+      return false;
+    }
+    if (!isBusy) {
+      messageRunDeadline = Date.now() + RUN_START_TIMEOUT_MS;
+    }
+    deliveredIds.add(id);
+    return true;
   }
 
   function settledState(): AgentState {
@@ -56,13 +109,23 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   }
 
   /**
-   * Returns whether a reload would interrupt nothing: neither Pi, a question, a compaction, a subagent
-   * nor another reload.
+   * Returns whether a reload would interrupt nothing: neither Pi, the start of a run, a question, a
+   * compaction, a subagent nor another reload.
    */
   function canReload(): boolean {
     return (
-      context?.isIdle() === true && !isReloading && !isBusy && !isPrompting && subagents.size === 0
+      context?.isIdle() === true &&
+      !isReloading &&
+      !isBusy &&
+      !isPrompting &&
+      subagents.size === 0 &&
+      Date.now() >= runStartDeadline()
     );
+  }
+
+  /** Returns the time until which Pi, although idle, may still start a run. */
+  function runStartDeadline(): number {
+    return Math.max(openingPromptDeadline, messageRunDeadline);
   }
 
   /** Reloads Pi's config if `sofa-agent` asked for it and Pi has become idle. */
@@ -73,6 +136,12 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
       // So that `sofa-agent` asks nothing of a tab that is about to end
       connection?.close();
       pi.sendUserMessage(`/${RELOAD_COMMAND}`, {expandPromptTemplates: true});
+      return;
+    }
+    const waitMs = runStartDeadline() - Date.now();
+    if (isReloadPending && waitMs > 0) {
+      // No event tells that the run did not start
+      setTimeout(reloadIfIdle, waitMs).unref();
     }
   }
 
@@ -108,14 +177,20 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     },
   });
 
-  pi.on('session_start', (_event, ctx) => {
+  pi.on('session_start', (event, ctx) => {
     // Subagents in this process have another mode. Pi started by one of Pi's tools has the variable
-    const {PI_SESSION_ID} = process.env;
-    if (ctx.mode !== 'tui' || PI_SESSION_ID) {
+    const {env} = process;
+    if (ctx.mode !== 'tui' || env.PI_SESSION_ID) {
       return;
     }
     context = ctx;
-    tabState = {state: 'idle'};
+    isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
+    // Without a model, Pi refuses the prompt at once
+    const hasOpeningPrompt =
+      env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup' && ctx.model !== undefined;
+    openingPromptDeadline = hasOpeningPrompt ? Date.now() + OPENING_PROMPT_TIMEOUT_MS : 0;
+    messageRunDeadline = 0;
+    tabState = withPrimary({state: 'idle'});
     connect();
     instructions = readOptionalFile(instructionsPath);
 
@@ -152,11 +227,18 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
   });
 
+  pi.on('input', event => {
+    if (event.source === 'interactive') {
+      openingPromptDeadline = Math.min(openingPromptDeadline, Date.now() + RUN_START_TIMEOUT_MS);
+    }
+  });
   pi.on('before_agent_start', event => {
     if (!connection) {
       return;
     }
     isBusy = true;
+    openingPromptDeadline = 0;
+    messageRunDeadline = 0;
     hasFailed = false;
     report('working');
     if (instructions !== undefined) {

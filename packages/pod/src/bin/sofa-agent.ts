@@ -1,5 +1,5 @@
 import {homedir} from 'node:os';
-import {Agent, createCredentialGetter, createReporter} from '../agent.ts';
+import {Agent, createControlPlaneClient} from '../agent.ts';
 import {followCommands} from '../commands.ts';
 import {SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
@@ -15,8 +15,7 @@ delete env.SOFA_BOOT_CONFIG;
 
 const agent = new Agent({
   socketPath: SOCKET_PATH,
-  sendReport: createReporter(apiUrl, token),
-  getGitCredential: createCredentialGetter(apiUrl, token),
+  controlPlane: createControlPlaneClient(apiUrl, token),
   // Not before, as the setup applies the dotfiles too
   onReady() {
     void followCommands(apiUrl, token, ({id}) =>
