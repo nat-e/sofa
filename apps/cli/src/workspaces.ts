@@ -31,9 +31,9 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
 
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
- * help.
+ * help. Nobody can attach to a scheduled job.
  */
-export function unattachableReason({name, state, failureReason}: Workspace): string | null {
+export function unattachableReason({name, kind, state, failureReason}: Workspace): string | null {
   switch (state) {
     case 'archived':
       return removedProblem(name);
@@ -42,7 +42,9 @@ export function unattachableReason({name, state, failureReason}: Workspace): str
     case 'proposed':
       return `Workspace ${name} has not been approved yet`;
     default:
-      return null;
+      return kind === 'job'
+        ? `Workspace ${name} is a scheduled job, which nobody can attach to`
+        : null;
   }
 }
 

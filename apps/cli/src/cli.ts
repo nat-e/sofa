@@ -1,14 +1,18 @@
 import {parseArgs} from 'node:util';
 import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
 import {
+  changeSchedulePause,
   createWorkspace,
+  deleteSchedule,
   fetchInbox,
   fetchProject,
   fetchProjects,
+  fetchSchedules,
   fetchWorkspaces,
   fetchWorkspaceUrls,
   removeWorkspace,
   retryWorkspace,
+  runSchedule,
   sleepWorkspace,
   wakeWorkspace,
 } from './api.ts';
@@ -21,6 +25,14 @@ import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
+import {
+  createScheduleWithPrompt,
+  editSchedule,
+  formatSchedules,
+  readPromptOptions,
+  resolveScheduleId,
+  scheduleRef,
+} from './schedules.ts';
 import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {
@@ -52,19 +64,38 @@ Commands:
   sync [workspace] [--all] [--json]    Apply the latest dotfiles to a workspace, or pick one with fzf
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
+  schedules [--project <name>]         List the schedules, whose prompts run regularly
+      [--json]
+  schedules new <project> <name>       Create a schedule, with its prompt from your editor if missing
+      --cron <expression> [--tz <zone>]
+      [--prompt <text> | --file <path>] [--json]
+  schedules edit <schedule>            Change a schedule, in your editor without options
+      [--name <name>] [--cron <expression>] [--tz <zone>]
+      [--prompt <text> | --file <path>] [--json]
+  schedules pause <schedule> [--json]  Keep a schedule from starting jobs
+  schedules resume <schedule>          Let a schedule start jobs again, and forget its failures
+      [--json]
+  schedules rm <schedule> [--json]     Delete a schedule
+  schedules run <schedule> [--json]    Start a job of a schedule now
+
+A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 
 Options:
-      --name <name>  Name the workspace, instead of after its brief
-      --all          List the removed workspaces too, or sync all that run
-      --ssh          Connect with SSH instead of mosh, to see images and hidden links
-      --fresh        Prepare from nothing, instead of from the previous copy
-      --wait         Wait until the copy is ready
-      --json         Print JSON
-      --tsv          Print a line for each workspace with tabs between its fields, most urgent first
-      --live         Wait for the API, instead of printing its last known answer
-  -f, --file <path>  Read the project's YAML from a file, or from stdin with -
-  -V, --version      Print the CLI's version
-  -h, --help         Print this help
+      --name <name>     Name the workspace, instead of after its brief, or rename the schedule
+      --cron <expr>     Start a job at these times: 5 numeric fields, such as "0 9 * * 1-5"
+      --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
+      --prompt <text>   Give Pi this text in each job
+      --project <name>  List only the schedules of this project
+      --all             List the removed workspaces too, or sync all that run
+      --ssh             Connect with SSH instead of mosh, to see images and hidden links
+      --fresh           Prepare from nothing, instead of from the previous copy
+      --wait            Wait until the copy is ready
+      --json            Print JSON
+      --tsv             Print a line for each workspace with tabs between fields, most urgent first
+      --live            Wait for the API, instead of printing its last known answer
+  -f, --file <path>     Read the project's YAML or the prompt from a file, or from stdin with -
+  -V, --version         Print the CLI's version
+  -h, --help            Print this help
 
 "status" and "ls --tsv" print the last known answer at once, and refresh it in the background.
 
@@ -268,6 +299,8 @@ export async function runCli(
     }
     case 'project':
       return runProjectCommand(rest, values, terminal);
+    case 'schedules':
+      return runSchedulesCommand(rest, values, terminal);
     case undefined:
       throw new CliError(HELP);
     default:
@@ -306,6 +339,95 @@ async function runProjectCommand(
   }
 }
 
+/** Runs the `sofa schedules` command with this action and arguments, and returns what to print. */
+async function runSchedulesCommand(
+  [action = 'list', ...args]: string[],
+  options: CliOptions,
+  terminal: Terminal,
+): Promise<string> {
+  const print = (value: object, text: string) =>
+    options.json ? JSON.stringify(value, null, 2) : text;
+  /** Returns the API's URL and the ID of the schedule that the only argument refers to. */
+  const requireSchedule = async (): Promise<[apiUrl: string, id: string]> => {
+    const [ref, ...rest] = args;
+    const required = requireName(ref, 'schedule');
+    rejectArguments(rest);
+    const apiUrl = await loadApiUrl();
+    return [apiUrl, await resolveScheduleId(apiUrl, required)];
+  };
+
+  switch (action) {
+    case 'list': {
+      allowOptions(options, 'json', 'project');
+      rejectArguments(args);
+      const schedules = await fetchSchedules(await loadApiUrl(), options.project);
+      return print(schedules, formatSchedules(schedules));
+    }
+    case 'new': {
+      allowOptions(options, 'cron', 'file', 'json', 'prompt', 'tz');
+      const [projectName, scheduleName, ...rest] = args;
+      const project = requireName(projectName, 'project');
+      const name = requireName(scheduleName, 'schedule');
+      rejectArguments(rest);
+      const {cron, tz: timeZone = 'UTC'} = options;
+      if (cron === undefined) {
+        throw new CliError('Say when to run it with --cron, such as --cron "0 9 * * *"');
+      }
+      const promptSource = readPromptOptions(options);
+      const schedule = await createScheduleWithPrompt(
+        await loadApiUrl(),
+        {project, name, cron, timeZone},
+        promptSource,
+        terminal,
+      );
+      return schedule
+        ? print(schedule, `Created schedule ${scheduleRef(schedule)}`)
+        : 'Aborted; no schedule created.';
+    }
+    case 'edit': {
+      allowOptions(options, 'cron', 'file', 'json', 'name', 'prompt', 'tz');
+      const promptSource = readPromptOptions(options);
+      const [apiUrl, id] = await requireSchedule();
+      const {name, cron, tz: timeZone} = options;
+      const schedule = await editSchedule(
+        apiUrl,
+        id,
+        {name, cron, timeZone},
+        promptSource,
+        terminal,
+      );
+      return schedule
+        ? print(schedule, `Updated schedule ${scheduleRef(schedule)}`)
+        : 'No changes made.';
+    }
+    case 'pause':
+    case 'resume': {
+      allowOptions(options, 'json');
+      const [apiUrl, id] = await requireSchedule();
+      const schedule = await changeSchedulePause(apiUrl, id, action);
+      return print(
+        schedule,
+        `${action === 'pause' ? 'Paused' : 'Resumed'} schedule ${scheduleRef(schedule)}`,
+      );
+    }
+    case 'rm': {
+      allowOptions(options, 'json');
+      const [apiUrl, id] = await requireSchedule();
+      const schedule = await deleteSchedule(apiUrl, id);
+      return print(schedule, `Removed schedule ${scheduleRef(schedule)}`);
+    }
+    case 'run': {
+      allowOptions(options, 'json');
+      const [apiUrl, id] = await requireSchedule();
+      const workspace = await runSchedule(apiUrl, id);
+      await workspacesCache.upsert(apiUrl, workspace);
+      return print(workspace, formatNewWorkspace(workspace));
+    }
+    default:
+      throw unknownCommand(`schedules ${action}`);
+  }
+}
+
 function unknownCommand(command: string): CliError {
   return new CliError(`Unknown command: ${command}. See sofa --help`);
 }
@@ -326,7 +448,10 @@ function rejectArguments(rest: string[]): void {
   }
 }
 
-function requireName(name: string | undefined, resource: 'project' | 'workspace'): string {
+function requireName(
+  name: string | undefined,
+  resource: 'project' | 'schedule' | 'workspace',
+): string {
   if (!name) {
     throw new CliError(`Give the name of a ${resource}. See sofa --help`);
   }
@@ -340,14 +465,18 @@ function parseCliArgs(args: string[]) {
       allowPositionals: true,
       options: {
         all: {type: 'boolean'},
+        cron: {type: 'string'},
         file: {type: 'string', short: 'f'},
         fresh: {type: 'boolean'},
         help: {type: 'boolean', short: 'h'},
         json: {type: 'boolean'},
         live: {type: 'boolean'},
         name: {type: 'string'},
+        project: {type: 'string'},
+        prompt: {type: 'string'},
         ssh: {type: 'boolean'},
         tsv: {type: 'boolean'},
+        tz: {type: 'string'},
         version: {type: 'boolean', short: 'V'},
         wait: {type: 'boolean'},
       },

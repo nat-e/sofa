@@ -1,5 +1,6 @@
 import {
   API_VERSION_HEADER,
+  type CreateScheduleRequest,
   type CreateWorkspaceRequest,
   ErrorEnvelopeSchema,
   type InboxResponse,
@@ -10,8 +11,13 @@ import {
   type ProjectListResponse,
   ProjectListResponseSchema,
   ProjectSchema,
+  type Schedule,
+  type ScheduleListResponse,
+  ScheduleListResponseSchema,
+  ScheduleSchema,
   type StatusResponse,
   StatusResponseSchema,
+  type UpdateScheduleRequest,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
@@ -233,7 +239,83 @@ export function syncWorkspace(apiUrl: string, name: string): Promise<WorkspaceSy
   return request(WorkspaceSyncResponseSchema, 'POST', url, {timeoutMs: SYNC_TIMEOUT_MS});
 }
 
-function resourceUrl(apiUrl: string, collection: 'projects' | 'workspaces', name: string): string {
+/**
+ * Returns the schedules by project and name, only those of the project called `project` if it is given.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchSchedules(apiUrl: string, project?: string): Promise<ScheduleListResponse> {
+  const query = project === undefined ? '' : `?${new URLSearchParams({project})}`;
+  return request(ScheduleListResponseSchema, 'GET', `${apiUrl}/v1/schedules${query}`);
+}
+
+/**
+ * Returns the schedule with this ID.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchSchedule(apiUrl: string, id: string): Promise<Schedule> {
+  return request(ScheduleSchema, 'GET', resourceUrl(apiUrl, 'schedules', id));
+}
+
+/**
+ * Creates a schedule.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function createSchedule(apiUrl: string, schedule: CreateScheduleRequest): Promise<Schedule> {
+  return request(ScheduleSchema, 'POST', `${apiUrl}/v1/schedules`, {body: schedule});
+}
+
+/**
+ * Changes the given fields of the schedule with this ID, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function updateSchedule(
+  apiUrl: string,
+  id: string,
+  changes: UpdateScheduleRequest,
+): Promise<Schedule> {
+  return request(ScheduleSchema, 'PUT', resourceUrl(apiUrl, 'schedules', id), {body: changes});
+}
+
+/**
+ * Pauses the schedule with this ID, or ends its pause, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function changeSchedulePause(
+  apiUrl: string,
+  id: string,
+  action: 'pause' | 'resume',
+): Promise<Schedule> {
+  return request(ScheduleSchema, 'POST', `${resourceUrl(apiUrl, 'schedules', id)}/${action}`);
+}
+
+/**
+ * Deletes the schedule with this ID, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function deleteSchedule(apiUrl: string, id: string): Promise<Schedule> {
+  return request(ScheduleSchema, 'DELETE', resourceUrl(apiUrl, 'schedules', id));
+}
+
+/**
+ * Starts a job of the schedule with this ID now, and returns its workspace.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function runSchedule(apiUrl: string, id: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'schedules', id)}/run`);
+}
+
+function resourceUrl(
+  apiUrl: string,
+  collection: 'projects' | 'schedules' | 'workspaces',
+  name: string,
+): string {
   // `fetch` resolves these even when encoded, which would request another path
   if (name === '.' || name === '..') {
     throw new CliError(`Invalid name: ${name}`);

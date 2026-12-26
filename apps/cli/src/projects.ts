@@ -1,4 +1,3 @@
-import {readFile} from 'node:fs/promises';
 import {
   formatProjectYaml,
   type ParseProjectResult,
@@ -11,9 +10,12 @@ import {
 } from '@sofa/contract';
 import {createProject, fetchProject, replaceProject} from './api.ts';
 import {CliError, formatDetails} from './cli-error.ts';
-import {editYaml} from './editor.ts';
+import {editText} from './editor.ts';
 import {formatTable} from './table.ts';
-import type {Terminal} from './terminal.ts';
+import {readTextFile, type Terminal} from './terminal.ts';
+
+/** The name of the file that the editor opens, whose extension makes it highlight YAML. */
+const PROJECT_FILE_NAME = 'project.yaml';
 
 /** Returns a table of projects. */
 export function formatProjects({projects}: ProjectListResponse): string {
@@ -79,7 +81,8 @@ export async function newProject(
   if (problem) {
     throw new CliError(`Invalid project name: ${problem.issues[0]?.message}`);
   }
-  const created = await editYaml(
+  const created = await editText(
+    PROJECT_FILE_NAME,
     renderProjectTemplate(name),
     // Emptying the file is a way to give up, as for a Git commit
     async yaml => (yaml.trim() ? create(validConfig(parseProjectYaml(yaml))) : null),
@@ -108,7 +111,8 @@ export async function editProject(
   }
 
   requireInteractive(terminal);
-  const updated = await editYaml(
+  const updated = await editText(
+    PROJECT_FILE_NAME,
     formatProjectYaml(await fetchProject(apiUrl, name)),
     async yaml => replace(validConfig(parseProjectYaml(yaml))),
     terminal,
@@ -122,13 +126,7 @@ async function readConfigFile(
   name: string | undefined,
   terminal: Terminal,
 ): Promise<ProjectConfig> {
-  let yaml: string;
-  try {
-    yaml = file === '-' ? await terminal.readInput() : await readFile(file, 'utf8');
-  } catch (error) {
-    throw new CliError(`Cannot read ${file}`, {cause: error});
-  }
-
+  const yaml = await readTextFile(file, terminal);
   const config = validConfig(parseProjectYaml(yaml, name));
   if (name !== undefined && config.name !== name) {
     throw new CliError(`The file describes the project ${config.name}, not ${name}`);
