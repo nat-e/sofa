@@ -253,7 +253,7 @@ describe('sofa sync --all', () => {
   it('prints everything and exits 1 when some fail', async () => {
     serveMixed();
     const main = join(import.meta.dirname, 'main.ts');
-    const version = 'data:text/javascript,globalThis.SOFA_CLI_VERSION = "0.3.0"';
+    const version = 'data:text/javascript,globalThis.SOFA_CLI_VERSION = "0.4.0"';
     const child = spawn(process.execPath, ['--import', version, main, 'sync', '--all', '--json'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -272,6 +272,7 @@ describe('buildPod', () => {
   it('has the tools of Metorial only if there are any for its kind, and never their URL', () => {
     const readToolsUrl = 'https://metorial.example/connect/magic/read';
     const writeToolsUrl = 'https://metorial.example/connect/magic/write';
+    const deskToolsUrl = 'https://metorial.example/connect/magic/desk';
     const isEnabled = (
       project: Partial<Project>,
       kind: Workspace['kind'] = 'task',
@@ -287,6 +288,8 @@ describe('buildPod', () => {
     expect(isEnabled({writeToolsUrl})).toBe(true);
     expect(isEnabled({readToolsUrl}, 'triage')).toBe(true);
     expect(isEnabled({writeToolsUrl}, 'triage')).toBe(false);
+    expect(isEnabled({deskToolsUrl}, 'desk')).toBe(true);
+    expect(isEnabled({deskToolsUrl}, 'task')).toBe(false);
     expect(isEnabled({})).toBe(false);
     expect(isEnabled({writeToolsUrl}, 'task', /* outpostEnabled= */ false)).toBe(false);
   });

@@ -36,11 +36,11 @@ describe('sofa status', () => {
 
     expect(await runCli(['status'])).toMatchInlineSnapshot(`
       "Version:               sha-1234567
-      Minimum CLI version:   0.3.0
+      Minimum CLI version:   0.4.0
       Database:              ok"
     `);
     expect(requests[0]?.url).toBe('/v1/status');
-    expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.3.0');
+    expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.4.0');
   });
 
   it('prints JSON with --json, and ignores fields a newer API adds', async () => {
@@ -90,13 +90,13 @@ describe('sofa status', () => {
   it('asks to upgrade when the API requires a newer CLI', async () => {
     const error = {
       code: 'CLI_UPGRADE_REQUIRED',
-      message: 'sofa CLI >= 0.4.0 required',
-      minVersion: '0.4.0',
+      message: 'sofa CLI >= 0.5.0 required',
+      minVersion: '0.5.0',
     };
     answer = {status: 426, body: JSON.stringify({error})};
 
     await expect(runCli(['status'])).rejects.toThrow(
-      'sofa CLI >= 0.4.0 required (this is 0.3.0). Upgrade sofa',
+      'sofa CLI >= 0.5.0 required (this is 0.4.0). Upgrade sofa',
     );
   });
 
@@ -126,7 +126,7 @@ describe('sofa status', () => {
 });
 
 it.each(['--version', '-V'])('prints the version with %s', async option => {
-  expect(await runCli([option])).toBe('0.3.0');
+  expect(await runCli([option])).toBe('0.4.0');
 });
 
 it.each(['--help', '-h'])('prints the help with %s', async option => {

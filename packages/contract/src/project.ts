@@ -218,6 +218,7 @@ export const ProjectConfigSchema = z.strictObject({
     .default(null),
   readToolsUrl: OptionalToolsUrlSchema,
   writeToolsUrl: OptionalToolsUrlSchema,
+  deskToolsUrl: OptionalToolsUrlSchema,
   maxWorkspaces: z.int32().min(1).nullable().default(null),
   paused: z.boolean().default(false),
   repos: z.array(RepoConfigSchema).superRefine(uniqueBy('name')).default([]),
@@ -259,6 +260,8 @@ export const ProjectSchema = z.object({
   secretName: z.string().nullable(),
   readToolsUrl: z.string().nullable(),
   writeToolsUrl: z.string().nullable(),
+  /** The endpoint for desks, or null for that of the write tools. */
+  deskToolsUrl: z.string().nullable().default(null),
   maxWorkspaces: z.number().nullable(),
   paused: z.boolean(),
   repos: z.array(

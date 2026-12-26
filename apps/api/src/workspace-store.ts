@@ -1341,6 +1341,8 @@ export interface AuthenticatedWorkspace extends WorkspaceVersion, PodCredential 
   readToolsUrl: string | null;
   /** The URL of its project's Metorial endpoint with all tools, if there is one. */
   writeToolsUrl: string | null;
+  /** The URL of its project's Metorial endpoint for desks, if there is one. */
+  deskToolsUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -1360,7 +1362,7 @@ export async function authenticateWorkspace(
       .select('id', 'name', 'version', 'kind', 'state', 'tokenHash')
       .include('project', project =>
         project
-          .select('id', 'name', 'readToolsUrl', 'writeToolsUrl')
+          .select('id', 'name', 'readToolsUrl', 'writeToolsUrl', 'deskToolsUrl')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
@@ -1376,7 +1378,14 @@ export async function authenticateWorkspace(
     return null;
   }
   const {id, name: workspaceName, version, kind, project} = row;
-  const {id: projectId, name: projectName, readToolsUrl, writeToolsUrl, repos} = project;
+  const {
+    id: projectId,
+    name: projectName,
+    readToolsUrl,
+    writeToolsUrl,
+    deskToolsUrl,
+    repos,
+  } = project;
   return {
     id,
     version,
@@ -1388,6 +1397,7 @@ export async function authenticateWorkspace(
     projectName,
     readToolsUrl,
     writeToolsUrl,
+    deskToolsUrl,
     repos,
   };
 }
