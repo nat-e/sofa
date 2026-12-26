@@ -175,9 +175,9 @@ describe('withSavepoint', () => {
     const result = await database.run(client =>
       client.transaction(async tx => {
         await write(tx, 'before');
-        await expect(withSavepoint(tx, () => write(tx, 'failed', true))).rejects.toThrow(
-          'Task failed',
-        );
+        await expect(
+          withSavepoint(tx, () => write(tx, 'failed', /* fails= */ true)),
+        ).rejects.toThrow('Task failed');
         return withSavepoint(tx, async () => 'result');
       }),
     );
