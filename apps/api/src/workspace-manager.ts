@@ -214,7 +214,7 @@ export class WorkspaceManager {
       },
     );
 
-    // Every minute too, for a limit that was raised or a pause that ended
+    // Every minute too, in case a request was lost
     await this.boss.schedule(SCHEDULE_QUEUE, '* * * * *', null, {singletonKey: 'tick'});
     const {cron, timezone} = this.prepareSchedule;
     await this.boss.schedule(NIGHTLY_PREPARE_QUEUE, cron, null, {
@@ -397,6 +397,9 @@ export class WorkspaceManager {
       } catch (error) {
         log.warn('Prepare pod not deleted yet', {runId, error});
       }
+    }
+    // The new config can also end a pause or raise a limit
+    if (result && (result.endedRunId !== null || !result.project.paused)) {
       await this.requestSchedule();
     }
     return result?.project ?? null;

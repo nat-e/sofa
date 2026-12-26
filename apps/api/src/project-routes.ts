@@ -15,13 +15,14 @@ import {
   ProjectHasWorkspacesError,
   ProjectNotPreparableError,
   ProjectPreparingError,
+  setProjectPaused,
 } from './project-store.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
-/** Returns the routes that list, read, create, replace, prepare and delete projects. */
+/** Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects. */
 export function createProjectRoutes(
   database: Database,
   workspaces: WorkspaceManager,
@@ -73,6 +74,21 @@ export function createProjectRoutes(
 
     const project = await workspaces.replaceProject(body.value);
     return project ? c.json(project) : projectNotFound(c, name);
+  });
+
+  app.post('/:name/pause', async c => {
+    const name = c.req.param('name');
+    const result = await setProjectPaused(database, name, /* paused= */ true);
+    return result ? c.json(result.project) : projectNotFound(c, name);
+  });
+
+  app.post('/:name/resume', async c => {
+    const name = c.req.param('name');
+    const result = await setProjectPaused(database, name, /* paused= */ false);
+    if (result?.wasPaused) {
+      await workspaces.requestSchedule();
+    }
+    return result ? c.json(result.project) : projectNotFound(c, name);
   });
 
   app.post('/:name/prepare', async c => {

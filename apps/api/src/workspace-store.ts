@@ -40,7 +40,7 @@ import {
   resetScheduleFailuresTx,
   type SchedulePausedEvent,
 } from './schedule-failures.ts';
-import {getOrCreateSettings} from './settings-store.ts';
+import {getOrCreateSettings, readOrCreateSettings} from './settings-store.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
 
@@ -1118,14 +1118,14 @@ export async function fillSlots(
   onStarting: (transaction: SqlExecutor, workspace: WorkspaceVersion) => Promise<void>,
   onPreparing?: (transaction: SqlExecutor, prepare: StartingPrepare) => Promise<void>,
 ): Promise<void> {
-  const {paused, maxLargeWorkspaces} = await getOrCreateSettings(database);
-  if (paused) {
-    return;
-  }
-
   await database.run(client =>
     client.transaction(async tx => {
       await lockInTransaction(tx, ADVISORY_LOCKS.fillSlots);
+      // After the lock, which can take a while to get: the settings may change meanwhile
+      const {paused, maxLargeWorkspaces} = await readOrCreateSettings(tx);
+      if (paused) {
+        return;
+      }
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
         .select('projectId')

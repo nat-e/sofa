@@ -195,6 +195,8 @@ describe('POST /v1/workspaces', () => {
       ],
       scheduleId: null,
       endedAt: null,
+      autoWakesInARow: 0,
+      autoWakeLimitedAt: null,
       lastActiveAt: expect.any(String),
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
