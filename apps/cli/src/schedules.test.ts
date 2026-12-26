@@ -297,7 +297,7 @@ describe('sofa schedules run', () => {
 it.each([
   ['queued', 'Workspace stuck-0a1b2c3d is a scheduled job, which nobody can attach to'],
   ['running', 'Workspace stuck-0a1b2c3d is a scheduled job, which nobody can attach to'],
-  ['failed', 'Workspace stuck-0a1b2c3d failed: Pi failed'],
+  ['failed', 'Workspace stuck-0a1b2c3d failed: Pi failed\nRemove it with "sofa rm stuck-0a1b2c3d"'],
   ['archived', 'Workspace stuck-0a1b2c3d was removed'],
 ] as const)('nobody can attach to a job that is %s', (state, reason) => {
   expect(unattachableReason({...JOB, state, failureReason: 'Pi failed'})).toBe(reason);

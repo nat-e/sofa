@@ -1,9 +1,10 @@
-import type {
-  AgentState,
-  Workspace,
-  WorkspaceListResponse,
-  WorkspaceState,
-  WorkspaceUrlsResponse,
+import {
+  type AgentState,
+  isAutonomousKind,
+  type Workspace,
+  type WorkspaceListResponse,
+  type WorkspaceState,
+  type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {formatTable, stripControls} from './table.ts';
 
@@ -31,14 +32,18 @@ const INACTIVE_STATES: readonly WorkspaceState[] = [
 
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
- * help. Nobody can attach to a scheduled job.
+ * help. Nobody can attach to a scheduled job. Says how to go on after a failure.
  */
 export function unattachableReason({name, kind, state, failureReason}: Workspace): string | null {
   switch (state) {
     case 'archived':
       return removedProblem(name);
-    case 'failed':
-      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`;
+    case 'failed': {
+      const hint = isAutonomousKind(kind)
+        ? `Remove it with "sofa rm ${name}"`
+        : `Start it again with "sofa retry ${name}", or remove it with "sofa rm ${name}"`;
+      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}\n${hint}`;
+    }
     case 'proposed':
       return `Workspace ${name} has not been approved yet`;
     default:

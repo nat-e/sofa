@@ -70,7 +70,7 @@ it.each([
 
   expect(await open(...options)).toBe('');
 
-  expect(api.requests).toEqual(['POST /v1/projects/life/desk', 'GET /v1/workspaces/life-desk']);
+  expect(api.requests).toEqual(['POST /v1/projects/life/desk']);
   expect(api.bodies).toEqual([]);
   expect(createdSessions()).toEqual([session]);
 });
@@ -99,6 +99,8 @@ it.each(['--no-attach', '--json'])('refuses --ssh with %s', async option => {
 
 it('says why a desk failed, and how to go on', async () => {
   desk = {...DESK, state: 'failed', failureReason: 'Out of memory'};
+  // Has the session from before the failure
+  tmuxCalls = fakeCommand(directory, 'tmux');
 
   const opening = open();
 

@@ -46,7 +46,6 @@ import {
   formatWorkspaces,
   formatWorkspacesTsv,
   formatWorkspaceUrls,
-  unattachableReason,
 } from './workspaces.ts';
 
 const HELP = `Usage: sofa <command>
@@ -243,16 +242,7 @@ export async function runCli(
       if (!attaches) {
         return values.json ? JSON.stringify(desk, null, 2) : formatDesk(desk);
       }
-      // Before it enters a local session that a desk which failed may have left
-      const problem = unattachableReason(desk);
-      if (problem !== null) {
-        const hint =
-          desk.state === 'failed'
-            ? `\nStart it again with "sofa retry ${desk.name}", or remove it with "sofa rm ${desk.name}"`
-            : '';
-        throw new CliError(`${problem}${hint}`);
-      }
-      await attachWorkspace({workspace: desk.name, useSsh: values.ssh ?? false}, terminal);
+      await attachWorkspace({workspace: desk, useSsh: values.ssh ?? false}, terminal);
       return '';
     }
     case 'ls': {
