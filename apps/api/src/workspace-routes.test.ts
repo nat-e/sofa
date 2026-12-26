@@ -1,7 +1,6 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
   type Workspace,
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
@@ -22,6 +21,7 @@ import {
   PREVIEW_TOKEN,
   PROJECT,
   PUBLIC_KEY,
+  projectConfig,
   RUNTIME,
   WORKSPACE,
 } from '../test/fixtures.ts';
@@ -41,13 +41,12 @@ import {
   type WorkspaceVersion,
 } from './workspace-store.ts';
 
-const WATCH_CLUB = ProjectConfigSchema.parse({
+const WATCH_CLUB = projectConfig({
   name: PROJECT.name,
-  size: PROJECT.size,
   repos: PROJECT.repos,
   services: PROJECT.services,
 });
-const LIFE = ProjectConfigSchema.parse({name: 'life'});
+const LIFE = projectConfig({name: 'life'});
 
 let database: Database;
 let sql: Client;
@@ -182,7 +181,6 @@ describe('POST /v1/workspaces', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       name: 'login',
       project: 'watch_club',
-      size: 'large',
       kind: 'task',
       state: 'queued',
       agentState: 'idle',
@@ -274,15 +272,6 @@ describe('POST /v1/workspaces', () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual(refusal('PROJECT_PAUSED', 'Project life is paused'));
     expect(await list()).toEqual([]);
-  });
-
-  it('refuses when Sofa is paused', async () => {
-    await sql.query('INSERT INTO "Settings" (paused, "updatedAt") VALUES (true, now())');
-
-    const response = await request('POST', '/v1/workspaces', {project: 'life'});
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual(refusal('SOFA_PAUSED', 'Sofa is paused'));
   });
 
   it.each([
@@ -464,25 +453,6 @@ describe('starting', () => {
     await waitForToken('taxes');
   });
 
-  it('makes the fifth large workspace wait, but not a small one', async () => {
-    await manager.start();
-    for (const name of ['l1', 'l2', 'l3', 'l4', 'l5']) {
-      await create({project: 'watch_club', name});
-    }
-    await create({project: 'life', name: 'small'});
-    for (const name of ['l1', 'l2', 'l3', 'l4', 'small']) {
-      await waitForToken(name);
-    }
-    await waitForJobs('workspace.schedule');
-    expect((await read('l5')).state).toBe('queued');
-
-    await report(await waitForToken('l2'), {ready: true, agentState: 'working'});
-    await remove('l2');
-
-    await waitForToken('l5');
-    expect(cluster.pods.size).toBe(5);
-  });
-
   it('starts no more workspaces of a project than it allows', async () => {
     await replaceProject(database, {...LIFE, maxWorkspaces: 1});
     await manager.start();
@@ -499,12 +469,9 @@ describe('starting', () => {
     await waitForToken('second');
   });
 
-  it.each<[string, () => Promise<unknown>]>([
-    ['Sofa', () => sql.query('UPDATE "Settings" SET paused = true WHERE id = 1')],
-    ['the project', () => sql.query(`UPDATE "Project" SET paused = true WHERE name = 'life'`)],
-  ])('keeps workspaces queued while %s is paused', async (_name, pause) => {
+  it('keeps workspaces queued while their project is paused', async () => {
     await create({project: 'life', name: 'taxes'});
-    await pause();
+    await replaceProject(database, {...LIFE, paused: true});
 
     await manager.start();
     await expect
@@ -846,7 +813,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       {name: 'web', port: 5173},
       {name: 'admin-api', port: 8080},
     ];
-    await createProject(database, ProjectConfigSchema.parse({name: 'app', previews}));
+    await createProject(database, projectConfig({name: 'app', previews}));
     ({id} = await create({project: 'app', name: 'login'}));
     const {rows} = await sql.query('SELECT "previewToken" FROM "Workspace"');
     [{previewToken}] = rows;
@@ -1071,18 +1038,15 @@ describe('POST /v1/workspaces/:idOrName/retry', () => {
     expect(await response.json()).toEqual(refusal('WORKSPACE_NOT_FAILED'));
   });
 
-  it.each([
-    ['SOFA_PAUSED', 'UPDATE "Settings" SET paused = true'],
-    ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
-  ])('refuses with %s', async (code, pause) => {
+  it('refuses while the project is paused', async () => {
     await create({project: 'life', name: 'taxes'});
     await fail('taxes');
-    await sql.query(pause);
+    await replaceProject(database, {...LIFE, paused: true});
 
     const response = await request('POST', '/v1/workspaces/taxes/retry');
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual(refusal(code));
+    expect(await response.json()).toEqual(refusal('PROJECT_PAUSED'));
     expect((await read('taxes')).state).toBe('failed');
   });
 });

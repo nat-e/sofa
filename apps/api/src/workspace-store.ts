@@ -42,7 +42,6 @@ import {
   resetScheduleFailuresTx,
   type SchedulePausedEvent,
 } from './schedule-failures.ts';
-import {getOrCreateSettings, readOrCreateSettings} from './settings-store.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
 
@@ -311,7 +310,7 @@ function selectPreviews(client: Client) {
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
  * not exist.
  *
- * @throws {WorkspaceRefusalError} If its name is taken, or Sofa or its project is paused.
+ * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createWorkspace(
@@ -322,7 +321,7 @@ export async function createWorkspace(
   if (!project) {
     return null;
   }
-  const pause = findPause(await getOrCreateSettings(database), project);
+  const pause = findPause(project);
   if (pause) {
     throw pause;
   }
@@ -498,8 +497,8 @@ async function insertWorkspaceTx(
 /**
  * Queues a failed workspace again, and returns it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or Sofa or its project
- *     is paused.
+ * @throws {WorkspaceRefusalError} If it is a job or a triage, or has not failed, or its project is
+ *     paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function retryWorkspace(
@@ -517,7 +516,7 @@ export async function retryWorkspace(
           : `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot be retried`,
       );
     }
-    // Comes before the pauses, which do not matter to a workspace that cannot be retried
+    // Comes before the pause, which does not matter to a workspace that cannot be retried
     if (state !== 'failed') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_FAILED', `Workspace ${name} has not failed`);
     }
@@ -597,7 +596,7 @@ export async function sleepIfIdle(database: Database, id: string, cutoff: Date):
 
 /**
  * Ends the sleep of a workspace that is still `sleeping` in this version, once its pod is gone. It is
- * then `queued` if something woke it meanwhile and nothing is paused, or else `asleep`. Returns
+ * then `queued` if something woke it meanwhile and its project is not paused, or else `asleep`. Returns
  * whether it changed, which frees its slot.
  *
  * @throws {DatabaseUnavailableError}
@@ -627,8 +626,8 @@ export async function completeSleepingWorkspace(
  * Leaves one that runs, or is about to, as it is. Events can then wake it again. Returns the workspace,
  * or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or its
- *     project is paused.
+ * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while its project
+ *     is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function wakeWorkspace(
@@ -670,7 +669,7 @@ export type OnWorkspaceWakeLimit = (event: WorkspaceWakeLimitEvent) => Promise<v
  * if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is a job or a triage, can no longer or not yet run, or must
- *     start while Sofa or its project is paused.
+ *     start while its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createMessage(
@@ -842,9 +841,10 @@ function fallAsleep(
 }
 
 /**
- * Wakes a workspace if it is `asleep` or `sleeping`, unless something is paused. An event only does so
- * a few times in a row, which the user ends. Returns the state it is then in, or null if it stays asleep
- * as events woke it too often, and the event to announce after the commit if this is the first time.
+ * Wakes a workspace if it is `asleep` or `sleeping`, unless its project is paused. An event only does
+ * so a few times in a row, which the user ends. Returns the state it is then in, or null if it stays
+ * asleep as events woke it too often, and the event to announce after the commit if this is the first
+ * time.
  */
 async function wakeLocked(
   tx: Transaction,
@@ -926,13 +926,11 @@ export async function recordConnection(database: Database, id: string): Promise<
 }
 
 /** Returns the error that keeps a workspace of a project from starting now, or null. */
-export async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
-  const settings = await tx.orm.public.Settings.select('paused').first();
+async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
   const project = await tx.orm.public.Project.where({id: projectId})
     .select('name', 'paused')
     .first();
-  // Without a row, the settings have their defaults
-  return project && findPause(settings ?? {paused: false}, project);
+  return project && findPause(project);
 }
 
 /** Returns whether a workspace in this state sleeps, or is about to. */
@@ -1214,11 +1212,11 @@ export async function archiveWorkspace(
 
 /**
  * Gives the free slots to the workspaces that have waited longest, which are then `starting`. A
- * workspace that must wait for its size or its project does not hold up the others. Calls `onStarting`
- * for each, with the transaction that changes it.
+ * workspace that must wait for its project does not hold up the others. Calls `onStarting` for each,
+ * with the transaction that changes it.
  *
- * Then starts a prepare if one is requested, none runs, and there is still a slot for its size: of the
- * project whose copy is the oldest. Calls `onPreparing` for it. Without that, no prepare starts.
+ * Then starts a prepare if one is requested and none runs: that of the project whose copy is the
+ * oldest. Calls `onPreparing` for it. Without that, no prepare starts.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -1230,31 +1228,17 @@ export async function fillSlots(
   await database.run(client =>
     client.transaction(async tx => {
       await lockInTransaction(tx, ADVISORY_LOCKS.fillSlots);
-      // After the lock, which can take a while to get: the settings may change meanwhile
-      const {paused, maxLargeWorkspaces} = await readOrCreateSettings(tx);
-      if (paused) {
-        return;
-      }
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
         .select('projectId')
-        .include('project')
         .all();
       const activeCounts = new Map<string, number>();
-      let largeCount = 0;
-      const takeSlot = (projectId: string, size: Project['size']) => {
+      const countActive = (projectId: string) => {
         activeCounts.set(projectId, (activeCounts.get(projectId) ?? 0) + 1);
-        largeCount += size === 'large' ? 1 : 0;
       };
-      for (const {projectId, project} of active) {
-        takeSlot(projectId, project.size);
+      for (const {projectId} of active) {
+        countActive(projectId);
       }
-      const preparing = await tx.orm.public.Project.where(({preparingRunId}) =>
-        preparingRunId.isNotNull(),
-      )
-        .select('size')
-        .all();
-      largeCount += preparing.filter(({size}) => size === 'large').length;
 
       const queued = await tx.orm.public.Workspace.where({state: 'queued'})
         .select('id', 'version', 'projectId')
@@ -1264,7 +1248,6 @@ export async function fillSlots(
       for (const {id, version, projectId, project} of queued) {
         const hasSlot =
           !project.paused &&
-          (project.size !== 'large' || largeCount < maxLargeWorkspaces) &&
           (activeCounts.get(projectId) ?? 0) < (project.maxWorkspaces ?? Infinity);
         if (!hasSlot) {
           continue;
@@ -1277,16 +1260,14 @@ export async function fillSlots(
         }).updateAndCount({state: 'starting', version: starting.version});
         // It may have been archived meanwhile
         if (count > 0) {
-          takeSlot(projectId, project.size);
+          countActive(projectId);
           await onStarting(sqlExecutor(tx), starting);
         }
       }
 
-      if (onPreparing && preparing.length === 0) {
-        const prepare = await takePrepareSlot(tx, {canBeLarge: largeCount < maxLargeWorkspaces});
-        if (prepare) {
-          await onPreparing(sqlExecutor(tx), prepare);
-        }
+      const prepare = onPreparing && (await takePrepareSlot(tx));
+      if (prepare) {
+        await onPreparing(sqlExecutor(tx), prepare);
       }
     }),
   );
@@ -1491,7 +1472,7 @@ function workspaceKey(idOrName: string): WorkspaceKey | null {
 function selectWorkspaces(client: Client | Transaction) {
   return client.orm.public.Workspace.include('project', project =>
     project
-      .select('name', 'size', 'preparedRunId')
+      .select('name', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   ).include('branches', branches =>
     branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
@@ -1515,7 +1496,6 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     id: row.id,
     name: row.name,
     project: project.name,
-    size: project.size,
     kind: row.kind,
     state: row.state,
     agentState: row.agentState,

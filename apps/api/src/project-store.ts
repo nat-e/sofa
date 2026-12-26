@@ -6,6 +6,7 @@ import {
   type ProjectConfig,
   ProjectNameSchema,
   type ProjectSummary,
+  type Resources,
 } from '@sofa/contract';
 import {type Database, RESTRICT_VIOLATION, type Transaction, UNIQUE_VIOLATION} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
@@ -60,7 +61,11 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
     client.orm.public.Project.select(
       'id',
       'name',
-      'size',
+      'cpuRequest',
+      'memoryRequest',
+      'cpuLimit',
+      'memoryLimit',
+      'storage',
       'paused',
       'preparedAt',
       'prepareError',
@@ -79,7 +84,7 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
   return rows.map(row => ({
     id: row.id,
     name: row.name,
-    size: row.size,
+    resources: toResources(row),
     paused: row.paused,
     prepareError: row.prepareError,
     prepareState: prepareStateOf(row),
@@ -252,8 +257,13 @@ export async function deleteProject(database: Database, name: string): Promise<s
 
 /** Returns the columns of `Project` that the user can edit. */
 function editableColumns(config: ProjectConfig) {
+  const {requests, limits, storage} = config.resources;
   return {
-    size: config.size,
+    cpuRequest: requests.cpu,
+    memoryRequest: requests.memory,
+    cpuLimit: limits.cpu,
+    memoryLimit: limits.memory,
+    storage,
     setupCommand: config.setupCommand,
     devCommand: config.devCommand,
     instructions: config.instructions,
@@ -310,7 +320,11 @@ export async function readProject(
     .select(
       'id',
       'name',
-      'size',
+      'cpuRequest',
+      'memoryRequest',
+      'cpuLimit',
+      'memoryLimit',
+      'storage',
       'setupCommand',
       'devCommand',
       'instructions',
@@ -352,7 +366,7 @@ export async function readProject(
   return {
     id: row.id,
     name: row.name,
-    size: row.size,
+    resources: toResources(row),
     setupCommand: row.setupCommand,
     devCommand: row.devCommand,
     instructions: row.instructions,
@@ -370,6 +384,23 @@ export async function readProject(
     prepareError: row.prepareError,
     prepareState: prepareStateOf(row),
     ...isoDates(row),
+  };
+}
+
+interface ResourceColumns {
+  cpuRequest: string;
+  memoryRequest: string;
+  cpuLimit: string | null;
+  memoryLimit: string;
+  storage: string;
+}
+
+/** Returns the resources of a project's workspaces as the API shows them. */
+function toResources(row: ResourceColumns): Resources {
+  return {
+    requests: {cpu: row.cpuRequest, memory: row.memoryRequest},
+    limits: {cpu: row.cpuLimit, memory: row.memoryLimit},
+    storage: row.storage,
   };
 }
 

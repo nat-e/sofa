@@ -4,24 +4,6 @@ capabilities {
   +postgresDriver
 }
 
-/// The control plane's settings, a single row.
-model Settings {
-  id                 Int                @id @default(1)
-  paused             Boolean            @default(false)
-  maxLargeWorkspaces Int                @default(4)
-  updatedAt          temporal.UpdatedAt
-
-  @@check(expression: sql`id = 1`, name: "settings_single_row")
-  @@check(expression: sql`"maxLargeWorkspaces" >= 1`, name: "settings_max_large_positive")
-}
-
-/// How much memory a project's workspaces get: 1 GB or 8 GB, services included.
-enum ProjectSize {
-  @@type("pg/text@1")
-  small
-  large
-}
-
 /// What a workspace can do in a repo: read it, push branches, or also commit to the default branch.
 enum RepoAccess {
   @@type("pg/text@1")
@@ -41,7 +23,15 @@ enum PrepareMode {
 model Project {
   id                 Uuid               @id @onCreate(uuid(7))
   name               String             @unique
-  size               ProjectSize        @default(small)
+  /// What each of its workspaces reserves, in Kubernetes's notation, services included.
+  cpuRequest         String
+  memoryRequest      String
+  /// Above this, a workspace is slowed down. No limit when null.
+  cpuLimit           String?
+  /// Above this, a workspace is stopped.
+  memoryLimit        String
+  /// The disk of each workspace, a hard limit.
+  storage            String
   setupCommand       String?
   devCommand         String?
   instructions       String?

@@ -20,9 +20,14 @@ export function parseProjectYaml(source: string, defaultName?: string): ParsePro
  * the fields that only a stored `Project` has.
  */
 export function formatProjectYaml(config: ProjectConfig): string {
+  const {requests, limits, storage} = config.resources;
   return formatYaml({
     name: config.name,
-    size: config.size,
+    resources: {
+      requests: {cpu: requests.cpu, memory: requests.memory},
+      limits: {cpu: limits.cpu ?? undefined, memory: limits.memory},
+      storage,
+    },
     setupCommand: config.setupCommand ?? undefined,
     devCommand: config.devCommand ?? undefined,
     instructions: config.instructions ?? undefined,
@@ -64,8 +69,21 @@ export function renderProjectTemplate(name = 'my-project'): string {
 # Lowercase letters, digits, - and _. It cannot change later
 ${stringify({name}).trimEnd()}
 
-# small (1 GB) or large (8 GB), services included
-size: small
+# What each workspace gets, services included, in the notation of Kubernetes. A workspace only starts
+# if a server has room for its requests
+resources:
+  requests:
+    # The CPU reserved for it: 1000m is a whole core
+    cpu: 100m
+    # The memory reserved for it, with Mi, Gi or Ti
+    memory: 128Mi
+  limits:
+    # The most CPU it can use, above which it is slowed down. Without this, it has no limit
+    # cpu: 4
+    # The most memory it can use, above which it is stopped
+    memory: 1Gi
+  # Its disk. A change only applies to new workspaces
+  storage: 5Gi
 
 # Run when a workspace starts: once to set it up, then to serve the previews
 # setupCommand: ./scripts/sofa-setup.sh

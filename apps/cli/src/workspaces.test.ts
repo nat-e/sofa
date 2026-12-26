@@ -19,7 +19,6 @@ const TAXES: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000001',
   name: 'taxes',
   project: 'life',
-  size: 'small',
   agentState: 'waiting',
   waitingFor: 'Which\tyear?\r\nThis one?',
   branches: [],
@@ -72,7 +71,7 @@ async function cachedStates(): Promise<Array<[string, string]> | undefined> {
 
 /** Runs the CLI in its own process, and returns what it prints. */
 async function runProcess(...args: string[]): Promise<string> {
-  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.2.0'`;
+  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.3.0'`;
   const main = join(import.meta.dirname, 'main.ts');
   const {stdout} = await promisify(execFile)(process.execPath, [
     ...['--import', version, main],
@@ -133,9 +132,12 @@ describe('sofa new', () => {
   });
 
   it('prints why the API refuses', async () => {
-    answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
+    answer = {
+      status: 409,
+      body: {error: {code: 'PROJECT_PAUSED', message: 'Project life is paused'}},
+    };
 
-    await expect(runCli(['new', 'life'])).rejects.toThrow('Sofa is paused');
+    await expect(runCli(['new', 'life'])).rejects.toThrow('Project life is paused');
   });
 });
 
@@ -451,9 +453,12 @@ describe('sofa wake', () => {
 
   it('prints why the API refuses, and leaves the cache as it was', async () => {
     await warmCache({...FIX, state: 'asleep'});
-    answer = {status: 409, body: {error: {code: 'SOFA_PAUSED', message: 'Sofa is paused'}}};
+    answer = {
+      status: 409,
+      body: {error: {code: 'PROJECT_PAUSED', message: 'Project life is paused'}},
+    };
 
-    await expect(runCli(['wake', 'fix-login'])).rejects.toThrow('Sofa is paused');
+    await expect(runCli(['wake', 'fix-login'])).rejects.toThrow('Project life is paused');
     expect(await cachedStates()).toEqual([['fix-login', 'asleep']]);
   });
 

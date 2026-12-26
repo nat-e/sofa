@@ -1,5 +1,4 @@
 import {z} from 'zod';
-import {SettingsSchema} from './settings.ts';
 
 export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
@@ -57,6 +56,7 @@ export {
   parseProjectYaml,
   renderProjectTemplate,
 } from './project-yaml.ts';
+export type {Resources} from './resources.ts';
 export {
   type CreateScheduleRequest,
   CreateScheduleRequestSchema,
@@ -76,12 +76,6 @@ export {
   type ParseScheduleResult,
   parseScheduleYaml,
 } from './schedule-yaml.ts';
-export {
-  type Settings,
-  SettingsSchema,
-  type UpdateSettingsRequest,
-  UpdateSettingsRequestSchema,
-} from './settings.ts';
 export {
   MAX_COMMAND_ERROR_LENGTH,
   type PodCommand,
@@ -136,7 +130,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.2.0';
+export const MIN_CLI_VERSION = '0.3.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [
@@ -158,7 +152,6 @@ export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
-  ...SettingsSchema.shape,
 });
-/** The control plane's version, settings and database state. */
+/** The control plane's version and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

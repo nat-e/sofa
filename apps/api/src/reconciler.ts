@@ -520,9 +520,13 @@ function findPodFailure(
   if (state === 'starting') {
     // A start waits for an old pod to stop, however long that one ran
     const waitingSince = pod.deletionTimestamp ?? pod.createdAt;
-    return listedAt - waitingSince.getTime() > READY_TIMEOUT_MS
+    if (listedAt - waitingSince.getTime() <= READY_TIMEOUT_MS) {
+      return null;
+    }
+    // Short, as the inbox cuts long reasons
+    return pod.unschedulableMessage === null
       ? 'Workspace did not become ready within 5 minutes'
-      : null;
+      : `Not scheduled within 5 minutes: ${pod.unschedulableMessage}`;
   }
   return listedAt - pod.createdAt.getTime() > jobTimeoutMs ? timeoutReason : null;
 }

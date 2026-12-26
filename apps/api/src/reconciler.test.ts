@@ -1,4 +1,4 @@
-import {ProjectConfigSchema, type WorkspaceState} from '@sofa/contract';
+import type {WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -7,7 +7,7 @@ import {
   FakeCluster,
   type TestManager,
 } from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -46,8 +46,8 @@ beforeEach(async () => {
   onSlotsFreed = vi.fn(async () => undefined);
   manager = createTestManager(database, cluster, {onWorkspaceFailed});
   reconciler = createReconciler();
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
-  await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
+  await createProject(database, projectConfig({name: 'life'}));
+  await createProject(database, projectConfig({name: 'watch_club'}));
 });
 
 afterEach(async () => {
@@ -88,7 +88,7 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
 }
 
 function addPvc(id: string, changes?: Partial<ClusterPvc>): ClusterPvc {
-  return cluster.addPvc(buildPvc({...WORKSPACE, id}, RUNTIME), changes);
+  return cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME), changes);
 }
 
 /** Changes the time at which a workspace last changed. */
@@ -157,6 +157,7 @@ const POD: ClusterPod = {
   podIp: '10.0.0.1',
   reason: null,
   message: null,
+  unschedulableMessage: null,
   pvcClaimNames: [],
   ...withContainer('none', {}),
 };
@@ -494,6 +495,32 @@ it.each([
   }
 });
 
+it.each([
+  [290 * SECOND, 'starting', null],
+  [
+    310 * SECOND,
+    'failed',
+    'Not scheduled within 5 minutes: 0/3 nodes are available: 1 Insufficient memory.',
+  ],
+])(
+  'gives a pod without a server that is %i ms old the state %s',
+  async (age, state, failureReason) => {
+    const id = await addWorkspace('taxes', 'starting', {
+      createdAt: ago(age),
+      phase: 'Pending',
+      unschedulableMessage: '0/3 nodes are available: 1 Insufficient memory.',
+      initContainers: [],
+      containers: [],
+    });
+
+    await reconciler.reconcileOnce();
+
+    expect(await findWorkspace(database, id)).toMatchObject({state, failureReason});
+    expect(cluster.pods.has(`ws-${id}`)).toBe(state === 'starting');
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
+  },
+);
+
 describe('a retried workspace', () => {
   /** Retries a workspace, and gives it a slot. */
   async function restart(id: string): Promise<void> {
@@ -826,17 +853,14 @@ describe('with the jobs', () => {
     await sql.query(`UPDATE pgboss.job SET start_after = now() WHERE state = 'retry'`);
   }
 
-  it('starts the fifth large workspace once one of the others crashes, then retries it', async () => {
+  it('starts a workspace that waits once another one crashes, then retries that one', async () => {
+    await sql.query('UPDATE "Project" SET "maxWorkspaces" = 1');
     await manager.start();
-    const ids: string[] = [];
-    for (const name of ['l1', 'l2', 'l3', 'l4', 'l5']) {
-      ids.push(await create(name, 'watch_club'));
-    }
-    const [first = '', ...others] = ids;
-    const fifth = others.at(-1) ?? '';
+    const first = await create('first', 'watch_club');
+    const second = await create('second', 'watch_club');
     const token = await waitForToken(first);
     expect(await report(token)).toBe(200);
-    expect(await stateOf(fifth)).toBe('queued');
+    expect(await stateOf(second)).toBe('queued');
     const pvc = cluster.pvcs.get(`ws-${first}`);
     cluster.changePod(`ws-${first}`, withContainer('workspace', OOM_KILLED));
 
@@ -844,10 +868,10 @@ describe('with the jobs', () => {
 
     expect(await stateOf(first)).toBe('failed');
     expect(await report(token)).toBe(401);
-    await waitForToken(fifth);
+    await waitForToken(second);
 
-    await manager.retry('l1');
-    await manager.remove('l5');
+    await manager.retry('first');
+    await manager.remove('second');
     expect(await report(await waitForToken(first))).toBe(200);
     await reconciler.reconcileOnce();
     expect(await stateOf(first)).toBe('running');

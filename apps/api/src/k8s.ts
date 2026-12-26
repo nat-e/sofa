@@ -61,6 +61,8 @@ export interface PodStatus {
   /** Kubernetes's word for the failure of the whole pod, such as `Evicted`. */
   reason: string | null;
   message: string | null;
+  /** The reason why no server has room for it, or null if it is on one or not yet known to fit none. */
+  unschedulableMessage: string | null;
   initContainers: ClusterContainerStatus[];
   containers: ClusterContainerStatus[];
   /** The names of all the volume claims it uses, which must not be deleted before it is gone. */
@@ -423,6 +425,13 @@ const VolumeSchema = z.object({
   persistentVolumeClaim: z.object({claimName: z.string()}).optional(),
 });
 
+const PodConditionSchema = z.object({
+  type: z.string(),
+  status: z.string(),
+  reason: z.string().optional(),
+  message: z.string().optional(),
+});
+
 const RawPodSchema = z.object({
   metadata: MetadataSchema,
   // Required, as a volume claim that seems unused could be deleted
@@ -432,6 +441,7 @@ const RawPodSchema = z.object({
     podIP: z.string().optional(),
     reason: z.string().optional(),
     message: z.string().optional(),
+    conditions: z.array(PodConditionSchema).default([]),
     initContainerStatuses: z.array(ContainerStatusSchema).default([]),
     containerStatuses: z.array(ContainerStatusSchema).default([]),
   }),
@@ -443,12 +453,25 @@ function toPodStatus({spec, status}: z.infer<typeof RawPodSchema>): PodStatus {
     podIp: status.podIP ?? null,
     reason: status.reason ?? null,
     message: status.message ?? null,
+    unschedulableMessage: findUnschedulableMessage(status),
     initContainers: status.initContainerStatuses,
     containers: status.containerStatuses,
     pvcClaimNames: spec.volumes.flatMap(({persistentVolumeClaim}) =>
       persistentVolumeClaim ? [persistentVolumeClaim.claimName] : [],
     ),
   };
+}
+
+/** Returns the scheduler's reason why a pod fits on no server, or null if it does not say so. */
+function findUnschedulableMessage({
+  phase,
+  conditions,
+}: z.infer<typeof RawPodSchema>['status']): string | null {
+  const refusal = conditions.find(
+    ({type, status, reason}) =>
+      type === 'PodScheduled' && status === 'False' && reason === 'Unschedulable',
+  );
+  return phase === 'Pending' && refusal ? (refusal.message ?? 'Unschedulable') : null;
 }
 
 const PodSchema = RawPodSchema.transform((pod): ClusterPod => {

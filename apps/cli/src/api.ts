@@ -15,12 +15,9 @@ import {
   type ScheduleListResponse,
   ScheduleListResponseSchema,
   ScheduleSchema,
-  type Settings,
-  SettingsSchema,
   type StatusResponse,
   StatusResponseSchema,
   type UpdateScheduleRequest,
-  type UpdateSettingsRequest,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
@@ -59,24 +56,6 @@ export class ApiError extends CliError {
  */
 export function fetchStatus(apiUrl: string): Promise<StatusResponse> {
   return request(StatusResponseSchema, 'GET', `${apiUrl}/v1/status`);
-}
-
-/**
- * Returns the control plane's settings.
- *
- * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
- */
-export function fetchSettings(apiUrl: string): Promise<Settings> {
-  return request(SettingsSchema, 'GET', `${apiUrl}/v1/settings`);
-}
-
-/**
- * Changes the given settings, and returns all of them.
- *
- * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
- */
-export function updateSettings(apiUrl: string, changes: UpdateSettingsRequest): Promise<Settings> {
-  return request(SettingsSchema, 'PATCH', `${apiUrl}/v1/settings`, {body: changes});
 }
 
 /**

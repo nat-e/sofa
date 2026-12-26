@@ -153,7 +153,7 @@ export class ScheduleManager {
    * Starts a job of a schedule now, even if the schedule is paused. Returns its workspace, or null if
    * there is no schedule with this ID.
    *
-   * @throws {WorkspaceRefusalError} If its last job has not ended, or Sofa or its project is paused.
+   * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async runNow(id: string, scope?: ScheduleScope): Promise<Workspace | null> {
@@ -197,7 +197,10 @@ export class ScheduleManager {
     }
   }
 
-  /** Starts a job of a schedule at one of its times, unless something is paused or its last one runs. */
+  /**
+   * Starts a job of a schedule at one of its times, unless it or its project is paused, or its last
+   * job still runs.
+   */
   private async trigger(scheduleId: string): Promise<void> {
     let workspace: Workspace | null;
     try {

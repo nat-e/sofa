@@ -1,0 +1,147 @@
+[
+  {
+    "id": "dropCheckConstraint.Project.Project_size_check_f6a2b7cc",
+    "label": "Drop check constraint \"Project_size_check_f6a2b7cc\" on \"Project\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Project_size_check_f6a2b7cc",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Project_size_check_f6a2b7cc\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_size_check_f6a2b7cc",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Project_size_check_f6a2b7cc\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"Project_size_check_f6a2b7cc\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" DROP CONSTRAINT \"Project_size_check_f6a2b7cc\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Project_size_check_f6a2b7cc\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Project_size_check_f6a2b7cc",
+          "public",
+          "\"public\".\"Project\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Project_size_check_f6a2b7cc\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Project.size",
+    "label": "Drop column \"size\" from \"Project\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "size",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"size\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "size"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"size\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"size\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" DROP COLUMN \"size\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"size\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "size"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"size\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropTable.Settings",
+    "label": "Drop table \"Settings\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "Settings"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"Settings\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Settings\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"Settings\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop table \"Settings\"",
+        "sql": "DROP TABLE \"public\".\"Settings\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"Settings\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Settings\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"Settings\""
+        }
+      }
+    ]
+  }
+]

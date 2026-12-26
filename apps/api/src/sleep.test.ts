@@ -1,7 +1,7 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  ProjectConfigSchema,
+  type Resources,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   WorkspaceMessageSchema,
@@ -11,7 +11,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {PUBLIC_KEY} from '../test/fixtures.ts';
+import {PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -75,8 +75,8 @@ beforeEach(async () => {
     idleSleepMs: IDLE_SLEEP_MS,
     jobTimeoutMs: 120 * MINUTE,
   });
-  await createProject(database, ProjectConfigSchema.parse({name: 'life'}));
-  await createProject(database, ProjectConfigSchema.parse({name: 'watch_club', size: 'large'}));
+  await createProject(database, projectConfig({name: 'life'}));
+  await createProject(database, projectConfig({name: 'watch_club'}));
   await manager.start();
 });
 
@@ -219,10 +219,9 @@ async function whileLocked<Result>(
   return result;
 }
 
-const PAUSES = [
-  ['SOFA_PAUSED', 'UPDATE "Settings" SET paused = true'],
-  ['PROJECT_PAUSED', 'UPDATE "Project" SET paused = true'],
-] as const;
+async function pauseProjects(): Promise<void> {
+  await sql.query('UPDATE "Project" SET paused = true');
+}
 
 describe('POST /v1/workspaces/:idOrName/sleep', () => {
   it('revokes the token, and stops the pod gracefully but keeps the volume', async () => {
@@ -546,6 +545,27 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
     expect(await stateOf()).toBe('running');
   });
 
+  it('gives the workspace the new CPU and memory of its project, but not the new storage', async () => {
+    const {id} = await run();
+    const pvc = cluster.pvcs.get(`ws-${id}`);
+    await post('taxes/sleep');
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    const resources: Resources = {
+      requests: {cpu: '1', memory: '4Gi'},
+      limits: {cpu: '2', memory: '16Gi'},
+      storage: '50Gi',
+    };
+    await manager.replaceProject(projectConfig({name: 'life', resources}));
+
+    await post('taxes/wake');
+    await becomeReady(id);
+
+    const {requests, limits} = resources;
+    expect(cluster.pods.get(`ws-${id}`)?.spec.resources).toEqual({requests, limits});
+    expect(cluster.pvcs.get(`ws-${id}`)).toBe(pvc);
+  });
+
   it('makes a sleeping workspace start once its pod is gone', async () => {
     const {id} = await run();
     await post('taxes/sleep');
@@ -656,28 +676,28 @@ it('refuses to use a triage like a workspace of the user', async () => {
   expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
 });
 
-describe('while something is paused', () => {
-  it.each(PAUSES)('nothing wakes: %s', async (code, pause) => {
+describe('while its project is paused', () => {
+  it('a workspace does not wake', async () => {
     await run();
-    await sql.query(pause);
+    await pauseProjects();
 
     for (const state of ['asleep', 'sleeping']) {
       await setState(state);
       for (const path of ['wake', 'messages']) {
         const response = await post(`taxes/${path}`, {text: 'Do it'});
         expect(response.status).toBe(409);
-        expect(await errorCode(response)).toBe(code);
+        expect(await errorCode(response)).toBe('PROJECT_PAUSED');
       }
       expect(await readRow()).toMatchObject({state, wakeRequested: false});
     }
     expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
   });
 
-  it.each(PAUSES)('a workspace that had to wake falls asleep: %s', async (_code, pause) => {
+  it('a workspace that had to wake falls asleep', async () => {
     const {id} = await run();
     await post('taxes/sleep');
     await post('taxes/wake');
-    await sql.query(pause);
+    await pauseProjects();
 
     await finishStopping(id);
     await reconciler.reconcileOnce();
@@ -687,7 +707,7 @@ describe('while something is paused', () => {
 
   it('a running workspace still gets messages', async () => {
     const {token} = await run();
-    await sql.query('UPDATE "Settings" SET paused = true');
+    await pauseProjects();
 
     await send('Do it');
 
@@ -919,14 +939,14 @@ describe('events', () => {
     });
   });
 
-  it.each(PAUSES)('are refused while something is paused: %s', async (code, pause) => {
+  it('are refused while its project is paused', async () => {
     await run();
     await setState('asleep');
-    await sql.query(pause);
+    await pauseProjects();
 
     for (const count of [0, 5]) {
       await setAutoWakes(count);
-      await expect(sendEvent()).rejects.toMatchObject({code});
+      await expect(sendEvent()).rejects.toMatchObject({code: 'PROJECT_PAUSED'});
       expect(await readRow()).toMatchObject({autoWakesInARow: count, autoWakeLimitedAt: null});
     }
   });

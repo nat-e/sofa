@@ -29,6 +29,7 @@ function pod(
     podIp: '10.0.0.1',
     reason: null,
     message: null,
+    unschedulableMessage: null,
     pvcClaimNames: [`prep-${RUN_ID}`],
     initContainers: [
       status('init-prepare', exited(0, 'Completed')),
@@ -185,11 +186,8 @@ describe('a pod that has not ended', () => {
     expect(judgePrepare(pod(changes, containers), 30 * MINUTE)).toEqual({state: 'running'});
   });
 
-  it('fails after 31 minutes', () => {
-    expect(judgePrepare(pod(), 31 * MINUTE)).toEqual({state: 'running'});
-    expect(judgePrepare(pod(), 31 * MINUTE + 1)).toEqual(
-      failure('Prepare did not finish within 30 minutes'),
-    );
+  it('has no limit of its own, as it may have waited for a server', () => {
+    expect(judgePrepare(pod(), 24 * 60 * MINUTE)).toEqual({state: 'running'});
   });
 });
 

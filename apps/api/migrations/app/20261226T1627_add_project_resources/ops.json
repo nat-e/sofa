@@ -1,0 +1,584 @@
+[
+  {
+    "id": "column.public.Project.cpuLimit",
+    "label": "Add column \"cpuLimit\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cpuLimit",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cpuLimit\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuLimit"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"cpuLimit\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cpuLimit\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"cpuLimit\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cpuLimit\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuLimit"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"cpuLimit\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"cpuLimit\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuLimit",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.cpuRequest",
+    "label": "Add column \"cpuRequest\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cpuRequest",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cpuRequest\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuRequest"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"cpuRequest\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cpuRequest\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"cpuRequest\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cpuRequest\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuRequest"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"cpuRequest\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"cpuRequest\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuRequest",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.memoryLimit",
+    "label": "Add column \"memoryLimit\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "memoryLimit",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"memoryLimit\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryLimit"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"memoryLimit\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"memoryLimit\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"memoryLimit\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"memoryLimit\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryLimit"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"memoryLimit\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"memoryLimit\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryLimit",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.memoryRequest",
+    "label": "Add column \"memoryRequest\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "memoryRequest",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"memoryRequest\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryRequest"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"memoryRequest\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"memoryRequest\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"memoryRequest\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"memoryRequest\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryRequest"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"memoryRequest\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"memoryRequest\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryRequest",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.Project.storage",
+    "label": "Add column \"storage\" to \"Project\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "storage",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"storage\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "storage"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"storage\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"storage\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ADD COLUMN \"storage\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"storage\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "storage"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"storage\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"storage\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "storage",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "data_migration.fill-project-resources",
+    "label": "Data transform: fill-project-resources",
+    "operationClass": "data",
+    "target": {
+      "id": "postgres"
+    },
+    "precheck": [
+      {
+        "description": "Check fill-project-resources has work to do",
+        "sql": "SELECT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Project\" WHERE (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL) LIMIT 1) AS ok",
+        "params": []
+      }
+    ],
+    "execute": [
+      {
+        "description": "Run fill-project-resources",
+        "sql": "UPDATE \"public\".\"Project\" SET \"cpuRequest\" = $1, \"memoryRequest\" = $2, \"memoryLimit\" = $3, \"storage\" = $4, \"updatedAt\" = \"Project\".\"updatedAt\" WHERE (\"Project\".\"size\" = $5 AND (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL))",
+        "params": [
+          "100m",
+          "128Mi",
+          "1Gi",
+          "5Gi",
+          "small"
+        ]
+      },
+      {
+        "description": "Run fill-project-resources",
+        "sql": "UPDATE \"public\".\"Project\" SET \"cpuRequest\" = $1, \"memoryRequest\" = $2, \"memoryLimit\" = $3, \"storage\" = $4, \"updatedAt\" = \"Project\".\"updatedAt\" WHERE (\"Project\".\"size\" = $5 AND (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL))",
+        "params": [
+          "250m",
+          "256Mi",
+          "8Gi",
+          "25Gi",
+          "large"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "Verify fill-project-resources resolved all violations",
+        "sql": "SELECT NOT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Project\" WHERE (\"Project\".\"cpuRequest\" IS NULL OR \"Project\".\"memoryRequest\" IS NULL OR \"Project\".\"memoryLimit\" IS NULL OR \"Project\".\"storage\" IS NULL) LIMIT 1) AS ok",
+        "params": []
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Project.cpuRequest",
+    "label": "Set NOT NULL on \"Project\".\"cpuRequest\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cpuRequest",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cpuRequest\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuRequest"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"cpuRequest\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"cpuRequest\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Project\" WHERE \"cpuRequest\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Project",
+            "column": "cpuRequest",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"cpuRequest\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ALTER COLUMN \"cpuRequest\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cpuRequest\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "cpuRequest",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Project.memoryLimit",
+    "label": "Set NOT NULL on \"Project\".\"memoryLimit\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "memoryLimit",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"memoryLimit\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryLimit"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"memoryLimit\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"memoryLimit\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Project\" WHERE \"memoryLimit\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Project",
+            "column": "memoryLimit",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"memoryLimit\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ALTER COLUMN \"memoryLimit\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"memoryLimit\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryLimit",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Project.memoryRequest",
+    "label": "Set NOT NULL on \"Project\".\"memoryRequest\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "memoryRequest",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"memoryRequest\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryRequest"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"memoryRequest\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"memoryRequest\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Project\" WHERE \"memoryRequest\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Project",
+            "column": "memoryRequest",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"memoryRequest\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ALTER COLUMN \"memoryRequest\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"memoryRequest\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "memoryRequest",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Project.storage",
+    "label": "Set NOT NULL on \"Project\".\"storage\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "storage",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"storage\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "storage"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"storage\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"storage\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Project\" WHERE \"storage\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Project",
+            "column": "storage",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"storage\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" ALTER COLUMN \"storage\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"storage\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "storage",
+          "NO"
+        ]
+      }
+    ]
+  }
+]
