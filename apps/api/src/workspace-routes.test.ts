@@ -5,11 +5,12 @@ import {
   WorkspaceConnectResponseSchema,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
+  type WorkspaceState,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   containerStatus,
   createTestManager,
@@ -31,7 +32,7 @@ import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {type ClusterPod, ClusterRefusedError} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
-import {createProject, replaceProject} from './project-store.ts';
+import {createProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
@@ -47,6 +48,7 @@ const WATCH_CLUB = projectConfig({
   services: PROJECT.services,
 });
 const LIFE = projectConfig({name: 'life'});
+const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
 let database: Database;
 let sql: Client;
@@ -187,6 +189,7 @@ describe('POST /v1/workspaces', () => {
       agentState: 'idle',
       waitingFor: null,
       prompt: 'Fix it',
+      proposalSummary: null,
       failureReason: null,
       branches: [
         {repo: 'watch_club', branch: 'sofa/login'},
@@ -301,6 +304,52 @@ describe('GET /v1/workspaces', () => {
 
     expect(await list()).toEqual(['third', 'first']);
     expect(await list('?includeArchived=true')).toEqual(['third', 'second', 'first']);
+  });
+
+  describe('with filters', () => {
+    beforeEach(async () => {
+      for (const [name, project, state] of [
+        ['running', 'life', 'running'],
+        ['proposal', 'life', 'proposed'],
+        ['removed', 'life', 'archived'],
+        ['other', 'watch_club', 'proposed'],
+      ] as const) {
+        await create({project, name});
+        await sql.query('UPDATE "Workspace" SET state = $2 WHERE name = $1', [name, state]);
+      }
+    });
+
+    it.each([
+      ['', ['other', 'proposal', 'running']],
+      ['?state=proposed', ['other', 'proposal']],
+      ['?state=proposed&project=life', ['proposal']],
+      ['?project=life', ['proposal', 'running']],
+      ['?project=life&includeArchived=true', ['removed', 'proposal', 'running']],
+      ['?state=archived', ['removed']],
+      ['?state=running&includeArchived=true', ['running']],
+      ['?project=missing', []],
+      ['?state=proposed&project=missing', []],
+    ])('lists for "%s" only %j', async (query, names) => {
+      const response = await request('GET', `/v1/workspaces${query}`);
+
+      expect(response.status).toBe(200);
+      const {workspaces} = WorkspaceListResponseSchema.parse(await response.json());
+      expect(workspaces.map(({name}) => name)).toEqual(names);
+    });
+
+    it.each([
+      ['state', 'waiting'],
+      ['state', ''],
+      ['project', 'Not%20a%20name'],
+      ['project', 'a%00'],
+    ])('refuses the %s "%s"', async (field, value) => {
+      const response = await request('GET', `/v1/workspaces?${field}=${value}`);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: {code: 'VALIDATION_ERROR', details: [{path: field}]},
+      });
+    });
   });
 
   it('never shows the tokens', async () => {
@@ -1055,6 +1104,126 @@ describe('POST /v1/workspaces/:idOrName/retry', () => {
     expect(await response.json()).toEqual(refusal('PROJECT_PAUSED'));
     expect((await read('taxes')).state).toBe('failed');
   });
+});
+
+describe('a proposed workspace', () => {
+  const link = {source: 'sentry', externalId: '12'} as const;
+
+  /** Creates a workspace in this state, without branches, and returns it. */
+  async function add(state: WorkspaceState): Promise<Workspace> {
+    const {id} = await create({
+      project: PROJECT.name,
+      name: 'proposal',
+      links: [link, {source: 'linear', externalId: 'INF-76'}],
+    });
+    await sql.query('UPDATE "Workspace" SET state = $1', [state]);
+    await sql.query('DELETE FROM "WorkspaceBranch"');
+    return read(id);
+  }
+
+  async function cooldowns(): Promise<string[]> {
+    const {rows} = await sql.query<{externalId: string}>(
+      'SELECT "externalId" FROM "EventCooldown" ORDER BY id',
+    );
+    return rows.map(({externalId}) => externalId);
+  }
+
+  it('is queued by an approval, with branches in the repos that the project has now', async () => {
+    const {id, links} = await add('proposed');
+    const requestSchedule = vi.spyOn(manager, 'requestSchedule').mockResolvedValue();
+
+    const response = await request('POST', '/v1/workspaces/proposal/approve');
+
+    expect(response.status).toBe(200);
+    const workspace = WorkspaceSchema.parse(await response.json());
+    expect(workspace).toMatchObject({
+      id,
+      state: 'queued',
+      branches: [
+        {repo: 'watch_club', branch: 'sofa/proposal'},
+        {repo: 'docs', branch: 'main'},
+      ],
+      links,
+    });
+    expect(await read(id)).toEqual(workspace);
+    expect(requestSchedule).toHaveBeenCalledTimes(1);
+    expect(await cooldowns()).toEqual([]);
+    const again = await request('POST', `/v1/workspaces/${id}/approve`);
+    expect(again.status).toBe(409);
+  });
+
+  it('is only approved once when that comes twice at the same time', async () => {
+    await add('proposed');
+
+    const responses = await Promise.all(
+      ['approve', 'approve'].map(action => request('POST', `/v1/workspaces/proposal/${action}`)),
+    );
+
+    expect(responses.map(({status}) => status).toSorted()).toEqual([200, 409]);
+  });
+
+  it('is archived by a dismissal, which starts a cooldown for all that it was about', async () => {
+    const {id} = await add('proposed');
+
+    const response = await request('POST', '/v1/workspaces/proposal/dismiss');
+
+    expect(response.status).toBe(200);
+    const workspace = WorkspaceSchema.parse(await response.json());
+    expect(workspace).toMatchObject({id, state: 'archived', branches: [], links: []});
+    expect(workspace.endedAt).not.toBeNull();
+    expect(await cooldowns()).toEqual(['INF-76', '12']);
+  });
+
+  it('starts no cooldown when it is removed', async () => {
+    await add('proposed');
+
+    await remove('proposal');
+
+    expect(await read('proposal')).toMatchObject({state: 'archived', links: []});
+    expect(await cooldowns()).toEqual([]);
+  });
+
+  it('waits for the end of a pause to be approved, but not to be dismissed', async () => {
+    await add('proposed');
+    await setProjectPaused(database, PROJECT.name, true);
+
+    const response = await request('POST', '/v1/workspaces/proposal/approve');
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({error: {code: 'PROJECT_PAUSED'}});
+    expect(await read('proposal')).toMatchObject({state: 'proposed', branches: []});
+
+    expect((await request('POST', '/v1/workspaces/proposal/dismiss')).status).toBe(200);
+  });
+
+  it.each(['approve', 'dismiss'])(
+    'must still wait to %s it, even in a paused project',
+    async action => {
+      await add('running');
+      await setProjectPaused(database, PROJECT.name, true);
+
+      const response = await request('POST', `/v1/workspaces/proposal/${action}`);
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({error: {code: 'WORKSPACE_NOT_PROPOSED'}});
+      expect(await read('proposal')).toMatchObject({state: 'running'});
+    },
+  );
+
+  it.each(['approve', 'dismiss'])(
+    'must exist to %s it, on the private listener only',
+    async action => {
+      await add('proposed');
+
+      for (const ref of ['missing', UNKNOWN_ID, 'a%00']) {
+        expect((await request('POST', `/v1/workspaces/${ref}/${action}`)).status).toBe(404);
+      }
+      for (const other of [createApp('public'), internalApp]) {
+        const path = `/v1/workspaces/proposal/${action}`;
+        expect((await other.request(path, {method: 'POST'})).status).toBe(404);
+      }
+      expect(await read('proposal')).toMatchObject({state: 'proposed'});
+    },
+  );
 });
 
 describe('DELETE /v1/workspaces/:idOrName', () => {

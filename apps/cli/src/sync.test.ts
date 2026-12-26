@@ -131,6 +131,7 @@ describe('sofa sync', () => {
       {name: 'sleepy', state: 'asleep'},
       {name: 'new', state: 'starting'},
       {name: 'stuck-0a1b2c3d', kind: 'job'},
+      {name: 'triage-bug-0a1b2c3d', kind: 'triage'},
     ]);
   });
 
@@ -160,7 +161,7 @@ describe('sofa sync', () => {
     await expect(run).rejects.toThrow('Workspace name required.');
   });
 
-  it.each<Partial<Workspace>>([{state: 'asleep'}, {kind: 'job'}])(
+  it.each<Partial<Workspace>>([{state: 'asleep'}, {kind: 'job'}, {kind: 'triage'}])(
     'fails with only %j',
     async fields => {
       serve([fields]);
@@ -202,8 +203,12 @@ describe('sofa sync --all', () => {
     expect(await sync('--all', '--json')).toBe('[]');
   });
 
-  it('leaves out scheduled jobs', async () => {
-    serve([{name: 'taxes'}, {name: 'stuck-0a1b2c3d', kind: 'job'}]);
+  it('leaves out scheduled jobs and triages', async () => {
+    serve([
+      {name: 'taxes'},
+      {name: 'stuck-0a1b2c3d', kind: 'job'},
+      {name: 'triage-bug-0a1b2c3d', kind: 'triage'},
+    ]);
 
     expect(JSON.parse(await sync('--all', '--json'))).toEqual([{ok: true, ...SYNCED}]);
     expect(api.requests).toEqual([LIST, 'POST /v1/workspaces/taxes/sync']);

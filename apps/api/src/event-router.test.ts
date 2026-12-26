@@ -628,6 +628,28 @@ describe('an event that no workspace is about', () => {
     );
     expect(effects).toEqual(['a', 'life, 1 event']);
   });
+
+  it('says why nothing happens only if no other project does anything', async () => {
+    const life = await addRule();
+    const a = await addRule(null, {project: 'a'});
+    results.set(a, {action: 'ignored', reason: 'cooldown'});
+    results.set(life, {action: 'ignored', reason: 'triage_already_open'});
+    expect(await router.handle(event())).toEqual(answer({reason: 'cooldown'}));
+
+    results.set(life, {
+      action: 'logged_only',
+      afterCommit() {
+        effects.push('life');
+      },
+    });
+    expect(await router.handle(event())).toEqual(answer({outcome: 'matched_rule', ruleId: life}));
+    expect(effects).toEqual(['life']);
+
+    results.set(life, {action: 'queued_triage', workspaceId: 'triage'});
+    expect(await router.handle(event())).toEqual(
+      answer({outcome: 'queued_triage', workspaceId: 'triage', ruleId: life}),
+    );
+  });
 });
 
 describe('POST /v1/events', () => {

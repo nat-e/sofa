@@ -13,6 +13,7 @@ import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {listSchedules} from './schedule-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
+import {createProposeWorkspaceTool, TriageManager} from './triage-manager.ts';
 import {createWorkspace, findWorkspace, issueToken, listWorkspaces} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
 
@@ -75,6 +76,12 @@ afterEach(async () => {
 async function startApi(): Promise<void> {
   const registry = new PrivateToolRegistry();
   registerWorkspaceTools(registry, {database, workspaces: manager, schedules: manager.schedules});
+  const triages = new TriageManager({
+    database,
+    onWorkspaceQueued: () => Promise.resolve(),
+    onWorkspaceProposed: () => undefined,
+  });
+  registry.register(createProposeWorkspaceTool(triages));
   const created = createOutpost(metorial.env, registry);
   if (!created) {
     throw new Error('There is no Outpost');

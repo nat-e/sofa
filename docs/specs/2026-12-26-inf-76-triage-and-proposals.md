@@ -11,11 +11,11 @@ When an unlinked GitHub, Linear, Sentry, or custom event matches an unpaused `Ev
 ## Scope & Non-Goals
 
 - **In scope (`nat-e/sofa`):**
-  - **Prisma 8 schema & migration (`apps/api/src/prisma/contract.prisma`):** chained from `INF-75`'s `add_events_and_rules` migration, adding `EventCooldown` (`(projectId, source, externalId)` unique with `expiresAt` and `onDelete: Cascade` from `Project`) and two additive nullable columns on `Workspace`: `proposalSummary String?` (single-line summary for `sofa inbox` and `sofa proposals`) and `proposedByWorkspaceId Uuid?` (self-relation `onDelete: SetNull`, indexed, enforcing per-run proposal caps and distinguishing "proposed" from "ignored" on triage completion).
-  - **Shared contract (`packages/contract`):** strictly additive (`MIN_CLI_VERSION` stays `'0.3.0'`):
+  - **Prisma 8 schema & migration (`apps/api/src/prisma/contract.prisma`):** chained from `INF-75`'s `add_events_and_webhooks` migration, adding `EventCooldown` (`(projectId, source, externalId)` unique with `expiresAt` and `onDelete: Cascade` from `Project`) and two additive nullable columns on `Workspace`: `proposalSummary String?` (single-line summary for `sofa inbox` and `sofa proposals`) and `proposedByWorkspaceId Uuid?` (self-relation `onDelete: SetNull`, indexed, enforcing per-run proposal caps and distinguishing "proposed" from "ignored" on triage completion).
+  - **Shared contract (`packages/contract`):** strictly additive (`MIN_CLI_VERSION` stays `'0.4.0'`):
     - `MAX_PROPOSAL_SUMMARY_LENGTH = 200` in `limits.ts`.
     - `proposalSummary: z.string().nullable().default(null)` on `WorkspaceSchema` (`workspace.ts`), plus updating `WorkspaceReportSchema` docs for `job | triage`.
-    - `proposal-tools.ts` (re-exported from `index.ts`): `PROPOSAL_TOOL_PROVIDER_SLUG = 'sofa-workspaces'`, `PROPOSAL_TOOL_NAME = 'workspace_propose'`, and `WorkspaceProposeInputSchema` (strict object `{ title, prompt, name? }`, zero `project`/`kind`/`links` inputs, rejecting `\p{Cc}` other than `\n`, `\r`, `\t` in `prompt`).
+    - `workspacePropose` in `WORKSPACE_TOOLS` (`workspace-tools.ts`, which `packages/metorial` publishes as the custom provider `sofa-workspaces`): the name `workspace_propose`, its description and its input (strict object `{ title, prompt, name? }`, zero `project`/`kind`/`links` inputs, rejecting `\p{Cc}` other than `\n`, `\r`, `\t` in `prompt`).
   - **`EventCooldown`, `EventRouter`, & `TriageManager` (`apps/api/src/{event-cooldown-store.ts,event-router.ts,triage-manager.ts}`):**
     - `event-cooldown-store.ts` as the cycle-breaking leaf store for checking active cooldowns (`expiresAt > now()`), upserting sorted 7-day cooldowns (`GREATEST`), and hourly pruning of expired rows.
     - `event-router.ts` extended to handle `EventRuleHandler` returning `{ action: 'ignored', reason }` alongside `queued_triage` and `logged_only`, with multi-project precedence `queued_triage > matched_rule > ignored`.
@@ -24,8 +24,8 @@ When an unlinked GitHub, Linear, Sentry, or custom event matches an unpaused `Ev
   - **Autonomous triage lifecycle, persistence consolidation, hardening & cleanup (`apps/api/src/{internal-app.ts,workspace-store.ts,workspace-manager.ts,workspace-manifests.ts,inbox-store.ts,reconciler.ts,main.ts}`):**
     - Consolidate `createTriageWorkspaceTx` and `proposeWorkspace` inside `workspace-store.ts` alongside `completeAutonomousWorkspace`, `approveWorkspace`, `dismissWorkspace`, and `markWorkspaceFailedTx`.
     - Allow `jobResult` on `POST /internal/report` for all `isAutonomousKind(workspace.kind)` (`job` and `triage`), not only `job`.
-    - Update `lockServingWorkspace()` (and `FailableWorkspace`) to select `kind` and `projectId`.
-    - Update `completeJob()` -> `completeAutonomousWorkspace()`: locks `Project` (`FOR KEY SHARE`) before `Schedule`/`EventRule`/`Workspace`, resets `EventRule.failuresInARow = 0` on triage success (`INF-75`'s `resetEventRuleFailuresTx`), upserts sorted 7-day `EventCooldown` for open `WorkspaceLink`s when a `triage` finishes `succeeded` without creating a proposal, closes remaining open `WorkspaceLink`s, and archives the workspace.
+    - Update `lockServingWorkspace()` to return a `ServingWorkspace`, a `FailableWorkspace` with `kind` and `projectId`.
+    - Update `completeJob()` -> `completeAutonomousWorkspace()`: locks `Project` (`FOR KEY SHARE`) before `Schedule`/`EventRule`/`Workspace`, resets `EventRule.failuresInARow = 0` on triage success (`INF-75`'s `resetTriggerFailuresTx`), upserts sorted 7-day `EventCooldown` for open `WorkspaceLink`s when a `triage` finishes `succeeded` without creating a proposal, closes remaining open `WorkspaceLink`s, and archives the workspace.
     - Update `markWorkspaceFailedTx()` / `failJob()`: when a `triage` workspace fails (pod crash, OOM, 2 h timeout, or `jobResult: { status: 'failed' }`), closes its open `WorkspaceLink`s without writing an `EventCooldown` (so the issue is not stuck behind a failed triage while `EventRule.failuresInARow` increments and auto-pauses at 3).
     - Update `isExpiredJob()` (`reconciler.ts`) and `archiveFailedJob()` (`workspace-store.ts`) to cover `isAutonomousKind(kind)` so failed triage PVCs (keeping `job.log`) are also archived and deleted after 7 days, plus hourly pruning of expired `EventCooldown` rows (`expiresAt <= now()`).
     - **Hardened triage pod manifests (`workspace-manifests.ts`, `workspace-store.ts`):** for `kind === 'triage'`, require `runtime.outpostEnabled && selectToolsUrl(project, 'triage') !== null` (failing permanently with a clear reason if missing so the issue is never silently put on cooldown without `workspace_propose`), omit `project.secretName` (`envFrom`), omit `project.services`, omit `SOFA_PREVIEW_URL_*`, filter `previews` to `[]` in both `findWorkspacePreviews()` and `findWorkspaceByPreviewToken()`, set `preparedRunId = null`, set `setupCommand = null` and `devCommand = null`, and force `access: 'read'` on every repo in `BootConfig` (alongside `github.ts`'s existing read-only GitHub token enforcement).
@@ -88,7 +88,7 @@ flowchart LR
 
 | Module / Path | Owns | Must not |
 | --- | --- | --- |
-| `packages/contract` (`limits.ts`, `workspace.ts`, `proposal-tools.ts`) | `MAX_PROPOSAL_SUMMARY_LENGTH`, additive `Workspace.proposalSummary`, `WorkspaceProposeInputSchema` (`{ title, prompt, name? }`, rejecting control chars in `title` and non-`\n\r\t` control chars in `prompt`) | Accept `project`, `kind`, or `links` in `workspace_propose`; import Node/HTTP/Prisma; raise `MIN_CLI_VERSION` |
+| `packages/contract` (`limits.ts`, `workspace.ts`, `workspace-tools.ts`) | `MAX_PROPOSAL_SUMMARY_LENGTH`, additive `Workspace.proposalSummary`, `WORKSPACE_TOOLS.workspacePropose` (`{ title, prompt, name? }`, rejecting control chars in `title` and non-`\n\r\t` control chars in `prompt`) | Accept `project`, `kind`, or `links` in `workspace_propose`; import Node/HTTP/Prisma; raise `MIN_CLI_VERSION` |
 | `apps/api/src/event-cooldown-store.ts` | Cycle-breaking leaf store: checking active cooldowns (`expiresAt > now()`), upserting 7-day cooldowns sorted by `(source, externalId)` (`GREATEST`), and hourly pruning of expired rows | Import `workspace-store.ts` or `triage-manager.ts`; hold DB locks before `Project`, `Workspace`, or `WorkspaceLink` |
 | `apps/api/src/event-router.ts` | Handling `EventRuleHandler` returning `{ action: 'ignored', reason }` alongside `queued_triage` and `logged_only`, with multi-project precedence `queued_triage > matched_rule > ignored` | Treat `{ action: 'ignored' }` as a matched rule or drop post-commit callbacks from other matched projects |
 | `apps/api/src/triage-manager.ts` | `TriageManager` implementing `INF-75`'s `EventRuleHandler(tx, ...)`, hardened `formatTriagePrompt`, `createProposeWorkspaceTool()` (`providerSlug: 'sofa-workspaces'`, enforcing `isAutonomousKind(ctx.kind)`, strict Zod parsing, catching `WorkspaceRefusalError` into MCP `isError: true`, post-commit `onWorkspaceProposed`) | Put raw `Workspace` SQL/ORM persistence here (keep it in `workspace-store.ts`); start writable tasks directly; swallow non-link `23505` errors; log untrusted event bodies, titles, tool args, or prompts; leak untrusted text to `ntfy` |
@@ -102,7 +102,7 @@ flowchart LR
 
 ### 1. Prisma 8 Schema & Migration (`apps/api/src/prisma/contract.prisma`)
 
-Migration `add_triage_and_proposals` chains directly from `INF-75`'s `add_events_and_rules`:
+Migration `add_triage_and_proposals` chains directly from `INF-75`'s `add_events_and_webhooks`:
 
 ```mermaid
 erDiagram
@@ -245,44 +245,26 @@ sequenceDiagram
 
 ### 3. Shared Contract (`packages/contract`)
 
-Strictly additive (`MIN_CLI_VERSION` remains `'0.3.0'`):
+Strictly additive (`MIN_CLI_VERSION` remains `'0.4.0'`):
 
 - **`packages/contract/src/limits.ts`:**
   - `export const MAX_PROPOSAL_SUMMARY_LENGTH = 200;`
 - **`packages/contract/src/workspace.ts`:**
   - Add `proposalSummary: z.string().nullable().default(null)` to `WorkspaceSchema`.
   - Update `WorkspaceReportSchema.jobResult` JSDoc: `Only a workspace of the kind job or triage has one.`
-- **`packages/contract/src/proposal-tools.ts`** (re-exported from `index.ts`):
+- **`packages/contract/src/workspace-tools.ts`:** `INF-72` defines the tools of `sofa-workspaces` once there, for the Outpost and for Metorial, so `workspace_propose` joins them as `WORKSPACE_TOOLS.workspacePropose`:
   ```ts
-  export const PROPOSAL_TOOL_PROVIDER_SLUG = 'sofa-workspaces';
-  export const PROPOSAL_TOOL_NAME = 'workspace_propose';
-
-  export const WorkspaceProposeInputSchema = z.strictObject({
-    title: TextSchema.trim()
-      .min(1)
-      .max(MAX_PROPOSAL_SUMMARY_LENGTH)
-      .refine(
-        value => !/[\r\n\p{Cc}]/u.test(value),
-        'Must be a single line without control characters',
-      ),
-    prompt: TextSchema.trim()
-      .min(1)
-      .max(32_768)
-      .refine(
-        value => !/(?![\n\r\t])\p{Cc}/u.test(value),
-        'Must not contain control characters other than newline, carriage return, or tab',
-      ),
-    name: WorkspaceNameSchema.optional(),
-  });
-  export type WorkspaceProposeInput = z.infer<typeof WorkspaceProposeInputSchema>;
-
-  export const PROPOSAL_TOOL_DEFINITION = {
-    name: PROPOSAL_TOOL_NAME,
-    providerSlug: PROPOSAL_TOOL_PROVIDER_SLUG,
-    description:
-      'Propose a new task workspace in this project for the user to approve before any work starts.',
-    inputSchema: WorkspaceProposeInputSchema,
-  } as const;
+  workspacePropose: {
+    name: 'workspace_propose',
+    description: 'Propose a new task in this project. The user must approve it before any work starts. …',
+    input: z.strictObject({
+      // One line, without \p{Cc}
+      title: TextSchema.trim().min(1).max(MAX_PROPOSAL_SUMMARY_LENGTH).refine(…),
+      // Without \p{Cc} other than \n, \r and \t
+      prompt: LongTextSchema.refine(…),
+      name: WorkspaceNameSchema.optional(),
+    }),
+  },
   ```
 
 ### 4. `EventCooldown`, `EventRouter`, `TriageManager`, & `workspace_propose` (`apps/api`)
@@ -335,7 +317,7 @@ Implements `INF-75`'s `EventRuleHandler`:
 `createProposeWorkspaceTool(triageManager)` is exported directly from `apps/api/src/triage-manager.ts` and registered in `main.ts` via `privateTools.register(createProposeWorkspaceTool(triageManager))`:
 - **Access, validation & error handling (`triage-manager.ts`):**
   1. Require `isAutonomousKind(ctx.kind)` (`triage` or `job`); otherwise return `{ content: [{ type: 'text', text: 'FORBIDDEN: Only triage and scheduled job workspaces can propose work' }], isError: true }`.
-  2. Parse `args` with `WorkspaceProposeInputSchema` (strict object; rejects `project`, `kind`, `links`, unknown keys, control chars in `title`, and non-`\n\r\t` control chars in `prompt`).
+  2. Parse `args` with the input of `WORKSPACE_TOOLS.workspacePropose` (strict object; rejects `project`, `kind`, `links`, unknown keys, control chars in `title`, and non-`\n\r\t` control chars in `prompt`).
   3. Call `proposeWorkspace(database, ctx, input)` inside `try / catch`:
      - Explicitly catch `WorkspaceRefusalError` and return `{ content: [{ type: 'text', text: `${error.code}: ${error.message}` }], isError: true }` (so `WORKSPACE_NOT_RUNNING`, `PROPOSAL_LIMIT_REACHED`, and `WORKSPACE_ALREADY_EXISTS` return clean MCP tool error responses).
 - **Atomic `proposeWorkspace()` transaction (`apps/api/src/workspace-store.ts`):**
@@ -363,7 +345,7 @@ Implements `INF-75`'s `EventRuleHandler`:
 
 #### Autonomous completion & failure (`workspace-store.ts`, `workspace-manager.ts`, `internal-app.ts`, `reconciler.ts`)
 - **`internal-app.ts`:** change `workspace.kind !== 'job'` to `!isAutonomousKind(workspace.kind)` so both `job` and `triage` pods report `jobResult`.
-- **`lockServingWorkspace()` & `FailableWorkspace` (`workspace-store.ts`):** select `'id'`, `'version'`, `'state'`, `'kind'`, `'projectId'` so `completeAutonomousWorkspace()` and `markWorkspaceFailedTx()` have `kind` and `projectId` directly.
+- **`lockServingWorkspace()` (`workspace-store.ts`):** returns a `ServingWorkspace extends FailableWorkspace { kind; projectId }` for `completeAutonomousWorkspace()`. `FailableWorkspace` stays as it is, and `markWorkspaceFailedTx()` reads `kind` with its existing query of the workspace.
 - **`completeAutonomousWorkspace(database, credential)`** (replaces `completeJob`):
   - Single transaction following **`Project (FOR KEY SHARE) -> Schedule -> EventRule -> Workspace -> WorkspaceLink -> EventCooldown`**:
     1. Look up `projectId` for `credential.id` and lock `Project` (`FOR KEY SHARE`).
@@ -379,7 +361,7 @@ Implements `INF-75`'s `EventRuleHandler`:
     7. Else (`kind === 'job'`): close any open `WorkspaceLink`s of `running.id` (preserving `INF-75`'s archive-closes-links invariant).
 - **`markWorkspaceFailedTx()` & `failJob()`:**
   - Lock `Schedule`, then `EventRule`, then `Workspace` (`FOR UPDATE`).
-  - When `kind === 'triage'`, close any remaining open `WorkspaceLink`s (`SET "closedAt" = now()`) without writing an `EventCooldown` (freeing the issue from being blocked by a non-messageable failed triage, while `recordEventRuleFailureTx` increments `EventRule.failuresInARow` and pauses the rule at 3).
+  - When `kind === 'triage'`, close any remaining open `WorkspaceLink`s (`SET "closedAt" = now()`) without writing an `EventCooldown` (freeing the issue from being blocked by a non-messageable failed triage, while `recordTriggerFailureTx` increments `EventRule.failuresInARow` and pauses the rule at 3).
   - If the triage had already called `workspace_propose` before crashing, its links were already transferred to the `proposed` workspace, so the proposal and its links stay intact.
 - **`Reconciler`:**
   - Update `isExpiredJob()` and `archiveFailedJob()` from `kind === 'job'` to `isAutonomousKind(kind)` so failed triage volumes (`job.log`) are retained for 7 days and then archived and deleted automatically.
@@ -449,7 +431,7 @@ Implements `INF-75`'s `EventRuleHandler`:
 | --- | --- |
 | Prompt-injected issue or alert asks triage to `git push`, open a PR, or edit Linear/Sentry | `github.ts` issues strictly read-only GitHub tokens for `kind === 'triage'`; `BootConfig` forces `access: 'read'`; `selectToolsUrl(project, 'triage')` selects `readToolsUrl` exclusively (never falling back to `writeToolsUrl` or `deskToolsUrl`). |
 | Prompt-injected event tries to break out of the untrusted fence, trigger `pi` slash/file commands, or DoS `SOFA_BOOT_CONFIG` via 6× control-char JSON expansion | `formatTriagePrompt` prepends a fixed trusted header (preventing leading `/` or `@`), strips all `\p{Cc}` except `\n`/`\t`, escapes every case-insensitive substring occurrence of both fence markers across all untrusted fields, and truncates the inner payload surrogate-safely (`.toWellFormed()`) by JSON-serialized UTF-8 byte size (`<= 16_384` bytes) before wrapping with the closing marker. |
-| Prompt-injected event tries to inject terminal escape sequences into `sofa proposals <workspace>` | `WorkspaceProposeInputSchema.prompt` rejects `\p{Cc}` other than `\n`, `\r`, `\t`, and `sofa proposals <workspace>` strips ANSI/OSC escape sequences and control characters before printing. |
+| Prompt-injected event tries to inject terminal escape sequences into `sofa proposals <workspace>` | `WORKSPACE_TOOLS.workspacePropose`'s `prompt` rejects `\p{Cc}` other than `\n`, `\r`, `\t`, and `sofa proposals <workspace>` strips ANSI/OSC escape sequences and control characters before printing. |
 | Prompt-injected event tries to read dev secrets or attack services | `buildPod()` omits `project.secretName` (`envFrom`), `project.services`, `setupCommand`, `devCommand`, `SOFA_PREVIEW_URL_*`, and `preparedRunId` for `kind === 'triage'`; both `findWorkspacePreviews()` and `findWorkspaceByPreviewToken()` return `previews: []` for `kind === 'triage'`. |
 | Prompt-injected event tries to start a workspace directly or spam proposals | Triage has no `workspace_start` tool; `workspace_propose` only creates `state: 'proposed'` (zero pod/PVC/slot/branches until Nathan runs `sofa approve`), ignores unknown fields (`project`/`kind`/`links`), and caps triage at **1 proposal per run** (`PROPOSAL_LIMIT_REACHED`, enforced under `Workspace FOR UPDATE`). |
 | Interactive `task` or `desk` tries to call `workspace_propose` | Refused locally with `FORBIDDEN` (`isAutonomousKind(ctx.kind)` check), in addition to Metorial's endpoint tool filter. |
