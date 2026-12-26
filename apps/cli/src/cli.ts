@@ -577,15 +577,17 @@ async function runRulesCommand(
           'Say which events it matches, such as --source linear --event issue.created',
         );
       }
+      const fields = {
+        project,
+        source: parseEventSource(source),
+        eventType,
+        label: onlyValue('label', options.label) ?? null,
+      };
+      const promptSource = readTextOptions('prompt', prompt, file);
       const rule = await createEventRuleWithPrompt(
         await loadApiUrl(),
-        {
-          project,
-          source: parseEventSource(source),
-          eventType,
-          label: onlyValue('label', options.label) ?? null,
-        },
-        readTextOptions('prompt', prompt, file),
+        fields,
+        promptSource,
         terminal,
       );
       return rule
@@ -593,39 +595,34 @@ async function runRulesCommand(
         : 'Aborted; no event rule created.';
     }
     case 'edit': {
-      allowOptions(
-        options,
-        ...(['clear-label', 'event', 'file', 'json', 'label', 'prompt', 'source'] as const),
-      );
+      allowOptions(options, 'clear-label', 'event', 'file', 'json', 'label', 'prompt', 'source');
       const id = requireRuleId();
       const {source, event: eventType, prompt, file} = options;
       const label = onlyValue('label', options.label);
       if (label !== undefined && options['clear-label']) {
         throw new CliError('Choose --label or --clear-label. See sofa --help');
       }
-      const rule = await editEventRule(
-        await loadApiUrl(),
-        id,
-        {
-          source: source === undefined ? undefined : parseEventSource(source),
-          eventType,
-          label: options['clear-label'] ? null : label,
-        },
-        readTextOptions('prompt', prompt, file),
-        terminal,
-      );
+      const changes = {
+        source: source === undefined ? undefined : parseEventSource(source),
+        eventType,
+        label: options['clear-label'] ? null : label,
+      };
+      const promptSource = readTextOptions('prompt', prompt, file);
+      const rule = await editEventRule(await loadApiUrl(), id, changes, promptSource, terminal);
       return rule ? print(rule, `Updated ${describeEventRule(rule)}`) : 'No changes made.';
     }
     case 'pause':
     case 'resume': {
       allowOptions(options, 'json');
-      const rule = await changeEventRulePause(await loadApiUrl(), requireRuleId(), action);
+      const id = requireRuleId();
+      const rule = await changeEventRulePause(await loadApiUrl(), id, action);
       const verb = action === 'pause' ? 'Paused' : 'Resumed';
       return print(rule, `${verb} ${describeEventRule(rule)}`);
     }
     case 'rm': {
       allowOptions(options, 'json');
-      const rule = await deleteEventRule(await loadApiUrl(), requireRuleId());
+      const id = requireRuleId();
+      const rule = await deleteEventRule(await loadApiUrl(), id);
       return print(rule, `Removed ${describeEventRule(rule)}`);
     }
     default:
@@ -641,8 +638,16 @@ async function runEventCommand(
 ): Promise<string> {
   allowOptions(
     options,
-    ...(['author', 'body', 'file', 'id', 'json', 'label', 'link', 'project'] as const),
-    ...(['title', 'url'] as const),
+    'author',
+    'body',
+    'file',
+    'id',
+    'json',
+    'label',
+    'link',
+    'project',
+    'title',
+    'url',
   );
   if (!sourceName || !eventType) {
     throw new CliError('Give the source and type of the event, such as custom backup.failed');
