@@ -4,7 +4,8 @@
 # workspace clones it and becomes ready, with a repo, Pi and the
 # project's commands in tmux, that Pi gets the messages to it, that the gateway can attach to it, that
 # Git and gh get their credentials, that Pi loads the extensions of the image, that a sync applies new
-# dotfiles, and that it stops cleanly and starts again with its files and chat.
+# dotfiles, and that it stops cleanly and starts again with its files and chat. Also checks that a
+# scheduled job runs once, reports its result and leaves its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -17,9 +18,10 @@ cleanup() {
     docker logs "$name" || true
     docker exec "$name" tmux capture-pane -p -t main:pi || true
     docker logs "$name-api" || true
+    docker logs "$name-job" || true
   fi
-  docker rm --force "$name" "$name-api" "$name-client" >/dev/null 2>&1 || true
-  docker volume rm "$name" "$name-client" "$name-copy" >/dev/null || true
+  docker rm --force "$name" "$name-api" "$name-client" "$name-job" >/dev/null 2>&1 || true
+  docker volume rm "$name" "$name-client" "$name-copy" "$name-job" >/dev/null || true
   docker network rm "$name" >/dev/null || true
 }
 trap cleanup EXIT
@@ -347,3 +349,54 @@ docker start "$name" >/dev/null
 eventually in_workspace pgrep --full sshd_config
 in_workspace pkill --full sshd_config
 [[ $(docker wait "$name") == 1 ]]
+
+# A scheduled job, on another clone of the copy, whose home has the settings of the fake model
+docker volume create "$name-job" >/dev/null
+run_like_pod --volume "$name-job:/workspace" --volume "$name-copy:/prepared:ro" --entrypoint node \
+  "$image" /opt/sofa/init-workspace.js --mode workspace --prepared /prepared "${init_folders[@]}"
+# Runs a job with this setup command, as JSON has it, like its pod does. More arguments are for Docker
+run_job() {
+  local config='{
+    "kind": "job",
+    "repos": [{
+      "name": "hello",
+      "url": "https://github.com/octocat/Hello-World.git",
+      "defaultBranch": "master",
+      "branch": "sofa/smoke-test-job"
+    }],
+    "setupCommand": "'"$1"'",
+    "devCommand": "echo never runs",
+    "instructions": "Be brief.",
+    "prompt": "Check \"it\"; $(touch /workspace/pwned)"
+  }'
+  shift
+  docker rm --force "$name-job" >/dev/null 2>&1 || true
+  docker run --name "$name-job" --network "$name" --user 1000:1000 --cap-drop ALL \
+    --security-opt no-new-privileges --volume "$name-job:/workspace" --env HOME=/workspace/home \
+    --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
+    --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=job-token \
+    --env "SOFA_BOOT_CONFIG=$config" "$@" "$image" 2>&1
+}
+output=$(run_job 'echo \"set up in $PWD, token: [$SOFA_WORKSPACE_TOKEN]\"')
+[[ $output == *'set up in /workspace/repos/hello, token: []'* ]]
+[[ $output == *'Hello from the model'* && $output != *'never runs'* ]]
+reported 'POST /internal/report Bearer job-token {"ready":true,"agentState":"working"'
+reported 'Bearer job-token {"ready":true,"agentState":"done","jobResult":{"status":"succeeded"}}'
+reported 'Check \"it\"; $(touch /workspace/pwned)'
+# It succeeds even so, as the control plane knows the result
+run_job 'exit 3' >/dev/null
+reported '"jobResult":{"status":"failed","reason":"Setup command failed (exit code 3)"}'
+run_like_pod --volume "$name-job:/workspace" --entrypoint bash "$image" -ec '
+  log=/workspace/home/.local/state/sofa/job.log
+  [[ $(grep --count "^--- Job started at " $log) == 2 ]]
+  grep --quiet "^Hello from the model$" $log
+  grep --quiet "^Job failed: Setup command failed (exit code 3)$" $log
+  [[ -n $(ls /workspace/home/.pi/agent/sessions) && ! -e /workspace/pwned ]]'
+
+# It stops cleanly with what it runs, and has no result then
+run_job "trap 'echo stopped; exit' TERM; sleep 60 & wait" --detach >/dev/null
+eventually docker exec "$name-job" pgrep --full 'sleep 60'
+docker stop --time 30 "$name-job" >/dev/null
+[[ $(docker inspect --format '{{.State.ExitCode}}' "$name-job") == 0 ]]
+[[ $(docker logs "$name-job" 2>&1) == *stopped* ]]
+[[ $(docker logs "$name-api" | grep --count '"jobResult"') == 2 ]]

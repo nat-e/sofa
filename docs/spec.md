@@ -249,6 +249,7 @@ erDiagram
   Workspace ||--o{ Message : receives
   Workspace ||--o{ WorkspaceLink : "is about (phase 4)"
   Project ||--o{ Schedule : "has (phase 3)"
+  Schedule |o--o{ Workspace : "starts (phase 3)"
   Project ||--o{ EventRule : "has (phase 4)"
 
   Workspace { string id PK
@@ -263,6 +264,7 @@ erDiagram
     string previewToken
     string failureReason
     datetime firstStartedAt
+    datetime endedAt "failed or archived"
     datetime lastActiveAt }
   WorkspaceBranch { string repo
     string branch }
@@ -271,11 +273,13 @@ erDiagram
   WorkspaceLink { enum source "github, linear, sentry"
     string externalId "nat-e/watch_club#42"
     datetime closedAt }
-  Schedule { string cron
+  Schedule { string name
+    string cron
     string timeZone
     string prompt
     int failuresInARow
-    boolean paused }
+    boolean paused
+    datetime lastRunAt }
   EventRule { enum source
     string eventType
     string label "optional filter"
