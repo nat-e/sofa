@@ -92,16 +92,6 @@ export function registerWorkspaceTools(
     });
   }
 
-  /** Returns the schedule of a project with this ID or name. */
-  async function findSchedule(projectId: string, ref: string): Promise<Schedule> {
-    const all = await listSchedules(database, {projectId});
-    // A name can look like the ID of another schedule
-    return found(
-      all.find(({id}) => id === ref) ?? all.find(({name}) => name === ref),
-      `Schedule ${ref}`,
-    );
-  }
-
   /** Returns the answer about a schedule that a call has just changed. */
   function answerWithSchedule(outcome: string, schedule: Schedule): Answer {
     return {
@@ -128,10 +118,10 @@ export function registerWorkspaceTools(
     };
   });
 
-  register(WORKSPACE_TOOLS.workspaceStart, async ({prompt, name}, {projectName}) => {
+  register(WORKSPACE_TOOLS.workspaceStart, async ({prompt, name}, {projectId, projectName}) => {
     const request = {project: projectName, name, prompt};
     const workspace = found(
-      await workspaces.create(request, {maxOpenTasks: MAX_OPEN_TASKS}),
+      await workspaces.create(request, {projectId, maxOpenTasks: MAX_OPEN_TASKS}),
       `Project ${projectName}`,
     );
     return {
@@ -175,28 +165,28 @@ export function registerWorkspaceTools(
   });
 
   register(WORKSPACE_TOOLS.scheduleUpdate, async ({schedule: ref, ...changes}, {projectId}) => {
-    const {id} = await findSchedule(projectId, ref);
-    const schedule = found(await schedules.update(id, changes, {projectId}), `Schedule ${ref}`);
+    const schedule = found(await schedules.update(ref, changes, {projectId}), `Schedule ${ref}`);
     return answerWithSchedule('Changed the schedule.', schedule);
   });
 
   register(WORKSPACE_TOOLS.scheduleControl, async ({schedule: ref, action}, {projectId}) => {
-    const {id} = await findSchedule(projectId, ref);
     if (action === 'run') {
-      const job = found(await schedules.runNow(id, {projectId}), `Schedule ${ref}`);
+      const job = found(await schedules.runNow(ref, {projectId}), `Schedule ${ref}`);
       return {
         text: `Started a job of the schedule.\n\n${formatWorkspace(job)}`,
-        logFields: {targetScheduleId: id, targetWorkspaceId: job.id},
+        logFields: {
+          ...(job.scheduleId === null ? {} : {targetScheduleId: job.scheduleId}),
+          targetWorkspaceId: job.id,
+        },
       };
     }
-    const schedule = found(await schedules[action](id, {projectId}), `Schedule ${ref}`);
+    const schedule = found(await schedules[action](ref, {projectId}), `Schedule ${ref}`);
     const outcome = action === 'pause' ? 'Paused the schedule.' : 'Resumed the schedule.';
     return answerWithSchedule(outcome, schedule);
   });
 
   register(WORKSPACE_TOOLS.scheduleDelete, async ({schedule: ref}, {projectId}) => {
-    const {id} = await findSchedule(projectId, ref);
-    const {name} = found(await schedules.remove(id, {projectId}), `Schedule ${ref}`);
+    const {id, name} = found(await schedules.remove(ref, {projectId}), `Schedule ${ref}`);
     return {text: `Deleted the schedule ${name}.`, logFields: {targetScheduleId: id}};
   });
 }

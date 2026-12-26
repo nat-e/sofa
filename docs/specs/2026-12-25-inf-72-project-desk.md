@@ -187,7 +187,7 @@ export const WORKSPACE_TOOLS = {
 
 **Atomic `openDesk(database, projectName)` (`workspace-store.ts` & `workspace-manager.ts`):**
 1. Validate `projectName` (`ProjectNameSchema`, invalid -> `null` -> `404`).
-2. Retry loop (up to `MAX_NAME_ATTEMPTS = 10` on `error.constraint === 'Workspace_name_key' || error.constraint?.startsWith('Workspace_one_open_desk_per_project_')` with `UNIQUE_VIOLATION` `23505`, matching `createWorkspace()`):
+2. Retry loop (up to `MAX_NAME_ATTEMPTS = 10` on `error.constraint === 'Workspace_name_key'` with `UNIQUE_VIOLATION` `23505`, matching `createWorkspace()`). On `error.constraint?.startsWith('Workspace_one_open_desk_per_project_')`, `openDesk()` itself runs the loop once more, which finds the other desk:
    - Start a transaction locking the `Project` row with `.forNoKeyUpdate()` (`null` -> return `null`), serializing concurrent desk creation for this project without blocking unrelated foreign-key checks.
    - Query and lock the existing open desk in one step: `WHERE projectId = project.id AND kind = 'desk' AND state <> 'archived'` with `.forUpdate()`.
    - **If found** (explicit handling of every non-`archived` `WorkspaceState`):
@@ -209,7 +209,7 @@ export const WORKSPACE_TOOLS = {
 - Thread optional `{ projectId?: string; senderWorkspaceId?: string }` into `createMessage()` and `{ projectId?: string }` into `wakeWorkspace()`:
   - In `createMessage()`: reject `locked.id === senderWorkspaceId` with `CANNOT_MESSAGE_SELF`, and reject `locked.kind === 'job' || locked.kind === 'triage'` or `!canRun(locked.state)` with `WORKSPACE_NOT_MESSAGEABLE` **before** checking `Project.paused`.
   - In `wakeWorkspace()`: reject `locked.kind === 'job' || locked.kind === 'triage'` or `!canRun(locked.state)` with `WORKSPACE_NOT_WAKEABLE` **before** checking pauses.
-- In `createWorkspace()`: accept optional `{ maxOpenTasks?: number }`. When set (by `workspace_start` with `MAX_DESK_OPEN_TASKS = 10`), lock the `Project` row with `.forNoKeyUpdate()` inside the insert transaction and count `WHERE projectId = project.id AND kind = 'task' AND state <> 'archived'`; if `>= maxOpenTasks`, throw `WorkspaceRefusalError('DESK_TASK_LIMIT_REACHED', ...)`.
+- In `createWorkspace()`: accept optional `{ projectId?: string; maxOpenTasks?: number }`, both set by `workspace_start`. With either, lock the `Project` row by ID and name with `.forNoKeyUpdate()` inside the insert transaction, and return `null` if there is none. With `maxOpenTasks` (10), count `WHERE projectId = project.id AND kind = 'task' AND state <> 'archived'`; if `>= maxOpenTasks`, throw `WorkspaceRefusalError('DESK_TASK_LIMIT_REACHED', ...)`.
 
 **Desk sizing, slots, previews & pod manifests (`workspace-store.ts`, `workspace-manifests.ts`):**
 - `projectOfKind(project, kind)` in `workspace-manifests.ts` returns the project as it is, or for a desk with `DESK_RESOURCES` and without what a desk does not run. `buildPvc()` and `buildPod()` both start from it.
@@ -250,7 +250,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `workspace_list` | `{ includeArchived?, limit? }` (`1..100`, default `50`) | The project's workspaces, latest first: name, kind, state, what Pi is doing, branches, what it waits for, why it failed. Says "N of total" when there are more |
 | `workspace_read` | `{ workspace }` | One workspace: the above, its opening prompt, `lastOutput`, and its 20 latest messages, marked as delivered or not |
-| `workspace_start` | `{ prompt, name? }` | A `task` on its own branch (`sofa/<name>`). Calls `WorkspaceManager.create()` with `maxOpenTasks: 10` |
+| `workspace_start` | `{ prompt, name? }` | A `task` on its own branch (`sofa/<name>`). Calls `WorkspaceManager.create()` with the caller's `projectId` and `maxOpenTasks: 10` |
 | `workspace_message` | `{ workspace, text }` | Stores a message for the workspace's first Pi tab, and wakes it if needed |
 | `workspace_wake` | `{ workspace }` | Wakes it without a message |
 
@@ -292,7 +292,7 @@ sequenceDiagram
 
 | Command | Behavior |
 | --- | --- |
-| `sofa desk <project> [--ssh] [--no-attach] [--json]` | Rejects `--ssh` whenever `--no-attach` or `--json` is set. Calls `POST /v1/projects/${encodeURIComponent(project)}/desk` with no body (with `.`/`..` guard), upserts the workspace into `workspacesCache`. With `--json`, prints JSON and exits. With `--no-attach`, prints a neutral summary (`Desk <name>`, `State`, `Project`, `Branch`es — not `Created workspace`, since the desk may have existed or woken) and exits. Otherwise checks `unattachableReason(workspace)` first (failing cleanly with `failureReason` if `failed`) and calls `attachWorkspace({ workspace: workspace.name, useSsh }, terminal)`. |
+| `sofa desk <project> [--ssh] [--no-attach] [--json]` | Rejects `--ssh` whenever `--no-attach` or `--json` is set. Calls `POST /v1/projects/${encodeURIComponent(project)}/desk` with no body (with `.`/`..` guard), upserts the workspace into `workspacesCache`. With `--json`, prints JSON and exits. With `--no-attach`, prints a neutral summary (`Desk <name>`, `State`, `Project`, `Branch`es — not `Created workspace`, since the desk may have existed or woken) and exits. Otherwise calls `attachWorkspace({ workspace, useSsh }, terminal)`, which checks `unattachableReason(workspace)` before it enters a local session (failing with `failureReason` and how to go on if `failed`), and does not fetch the workspace again. |
 
 - **`Alt+s` picker (`agent-tmux`):** Zero changes required. Because `sofa ls --tsv` already includes desks (`kind: 'desk'`, name `<project>-desk`), desks appear in `Alt+s` by urgency, deduplicate `☁ <project>-desk` wrappers, attach on `Enter`, and sleep on `Ctrl+d`.
 

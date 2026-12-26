@@ -409,14 +409,14 @@ function selectPreviews(client: Client) {
 }
 
 /** The limits to the creation of a workspace by something else than the user. */
-export interface CreateWorkspaceOptions {
+export interface CreateWorkspaceOptions extends WorkspaceScope {
   /** The number of open tasks at which its project gets no other one. Without it, there is no limit. */
   maxOpenTasks?: number;
 }
 
 /**
  * Stores a new workspace, which waits for a slot, and returns it. Returns null if its project does
- * not exist.
+ * not exist, or is not the one of the scope.
  *
  * @throws {WorkspaceRefusalError} If its name is taken, or its project is paused or has too many open
  *     tasks.
@@ -428,7 +428,7 @@ export async function createWorkspace(
   options: CreateWorkspaceOptions = {},
 ): Promise<Workspace | null> {
   const project = await findProject(database, projectName);
-  if (!project) {
+  if (!project || (options.projectId !== undefined && project.id !== options.projectId)) {
     return null;
   }
   const pause = findPause(project);
@@ -462,10 +462,20 @@ export async function openDesk(
   if (!ProjectNameSchema.safeParse(projectName).success) {
     return null;
   }
-  return insertUnderFreeName(
-    attempt => deriveDeskName(projectName, attempt),
-    name => database.run(client => client.transaction(tx => openDeskTx(tx, projectName, name))),
-  );
+  const open = () =>
+    insertUnderFreeName(
+      attempt => deriveDeskName(projectName, attempt),
+      name => database.run(client => client.transaction(tx => openDeskTx(tx, projectName, name))),
+    );
+  try {
+    return await open();
+  } catch (error) {
+    if (!isDeskConflict(error)) {
+      throw error;
+    }
+    // The project has just got another desk, which this now finds
+    return open();
+  }
 }
 
 /** Does the work of `openDesk`, with the name for a new desk. */
@@ -537,8 +547,7 @@ export async function createJobWorkspaceTx(
 
 /**
  * Calls `insert` with the name that `nameAttempt` returns for the first attempt, and again for the
- * next ones while another workspace has the name, or if the project has just got another desk. Returns
- * the result of `insert`.
+ * next ones while another workspace has the name. Returns the result of `insert`.
  *
  * @throws {WorkspaceRefusalError} If the names of all attempts are taken.
  */
@@ -552,7 +561,7 @@ async function insertUnderFreeName<Result>(
     } catch (error) {
       const isNameTaken =
         error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_ALREADY_EXISTS';
-      if (!(isNameTaken || isDeskConflict(error)) || attempt === MAX_NAME_ATTEMPTS) {
+      if (!isNameTaken || attempt === MAX_NAME_ATTEMPTS) {
         throw error;
       }
     }
@@ -594,16 +603,26 @@ function deriveName(text: string, maxLength: number): string {
   return name || 'ws';
 }
 
-/** Stores a new task and returns it, or null if its project was deleted meanwhile. */
+/** Stores a new task and returns it, or null if its project was deleted or renamed meanwhile. */
 async function insertTask(
   database: Database,
   project: Project,
   {name, prompt}: {name: string; prompt?: string},
-  {maxOpenTasks}: CreateWorkspaceOptions,
+  {projectId, maxOpenTasks}: CreateWorkspaceOptions,
 ): Promise<Workspace | null> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
+        if (projectId !== undefined || maxOpenTasks !== undefined) {
+          // Concurrent calls wait here, and then count each other's task
+          const locked = await tx.orm.public.Project.where({id: project.id, name: project.name})
+            .select('id')
+            .forNoKeyUpdate()
+            .first();
+          if (!locked) {
+            return null;
+          }
+        }
         if (maxOpenTasks !== undefined) {
           await checkOpenTasksTx(tx, project, maxOpenTasks);
         }
@@ -628,8 +647,8 @@ async function insertTask(
 }
 
 /**
- * Refuses another task in a project that has `maxOpenTasks` or more. Locks the project, so that
- * concurrent calls count each other's task.
+ * Refuses another task in a project that has `maxOpenTasks` or more. The caller must have locked the
+ * project, or concurrent calls would not count each other's task.
  *
  * @throws {WorkspaceRefusalError}
  */
@@ -638,7 +657,6 @@ async function checkOpenTasksTx(
   {id: projectId, name}: Project,
   maxOpenTasks: number,
 ): Promise<void> {
-  await tx.orm.public.Project.where({id: projectId}).select('id').forNoKeyUpdate().first();
   const {count} = await tx.orm.public.Workspace.where({projectId, kind: 'task'})
     .where(({state}) => state.neq('archived'))
     .aggregate(aggregate => ({count: aggregate.count()}));
@@ -727,7 +745,7 @@ export async function retryWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<Workspace | null> {
-  return changeWorkspace(database, workspaceKey(idOrName), async (tx, locked) => {
+  return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
     const {id, name, kind, state, version} = locked;
     // A job could run next to another one of its schedule
     if (isAutonomousKind(kind)) {
@@ -771,7 +789,7 @@ export async function sleepWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<{workspace: Workspace; isChanged: boolean} | null> {
-  return changeWorkspace(database, workspaceKey(idOrName), async (tx, locked) => {
+  return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
     const {id, name, kind, state} = locked;
     if (isAutonomousKind(kind)) {
       throw new WorkspaceRefusalError(
@@ -800,7 +818,7 @@ export async function sleepWorkspace(
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepIfIdle(database: Database, id: string, cutoff: Date): Promise<boolean> {
-  const hasSlept = await changeWorkspace(database, workspaceKey(id), async (tx, locked) => {
+  const hasSlept = await changeWorkspace(database, id, {}, async (tx, locked) => {
     if (!isIdle(locked, cutoff)) {
       return false;
     }
@@ -827,7 +845,7 @@ export async function completeSleepingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<boolean> {
-  const isCompleted = await changeWorkspace(database, workspaceKey(id), async (tx, locked) => {
+  const isCompleted = await changeWorkspace(database, id, {}, async (tx, locked) => {
     if (locked.state !== 'sleeping' || locked.version !== version) {
       return false;
     }
@@ -857,7 +875,7 @@ export async function wakeWorkspace(
   idOrName: string,
   scope: WorkspaceScope = {},
 ): Promise<Workspace | null> {
-  return changeWorkspace(database, workspaceKey(idOrName, scope), async (tx, locked) => {
+  return changeWorkspace(database, idOrName, scope, async (tx, locked) => {
     const {id, name, kind, state} = locked;
     // Both checks come before that of the pause, which does not matter to such a workspace
     if (isAutonomousKind(kind)) {
@@ -916,8 +934,7 @@ export async function createMessage(
   {source, senderWorkspaceId, ...scope}: MessageOptions,
   onWorkspaceWakeLimit: OnWorkspaceWakeLimit,
 ): Promise<{message: WorkspaceMessage; wakeState: WorkspaceState | null} | null> {
-  const key = workspaceKey(idOrName, scope);
-  const result = await changeWorkspace(database, key, async (tx, locked) => {
+  const result = await changeWorkspace(database, idOrName, scope, async (tx, locked) => {
     const {id, name, kind} = locked;
     if (id === senderWorkspaceId) {
       throw new WorkspaceRefusalError(
@@ -1018,13 +1035,15 @@ type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockFirst>>>;
 
 /**
  * Runs `change` in a transaction that locks a workspace, so that it decides on the current state.
- * Returns its result, or null if there is no workspace with this key.
+ * Returns its result, or null if the scope has no workspace with this ID or name.
  */
 async function changeWorkspace<Result>(
   database: Database,
-  key: WorkspaceKey | null,
+  idOrName: string,
+  scope: WorkspaceScope,
   change: (tx: Transaction, locked: LockedWorkspace) => Promise<Result>,
 ): Promise<Result | null> {
+  const key = workspaceKey(idOrName, scope);
   if (!key) {
     return null;
   }

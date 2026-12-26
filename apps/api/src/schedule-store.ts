@@ -4,6 +4,7 @@ import {
   type CreateScheduleRequest,
   type Schedule,
   ScheduleIdSchema,
+  ScheduleNameSchema,
   type UpdateScheduleRequest,
   type Workspace,
   type WorkspaceState,
@@ -18,10 +19,15 @@ import type {Contract} from './prisma/contract.d.ts';
 import {findPause, WorkspaceRefusalError} from './refusal.ts';
 import {createJobWorkspaceTx} from './workspace-store.ts';
 
+type Client = PostgresClient<Contract>;
+
 /** The states of a job that has not ended. */
 const UNFINISHED_STATES: WorkspaceState[] = ['queued', 'starting', 'running', 'sleeping'];
 
-/** The schedules that a caller can see and change. All others are missing for it. */
+/**
+ * The schedules that a caller can see and change. All others are missing for it. With a project, the
+ * name of a schedule also finds it, unless it is the ID of another one there.
+ */
 export interface ScheduleScope {
   /** The only project whose schedules to consider. Without it, those of all projects. */
   projectId?: string;
@@ -52,17 +58,19 @@ export async function listSchedules(
 }
 
 /**
- * Returns the schedule with this ID, or null if there is none.
+ * Returns the schedule with this ID, or this name in the scope, or null if there is none.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function findSchedule(
   database: Database,
-  id: string,
+  idOrName: string,
   scope: ScheduleScope = {},
 ): Promise<Schedule | null> {
-  const key = scheduleKey(id, scope);
-  return key && database.run(client => readSchedule(client, key));
+  return database.run(async client => {
+    const id = await resolveScheduleId(client, idOrName, scope);
+    return id === null ? null : readSchedule(client, id);
+  });
 }
 
 /**
@@ -92,7 +100,7 @@ export async function createSchedule(
           projectId: project.id,
           ...fields,
         });
-        return readSchedule(tx, {id});
+        return readSchedule(tx, id);
       }),
     );
   } catch (error) {
@@ -105,19 +113,19 @@ export async function createSchedule(
 }
 
 /**
- * Changes a schedule and returns it, or null if there is none with this ID.
+ * Changes a schedule and returns it, or null if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If its project has another one with its new name.
  * @throws {DatabaseUnavailableError}
  */
 export async function updateSchedule(
   database: Database,
-  id: string,
+  idOrName: string,
   changes: UpdateScheduleRequest,
   scope: ScheduleScope = {},
 ): Promise<Schedule | null> {
   try {
-    return await changeSchedule(database, id, changes, scope);
+    return await changeSchedule(database, idOrName, changes, scope);
   } catch (error) {
     throw toNameRefusal(error, changes.name);
   }
@@ -125,42 +133,42 @@ export async function updateSchedule(
 
 /**
  * Pauses a schedule, or ends its pause and forgets its failures. Returns it, or null if there is none
- * with this ID.
+ * with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function setSchedulePaused(
   database: Database,
-  id: string,
+  idOrName: string,
   paused: boolean,
   scope: ScheduleScope = {},
 ): Promise<Schedule | null> {
   const changes = paused ? {paused} : {paused, failuresInARow: 0};
-  return changeSchedule(database, id, changes, scope);
+  return changeSchedule(database, idOrName, changes, scope);
 }
 
 /**
- * Deletes a schedule and returns it, or null if there is none with this ID. A job of it that runs
- * goes on.
+ * Deletes a schedule and returns it, or null if there is none with this ID or name. A job of it that
+ * runs goes on.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function deleteSchedule(
   database: Database,
-  id: string,
+  idOrName: string,
   scope: ScheduleScope = {},
 ): Promise<Schedule | null> {
-  const key = scheduleKey(id, scope);
-  return (
-    key &&
-    database.run(client =>
-      client.transaction(async tx => {
-        const locked = await tx.orm.public.Schedule.where(key).select('id').forUpdate().first();
-        const schedule = locked && (await readSchedule(tx, key));
-        await tx.orm.public.Schedule.where(key).deleteAndCount();
-        return schedule;
-      }),
-    )
+  return database.run(client =>
+    client.transaction(async tx => {
+      const id = await resolveScheduleId(tx, idOrName, scope);
+      if (id === null) {
+        return null;
+      }
+      const locked = await tx.orm.public.Schedule.where({id}).select('id').forUpdate().first();
+      const schedule = locked && (await readSchedule(tx, id));
+      await tx.orm.public.Schedule.where({id}).deleteAndCount();
+      return schedule;
+    }),
   );
 }
 
@@ -171,7 +179,7 @@ interface SpawnOptions extends ScheduleScope {
 
 /**
  * Stores a new job of a schedule, which waits for a slot, and returns its workspace. A schedule never
- * has two unfinished jobs. Returns null if there is no schedule with this ID, or if its cron
+ * has two unfinished jobs. Returns null if there is no schedule with this ID or name, or if its cron
  * expression triggers it while it is paused.
  *
  * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
@@ -179,87 +187,106 @@ interface SpawnOptions extends ScheduleScope {
  */
 export async function spawnScheduledWorkspace(
   database: Database,
-  id: string,
+  idOrName: string,
   {trigger, ...scope}: SpawnOptions,
 ): Promise<Workspace | null> {
-  const key = scheduleKey(id, scope);
-  return (
-    key &&
-    database.run(client =>
-      client.transaction(async tx => {
-        const found = await tx.orm.public.Schedule.where(key).select('projectId').first();
-        // Locked first, like when it is deleted with its schedules
-        const project =
-          found &&
-          (await tx.orm.public.Project.where({id: found.projectId})
-            .select('id', 'name', 'paused')
-            .forKeyShare()
-            .first());
-        const schedule =
-          project &&
-          (await tx.orm.public.Schedule.where(key)
-            .select('name', 'prompt', 'paused')
-            .forUpdate()
-            .first());
-        if (!schedule || (schedule.paused && trigger === 'cron')) {
-          return null;
-        }
+  return database.run(client =>
+    client.transaction(async tx => {
+      const id = await resolveScheduleId(tx, idOrName, scope);
+      if (id === null) {
+        return null;
+      }
+      const found = await tx.orm.public.Schedule.where({id}).select('projectId').first();
+      // Locked first, like when it is deleted with its schedules
+      const project =
+        found &&
+        (await tx.orm.public.Project.where({id: found.projectId})
+          .select('id', 'name', 'paused')
+          .forKeyShare()
+          .first());
+      const schedule =
+        project &&
+        (await tx.orm.public.Schedule.where({id})
+          .select('name', 'prompt', 'paused')
+          .forUpdate()
+          .first());
+      if (!schedule || (schedule.paused && trigger === 'cron')) {
+        return null;
+      }
 
-        const pause = findPause(project);
-        if (pause) {
-          throw pause;
-        }
-        const unfinished = await tx.orm.public.Workspace.where({scheduleId: id})
-          .where(({state}) => state.in(UNFINISHED_STATES))
-          .select('name')
-          .first();
-        if (unfinished) {
-          throw new WorkspaceRefusalError(
-            'SCHEDULE_ALREADY_RUNNING',
-            `Schedule ${schedule.name} is already running, in workspace ${unfinished.name}`,
-          );
-        }
+      const pause = findPause(project);
+      if (pause) {
+        throw pause;
+      }
+      const unfinished = await tx.orm.public.Workspace.where({scheduleId: id})
+        .where(({state}) => state.in(UNFINISHED_STATES))
+        .select('name')
+        .first();
+      if (unfinished) {
+        throw new WorkspaceRefusalError(
+          'SCHEDULE_ALREADY_RUNNING',
+          `Schedule ${schedule.name} is already running, in workspace ${unfinished.name}`,
+        );
+      }
 
-        const workspace = await createJobWorkspaceTx(tx, {
-          projectId: project.id,
-          scheduleId: id,
-          scheduleName: schedule.name,
-          prompt: schedule.prompt,
-        });
-        await tx.orm.public.Schedule.where({id}).updateAndCount({lastRunAt: new Date()});
-        return workspace;
-      }),
-    )
+      const workspace = await createJobWorkspaceTx(tx, {
+        projectId: project.id,
+        scheduleId: id,
+        scheduleName: schedule.name,
+        prompt: schedule.prompt,
+      });
+      await tx.orm.public.Schedule.where({id}).updateAndCount({lastRunAt: new Date()});
+      return workspace;
+    }),
   );
 }
 
-interface ScheduleKey extends ScheduleScope {
-  id: string;
-}
-
-/** Returns the filter that finds a schedule by its ID, or null for an ID that Postgres refuses. */
-function scheduleKey(id: string, {projectId}: ScheduleScope): ScheduleKey | null {
-  if (!ScheduleIdSchema.safeParse(id).success) {
+/**
+ * Returns the ID of the schedule with this ID or, in the project of the scope, this name. Returns null
+ * if the scope has none. Without a project, only an ID finds one, as projects can share names.
+ */
+async function resolveScheduleId(
+  client: Client | Transaction,
+  idOrName: string,
+  {projectId}: ScheduleScope,
+): Promise<string | null> {
+  // Postgres refuses to compare other IDs, and some names, such as those with NUL
+  if (ScheduleIdSchema.safeParse(idOrName).success) {
+    const schedule = await client.orm.public.Schedule.where({
+      id: idOrName,
+      ...(projectId === undefined ? {} : {projectId}),
+    })
+      .select('id')
+      .first();
+    // Otherwise, it can still be a name that looks like an ID
+    if (schedule) {
+      return schedule.id;
+    }
+  }
+  if (projectId === undefined || !ScheduleNameSchema.safeParse(idOrName).success) {
     return null;
   }
-  return projectId === undefined ? {id} : {id, projectId};
+  const schedule = await client.orm.public.Schedule.where({projectId, name: idOrName})
+    .select('id')
+    .first();
+  return schedule?.id ?? null;
 }
 
 async function changeSchedule(
   database: Database,
-  id: string,
+  idOrName: string,
   changes: UpdateScheduleRequest & {paused?: boolean; failuresInARow?: number},
   scope: ScheduleScope,
 ): Promise<Schedule | null> {
-  const key = scheduleKey(id, scope);
-  return (
-    key &&
-    database.run(client =>
-      client.transaction(async tx => {
-        await tx.orm.public.Schedule.where(key).updateAndCount(changes);
-        return readSchedule(tx, key);
-      }),
-    )
+  return database.run(client =>
+    client.transaction(async tx => {
+      const id = await resolveScheduleId(tx, idOrName, scope);
+      if (id === null) {
+        return null;
+      }
+      await tx.orm.public.Schedule.where({id}).updateAndCount(changes);
+      return readSchedule(tx, id);
+    }),
   );
 }
 
@@ -276,11 +303,8 @@ function toNameRefusal(error: unknown, name?: string): unknown {
     : error;
 }
 
-async function readSchedule(
-  client: PostgresClient<Contract> | Transaction,
-  key: ScheduleKey,
-): Promise<Schedule | null> {
-  const row = await client.orm.public.Schedule.where(key)
+async function readSchedule(client: Client | Transaction, id: string): Promise<Schedule | null> {
+  const row = await client.orm.public.Schedule.where({id})
     .include('project', project => project.select('name'))
     .first();
   return row && toSchedule(row);

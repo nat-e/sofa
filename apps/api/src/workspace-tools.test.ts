@@ -368,6 +368,16 @@ describe('workspace_start', () => {
     // The user has no such limit
     await expect(manager.create({project: 'watch_club'})).resolves.not.toBeNull();
   });
+
+  it('creates none in a project other than that of the scope', async () => {
+    const {rows} = await sql.query(`SELECT id FROM "Project" WHERE name = 'watch_club'`);
+    const scope = {projectId: String(rows[0].id)};
+
+    expect(await manager.create({project: 'life'}, scope)).toBeNull();
+    expect(await manager.create({project: 'watch_club'}, scope)).toMatchObject({
+      project: 'watch_club',
+    });
+  });
 });
 
 describe('workspace_message', () => {
