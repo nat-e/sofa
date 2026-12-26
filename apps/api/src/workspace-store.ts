@@ -4,6 +4,7 @@ import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type AgentState,
   type CreateWorkspaceRequest,
+  isAutonomousKind,
   MAX_AUTO_WAKES_IN_A_ROW,
   type Preview,
   type Project,
@@ -123,15 +124,15 @@ export function isPodOfWorkspace(
 }
 
 /**
- * Returns whether a workspace runs, but has had no work or key press since `cutoff`. A job never is
- * idle, as it ends by itself.
+ * Returns whether a workspace runs, but has had no work or key press since `cutoff`. A job or a triage
+ * never is idle, as it ends by itself.
  */
 export function isIdle(
   {kind, state, agentState, lastActiveAt}: WorkspaceActivity,
   cutoff: Date,
 ): boolean {
   return (
-    kind !== 'job' &&
+    !isAutonomousKind(kind) &&
     state === 'running' &&
     IDLE_AGENT_STATES.includes(agentState) &&
     lastActiveAt <= cutoff

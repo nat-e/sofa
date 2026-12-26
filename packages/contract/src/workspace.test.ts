@@ -5,10 +5,12 @@ import {
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  isAutonomousKind,
   SshEd25519PublicKeySchema,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
+  WorkspaceKindSchema,
   WorkspaceListResponseSchema,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
@@ -130,6 +132,12 @@ describe('WorkspaceSchema', () => {
   it.each(WorkspaceStateSchema.options)('can be %s', state => {
     expect(WorkspaceSchema.parse({...workspace, state}).state).toBe(state);
   });
+});
+
+it('knows the kinds that work without the user', () => {
+  const kinds = WorkspaceKindSchema.options.filter(kind => isAutonomousKind(kind));
+
+  expect(kinds).toEqual(['triage', 'job']);
 });
 
 describe('WorkspaceReportSchema', () => {

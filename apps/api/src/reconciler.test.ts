@@ -398,6 +398,41 @@ describe('a workspace whose pod fails', () => {
   });
 });
 
+describe('a triage', () => {
+  async function addTriage(podChanges: Partial<ClusterPod>): Promise<string> {
+    const id = await addWorkspace('look', 'running', podChanges);
+    await sql.query(
+      `UPDATE "Workspace" SET kind = 'triage', "agentState" = 'idle', "lastActiveAt" = $1`,
+      [ago(60 * MINUTE)],
+    );
+    return id;
+  }
+
+  it.each<[string, Partial<ClusterPod>]>([
+    ['is stopped by Kubernetes at the limit', {phase: 'Failed', reason: 'DeadlineExceeded'}],
+    ['takes longer than the limit', {createdAt: ago(121 * MINUTE)}],
+  ])('fails when it %s', async (_name, podChanges) => {
+    const id = await addTriage(podChanges);
+    const {uid} = (await cluster.getPod(`ws-${id}`)) ?? {};
+
+    await reconciler.reconcileOnce();
+
+    expect(await findWorkspace(database, id)).toMatchObject({
+      state: 'failed',
+      failureReason: 'Triage timed out after 2 hours',
+    });
+    expect(cluster.deletions).toEqual([{method: 'deletePod', name: `ws-${id}`, uid}]);
+  });
+
+  it('never falls asleep, although it seems idle', async () => {
+    const id = await addTriage({createdAt: ago(119 * MINUTE)});
+
+    await reconciler.reconcileOnce();
+
+    expect(await stateOf(id)).toBe('running');
+  });
+});
+
 describe('a workspace without a pod', () => {
   it.each<[WorkspaceState, number, string | null]>([
     ['running', 4 * SECOND, null],

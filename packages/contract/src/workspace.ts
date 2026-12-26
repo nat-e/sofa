@@ -7,6 +7,17 @@ export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
 /** The purpose of a workspace: a task, a project's desk, the triage of an event or a scheduled job. */
 export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
 
+/** The kind of a workspace that works without the user, for a limited time. */
+export type AutonomousKind = 'job' | 'triage';
+
+/**
+ * Returns whether workspaces of this kind work without the user. Such a workspace runs once and ends by
+ * itself: it never falls asleep, and nobody connects to it.
+ */
+export function isAutonomousKind(kind: WorkspaceKind): kind is AutonomousKind {
+  return kind === 'job' || kind === 'triage';
+}
+
 /** The states of a workspace. */
 export const WorkspaceStateSchema = z.enum([
   'queued',

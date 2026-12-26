@@ -323,9 +323,9 @@ describe('buildPod', () => {
   });
 });
 
-describe('a scheduled job', () => {
+describe.each(['job', 'triage'] as const)('a %s', kind => {
   const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
-  const {spec} = buildPod({...WORKSPACE, kind: 'job'}, PROJECT, START, runtime);
+  const {spec} = buildPod({...WORKSPACE, kind}, PROJECT, START, runtime);
 
   it('runs once, for a limited time', () => {
     expect(spec).toMatchObject({
@@ -333,10 +333,10 @@ describe('a scheduled job', () => {
       activeDeadlineSeconds: 7_200,
       terminationGracePeriodSeconds: 30,
     });
-    expect(bootConfig(spec)).toMatchObject({kind: 'job', prompt: 'Fix the login'});
+    expect(bootConfig(spec)).toMatchObject({kind, prompt: 'Fix the login'});
 
     const short = {...runtime, jobTimeoutMs: 1_500};
-    expect(buildPod({...WORKSPACE, kind: 'job'}, PROJECT, START, short).spec).toMatchObject({
+    expect(buildPod({...WORKSPACE, kind}, PROJECT, START, short).spec).toMatchObject({
       activeDeadlineSeconds: 2,
     });
   });
@@ -357,16 +357,14 @@ describe('a scheduled job', () => {
     expect(workspaceEnv(spec)).not.toHaveProperty('SOFA_GATEWAY_SSH_PUBLIC_KEY');
     expect(JSON.stringify(spec)).not.toContain('2222');
   });
+});
 
-  it('is the only kind that ends', () => {
-    for (const kind of ['task', 'desk', 'triage'] as const) {
-      const other = build({}, {kind});
+it.each(['task', 'desk'] as const)('a %s runs until something stops it', kind => {
+  const spec = build({}, {kind});
 
-      expect(other.restartPolicy).toBe('Always');
-      expect(other).not.toHaveProperty('activeDeadlineSeconds');
-      expect(bootConfig(other).kind).toBe(kind);
-    }
-  });
+  expect(spec.restartPolicy).toBe('Always');
+  expect(spec).not.toHaveProperty('activeDeadlineSeconds');
+  expect(bootConfig(spec).kind).toBe(kind);
 });
 
 describe('a prepare', () => {

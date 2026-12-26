@@ -1,5 +1,6 @@
 import {
   type BootConfig,
+  isAutonomousKind,
   type PrepareConfig,
   type Project,
   WORKSPACE_SSH_PORT,
@@ -67,7 +68,7 @@ export interface WorkspaceRuntime {
   gatewaySshPublicKey?: string;
   /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
   previewDomain?: string;
-  /** The time after which Kubernetes stops the pod of a scheduled job. */
+  /** The time after which Kubernetes stops the pod of a scheduled job or a triage. */
   jobTimeoutMs: number;
 }
 
@@ -179,8 +180,8 @@ function buildVolumeClaim(metadata: Metadata, size: Project['size'], runtime: Wo
 
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
- * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job runs only
- * once, for a limited time, and nobody can connect to it.
+ * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job or a triage
+ * runs only once, for a limited time, and nobody can connect to it.
  *
  * @throws {BootConfigTooLargeError}
  */
@@ -190,7 +191,7 @@ export function buildPod(
   {version, token, previewToken, preparedRunId}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
-  const isJob = workspace.kind === 'job';
+  const isAutonomous = isAutonomousKind(workspace.kind);
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
@@ -208,14 +209,14 @@ export function buildPod(
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
       ...(runtime.chezmoiRepo ? {SOFA_CHEZMOI_REPO: runtime.chezmoiRepo} : {}),
-      ...(runtime.gatewaySshPublicKey && !isJob
+      ...(runtime.gatewaySshPublicKey && !isAutonomous
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
     }),
-    ...(isJob ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
+    ...(isAutonomous ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
     ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
@@ -226,7 +227,7 @@ export function buildPod(
     size: workspace.size,
     preparedRunId,
     lifecycle: {
-      ...(isJob
+      ...(isAutonomous
         ? {
             restartPolicy: 'Never',
             activeDeadlineSeconds: Math.ceil(runtime.jobTimeoutMs / 1_000),
@@ -237,9 +238,9 @@ export function buildPod(
     },
     initContainers: [
       buildInitContainer(INIT_CONTAINER_NAME, 'workspace', project, preparedRunId, runtime),
-      ...(isJob ? buildServiceSidecars(project) : []),
+      ...(isAutonomous ? buildServiceSidecars(project) : []),
     ],
-    containers: [workspaceContainer, ...(isJob ? [] : buildServiceContainers(project))],
+    containers: [workspaceContainer, ...(isAutonomous ? [] : buildServiceContainers(project))],
     runtime,
   });
 }

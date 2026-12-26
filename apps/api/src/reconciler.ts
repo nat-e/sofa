@@ -1,4 +1,4 @@
-import type {WorkspaceKind} from '@sofa/contract';
+import {type AutonomousKind, isAutonomousKind, type WorkspaceKind} from '@sofa/contract';
 import {ADVISORY_LOCKS, type Database} from './database.ts';
 import {
   type ClusterContainerStatus,
@@ -77,7 +77,7 @@ interface ReconcilerOptions extends FailureListeners {
   intervalMs: number;
   /** The time without work or key presses after which a workspace falls asleep. */
   idleSleepMs: number;
-  /** The time that a scheduled job can take, from the creation of its pod. */
+  /** The time that a scheduled job or a triage can take, from the creation of its pod. */
   jobTimeoutMs: number;
 }
 
@@ -505,10 +505,12 @@ function findPodFailure(
   listedAt: number,
   jobTimeoutMs: number,
 ): string | null {
-  const isJob = kind === 'job';
-  // Kubernetes stops a job at the same limit as this API, which may have been down meanwhile
-  if (isJob && pod.phase === 'Failed' && pod.reason === 'DeadlineExceeded') {
-    return describeJobTimeout(jobTimeoutMs);
+  const timeoutReason = isAutonomousKind(kind)
+    ? autonomousTimeoutMessage(kind, jobTimeoutMs)
+    : null;
+  // Kubernetes stops the pod at the same limit as this API, which may have been down meanwhile
+  if (timeoutReason !== null && pod.phase === 'Failed' && pod.reason === 'DeadlineExceeded') {
+    return timeoutReason;
   }
   const failure = classifyPodFailure(pod, state);
   if (failure !== null) {
@@ -522,19 +524,19 @@ function findPodFailure(
       ? 'Workspace did not become ready within 5 minutes'
       : null;
   }
-  const isOverdue = isJob && listedAt - pod.createdAt.getTime() > jobTimeoutMs;
-  return isOverdue ? describeJobTimeout(jobTimeoutMs) : null;
+  return listedAt - pod.createdAt.getTime() > jobTimeoutMs ? timeoutReason : null;
 }
 
-/** Returns the failure of a job that took longer than its limit, such as 2 hours. */
-function describeJobTimeout(jobTimeoutMs: number): string {
+/** Returns the failure of a job or a triage that took longer than its limit, such as 2 hours. */
+function autonomousTimeoutMessage(kind: AutonomousKind, timeoutMs: number): string {
   const hours = new Intl.NumberFormat('en', {
     style: 'unit',
     unit: 'hour',
     unitDisplay: 'long',
     maximumSignificantDigits: 2,
   });
-  return `Job timed out after ${hours.format(jobTimeoutMs / 3_600_000)}`;
+  const subject = kind === 'job' ? 'Job' : 'Triage';
+  return `${subject} timed out after ${hours.format(timeoutMs / 3_600_000)}`;
 }
 
 /**

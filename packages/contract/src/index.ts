@@ -95,10 +95,12 @@ export {
 export {
   type AgentState,
   AgentStateSchema,
+  type AutonomousKind,
   type CreateWorkspaceMessageRequest,
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  isAutonomousKind,
   type JobResult,
   JobResultSchema,
   type PreviewUrl,
