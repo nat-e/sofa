@@ -90,8 +90,27 @@ ENV LANG=C.UTF-8
 WORKDIR /workspace
 ENTRYPOINT ["tini", "--", "node", "/opt/sofa/boot.js"]
 
-# Comes last, so that an update of Pi only changes this layer
-ARG PI_VERSION=1.11.0
-RUN npm install --global --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-  && rm -rf /root/.npm
+# The rest comes last, so that an update of Pi or its extensions only changes these layers. First, Pi
+# and its npm packages: workspaces link their ~/.pi/agent/npm to /opt/pi/npm
+COPY images/workspace/pi.json /opt/pi/pi.json
+RUN <<EOF
+set -eu
+field() { node --print "require('/opt/pi/pi.json').$1"; }
+version=$(field piVersion)
+packages=$(field 'npmPackages.join(" ")')
+npm install --global --no-fund --no-audit "@earendil-works/pi-coding-agent@$version"
+for package in $packages; do
+  pi --agent-dir /opt/pi install "$package"
+done
+# Each workspace has its own settings, and could not write to root's cache of compiled code
+rm -rf /opt/pi/settings.json /root/.npm /tmp/node-compile-cache
+chmod -R a+rX /opt/pi
+EOF
+
+# The extensions of nat-e/pi-extensions at a commit, which workspace-image.yml sets to the latest one
+ARG PI_EXTENSIONS_SHA
+RUN --mount=type=bind,source=images/workspace/install-pi-extensions.ts,target=/tmp/install-pi-extensions.ts \
+  node /tmp/install-pi-extensions.ts "$PI_EXTENSIONS_SHA" \
+  && rm -rf /root/.npm /tmp/node-compile-cache \
+  && chmod -R a+rX /opt/pi/pi-extensions /opt/pi/packages.json
 USER 1000:1000

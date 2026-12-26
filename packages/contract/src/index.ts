@@ -35,6 +35,16 @@ export {
   renderProjectTemplate,
 } from './project-yaml.ts';
 export {
+  MAX_COMMAND_ERROR_LENGTH,
+  type PodCommand,
+  type PodCommandResult,
+  PodCommandResultSchema,
+  PodCommandSchema,
+  type TabReloads,
+  type WorkspaceSyncResponse,
+  WorkspaceSyncResponseSchema,
+} from './sync.ts';
+export {
   type AgentState,
   AgentStateSchema,
   type CreateWorkspaceRequest,

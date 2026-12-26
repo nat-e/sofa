@@ -7,14 +7,16 @@ Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tail
 - `apps/cli`: the `sofa` command, compiled into a binary with Bun. `cache.ts` keeps the API's last answers in `~/.cache/sofa`, which a detached `sofa` refreshes. `vitest.setup.ts` keeps the tests away from both
 - `apps/gateway`: `sofa-gateway-helper`, which decides what an SSH connection to the gateway can do, and finds the workspace it wants. Compiled with Bun
 - `images/gateway`: the SSH and mosh server on the tailnet, with the scripts around `sofa-gateway-helper`. `sshd_config` is the source of klabs' copy
-- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up and starts its SSH server, `sofa-agent` reports to the API's internal listener and gets Git credentials from it, `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does, and `sofa-git-credential` and `sofa-gh` ask it for the credentials of `git` and `gh`
-- `images/workspace`: the image of a workspace's pod, with its own build of tmux. Pi is its last layer
+- `packages/pod`: what runs in a workspace's pod, bundled into `/opt/sofa`. `boot.ts` sets the workspace up and starts its SSH server, `sofa-agent` reports to the API's internal listener and gets Git credentials from it, `pi-bridge`, a Pi extension, tells `sofa-agent` what Pi does and reloads Pi for it, and `sofa-git-credential` and `sofa-gh` ask it for the credentials of `git` and `gh`
+- `images/workspace`: the image of a workspace's pod, with its own build of tmux. Its last layers are Pi with the npm packages of `pi.json`, then the extensions of a commit of `nat-e/pi-extensions`. `workspace-image.yml` tests and publishes it, also when `pi-extensions` changes
 
 They only share code through `packages/contract`.
 
-In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. `Reconciler` compares the workspaces with the cluster every 30 seconds: it fails those whose pod crashed, and deletes the pods and volumes that none needs. Only `markWorkspaceFailed` makes a workspace `failed`, and only removing one deletes its volume. `github.ts` decides which repos a workspace gets a GitHub token for. Never log a workspace's token or its pod, a GitHub token or the GitHub App's key, and never write a GitHub token to a file in a pod.
+In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces, with pg-boss in the `pgboss` schema, which Prisma ignores. `workspace-store.ts` has their queries, `workspace-manifests.ts` their pods, and `k8s.ts` the Kubernetes requests. `Reconciler` compares the workspaces with the cluster every 30 seconds: it fails those whose pod crashed, and deletes the pods and volumes that none needs. Only `markWorkspaceFailed` makes a workspace `failed`, and only removing one deletes its volume. `github.ts` decides which repos a workspace gets a GitHub token for: those of its project, and `SOFA_CHEZMOI_REPO` to read only. Never log a workspace's token or its pod, a GitHub token or the GitHub App's key, and never write a GitHub token to a file in a pod.
 
 `sofa attach` goes from a local tmux session, over mosh or SSH, to the gateway, which connects to the pod's own SSH server and its tmux session `main`. The gateway asks `GET /v1/workspaces/:idOrName/connect` for the pod's address and host key, as it has no access to Kubernetes.
+
+`sofa sync` applies the latest dotfiles to workspaces that run. `sofa-agent` waits for commands with a long `GET /internal/commands`, and `WorkspaceSyncCoordinator` in `sync.ts` gives it those of the CLI, only in memory. A sync never changes Pi or its packages, which `bootDotfiles` takes from the image when a pod starts: a running Pi must keep its own. The timeouts of a sync must stay in order: the pod's 25 seconds, the API's 30, the CLI's 40.
 
 ## Commands
 
@@ -26,7 +28,7 @@ In `apps/api`, `WorkspaceManager` runs the jobs that start and remove workspaces
 - `pnpm build` compiles the CLI to `apps/cli/dist/sofa` and the gateway's helper to `apps/gateway/dist`, and bundles `packages/pod` into `packages/pod/dist`
 - `pnpm --filter @sofa/api dev` starts the API, after `pnpm --filter @sofa/api migrate`
 - `scripts/smoke-test.sh <image>` checks an image built from `apps/api/Dockerfile`, with the compiled CLI
-- `scripts/workspace-smoke-test.sh <image>` checks an image built from `images/workspace/Dockerfile`, for `linux/amd64`
+- `scripts/workspace-smoke-test.sh <image>` checks an image built from `images/workspace/Dockerfile`, for `linux/amd64` and with `--build-arg PI_EXTENSIONS_SHA=<commit of pi-extensions>`
 - `scripts/gateway-smoke-test.sh <image>` checks an image built from `images/gateway/Dockerfile`
 
 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm --filter @sofa/api contract && git diff --exit-code` before each push.

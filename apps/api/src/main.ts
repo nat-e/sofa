@@ -10,6 +10,7 @@ import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
 
@@ -70,8 +71,16 @@ const cluster = createKubernetesCluster({
   host: KUBERNETES_SERVICE_HOST,
   port: KUBERNETES_SERVICE_PORT,
 });
+const syncs = new WorkspaceSyncCoordinator();
+
+/** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
+function onWorkspaceRevoked(workspaceId: string): void {
+  github?.clearWorkspace(workspaceId);
+  syncs.revokeWorkspace(workspaceId);
+}
+
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
-  github?.clearWorkspace(event.workspaceId);
+  onWorkspaceRevoked(event.workspaceId);
   logWorkspaceFailure(event);
 };
 const workspaces = new WorkspaceManager({
@@ -86,9 +95,7 @@ const workspaces = new WorkspaceManager({
     chezmoiRepo: SOFA_CHEZMOI_REPO,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
   },
-  onWorkspaceRevoked(workspaceId) {
-    github?.clearWorkspace(workspaceId);
-  },
+  onWorkspaceRevoked,
   onWorkspaceFailed,
 });
 const reconciler = new Reconciler({
@@ -100,8 +107,12 @@ const reconciler = new Reconciler({
 });
 const servers = [
   listen('public', createApp('public'), PUBLIC_PORT),
-  listen('private', createPrivateApp({database, workspaces, version: SOFA_VERSION}), PRIVATE_PORT),
-  listen('internal', createInternalApp({database, github}), INTERNAL_PORT),
+  listen(
+    'private',
+    createPrivateApp({database, workspaces, syncs, version: SOFA_VERSION}),
+    PRIVATE_PORT,
+  ),
+  listen('internal', createInternalApp({database, github, syncs}), INTERNAL_PORT),
 ];
 
 let isShuttingDown = false;
@@ -117,6 +128,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
+  // The servers wait for all requests, and those of the pods for commands stay open
+  syncs.close();
   const closed = servers.map(
     server =>
       new Promise<void>(resolve => {

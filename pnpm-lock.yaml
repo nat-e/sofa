@@ -26,9 +26,15 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.12
         version: 2.6.12
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
       turbo:
         specifier: 2.11.17
         version: 2.11.17
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
 
   apps/api:
     dependencies:

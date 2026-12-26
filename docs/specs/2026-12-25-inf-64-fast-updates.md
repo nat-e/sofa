@@ -18,7 +18,7 @@ Pushing a change to `nat-e/pi-extensions` or bumping Pi / npm extension versions
     - `WorkspaceSyncCoordinator` (`apps/api/src/sync.ts`): in-memory singleflight sync coordinator (zero DB tables/migrations), `POST /v1/workspaces/:idOrName/sync` on `:8081`, outbound long-poll `GET /internal/commands` (`quietPaths: ['/internal/commands']`) + `POST /internal/commands/:id/result` on `:8082`, revocation wiring (`remove`, `fail`, INF-65 `sleep`), and permanent-close `SIGTERM` shutdown unblocking.
     - `buildPod()` (`apps/api/src/workspace-manifests.ts`): set `imagePullPolicy: "Always"` on `init-workspace` and `workspace` containers only (leaving project service containers on K8s defaults).
     - `apps/api/src/github.ts`: allow an implicit **fallback** strictly read-only (`contents: read`, `metadata: read`, distinct cache key `chezmoi-read`) GitHub token for `SOFA_CHEZMOI_REPO` only when `request.path` explicitly names it and it is not already in `Project.repos[]` (checked against `HARD_DENIED_REPOS ∪ SOFA_GITHUB_DENIED_REPOS`).
-  - **Pod runtime (`packages/pod`):** separate `bootDotfiles()`, `wireBakedPiRuntime()`, and `syncDotfiles()` functions in `dotfiles.ts` (no `mode` flag; `syncDotfiles()` structurally cannot mutate `packages` or `/opt/pi/npm`, uses `fetch --depth=1` + `reset --hard FETCH_HEAD` + `chezmoi apply`), `sofa-agent` long-poll loop (started only after `ready`) + `/tmp/sofa-agent.sock` `{ type: "reload" }` broadcast, and `pi-bridge` `/sofa-reload` command (`ctx.reload()`) with busy/prompt/compaction/subagent deferral and flushed ack.
+  - **Pod runtime (`packages/pod`):** separate `bootDotfiles()` (which also wires the baked Pi packages) and `syncDotfiles()` functions in `dotfiles.ts` (no `mode` flag; `syncDotfiles()` structurally cannot mutate `packages` or `/opt/pi/npm`, uses `fetch --depth=1` + `reset --hard FETCH_HEAD` + `chezmoi apply`), `sofa-agent` long-poll loop (started only after `ready`) + `/tmp/sofa-agent.sock` `{ type: "reload" }` broadcast, and `pi-bridge` `/sofa-reload` command (`ctx.reload()`) with busy/prompt/compaction/subagent deferral and flushed ack.
   - **CLI (`apps/cli`):** `sofa sync [workspace] [--all] [--json]` (with `fzf` picker when omitted, per-request `timeoutMs` in `api.ts`, and explicit partial-failure handling for `--all`).
 - **In scope (`nat-e/pi-extensions`):**
   - `.github/workflows/ci.yml`: add a post-`check` job gated on `if: github.event_name == 'push' && github.ref == 'refs/heads/main'` with `permissions: {}` calling **`workflow_dispatch`** on `nat-e/sofa`'s `workspace-image.yml` (`inputs: { pi_extensions_sha }`) using fine-grained PAT `SOFA_DISPATCH_TOKEN` (requiring **only `Actions: Read and write`**, zero `Contents: write` repo push access!).
@@ -27,7 +27,7 @@ Pushing a change to `nat-e/pi-extensions` or bumping Pi / npm extension versions
   - `renovate.json`: exclude `ghcr.io/nat-e/sofa-workspace`.
 - **In scope (`chezmoi`):**
   - `.chezmoiignore`: add a `{{ if env "SOFA_WORKSPACE" }}` block ignoring `.docker/**` (prevents `dot_docker/modify_private_config.json` crashing on missing `jq`), `Pictures/**`, `.config/mpv/**`, `.config/btop/**`, `.config/bat/**`, `.config/fsh/**`, `.config/tmux/plugins/tmux-resurrect/**`, and `.config/tmux/plugins/tmux-continuum/**` (avoiding external downloads and slow timeouts on pod boot/sync).
-  - `dot_pi/agent/modify_settings.json.tmpl` & `modify_subagents.json.tmpl` (adding `import os`): skip mutating `settings["packages"]` and `subagents["excludedExtensionPackages"]` when `SOFA_WORKSPACE` is set, so `wireBakedPiRuntime()` owns both cleanly at boot and `sofa sync` never changes them.
+  - `dot_pi/agent/modify_settings.json.tmpl` & `modify_subagents.json.tmpl` (adding `import os`): skip mutating `settings["packages"]` and `subagents["excludedExtensionPackages"]` when `SOFA_WORKSPACE` is set, so `bootDotfiles()` owns both cleanly at boot and `sofa sync` never changes them.
   - `dot_pi/agent/extensions/agent-status.ts`: return early when `process.env.SOFA_WORKSPACE` is set.
 - **Out of scope:**
   - Automated PRs bumping `images/workspace/pi.json` on upstream Pi releases.
@@ -60,7 +60,7 @@ flowchart LR
 | `sofa/images/workspace` + `workspace-image.yml` | `pi.json` manifest, 2-layer Pi + extensions image tail (stripping docs/tests/evals), `/opt/pi/packages.json`, PR & main smoke test, GHCR push | Rebuild base OS/tmux/Node layers on Pi/extension bumps; duplicate jobs in `ci.yml`; embed secrets |
 | `sofa/packages/contract` | `WorkspaceSyncResponseSchema`, `PodCommandSchema`, `PodCommandResultSchema` | Break `MIN_CLI_VERSION` (`"0.2.0"`) or import Node/HTTP code |
 | `sofa/apps/api` (`sync.ts`, `github.ts`, `workspace-manifests.ts`) | In-memory singleflight sync coordinator (`quietPaths: ['/internal/commands']`), fallback read-only `SOFA_CHEZMOI_REPO` scoping (`chezmoi-read` cache tag), `imagePullPolicy: Always` in `buildPod()` | Use K8s `pods/exec`, add DB tables for transient syncs, or grant implicit write access to `nat-e/dotfiles` |
-| `sofa/packages/pod` (`dotfiles.ts`, `boot.ts`, `sofa-agent`, `pi-bridge`) | Separate `bootDotfiles()`, `wireBakedPiRuntime()`, and `syncDotfiles()` functions, post-ready long-poll loop, tmux probe + reload, safe `ctx.reload()` with subagent/compaction/busy deferral | Modify `settings.json["packages"]` or `/opt/pi/npm` during `sync`; abort active subagents or drop unflushed `reload-ack` |
+| `sofa/packages/pod` (`dotfiles.ts`, `boot.ts`, `sofa-agent`, `pi-bridge`) | Separate `bootDotfiles()` (which also wires the baked Pi packages) and `syncDotfiles()` functions, post-ready long-poll loop, tmux probe + reload, safe `ctx.reload()` with subagent/compaction/busy deferral | Modify `settings.json["packages"]` or `/opt/pi/npm` during `sync`; abort active subagents or drop unflushed `reload-ack` |
 | `sofa/apps/cli` | `sofa sync [workspace] [--all] [--json]` + `fzf` picker + per-request `timeoutMs` | Talk to `sofa-gateway` SSH or Kubernetes directly |
 | `chezmoi` (`.chezmoiignore`, `modify_*.tmpl`, `agent-status.ts`) | Skipping host-only externals/docker/resurrect and preserving baked `packages`/`excludedExtensionPackages` when `SOFA_WORKSPACE=1` | Change Mac behavior when `SOFA_WORKSPACE` is unset |
 
@@ -89,7 +89,7 @@ No database schema changes or Prisma migrations. Sync requests are transient, id
 
 **Final two layers of `images/workspace/Dockerfile`** (strictly after OS packages, custom `tmux`, Node 26, `gh`, `mise`, `chezmoi`, `/etc/gitconfig`, and `/opt/sofa/*`):
 1. **Layer N-1 (`COPY images/workspace/pi.json /opt/pi/pi.json`):** installs `@earendil-works/pi-coding-agent@<piVersion>` globally, runs `pi --agent-dir /opt/pi install <spec>` for each entry in `npmPackages`, and cleans `/root/.npm`.
-2. **Layer N (`ARG PI_EXTENSIONS_SHA` — very last layer):** validates `PI_EXTENSIONS_SHA` matches `/^[0-9a-f]{40}$/`, downloads `https://github.com/nat-e/pi-extensions/archive/${PI_EXTENSIONS_SHA}.tar.gz` (public repo — unauthenticated fetch guarantees publicity), extracts into `/opt/pi/pi-extensions` removing `docs/`, `evals/`, and `tests/`, discovers every `packages/*/package.json` with a `"pi"` field (installing production `dependencies` with `npm install --omit=dev --legacy-peer-deps --no-audit --no-fund` only if non-empty, then cleaning `/root/.npm`), writes `/opt/pi/packages.json` (`{ piVersion, piExtensionsSha, packages }`), and marks `/opt/pi` world-readable (`root:root`, `a+rX`).
+2. **Layer N (`ARG PI_EXTENSIONS_SHA` — very last layer):** validates `PI_EXTENSIONS_SHA` matches `/^[0-9a-f]{40}$/`, downloads `https://github.com/nat-e/pi-extensions/archive/${PI_EXTENSIONS_SHA}.tar.gz` (public repo — unauthenticated fetch guarantees publicity), extracts into `/opt/pi/pi-extensions` removing `docs/`, `evals/`, and `tests/`, discovers every `packages/*/package.json` with a `"pi"` field (installing production `dependencies` with `npm install --omit=dev --legacy-peer-deps --no-audit --no-fund` only if non-empty, then cleaning `/root/.npm`), writes `/opt/pi/packages.json` (`{ piVersion, piExtensionsSha, packages, uiOnlyPackages }`), and marks `/opt/pi` world-readable (`root:root`, `a+rX`).
 
 **`.github/workflows/workspace-image.yml` (`concurrency: { group: workspace-image-${{ github.ref }}, cancel-in-progress: false }`):**
 - Moves `sofa-workspace` out of `ci.yml` completely so the two workflows never race.
@@ -121,21 +121,23 @@ export const PodCommandSchema = z.discriminatedUnion("type", [
 ]);
 export type PodCommand = z.infer<typeof PodCommandSchema>;
 
+export const MAX_COMMAND_ERROR_LENGTH = 500;
+
 export const PodCommandResultSchema = z.discriminatedUnion("ok", [
-  z.object({
+  z.strictObject({
     ok: z.literal(true),
     chezmoi: z.enum(["applied", "skipped"]),
     tmux: z.enum(["reloaded", "skipped", "error"]),
-    tmuxError: z.string().trim().max(500).nullable(),
-    piTabs: z.object({
+    tmuxError: z.string().trim().max(MAX_COMMAND_ERROR_LENGTH).nullable(),
+    piTabs: z.strictObject({
       reloaded: z.number().int().nonnegative(),
       deferred: z.number().int().nonnegative(),
       timedOut: z.number().int().nonnegative(),
     }),
   }),
-  z.object({
+  z.strictObject({
     ok: z.literal(false),
-    error: z.string().trim().min(1).max(500),
+    error: z.string().trim().min(1).max(MAX_COMMAND_ERROR_LENGTH),
   }),
 ]);
 export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;
@@ -159,9 +161,9 @@ export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;
 ### 4. Pod Runtime & `chezmoi` Integration (`packages/pod`, `chezmoi`)
 
 - **Split, mode-flag-free `packages/pod/src/dotfiles.ts`:**
-  - `bootDotfiles({ home, repoUrl })`: best-effort (60–120 s timeout so transient outages never break pod boot). If `~/.local/share/chezmoi` has a valid commit (`git rev-parse --verify --quiet HEAD`), runs `git fetch --depth=1 origin` + `git reset --hard FETCH_HEAD` + `chezmoi apply --force --exclude=encrypted,scripts`; otherwise runs `chezmoi init --depth=1 --apply --force --exclude=encrypted,scripts -- <repoUrl>`. Always ensures `~/.pi/agent/extensions/sofa-bridge.js -> /opt/sofa/pi-bridge/index.js`.
-  - `wireBakedPiRuntime({ home })`: called **only at boot** (never during `sync`): symlinks `~/.pi/agent/npm -> /opt/pi/npm`, writes `/opt/pi/packages.json`'s `packages` into `~/.pi/agent/settings.json` preserving all other keys, and writes `excludedExtensionPackages` in `~/.pi/agent/subagents.json` for `pi-tidy` and `@plannotator/pi-extension`.
-  - `syncDotfiles({ home, repoUrl })`: called by `sofa-agent` on `sync` (`20 s` timeout, fails loudly on error, structurally cannot touch `/opt/pi/npm`, `settings.json["packages"]`, or `subagents.json["excludedExtensionPackages"]`). If `repoUrl` is unset returns `{ chezmoi: "skipped" }`; otherwise runs `git fetch --depth=1 origin` + `git reset --hard FETCH_HEAD` + `chezmoi apply --force --exclude=encrypted,scripts` (or `chezmoi init --depth=1 ...` if `HEAD` is absent) and restores `sofa-bridge.js`.
+  - `bootDotfiles({ home, repoUrl, bakedPiPath })`: best-effort (60–120 s timeout so transient outages never break pod boot). If `~/.local/share/chezmoi` has a valid commit (`git rev-parse --verify --quiet HEAD`) and its `sofa.repoUrl` (recorded after `chezmoi init`, which can normalize the URL of `origin`) or `remote.origin.url` is `repoUrl`, runs `git fetch --depth=1 origin` + `git reset --hard FETCH_HEAD` + `chezmoi apply --force --exclude=encrypted,scripts`; otherwise runs `chezmoi init --depth=1 --apply --force --exclude=encrypted,scripts -- <repoUrl>`. Always ensures `~/.pi/agent/extensions/sofa-bridge.js -> /opt/sofa/pi-bridge/index.js`.
+    Then, **only at boot** (never during `sync`), the private `wireBakedPiRuntime()` symlinks `~/.pi/agent/npm -> /opt/pi/npm`, writes `/opt/pi/packages.json`'s `packages` into `~/.pi/agent/settings.json` preserving all other keys, and writes `excludedExtensionPackages` in `~/.pi/agent/subagents.json` for the `uiOnlyPackages` of `pi.json` (`pi-tidy` and `@plannotator/pi-extension`), which `packages.json` repeats.
+  - `syncDotfiles({ home, repoUrl })`: called by `sofa-agent` on `sync` (`20 s` timeout, fails loudly on error, structurally cannot touch `/opt/pi/npm`, `settings.json["packages"]`, or `subagents.json["excludedExtensionPackages"]`). If `repoUrl` is unset returns `{ chezmoi: "skipped" }`; otherwise runs `git fetch --depth=1 origin` + `git reset --hard FETCH_HEAD` + `chezmoi apply --force --exclude=encrypted,scripts` (or `chezmoi init --depth=1 ...` if `HEAD` is absent or `origin` is another repo) and restores `sofa-bridge.js`.
 - **`sofa-agent` command loop & reload broadcast:**
   - Starts the `GET /internal/commands` loop **only after `boot.ts` signals `ready`** (preventing boot/sync `chezmoi` overlap). Re-issues immediately on `204`, backs off 1 s..15 s on network/`5xx`, stops on `401`.
   - On `{ id, type: "sync" }`:
@@ -173,7 +175,8 @@ export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;
   - Registers `/sofa-reload` calling `await ctx.reload(); return;`.
   - On `{ type: "reload", syncId }`:
     - If `context?.isIdle() && !busy && !prompting && subagents.size === 0`: writes `{ type: "reload-ack", syncId, status: "reloading" }` and invokes `pi.sendUserMessage("/sofa-reload", { expandPromptTemplates: true })` inside the **`socket.write` flush callback** (using `socket.end()` on clean close so `reload-ack` is never lost before `session_shutdown`).
-    - Otherwise sets `pendingReload = true`, writes `{ type: "reload-ack", syncId, status: "deferred" }`, notifies `ctx.ui.notify(...)`, and triggers reload once `context?.isIdle() && !busy && !prompting && subagents.size === 0` across `agent_settled`, `ui_prompt_end`, `session_compact`, `session_compact_failed`, and `subagents` becoming empty.
+    - Otherwise sets `pendingReload = true`, writes `{ type: "reload-ack", syncId, status: "deferred" }`, notifies `ctx.ui.notify(...)`, and triggers reload once `context?.isIdle() && !busy && !prompting && subagents.size === 0` across `agent_settled`, `ui_prompt_end`, `session_compact`, `session_compact_failed`, `session_tree`, an aborted `session_before_tree`, and `subagents` becoming empty.
+    - Disconnects from `sofa-agent` right before `/sofa-reload` and starts no second reload meanwhile. If Pi refuses to reload, connects again and retries on the next idle event.
 - **`chezmoi` guards (Mac unchanged when `SOFA_WORKSPACE` unset):**
   - `.chezmoiignore`: `{{ if env "SOFA_WORKSPACE" }}` ignoring `.docker/**`, `Pictures/**`, `.config/{mpv,btop,bat,fsh}/**`, and `.config/tmux/plugins/tmux-{resurrect,continuum}/**`.
   - `dot_pi/agent/modify_settings.json.tmpl` & `modify_subagents.json.tmpl`: add `import os` and skip mutating `packages` / `excludedExtensionPackages` when `SOFA_WORKSPACE` is set.
@@ -196,7 +199,7 @@ export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;
 - **`workflow_dispatch` (`Actions: Read and write`) over `repository_dispatch` (`Contents: Read and write`):** Gives `nat-e/pi-extensions` CI zero code-push rights to `nat-e/sofa`.
 - **Mutable `ghcr.io/nat-e/sofa-workspace:main` + `imagePullPolicy: Always` on `init-workspace`/`workspace`:** Keeps `nat-e/sofa` isolated from cluster-admin `nat-e/klabs`, avoids `sofa-api` restarts, and delivers extension updates in ~30–60 s (with immutable `:sha-...` tags for rollback).
 - **Control-plane long-poll (`GET /internal/commands`) over SSH `ForceCommand` or K8s `pods/exec`:** Zero new RBAC, zero Cilium changes, works without an attached terminal.
-- **Separate `bootDotfiles()`, `wireBakedPiRuntime()`, and `syncDotfiles()` (with `fetch --depth=1` + `reset --hard`):** Eliminates mode flags, structurally prevents `sync` from mutating Pi/extensions, and never fails on dirty/force-pushed dotfiles repos.
+- **Separate `bootDotfiles()` and `syncDotfiles()` (with `fetch --depth=1` + `reset --hard`):** Eliminates mode flags, structurally prevents `sync` from mutating Pi/extensions, and never fails on dirty/force-pushed dotfiles repos.
 - **`.chezmoiignore` pod block + `modify_subagents.json.tmpl` `SOFA_WORKSPACE` skip:** Eliminates `jq` crashes (`dot_docker`), external wallpaper/`gwscli` downloads, and first-boot ordering traps.
 
 **Assumed defaults:**
@@ -212,7 +215,7 @@ export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;
   - `POST /internal/git-credential` checks `Project.repos[]` first, falls back to `{ contents: "read", metadata: "read" }` under distinct `chezmoi-read` cache key only when `path` explicitly names `SOFA_CHEZMOI_REPO`, respects `HARD_DENIED_REPOS ∪ SOFA_GITHUB_DENIED_REPOS`, and never includes it in omitted-`path` `gh` tokens.
   - `buildPod()` sets `imagePullPolicy: "Always"` on `init-workspace` and `workspace` only.
 - [ ] **Pod runtime (`packages/pod`):**
-  - `bootDotfiles()`, `wireBakedPiRuntime()`, and `syncDotfiles()` handle missing `HEAD` vs valid repo (`--depth=1`, `reset --hard`), restore `sofa-bridge.js`, wire `/opt/pi/npm` + `packages` + `subagents.json` on boot only, and leave them untouched on sync.
+  - `bootDotfiles()` and `syncDotfiles()` handle missing `HEAD` or another `origin` vs valid repo (`--depth=1`, `reset --hard`), restore `sofa-bridge.js`, wire `/opt/pi/npm` + `packages` + `subagents.json` on boot only, and leave them untouched on sync.
   - `sofa-agent` starts long-poll only after `ready`, probes `tmux list-sessions` before `tmux source-file`, returns immediately when `tabs.size === 0`, truncates `error`/`tmuxError <= 500`, treats `404` on `/result` as non-fatal, and stops on `401`.
   - `pi-bridge` registers `/sofa-reload` (`ctx.reload()`), flushes `reload-ack` before reloading, defers when busy, prompting, compacting (`session_compact`/`session_compact_failed`), or running subagents (`subagents.size > 0`), and reloads cleanly once idle.
 - [ ] **CLI (`apps/cli`):** unit tests cover `sofa sync <ws>`, `fzf` picker + cancel (`0`), `--all` (0 running -> `0`; mixed success/failure -> prints full output/JSON and exits `1`), rejecting `<ws> --all`, and `40 s` timeout.

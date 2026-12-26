@@ -10,6 +10,7 @@ import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
 import {createProject, replaceProject} from './project-store.ts';
+import {WorkspaceSyncCoordinator} from './sync.ts';
 import {createWorkspace, fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
 
 const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
@@ -46,8 +47,9 @@ beforeEach(async () => {
     SOFA_GITHUB_INSTALLATION_ID: '2',
     SOFA_GITHUB_OWNER: 'Nat-E',
     SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
+    SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles.git',
   });
-  internalApp = createInternalApp({database, github});
+  internalApp = createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github});
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
     return Response.json({token: 'ghs_secret', expires_at: expiresAt}, {status: 201});
@@ -156,12 +158,19 @@ describe('the order of the checks', () => {
     await sql.query('UPDATE "Workspace" SET state = $1', [state]);
 
     expect((await requestCredential()).status).toBe(status);
-    const unconfigured = await requestCredential('{', createInternalApp({database, github: null}));
+    const unconfigured = await requestCredential(
+      '{',
+      createInternalApp({database, syncs: new WorkspaceSyncCoordinator(), github: null}),
+    );
     expect(unconfigured.status).toBe(status === 200 ? 503 : 401);
   });
 
   it('checks the token first, then the app, the body and the scope', async () => {
-    const unconfigured = createInternalApp({database, github: null});
+    const unconfigured = createInternalApp({
+      database,
+      syncs: new WorkspaceSyncCoordinator(),
+      github: null,
+    });
     const forbidden = {host: 'gitlab.com', path: '../klabs'};
 
     const answers = [
@@ -246,6 +255,34 @@ describe('the scope', () => {
   ])('refuses %s/%s with %i', async (host, path, status) => {
     expect((await requestCredential({host, path})).status).toBe(status);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('only reads the files of the dotfiles, even without repos', async () => {
+    const life = await startWorkspace('life');
+    const request = {host: 'github.com', path: 'nat-e/dotfiles.git'};
+
+    for (const bearer of [token, life]) {
+      expect((await requestCredential(request, internalApp, bearer)).status).toBe(200);
+      expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
+        repositories: ['dotfiles'],
+        permissions: {contents: 'read', metadata: 'read'},
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a project that lists the dotfiles its own rights on them', async () => {
+    const dotfiles = {
+      name: 'dotfiles',
+      url: 'https://github.com/nat-e/dotfiles.git',
+      defaultBranch: 'main',
+      access: 'branches',
+    } as const;
+    await replaceProject(database, {...MIXED, repos: [...MIXED.repos, dotfiles]});
+
+    await requestCredential({host: 'github.com', path: 'nat-e/dotfiles.git'});
+
+    expect(requestedScope()).toEqual([['dotfiles'], 'write']);
   });
 
   it('refuses a project without repos', async () => {

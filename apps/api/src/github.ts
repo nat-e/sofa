@@ -60,6 +60,8 @@ interface GitHubAppConfig {
   privateKey: KeyObject;
   /** The lowercase names of the repos that no workspace gets. */
   deniedRepos: ReadonlySet<string>;
+  /** The name of the dotfiles repo, which every workspace can read. */
+  dotfilesRepo: string | null;
 }
 
 interface RepoPath {
@@ -76,13 +78,24 @@ interface AllowedRepo {
 /** The repos and the rights a token is for. */
 interface TokenScope {
   repos: string[];
-  permission: 'read' | 'write';
+  permission: TokenPermission;
 }
 
+/** The rights of a token. `chezmoi-read` is for the dotfiles, and only reads their files. */
+type TokenPermission = 'read' | 'write' | 'chezmoi-read';
+
+/** The rights that a token asks GitHub for. */
+const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write'>> = {
+  'read': {contents: 'read', pull_requests: 'read', metadata: 'read'},
+  'write': {contents: 'write', pull_requests: 'write', metadata: 'read'},
+  'chezmoi-read': {contents: 'read', metadata: 'read'},
+};
+
 /**
- * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none.
+ * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none. Its
+ * workspaces can also read `SOFA_CHEZMOI_REPO`, if it is one of the owner's repos on GitHub.
  *
- * @throws {Error} If they are incomplete or not valid. The message never contains the private key.
+ * @throws {Error} If they are incomplete or not valid, or if the dotfiles repo is a denied one. The message never contains the private key.
  */
 export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
   const required = {
@@ -109,12 +122,14 @@ export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
     throw new Error('Invalid SOFA_GITHUB_OWNER: it must be the name of a GitHub account');
   }
 
+  const deniedRepos = parseDeniedRepos(env.SOFA_GITHUB_DENIED_REPOS ?? '');
   return new GitHubApp({
     appId: required.SOFA_GITHUB_APP_ID,
     installationId: required.SOFA_GITHUB_INSTALLATION_ID,
     owner,
     privateKey: parsePrivateKey(required.SOFA_GITHUB_APP_PRIVATE_KEY),
-    deniedRepos: parseDeniedRepos(env.SOFA_GITHUB_DENIED_REPOS ?? ''),
+    deniedRepos,
+    dotfilesRepo: parseDotfilesRepo(env.SOFA_CHEZMOI_REPO ?? '', owner, deniedRepos),
   });
 }
 
@@ -146,6 +161,22 @@ function parseDeniedRepos(names: string): Set<string> {
   return denied;
 }
 
+/** Returns the name of the dotfiles repo, or null if it is not one of the owner's on GitHub. */
+function parseDotfilesRepo(
+  url: string,
+  owner: string,
+  deniedRepos: ReadonlySet<string>,
+): string | null {
+  const repo = parseRepoUrl(url);
+  if (repo?.owner.toLowerCase() !== owner.toLowerCase()) {
+    return null;
+  }
+  if (deniedRepos.has(repo.name.toLowerCase())) {
+    throw new Error(`Invalid SOFA_CHEZMOI_REPO: no workspace may have access to ${repo.name}`);
+  }
+  return repo.name;
+}
+
 /**
  * The GitHub App that gives workspaces their credentials: tokens for the repos of their project,
  * with no more rights than they need. Reuses a workspace's tokens until they are about to expire.
@@ -163,6 +194,7 @@ export class GitHubApp {
 
   /**
    * Returns a credential for one repo, or for all the project's repos when the request has no path.
+   * The dotfiles are not among those: they need their path.
    *
    * @throws {InvalidRepoPathError}
    * @throws {RepoForbiddenError}
@@ -224,13 +256,21 @@ export class GitHubApp {
       if (!requested) {
         throw new InvalidRepoPathError('Must be the path of a GitHub repo, <owner>/<repo>');
       }
-      const repo = this.isOwner(requested.owner) && allowed.get(requested.name.toLowerCase());
-      if (!repo) {
-        throw new RepoForbiddenError(
-          `The project has no access to ${requested.owner}/${requested.name}`,
-        );
+      const key = requested.name.toLowerCase();
+      if (this.isOwner(requested.owner)) {
+        const repo = allowed.get(key);
+        if (repo) {
+          return {repos: [repo.name], permission: repo.isWritable ? 'write' : 'read'};
+        }
+        // Comes second, as a project that lists the dotfiles can have more rights on them
+        const {dotfilesRepo} = this.config;
+        if (dotfilesRepo !== null && key === dotfilesRepo.toLowerCase()) {
+          return {repos: [dotfilesRepo], permission: 'chezmoi-read'};
+        }
       }
-      return {repos: [repo.name], permission: repo.isWritable ? 'write' : 'read'};
+      throw new RepoForbiddenError(
+        `The project has no access to ${requested.owner}/${requested.name}`,
+      );
     }
 
     const repos = [...allowed.values()];
@@ -301,7 +341,7 @@ export class GitHubApp {
         },
         body: JSON.stringify({
           repositories: repos,
-          permissions: {contents: permission, pull_requests: permission, metadata: 'read'},
+          permissions: GITHUB_PERMISSIONS[permission],
         }),
         redirect: 'error',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

@@ -184,8 +184,8 @@ Mosh hides some of the terminal from tmux, so `dot_tmux.conf` sets these when `S
 
 ### Dotfiles and Pi updates
 
-- **Config changes** (settings, models, `AGENTS.md`, skills, tmux) come from my `chezmoi` repo when a workspace starts. `sofa sync <workspace>` applies them to a running one, then `/reload` in Pi.
-- **Pi and its extensions** are the last layer of the workspace image. A push to `pi-extensions` or a version bump rebuilds that layer only. New and woken workspaces use it; `sofa sync` never changes it.
+- **Config changes** (settings, models, `AGENTS.md`, skills, tmux) come from my `chezmoi` repo when a workspace starts. `sofa sync [workspace]` or `sofa sync --all` applies them to running ones, then reloads tmux and Pi, once Pi is idle.
+- **Pi and its extensions** are the last layers of the workspace image. A push to `pi-extensions` or a version bump in `images/workspace/pi.json` rebuilds those only. New and woken workspaces use it; `sofa sync` never changes it.
 - **In pods, chezmoi skips encrypted files and scripts**, which install Homebrew and ask for a passphrase. `dot_tmux.conf` skips tmux-resurrect and tmux-continuum when `SOFA_WORKSPACE` is set: a pod would otherwise try to restore my local sessions. The shell config skips Homebrew when it isn't installed.
 
 ## Data Model & Interfaces

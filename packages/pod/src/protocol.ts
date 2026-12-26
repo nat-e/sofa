@@ -16,12 +16,27 @@ export interface Readiness {
   sshHostPublicKey?: string;
 }
 
+/** The request of `sofa-agent` that a Pi tab reloads its config, during the sync with this ID. */
+export interface ReloadRequest {
+  type: 'reload';
+  syncId: string;
+}
+
+/** The answer of a Pi tab to a `ReloadRequest`. */
+export interface ReloadAck {
+  syncId: string;
+  /** The time of the reload: now, or once the tab is idle. */
+  status: 'reloading' | 'deferred';
+}
+
 /**
- * A message to `sofa-agent`: the state of a Pi tab, that the workspace is set up, or a request for a
- * Git credential. Only the last one has an answer, a `GitCredentialReply`.
+ * A message to `sofa-agent`: the state of a Pi tab, its answer to a `ReloadRequest`, that the workspace
+ * is set up, or a request for a Git credential. Only the last one has an answer, a
+ * `GitCredentialReply`.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
+  | ({type: 'reload-ack'} & ReloadAck)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest);
 
@@ -36,6 +51,15 @@ export interface AgentError {
 export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} | AgentError;
 
 /** Returns the line that carries a message or its answer. */
-export function encodeMessage(message: AgentMessage | GitCredentialReply): string {
+export function encodeMessage(message: AgentMessage | GitCredentialReply | ReloadRequest): string {
   return `${JSON.stringify(message)}\n`;
+}
+
+/** Returns the value of a text, or undefined if it is not JSON: an error could quote a credential. */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
