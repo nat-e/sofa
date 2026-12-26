@@ -366,12 +366,31 @@ describe('PUT /v1/projects/:name', () => {
     });
     expect(revoked).toEqual([prepare.runId]);
 
-    // Its pod still uses the volume
-    await reconciler.reconcileOnce();
+    // Its pod stops at once, before its slot goes to another one
+    expect(cluster.deletions).toEqual([
+      {method: 'deletePreparePod', name: `prep-${prepare.runId}`},
+    ]);
     expect([...cluster.pods.keys()]).toEqual([]);
+
     await reconciler.reconcileOnce();
     expect([...cluster.pvcs.keys()]).toEqual([`prep-${OLD_RUN_ID}`]);
     expect(onPrepareFailed).not.toHaveBeenCalled();
+  });
+
+  it('leaves the pod to the reconciler when Kubernetes does not answer', async () => {
+    const {runId} = await startPrepare();
+    addPrepareResources(runId);
+    cluster.before = () => {
+      throw new Error('No answer');
+    };
+
+    const response = await request('PUT', 'watch_club', WATCH_CLUB);
+
+    expect(response.status).toBe(200);
+    expect([...cluster.pods.keys()]).toEqual([`prep-${runId}`]);
+    cluster.before = () => undefined;
+    await reconciler.reconcileOnce();
+    expect(cluster.pods.size).toBe(0);
   });
 
   it('forgets a request when nothing is left to prepare', async () => {

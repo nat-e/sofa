@@ -374,15 +374,22 @@ export class WorkspaceManager {
   }
 
   /**
-   * Replaces the config of the project with the same name, and ends a prepare that uses the old one:
-   * the reconciler deletes its pod. Returns the project, or null if there is none with this name.
+   * Replaces the config of the project with the same name, and ends a prepare that uses the old one.
+   * The reconciler deletes its volume. Returns the project, or null if there is none with this name.
    *
    * @throws {DatabaseUnavailableError}
    */
   async replaceProject(config: ProjectConfig): Promise<Project | null> {
     const result = await replaceProject(this.database, config);
     if (result && result.endedRunId !== null) {
-      this.onPrepareRevoked(result.endedRunId);
+      const runId = result.endedRunId;
+      this.onPrepareRevoked(runId);
+      try {
+        // Now, as its slot may go to another large pod at once
+        await this.cluster.deletePreparePod(runId, {timeoutMs: INLINE_TIMEOUT_MS});
+      } catch (error) {
+        log.warn('Prepare pod not deleted yet', {runId, error});
+      }
       await this.requestSchedule();
     }
     return result?.project ?? null;
