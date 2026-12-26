@@ -9,6 +9,7 @@ import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {buildPreviewUrls} from './preview-url.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
   type WorkspaceSyncCoordinator,
@@ -16,12 +17,7 @@ import {
   WorkspaceSyncTimeoutError,
 } from './sync.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
-import {
-  findWorkspace,
-  findWorkspacePreviews,
-  listWorkspaces,
-  WorkspaceRefusalError,
-} from './workspace-store.ts';
+import {findWorkspace, findWorkspacePreviews, listWorkspaces} from './workspace-store.ts';
 
 /**
  * Returns the routes that read workspaces, change their state, sync them, send them messages, and

@@ -24,10 +24,13 @@ import {
   findPrepareInput,
   issuePrepareToken,
   type OnPrepareFailed,
+  type PrepareRun,
   requestNightlyPrepares,
   requestPrepare,
+  type StartingPrepare,
 } from './prepare-store.ts';
 import {findProject, replaceProject} from './project-store.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -44,7 +47,6 @@ import {
   createMessage,
   createWorkspace,
   fillSlots,
-  findPreparedRun,
   findSshHost,
   findStartingWorkspace,
   findWorkspace,
@@ -53,11 +55,8 @@ import {
   keepsVolume,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
-  type PrepareRun,
   retryWorkspace,
-  type StartingPrepare,
   sleepWorkspace,
-  WorkspaceRefusalError,
   type WorkspaceVersion,
   wakeWorkspace,
 } from './workspace-store.ts';
@@ -101,7 +100,7 @@ interface CleanupJob {
 }
 
 /** The time at which all projects are prepared. */
-export interface PrepareSchedule {
+interface PrepareSchedule {
   /** A cron expression, such as `0 3 * * *`. */
   cron: string;
   /** The IANA name of its time zone, such as `UTC`. */
@@ -493,13 +492,12 @@ export class WorkspaceManager {
     if (!project) {
       return;
     }
-    const {workspace, previewToken} = starting;
+    const {workspace, previewToken, preparedRunId} = starting;
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {
       return;
     }
-    const preparedRunId = await findPreparedRun(this.database, version.id);
     const start = {version: version.version, token, previewToken, preparedRunId};
     const pod = buildPod(workspace, project, start, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, this.runtime));

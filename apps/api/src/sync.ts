@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PodCommand, PodCommandResult, WorkspaceSyncResponse} from '@sofa/contract';
+import {WorkspaceRefusalError} from './refusal.ts';
 import {WorkspaceUnreachableError} from './workspace-manager.ts';
-import {WorkspaceRefusalError} from './workspace-store.ts';
 
 /** An error thrown when a pod takes a sync, but does not say in time how it went. */
 export class WorkspaceSyncTimeoutError extends Error {

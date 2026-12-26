@@ -16,9 +16,9 @@ import {
   ProjectNotPreparableError,
   ProjectPreparingError,
 } from './project-store.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
-import {WorkspaceRefusalError} from './workspace-store.ts';
 
 /** Returns the routes that list, read, create, replace, prepare and delete projects. */
 export function createProjectRoutes(database: Database, workspaces: WorkspaceManager): Hono {

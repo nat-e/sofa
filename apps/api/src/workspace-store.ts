@@ -1,4 +1,4 @@
-import {randomBytes, randomUUIDv7} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
@@ -26,9 +26,12 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import {log} from './log.ts';
+import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {findProject, isPreparable} from './project-store.ts';
+import {findProject} from './project-store.ts';
+import {findPause, WorkspaceRefusalError} from './refusal.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
 
 type Client = PostgresClient<Contract>;
@@ -59,29 +62,6 @@ const STOPPED_AGENT = {
 
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_NAME_ATTEMPTS = 10;
-const MAX_FAILURE_REASON_LENGTH = 500;
-
-/** The reasons to refuse to create or change a workspace, or to connect to it. */
-export type WorkspaceRefusalCode =
-  | 'PROJECT_PAUSED'
-  | 'SOFA_PAUSED'
-  | 'WORKSPACE_ALREADY_EXISTS'
-  | 'WORKSPACE_NOT_FAILED'
-  | 'WORKSPACE_NOT_MESSAGEABLE'
-  | 'WORKSPACE_NOT_RUNNING'
-  | 'WORKSPACE_NOT_SLEEPABLE'
-  | 'WORKSPACE_NOT_WAKEABLE';
-
-/** An error thrown when the state of a workspace, its project or Sofa does not allow a request. */
-export class WorkspaceRefusalError extends Error {
-  override readonly name = 'WorkspaceRefusalError';
-  readonly code: WorkspaceRefusalCode;
-
-  constructor(code: WorkspaceRefusalCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.code = code;
-  }
-}
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
 export interface WorkspaceVersion {
@@ -332,19 +312,6 @@ export async function createWorkspace(
       }
     }
   }
-}
-
-/** Returns the error that keeps the workspaces and prepares of a project from starting, or null. */
-export function findPause(
-  settings: {paused: boolean},
-  project: {name: string; paused: boolean},
-): WorkspaceRefusalError | null {
-  if (settings.paused) {
-    return new WorkspaceRefusalError('SOFA_PAUSED', 'Sofa is paused');
-  }
-  return project.paused
-    ? new WorkspaceRefusalError('PROJECT_PAUSED', `Project ${project.name} is paused`)
-    : null;
 }
 
 /** Returns a workspace's name made from the start of a text. */
@@ -816,14 +783,6 @@ export function logWorkspaceFailure({
   log.error('Workspace failed', {workspaceId, workspaceName, projectName, failureReason});
 }
 
-/** Returns a reason that fits a line of a terminal, which control characters could command. */
-export function toSingleLine(reason: string): string {
-  return reason
-    .replaceAll(/[\s\p{Cc}]+/gu, ' ')
-    .trim()
-    .slice(0, MAX_FAILURE_REASON_LENGTH);
-}
-
 /**
  * Archives a workspace, which revokes its token and host key. Returns the workspace and whether this
  * call archived it, or null if there is none with this ID or name.
@@ -854,19 +813,6 @@ export async function archiveWorkspace(
       return row && {workspace: toWorkspace(row), isChanged: archived !== null};
     }),
   );
-}
-
-/** A prepare of a project's copy. */
-export interface PrepareRun {
-  projectId: string;
-  /** Its ID, which is also that of the copy it makes. */
-  runId: string;
-}
-
-/** A prepare that got its slot. */
-export interface StartingPrepare extends PrepareRun {
-  /** Whether it starts from nothing, instead of from the project's current copy. */
-  fresh: boolean;
 }
 
 /**
@@ -953,74 +899,40 @@ export async function fillSlots(
   );
 }
 
-/** Starts the requested prepare of the project whose copy is the oldest. Returns null without one. */
-async function takePrepareSlot(
-  tx: Transaction,
-  {canBeLarge}: {canBeLarge: boolean},
-): Promise<StartingPrepare | null> {
-  const requested = await tx.orm.public.Project.where({paused: false, preparingRunId: null})
-    .where(({prepareRequest}) => prepareRequest.isNotNull())
-    .select('id', 'size', 'setupCommand', 'prepareRequest')
-    .include('repos', repos => repos.select('id'))
-    .include('services', services => services.select('id'))
-    .orderBy([project => project.preparedAt.asc({nulls: 'first'}), project => project.name.asc()])
-    .all();
-  const next = requested.find(
-    project => isPreparable(project) && (project.size !== 'large' || canBeLarge),
-  );
-  if (!next) {
-    return null;
-  }
-
-  const runId = randomUUIDv7();
-  const {id: projectId, prepareRequest} = next;
-  const count = await tx.orm.public.Project.where({
-    id: projectId,
-    paused: false,
-    preparingRunId: null,
-    prepareRequest,
-  }).updateAndCount({
-    preparingRunId: runId,
-    preparingStartedAt: new Date(),
-    prepareRequest: null,
-  });
-  // The project may have been edited or deleted meanwhile
-  return count > 0 ? {projectId, runId, fresh: prepareRequest === 'fresh'} : null;
+/** A workspace that is `starting`, with what only its pod needs to know. */
+interface StartingWorkspace {
+  workspace: Workspace;
+  /** The token of its previews. */
+  previewToken: string;
+  /**
+   * The prepare whose copy it starts from: the latest of its project, until the workspace has run
+   * once. Null if it must keep its files, or if there is no copy.
+   */
+  preparedRunId: string | null;
 }
 
 /**
- * Returns a workspace that is still `starting` in this version, with the token of its previews, or
- * null if its state has changed since.
+ * Returns a workspace that is still `starting` in this version, or null if its state has changed
+ * since.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findStartingWorkspace(
   database: Database,
   {id, version}: WorkspaceVersion,
-): Promise<{workspace: Workspace; previewToken: string} | null> {
+): Promise<StartingWorkspace | null> {
   return database.run(async client => {
     const row = await selectWorkspaces(client).where({id, version, state: 'starting'}).first();
-    return row && {workspace: toWorkspace(row), previewToken: row.previewToken};
+    if (!row) {
+      return null;
+    }
+    const preparedRunId = row.firstStartedAt === null ? row.project?.preparedRunId : null;
+    return {
+      workspace: toWorkspace(row),
+      previewToken: row.previewToken,
+      preparedRunId: preparedRunId ?? null,
+    };
   });
-}
-
-/**
- * Returns the prepare whose copy a workspace starts from: the latest of its project, until the
- * workspace has run once. Returns null if it must keep its files, or if there is no copy.
- *
- * @throws {DatabaseUnavailableError}
- */
-export async function findPreparedRun(
-  database: Database,
-  workspaceId: string,
-): Promise<string | null> {
-  const workspace = await database.run(client =>
-    client.orm.public.Workspace.where({id: workspaceId, firstStartedAt: null})
-      .select('id')
-      .include('project', project => project.select('preparedRunId'))
-      .first(),
-  );
-  return workspace?.project?.preparedRunId ?? null;
 }
 
 /**
@@ -1184,7 +1096,7 @@ function workspaceKey(idOrName: string): WorkspaceKey | null {
 function selectWorkspaces(client: Client | Transaction) {
   return client.orm.public.Workspace.include('project', project =>
     project
-      .select('name', 'size')
+      .select('name', 'size', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   ).include('branches', branches =>
     branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),

@@ -2,7 +2,7 @@ import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
-import type {WorkspaceRefusalCode} from './workspace-store.ts';
+import type {WorkspaceRefusalCode} from './refusal.ts';
 
 /** The codes of the API's errors. */
 export type ApiErrorCode =

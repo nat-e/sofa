@@ -1,5 +1,6 @@
+import {randomUUIDv7} from 'node:crypto';
 import {type Project, ProjectNameSchema} from '@sofa/contract';
-import type {Database} from './database.ts';
+import type {Database, Transaction} from './database.ts';
 import {log} from './log.ts';
 import {
   isPreparable,
@@ -7,9 +8,23 @@ import {
   readProject,
   STOPPED_PREPARE,
 } from './project-store.ts';
+import {findPause} from './refusal.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
-import {findPause, type PrepareRun, toSingleLine} from './workspace-store.ts';
+
+/** A prepare of a project's copy. */
+export interface PrepareRun {
+  projectId: string;
+  /** Its ID, which is also that of the copy it makes. */
+  runId: string;
+}
+
+/** A prepare that got its slot. */
+export interface StartingPrepare extends PrepareRun {
+  /** Whether it starts from nothing, instead of from the project's current copy. */
+  fresh: boolean;
+}
 
 /**
  * Queues a prepare of a project's copy, and returns the project, or null if there is none with this
@@ -85,7 +100,46 @@ export async function requestNightlyPrepares(database: Database): Promise<void> 
   });
 }
 
-/** What a prepare that runs needs to create its pod. */
+/**
+ * Starts the requested prepare of the project whose copy is the oldest, in a transaction that holds
+ * the lock of `fillSlots`. Returns null if there is none, or only large ones while `canBeLarge` is
+ * false.
+ */
+export async function takePrepareSlot(
+  tx: Transaction,
+  {canBeLarge}: {canBeLarge: boolean},
+): Promise<StartingPrepare | null> {
+  const requested = await tx.orm.public.Project.where({paused: false, preparingRunId: null})
+    .where(({prepareRequest}) => prepareRequest.isNotNull())
+    .select('id', 'size', 'setupCommand', 'prepareRequest')
+    .include('repos', repos => repos.select('id'))
+    .include('services', services => services.select('id'))
+    .orderBy([project => project.preparedAt.asc({nulls: 'first'}), project => project.name.asc()])
+    .all();
+  const next = requested.find(
+    project => isPreparable(project) && (project.size !== 'large' || canBeLarge),
+  );
+  if (!next) {
+    return null;
+  }
+
+  const runId = randomUUIDv7();
+  const {id: projectId, prepareRequest} = next;
+  const count = await tx.orm.public.Project.where({
+    id: projectId,
+    paused: false,
+    preparingRunId: null,
+    prepareRequest,
+  }).updateAndCount({
+    preparingRunId: runId,
+    preparingStartedAt: new Date(),
+    prepareRequest: null,
+  });
+  // The project may have been edited or deleted meanwhile
+  return count > 0 ? {projectId, runId, fresh: prepareRequest === 'fresh'} : null;
+}
+
+/** The input from which a running prepare gets its pod. */
 interface PrepareInput {
   project: Project;
   /** The prepare that made the project's current copy, or null if it has none. */

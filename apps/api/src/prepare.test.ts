@@ -21,6 +21,7 @@ import {
   type OnPrepareFailed,
   requestNightlyPrepares,
   requestPrepare,
+  type StartingPrepare,
 } from './prepare-store.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
@@ -28,7 +29,7 @@ import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod, buildPreparePod, buildPreparePvc, buildPvc} from './workspace-manifests.ts';
-import {createWorkspace, fillSlots, type StartingPrepare} from './workspace-store.ts';
+import {createWorkspace, fillSlots} from './workspace-store.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
