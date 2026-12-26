@@ -21,7 +21,7 @@ export interface MetorialRequest {
   message: RpcMessage | undefined;
 }
 
-/** Answers a request to an endpoint. */
+/** A handler that answers a request to an endpoint. */
 export type EndpointHandler = (
   request: MetorialRequest,
   response: ServerResponse,
@@ -57,8 +57,9 @@ export class FakeMetorial {
   isGranted = true;
   /** The tools that `tools/list` answers with, in pages. */
   toolPages: string[][] = [[]];
-  /** Answers a request to an endpoint, instead of the usual answers. */
-  handler: EndpointHandler | undefined;
+  /** The handler to use in place of `answer`. */
+  handler?: EndpointHandler;
+  private readonly credential = createCredential();
   private readonly server: Server;
 
   private constructor() {
@@ -91,7 +92,7 @@ export class FakeMetorial {
   /** The variables that make the API use it. */
   get env(): NodeJS.ProcessEnv {
     return {
-      METORIAL_OUTPOST_CREDENTIAL: createCredential(),
+      METORIAL_OUTPOST_CREDENTIAL: this.credential,
       METORIAL_MCP_TOKEN: 'metorial_sk_default',
       SOFA_METORIAL_UPSTREAM_URL: this.origin,
     };

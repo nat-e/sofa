@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {McpForward} from '@metorial-outpost/mcp';
 import type {WorkspaceKind} from '@sofa/contract';
 import {z} from 'zod';
-import {setBounded} from './bounded-map.ts';
+import {BoundedMap} from './bounded-map.ts';
 import {describeError, log} from './log.ts';
 
 /** The time a list of tools is used before Metorial is asked again. */
@@ -89,9 +89,11 @@ export class PrivateToolRegistry {
   /** The tools by their own name, or null if several share it. */
   private readonly byOwnName = new Map<string, PrivateToolDefinition | null>();
   /** The complete lists, by workspace and endpoint. */
-  private readonly lists = new Map<string, {tools: ListedTools; expiresAt: number}>();
+  private readonly lists = new BoundedMap<string, {tools: ListedTools; expiresAt: number}>(
+    MAX_LISTS,
+  );
   /** The lists that a client has read only some pages of, by workspace, endpoint and session. */
-  private readonly partialLists = new Map<string, ListedTools>();
+  private readonly partialLists = new BoundedMap<string, ListedTools>(MAX_LISTS);
 
   constructor({listMs = 10_000, executeMs = 30_000}: PrivateToolTimeouts = {}) {
     this.listMs = listMs;
@@ -181,8 +183,7 @@ export class PrivateToolRegistry {
   /** Keeps a complete list, even an empty one, unless the workspace left meanwhile. */
   private storeList(session: ToolSession, tools: ListedTools): void {
     if (!session.caller.signal.aborted) {
-      const list = {tools, expiresAt: Date.now() + LIST_TTL_MS};
-      setBounded(this.lists, listKey(session), list, MAX_LISTS);
+      this.lists.set(listKey(session), {tools, expiresAt: Date.now() + LIST_TTL_MS});
     }
   }
 
@@ -196,8 +197,8 @@ export class PrivateToolRegistry {
     const tools: ListedTools = new Map();
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const request = {
-        jsonrpc: '2.0' as const,
+      const request: JsonRpcMessage = {
+        jsonrpc: '2.0',
         id: `sofa-${randomUUID()}`,
         method: 'tools/list',
         params: cursor === undefined ? {} : {cursor},
@@ -232,7 +233,7 @@ export class PrivateToolRegistry {
       this.storeList(session, tools);
     } else if (session.sessionId !== null && !session.caller.signal.aborted) {
       // Without a session, pages of different clients could mix
-      setBounded(this.partialLists, partialKey, tools, MAX_LISTS);
+      this.partialLists.set(partialKey, tools);
     }
   }
 

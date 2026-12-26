@@ -77,8 +77,8 @@ async function call(
   params: Record<string, unknown> = {},
   session = createSession(),
 ): Promise<unknown> {
-  const message = {
-    jsonrpc: '2.0' as const,
+  const message: Message = {
+    jsonrpc: '2.0',
     id: 7,
     method: 'tools/call',
     params: {name, ...params},
@@ -170,7 +170,7 @@ describe('a listed private tool', () => {
   });
 
   it('never reaches Metorial without an ID either', async () => {
-    const message = {jsonrpc: '2.0' as const, method: 'tools/call', params: {name: LISTED}};
+    const message: Message = {jsonrpc: '2.0', method: 'tools/call', params: {name: LISTED}};
     expect(await registry.handleMessage(message, forward, createSession())).toBeNull();
     expect(forward).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();

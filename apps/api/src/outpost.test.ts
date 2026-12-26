@@ -235,7 +235,9 @@ describe('the registration', () => {
     expect(await refusalOf(send(LIST))).toBe('TOOLS_UNAVAILABLE');
 
     metorial.isDown = false;
-    await vi.waitFor(() => expect(logs.join('')).toContain('Outpost registered'), 5_000);
+    await vi.waitFor(() => {
+      expect(logs.join('')).toContain('Outpost registered');
+    }, 5_000);
 
     expect(await refusalOf(send(LIST))).toBe(200);
     expect(logs.join('')).not.toContain('secret-of-metorial');
@@ -448,7 +450,7 @@ describe('a request', () => {
 });
 
 describe('an MCP session', () => {
-  const IN_SESSION = {'mcp-session-id': 'session-1'};
+  const inSession = {'mcp-session-id': 'session-1'};
 
   beforeEach(async () => {
     await start();
@@ -460,19 +462,19 @@ describe('an MCP session', () => {
   it.each(['GET', 'POST', 'DELETE'])('is refused to others with %s', async method => {
     const sameWorkspace = createWorkspace('a', '/connect/magic/other');
     for (const from of [createWorkspace('b'), sameWorkspace]) {
-      const answer = send(LIST, {method, from, headers: IN_SESSION});
+      const answer = send(LIST, {method, from, headers: inSession});
       expect(await refusalOf(answer)).toBe('FORBIDDEN');
     }
     expect(metorial.requests).toEqual([]);
-    expect(await refusalOf(send(LIST, {headers: IN_SESSION}))).toBe(200);
+    expect(await refusalOf(send(LIST, {headers: inSession}))).toBe(200);
   });
 
   it.each([
-    ['its end', () => send(null, {method: 'DELETE', headers: IN_SESSION})],
+    ['its end', () => send(null, {method: 'DELETE', headers: inSession})],
     ['a revocation', () => outpost.revokeWorkspace('a')],
   ])('is forgotten after %s', async (_name, end) => {
     await end();
-    const answer = send(LIST, {from: createWorkspace('b'), headers: IN_SESSION});
+    const answer = send(LIST, {from: createWorkspace('b'), headers: inSession});
     expect(await refusalOf(answer)).toBe(200);
   });
 
@@ -480,7 +482,7 @@ describe('an MCP session', () => {
     metorial.handler = (_request, response) => {
       response.writeHead(404, {'content-type': 'application/json'}).end('{}');
     };
-    expect(await refusalOf(send(LIST, {headers: IN_SESSION}))).toBe('NOT_FOUND');
+    expect(await refusalOf(send(LIST, {headers: inSession}))).toBe('NOT_FOUND');
   });
 });
 

@@ -1,5 +1,5 @@
 import {type ExecFileOptionsWithStringEncoding, execFile} from 'node:child_process';
-import {existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {promisify} from 'node:util';
 import {z} from 'zod';
@@ -168,10 +168,6 @@ function linkPiBridge(home: string): void {
 function wireMcpConfig(home: string, mcpUrl: string | null): void {
   const path = join(home, '.pi/agent/mcp.json');
   try {
-    // Creates no file only to say that there is no server
-    if (mcpUrl === null && !existsSync(path)) {
-      return;
-    }
     updateJson(path, config => {
       const {[MCP_SERVER_NAME]: previous, ...others} = JsonObjectSchema.parse(
         config.mcpServers ?? {},

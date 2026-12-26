@@ -12,7 +12,7 @@ import {OutpostTokens} from '@metorial-outpost/tokens';
 import type {WorkspaceKind} from '@sofa/contract';
 import {Agent, type Dispatcher} from 'undici';
 import {z} from 'zod';
-import {setBounded} from './bounded-map.ts';
+import {BoundedMap} from './bounded-map.ts';
 import {describeError, log} from './log.ts';
 import type {PrivateToolRegistry, ToolSession} from './private-tools.ts';
 import {hashToken} from './token.ts';
@@ -274,7 +274,7 @@ export class Outpost {
   private readonly activeRequests = new Map<string, Set<AbortController>>();
   /** The number of requests being answered, by the hash of their workspace's token. */
   private readonly activeTokenHashes = new Map<string, number>();
-  private readonly sessionOwners = new Map<string, SessionOwner>();
+  private readonly sessionOwners = new BoundedMap<string, SessionOwner>(MAX_SESSIONS);
 
   private readonly shutdown = new AbortController();
   private isRegistered = false;
@@ -373,7 +373,7 @@ export class Outpost {
     if (request.method === 'DELETE' && sessionId !== null) {
       this.sessionOwners.delete(sessionId);
     } else if (answeredSessionId !== null) {
-      setBounded(this.sessionOwners, answeredSessionId, owner, MAX_SESSIONS);
+      this.sessionOwners.set(answeredSessionId, owner);
     }
     const {status, headers, body} = answer;
     if (!body) {

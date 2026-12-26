@@ -1,16 +1,21 @@
-/** Sets an entry of a map as its newest one, in place of the oldest ones once it has `maxSize`. */
-export function setBounded<Key, Value>(
-  map: Map<Key, Value>,
-  key: Key,
-  value: Value,
-  maxSize: number,
-): void {
-  map.delete(key);
-  for (const oldestKey of map.keys()) {
-    if (map.size < maxSize) {
-      break;
-    }
-    map.delete(oldestKey);
+/** A map that keeps at most `maxSize` entries: a new one takes the place of the one set longest ago. */
+export class BoundedMap<Key, Value> extends Map<Key, Value> {
+  private readonly maxSize: number;
+
+  constructor(maxSize: number) {
+    super();
+    this.maxSize = maxSize;
   }
-  map.set(key, value);
+
+  override set(key: Key, value: Value): this {
+    // Makes a known key the newest one
+    this.delete(key);
+    for (const oldestKey of this.keys()) {
+      if (this.size < this.maxSize) {
+        break;
+      }
+      this.delete(oldestKey);
+    }
+    return super.set(key, value);
+  }
 }
