@@ -1413,6 +1413,8 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     branches: row.branches.toSorted((a, b) => position(a.repo) - position(b.repo)),
     scheduleId: row.scheduleId,
     endedAt: row.endedAt?.toISOString() ?? null,
+    autoWakesInARow: row.autoWakesInARow,
+    autoWakeLimitedAt: row.autoWakeLimitedAt?.toISOString() ?? null,
     lastActiveAt: row.lastActiveAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

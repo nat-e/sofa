@@ -69,6 +69,8 @@ export const WORKSPACE: Workspace = {
   branches: [{repo: 'notes', branch: 'sofa/taxes'}],
   scheduleId: null,
   endedAt: null,
+  autoWakesInARow: 0,
+  autoWakeLimitedAt: null,
   lastActiveAt: '2026-12-25T10:00:00.000Z',
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',

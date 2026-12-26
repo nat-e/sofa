@@ -95,6 +95,8 @@ it.each([
   ['Schedule', {...SCHEDULE, name: 'a', failuresInARow: -1}, 'schedule_failures_non_negative'],
   ['Workspace', {...OTHER_WORKSPACE, scheduleId: SERVICE_ID}, 'Workspace_scheduleId_fkey'],
   ['Workspace', {...OTHER_WORKSPACE, version: 0}, 'workspace_version_positive'],
+  ['Workspace', {...OTHER_WORKSPACE, autoWakesInARow: -1}, 'workspace_auto_wakes_non_negative'],
+  ['Settings', {id: 1, maxLargeWorkspaces: 0, updatedAt: NOW}, 'settings_max_large_positive'],
   ['Workspace', {...OTHER_WORKSPACE, kind: 'chore'}, 'Workspace_kind_check'],
   ['Workspace', {...OTHER_WORKSPACE, state: 'stopped'}, 'Workspace_state_check'],
   ['Workspace', {...OTHER_WORKSPACE, agentState: 'busy'}, 'Workspace_agentState_check'],
@@ -114,11 +116,21 @@ it('stores a mount without a folder', async () => {
 
 it('creates a workspace that is queued', async () => {
   const {rows} = await sql.query(
-    'SELECT kind, state, "agentState", "wakeRequested", version FROM "Workspace"',
+    `SELECT kind, state, "agentState", "wakeRequested", "autoWakesInARow", "autoWakeLimitedAt",
+       version
+     FROM "Workspace"`,
   );
 
   expect(rows).toEqual([
-    {kind: 'task', state: 'queued', agentState: 'idle', wakeRequested: false, version: 1},
+    {
+      kind: 'task',
+      state: 'queued',
+      agentState: 'idle',
+      wakeRequested: false,
+      autoWakesInARow: 0,
+      autoWakeLimitedAt: null,
+      version: 1,
+    },
   ]);
 });
 

@@ -1,5 +1,4 @@
 // use prisma-8
-
 capabilities {
   +postgres18
   +postgresDriver
@@ -13,6 +12,7 @@ model Settings {
   updatedAt          temporal.UpdatedAt
 
   @@check(expression: sql`id = 1`, name: "settings_single_row")
+  @@check(expression: sql`"maxLargeWorkspaces" >= 1`, name: "settings_max_large_positive")
 }
 
 /// How much memory a project's workspaces get: 1 GB or 8 GB, services included.
@@ -68,11 +68,11 @@ model Project {
   createdAt          temporal.CreatedAt
   updatedAt          temporal.UpdatedAt
 
-  repos      Repo[]
-  services   Service[]
-  previews   Preview[]
-  schedules  Schedule[]
-  workspaces Workspace[]
+  repos              Repo[]
+  services           Service[]
+  previews           Preview[]
+  schedules          Schedule[]
+  workspaces         Workspace[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
 }
@@ -166,7 +166,7 @@ model Schedule {
   createdAt      temporal.CreatedAt
   updatedAt      temporal.UpdatedAt
 
-  workspaces Workspace[]
+  workspaces     Workspace[]
 
   @@unique([projectId, name])
   @@index([projectId])
@@ -208,45 +208,50 @@ enum AgentState {
 
 /// A remote working environment of a project: a pod with its volume.
 model Workspace {
-  id               Uuid               @id @onCreate(uuid(7))
-  projectId        Uuid
-  project          Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  name             String             @unique
-  kind             WorkspaceKind      @default(task)
-  state            WorkspaceState     @default(queued)
-  agentState       AgentState         @default(idle)
+  id                Uuid               @id @onCreate(uuid(7))
+  projectId         Uuid
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  name              String             @unique
+  kind              WorkspaceKind      @default(task)
+  state             WorkspaceState     @default(queued)
+  agentState        AgentState         @default(idle)
   /// The title of Pi's question, while it is waiting.
-  waitingFor       String?
+  waitingFor        String?
   /// The first message to Pi.
-  prompt           String?
+  prompt            String?
   /// Goes up with every change of state, so that a change based on an older one fails.
-  version          Int                @default(1)
+  version           Int                @default(1)
   /// The SHA-256 of the token its pod authenticates with. Null when it has no pod.
-  tokenHash        String?            @unique
+  tokenHash         String?            @unique
   /// The host key of its pod's SSH server, new each time the pod starts. Null when it has no pod.
-  sshHostPublicKey String?
-  previewToken     String             @unique
+  sshHostPublicKey  String?
+  previewToken      String             @unique
   /// The schedule that started a job. Null once it is deleted.
-  scheduleId       Uuid?
-  schedule         Schedule?          @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
-  failureReason    String?
+  scheduleId        Uuid?
+  schedule          Schedule?          @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  failureReason     String?
   /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
-  wakeRequested    Boolean            @default(false)
+  wakeRequested     Boolean            @default(false)
+  /// The times that events woke it since the user last used it. After 5, they no longer do.
+  autoWakesInARow   Int                @default(0)
+  /// When an event first could not wake it, which alerted the user. Null while events can.
+  autoWakeLimitedAt DateTime?
   /// When it first became `running`. Until then, it starts from its project's prepared copy.
-  firstStartedAt   DateTime?
+  firstStartedAt    DateTime?
   /// When it failed or was removed. The volume of a failed job is deleted 7 days later.
-  endedAt          DateTime?
-  lastActiveAt     DateTime
-  createdAt        temporal.CreatedAt
-  updatedAt        temporal.UpdatedAt
+  endedAt           DateTime?
+  lastActiveAt      DateTime
+  createdAt         temporal.CreatedAt
+  updatedAt         temporal.UpdatedAt
 
-  branches WorkspaceBranch[]
-  messages Message[]
+  branches          WorkspaceBranch[]
+  messages          Message[]
 
   @@index([projectId])
   @@index([state, createdAt])
   @@index([scheduleId, state])
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
+  @@check(expression: sql`"autoWakesInARow" >= 0`, name: "workspace_auto_wakes_non_negative")
 }
 
 /// The branch a workspace works on in one of its repos.

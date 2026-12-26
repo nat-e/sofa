@@ -59,6 +59,8 @@ export const WORKSPACE: Workspace = {
   ],
   scheduleId: null,
   endedAt: null,
+  autoWakesInARow: 0,
+  autoWakeLimitedAt: null,
   lastActiveAt: DATES.createdAt,
   ...DATES,
 };

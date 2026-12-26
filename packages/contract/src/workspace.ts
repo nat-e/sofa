@@ -82,6 +82,10 @@ export const WorkspaceSchema = z.object({
   scheduleId: z.string().nullable().default(null),
   /** The time at which it failed or was removed, or null while it can still run. */
   endedAt: z.iso.datetime().nullable().default(null),
+  /** The times that events woke it since the user last used it. */
+  autoWakesInARow: z.number().int().default(0),
+  /** The time from which events no longer wake it, or null while they can. */
+  autoWakeLimitedAt: z.iso.datetime().nullable().default(null),
   lastActiveAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -163,6 +167,8 @@ export const WorkspaceReportSchema = z.strictObject({
     .optional(),
   /** Whether Pi is at work, which keeps the workspace active. */
   activity: z.boolean().optional(),
+  /** Whether the user pressed a key since the last report, which also keeps the workspace active. */
+  userActivity: z.boolean().optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
   /** The end of a job, which is its last report. Only a workspace of the kind `job` has one. */

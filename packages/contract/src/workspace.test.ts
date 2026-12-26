@@ -93,6 +93,8 @@ describe('WorkspaceSchema', () => {
     branches: [{repo: 'notes', branch: 'sofa/taxes'}],
     scheduleId: null,
     endedAt: null,
+    autoWakesInARow: 0,
+    autoWakeLimitedAt: null,
     lastActiveAt: '2026-12-25T10:00:00.000Z',
     createdAt: '2026-12-25T10:00:00.000Z',
     updatedAt: '2026-12-25T10:00:00.000Z',
@@ -109,14 +111,20 @@ describe('WorkspaceSchema', () => {
   });
 
   // An older API, or the cache of an older CLI, does not have these
-  const {scheduleId, endedAt, ...required} = workspace;
+  const {
+    scheduleId: _scheduleId,
+    endedAt: _endedAt,
+    autoWakesInARow: _autoWakesInARow,
+    autoWakeLimitedAt: _autoWakeLimitedAt,
+    ...required
+  } = workspace;
 
   it.each(Object.keys(required))('requires %s', field => {
     expect(WorkspaceSchema.safeParse({...workspace, [field]: undefined}).success).toBe(false);
   });
 
-  it('has no schedule and no end by default', () => {
-    expect(WorkspaceSchema.parse(required)).toEqual({...required, scheduleId, endedAt});
+  it('has no schedule, no end and no wakes by default', () => {
+    expect(WorkspaceSchema.parse(required)).toEqual(workspace);
   });
 
   it.each(WorkspaceStateSchema.options)('can be %s', state => {
@@ -135,6 +143,7 @@ describe('WorkspaceReportSchema', () => {
       agentState: 'waiting',
       waitingFor: 'Deploy?',
       activity: false,
+      userActivity: true,
       sshHostPublicKey: PUBLIC_KEY,
       jobResult: {status: 'succeeded'},
     };
