@@ -50,7 +50,7 @@ export function createPrivateApp({database, workspaces, syncs, version}: Private
     };
     return c.json(status);
   });
-  app.route('/v1/projects', createProjectRoutes(database));
+  app.route('/v1/projects', createProjectRoutes(database, workspaces));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs));
 
   return app;

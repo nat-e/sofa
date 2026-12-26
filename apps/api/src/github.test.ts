@@ -8,7 +8,7 @@ import {
   createGitHubApp,
   GitHubApiError,
   type GitHubApp,
-  type GitHubWorkspace,
+  type GitHubUser,
   InvalidRepoPathError,
   RepoForbiddenError,
 } from './github.ts';
@@ -28,7 +28,7 @@ const ENV = {
   SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
 };
 
-const WORKSPACE: GitHubWorkspace = {
+const WORKSPACE: GitHubUser = {
   id: 'w1',
   kind: 'task',
   repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'branches'}],
@@ -84,7 +84,7 @@ function scope(repositories: string[], permission: 'read' | 'write') {
   };
 }
 
-function withRepos(repos: RepoSpec[], kind: GitHubWorkspace['kind'] = 'task'): GitHubWorkspace {
+function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHubUser {
   return {
     id: 'w1',
     kind,
@@ -187,7 +187,7 @@ describe('the dotfiles repo', () => {
     ];
 
     expect(tokens).toEqual(['ghs_1', 'ghs_2', 'ghs_2', 'ghs_1']);
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
     expect(await getToken('nat-e/dotfiles', withRepos([]))).toBe('ghs_3');
   });
 
@@ -488,7 +488,7 @@ describe('the scope of a token', () => {
     'https://github.com/someone/app',
     'https://github.com/nat-e',
   ])('ignores the repo %s of a project', async url => {
-    const workspace: GitHubWorkspace = {...WORKSPACE, repos: [{url, access: 'direct'}]};
+    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'direct'}]};
 
     await expect(getToken(undefined, workspace)).rejects.toThrow(RepoForbiddenError);
     await expect(getToken('nat-e/app', workspace)).rejects.toThrow(RepoForbiddenError);
@@ -563,7 +563,7 @@ describe('the cache', () => {
     await getToken();
     await getToken(undefined, other);
 
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
 
     expect(await getToken()).toBe('ghs_3');
     expect(await getToken(undefined, other)).toBe('ghs_2');
@@ -574,7 +574,7 @@ describe('the cache', () => {
     fetchMock.mockReturnValueOnce(answer.promise);
     const late = getToken();
 
-    app.clearWorkspace('w1');
+    app.clearCredentials('w1');
     const next = getToken();
     answer.resolve(tokenResponse('ghs_late'));
 

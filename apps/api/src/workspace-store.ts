@@ -1,4 +1,4 @@
-import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {randomBytes, randomUUIDv7} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
 import {
@@ -26,8 +26,9 @@ import {
 } from './database.ts';
 import {log} from './log.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {findProject} from './project-store.ts';
+import {findProject, isPreparable} from './project-store.ts';
 import {getOrCreateSettings} from './settings-store.ts';
+import {createToken, hashToken, isSameHash} from './token.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -257,8 +258,8 @@ export async function createWorkspace(
   }
 }
 
-/** Returns the error that keeps the workspaces of a project from starting, or null. */
-function findPause(
+/** Returns the error that keeps the workspaces and prepares of a project from starting, or null. */
+export function findPause(
   settings: {paused: boolean},
   project: {name: string; paused: boolean},
 ): WorkspaceRefusalError | null {
@@ -740,7 +741,7 @@ export function logWorkspaceFailure({
 }
 
 /** Returns a reason that fits a line of a terminal, which control characters could command. */
-function toSingleLine(reason: string): string {
+export function toSingleLine(reason: string): string {
   return reason
     .replaceAll(/[\s\p{Cc}]+/gu, ' ')
     .trim()
@@ -779,16 +780,33 @@ export async function archiveWorkspace(
   );
 }
 
+/** A prepare of a project's copy. */
+export interface PrepareRun {
+  projectId: string;
+  /** Its ID, which is also that of the copy it makes. */
+  runId: string;
+}
+
+/** A prepare that got its slot. */
+export interface StartingPrepare extends PrepareRun {
+  /** Whether it starts from nothing, instead of from the project's current copy. */
+  fresh: boolean;
+}
+
 /**
  * Gives the free slots to the workspaces that have waited longest, which are then `starting`. A
  * workspace that must wait for its size or its project does not hold up the others. Calls `onStarting`
  * for each, with the transaction that changes it.
+ *
+ * Then starts a prepare if one is requested, none runs, and there is still a slot for its size: of the
+ * project whose copy is the oldest. Calls `onPreparing` for it. Without that, no prepare starts.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function fillSlots(
   database: Database,
   onStarting: (transaction: SqlExecutor, workspace: WorkspaceVersion) => Promise<void>,
+  onPreparing?: (transaction: SqlExecutor, prepare: StartingPrepare) => Promise<void>,
 ): Promise<void> {
   const {paused, maxLargeWorkspaces} = await getOrCreateSettings(database);
   if (paused) {
@@ -816,6 +834,12 @@ export async function fillSlots(
       for (const {projectId, project} of active) {
         takeSlot(projectId, project.size);
       }
+      const preparing = await tx.orm.public.Project.where(({preparingRunId}) =>
+        preparingRunId.isNotNull(),
+      )
+        .select('size')
+        .all();
+      largeCount += preparing.filter(({size}) => size === 'large').length;
 
       const queued = await tx.orm.public.Workspace.where({state: 'queued'})
         .select('id', 'version', 'projectId')
@@ -842,8 +866,50 @@ export async function fillSlots(
           await onStarting(sqlExecutor(tx), starting);
         }
       }
+
+      if (onPreparing && preparing.length === 0) {
+        const prepare = await takePrepareSlot(tx, {canBeLarge: largeCount < maxLargeWorkspaces});
+        if (prepare) {
+          await onPreparing(sqlExecutor(tx), prepare);
+        }
+      }
     }),
   );
+}
+
+/** Starts the requested prepare of the project whose copy is the oldest. Returns null without one. */
+async function takePrepareSlot(
+  tx: Transaction,
+  {canBeLarge}: {canBeLarge: boolean},
+): Promise<StartingPrepare | null> {
+  const requested = await tx.orm.public.Project.where({paused: false, preparingRunId: null})
+    .where(({prepareRequest}) => prepareRequest.isNotNull())
+    .select('id', 'size', 'setupCommand', 'prepareRequest')
+    .include('repos', repos => repos.select('id'))
+    .include('services', services => services.select('id'))
+    .orderBy([project => project.preparedAt.asc({nulls: 'first'}), project => project.name.asc()])
+    .all();
+  const next = requested.find(
+    project => isPreparable(project) && (project.size !== 'large' || canBeLarge),
+  );
+  if (!next) {
+    return null;
+  }
+
+  const runId = randomUUIDv7();
+  const {id: projectId, prepareRequest} = next;
+  const count = await tx.orm.public.Project.where({
+    id: projectId,
+    paused: false,
+    preparingRunId: null,
+    prepareRequest,
+  }).updateAndCount({
+    preparingRunId: runId,
+    preparingStartedAt: new Date(),
+    prepareRequest: null,
+  });
+  // The project may have been edited or deleted meanwhile
+  return count > 0 ? {projectId, runId, fresh: prepareRequest === 'fresh'} : null;
 }
 
 /**
@@ -891,7 +957,7 @@ export async function issueToken(
   database: Database,
   {id, version}: WorkspaceVersion,
 ): Promise<string | null> {
-  const token = randomBytes(32).toString('base64url');
+  const token = createToken();
   const count = await database.run(client =>
     client.orm.public.Workspace.where({id, version, state: 'starting'}).updateAndCount({
       tokenHash: hashToken(token),
@@ -933,15 +999,15 @@ export async function authenticateWorkspace(
       )
       .first(),
   );
-  if (!row?.tokenHash || !timingSafeEqual(Buffer.from(row.tokenHash), Buffer.from(hash))) {
+  if (!row || !isSameHash(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);
   if (!state) {
     return null;
   }
-  const {id, version, kind, tokenHash, project} = row;
-  return {id, version, kind, state, tokenHash, repos: project?.repos ?? []};
+  const {id, version, kind, project} = row;
+  return {id, version, kind, state, tokenHash: hash, repos: project?.repos ?? []};
 }
 
 /**
@@ -991,10 +1057,6 @@ export function recordReport(
       return true;
     }),
   );
-}
-
-function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
 }
 
 type WorkspaceKey = {id: string} | {name: string};

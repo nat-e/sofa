@@ -9,6 +9,7 @@ import {
   PodAlreadyExistsError,
   type WorkspaceCluster,
 } from '../src/k8s.ts';
+import type {OnPrepareFailed} from '../src/prepare-store.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -232,13 +233,21 @@ interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
   onSleepActivity?: () => void;
+  onPrepareRevoked?: (runId: string) => void;
+  onPrepareFailed?: OnPrepareFailed;
 }
 
 /** Returns a manager of workspaces in a fake cluster, which runs no jobs until it is started. */
 export function createTestManager(
   database: Database,
   cluster: WorkspaceCluster,
-  {onWorkspaceRevoked, onWorkspaceFailed = () => undefined, onSleepActivity}: ManagerListeners = {},
+  {
+    onWorkspaceRevoked,
+    onWorkspaceFailed = () => undefined,
+    onSleepActivity,
+    onPrepareRevoked,
+    onPrepareFailed = () => undefined,
+  }: ManagerListeners = {},
 ): WorkspaceManager {
   return new WorkspaceManager({
     database,
@@ -247,5 +256,8 @@ export function createTestManager(
     onWorkspaceRevoked,
     onWorkspaceFailed,
     onSleepActivity,
+    prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
+    onPrepareRevoked,
+    onPrepareFailed,
   });
 }

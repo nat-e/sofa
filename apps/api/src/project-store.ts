@@ -20,6 +20,36 @@ export class ProjectHasWorkspacesError extends Error {
   override readonly name = 'ProjectHasWorkspacesError';
 }
 
+/** An error thrown when a project cannot be deleted, because a prepare of its copy runs. */
+export class ProjectPreparingError extends Error {
+  override readonly name = 'ProjectPreparingError';
+}
+
+/** An error thrown when a project has nothing to prepare. */
+export class ProjectNotPreparableError extends Error {
+  override readonly name = 'ProjectNotPreparableError';
+}
+
+/** The columns of a project while no prepare runs. Setting them revokes the token of the last one. */
+export const STOPPED_PREPARE = {
+  preparingRunId: null,
+  preparingStartedAt: null,
+  prepareTokenHash: null,
+} as const;
+
+/** Returns whether a prepared copy of a project would have anything in it. */
+export function isPreparable({
+  repos,
+  services,
+  setupCommand,
+}: {
+  repos: readonly unknown[];
+  services: readonly unknown[];
+  setupCommand: string | null;
+}): boolean {
+  return repos.length > 0 || services.length > 0 || setupCommand !== null;
+}
+
 /**
  * Returns all projects, ordered by name.
  *
@@ -108,36 +138,49 @@ export async function createProject(database: Database, config: ProjectConfig): 
 }
 
 /**
- * Replaces the config of the project with the same name, all or nothing, and returns the project.
- * Returns null if there is none with this name.
+ * Replaces the config of the project with the same name, all or nothing. Ends a prepare that runs, as
+ * it uses the old config. Returns the project, and the prepare this ended or null, or only null if
+ * there is no project with this name.
  *
  * @throws {DatabaseUnavailableError}
  */
-export function replaceProject(database: Database, config: ProjectConfig): Promise<Project | null> {
+export function replaceProject(
+  database: Database,
+  config: ProjectConfig,
+): Promise<{project: Project; endedRunId: string | null} | null> {
   return database.run(client =>
     client.transaction(async tx => {
       // Comes first, as it locks the project: a concurrent replacement waits here
-      const project = await tx.orm.public.Project.where({name: config.name})
-        .select('id')
-        .updateFirst(editableColumns(config));
-      if (!project) {
+      const locked = await tx.orm.public.Project.where({name: config.name})
+        .select('id', 'preparingRunId')
+        .forUpdate()
+        .first();
+      if (!locked) {
         return null;
       }
+      await tx.orm.public.Project.where({id: locked.id}).updateAndCount({
+        ...editableColumns(config),
+        ...STOPPED_PREPARE,
+        ...(isPreparable(config) ? {} : {prepareRequest: null}),
+      });
 
-      const children = {projectId: project.id};
+      const children = {projectId: locked.id};
       await tx.orm.public.Repo.where(children).deleteAndCount();
       await tx.orm.public.Service.where(children).deleteAndCount();
       await tx.orm.public.Preview.where(children).deleteAndCount();
-      await insertChildren(tx, project.id, config);
-      return readProject(tx, config.name);
+      await insertChildren(tx, locked.id, config);
+      const project = await readProject(tx, config.name);
+      return project && {project, endedRunId: locked.preparingRunId};
     }),
   );
 }
 
 /**
- * Deletes a project with its config. Returns whether there was one with this name.
+ * Deletes a project with its config. Returns whether there was one with this name. The reconciler
+ * then deletes its prepared copy.
  *
  * @throws {ProjectHasWorkspacesError} If it has workspaces, removed ones included.
+ * @throws {ProjectPreparingError} If a prepare of its copy runs.
  * @throws {DatabaseUnavailableError}
  */
 export async function deleteProject(database: Database, name: string): Promise<boolean> {
@@ -145,10 +188,23 @@ export async function deleteProject(database: Database, name: string): Promise<b
     return false;
   }
   try {
-    const count = await database.run(client =>
-      client.orm.public.Project.where({name}).deleteAndCount(),
+    return await database.run(client =>
+      client.transaction(async tx => {
+        // Locked, so that no prepare starts meanwhile
+        const project = await tx.orm.public.Project.where({name})
+          .select('id', 'preparingRunId')
+          .forUpdate()
+          .first();
+        if (!project) {
+          return false;
+        }
+        if (project.preparingRunId !== null) {
+          throw new ProjectPreparingError(`A prepare of project ${name} is running`);
+        }
+        await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
+        return true;
+      }),
     );
-    return count > 0;
   } catch (error) {
     if (SqlQueryError.is(error) && error.sqlState === RESTRICT_VIOLATION) {
       throw new ProjectHasWorkspacesError(`Project ${name} has workspaces`, {cause: error});

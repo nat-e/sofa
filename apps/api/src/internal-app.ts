@@ -11,10 +11,13 @@ import type {Database} from './database.ts';
 import {
   GitHubApiError,
   type GitHubApp,
+  type GitHubUser,
   InvalidRepoPathError,
+  prepareUser,
   RepoForbiddenError,
 } from './github.ts';
 import {log} from './log.ts';
+import {authenticatePrepare} from './prepare-store.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import type {WorkspaceSyncCoordinator} from './sync.ts';
 import {
@@ -39,14 +42,47 @@ interface InternalAppOptions {
   syncs: WorkspaceSyncCoordinator;
 }
 
-/** Returns the app that only workspaces' pods reach, each with its own token. */
+/** Returns the app that only the pods of workspaces and prepares reach, each with its own token. */
 export function createInternalApp({database, github, syncs}: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
+  // Comes before the check of all other routes, which only workspaces pass
+  routes.post('/git-credential', async c => {
+    const token = bearerToken(c);
+    const user = token === null ? null : await findGitHubUser(database, token);
+    if (!user) {
+      return unauthorized(c);
+    }
+    if (!github) {
+      return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
+    }
+    const body = await readBody(c, GitCredentialRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid credential request', body.errors);
+    }
+
+    try {
+      return c.json(await github.getCredential(user, body.value));
+    } catch (error) {
+      if (error instanceof InvalidRepoPathError) {
+        const details = [{path: 'path', message: error.message}];
+        return invalidBody(c, 'Invalid credential request', details);
+      }
+      if (error instanceof RepoForbiddenError) {
+        return c.json(errorEnvelope('FORBIDDEN', error.message), 403);
+      }
+      if (error instanceof GitHubApiError) {
+        log.error('No token from GitHub', {userId: user.id, error});
+        return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
+      }
+      throw error;
+    }
+  });
+
   routes.use(
     defineMiddleware<WorkspaceEnv>(async (c, next) => {
-      const token = /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
-      const workspace = token ? await authenticateWorkspace(database, token) : null;
+      const token = bearerToken(c);
+      const workspace = token === null ? null : await authenticateWorkspace(database, token);
       if (!workspace) {
         return unauthorized(c);
       }
@@ -83,34 +119,6 @@ export function createInternalApp({database, github, syncs}: InternalAppOptions)
     }
   });
 
-  routes.post('/git-credential', async c => {
-    if (!github) {
-      return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
-    }
-    const body = await readBody(c, GitCredentialRequestSchema);
-    if (!body.ok) {
-      return invalidBody(c, 'Invalid credential request', body.errors);
-    }
-
-    const workspace = c.get('workspace');
-    try {
-      return c.json(await github.getCredential(workspace, body.value));
-    } catch (error) {
-      if (error instanceof InvalidRepoPathError) {
-        const details = [{path: 'path', message: error.message}];
-        return invalidBody(c, 'Invalid credential request', details);
-      }
-      if (error instanceof RepoForbiddenError) {
-        return c.json(errorEnvelope('FORBIDDEN', error.message), 403);
-      }
-      if (error instanceof GitHubApiError) {
-        log.error('No token from GitHub', {workspaceId: workspace.id, error});
-        return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
-      }
-      throw error;
-    }
-  });
-
   routes.get('/commands', async c => {
     const workspace = c.get('workspace');
     const command = await syncs.nextCommand(workspace.id, c.req.raw.signal);
@@ -140,6 +148,20 @@ export function createInternalApp({database, github, syncs}: InternalAppOptions)
   return app;
 }
 
+function bearerToken(c: Context): string | null {
+  return /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? null;
+}
+
+/** Returns the workspace or else the prepare that a token belongs to, or null for neither. */
+async function findGitHubUser(database: Database, token: string): Promise<GitHubUser | null> {
+  const workspace = await authenticateWorkspace(database, token);
+  if (workspace) {
+    return workspace;
+  }
+  const prepare = await authenticatePrepare(database, token);
+  return prepare && prepareUser(prepare.runId, prepare.repos);
+}
+
 function unauthorized(c: Context) {
-  return c.json(errorEnvelope('UNAUTHORIZED', 'Unknown or revoked workspace token'), 401);
+  return c.json(errorEnvelope('UNAUTHORIZED', 'Unknown or revoked token'), 401);
 }

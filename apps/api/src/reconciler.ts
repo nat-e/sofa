@@ -2,6 +2,8 @@ import {ADVISORY_LOCKS, type Database} from './database.ts';
 import {
   type ClusterContainerStatus,
   type ClusterPod,
+  type ClusterPreparePod,
+  type ClusterPreparePvc,
   type ClusterPvc,
   type ClusterResource,
   cannotStart,
@@ -10,7 +12,19 @@ import {
   type WorkspaceCluster,
 } from './k8s.ts';
 import {log} from './log.ts';
-import {INIT_CONTAINER_NAME, WORKSPACE_CONTAINER_NAME} from './workspace-manifests.ts';
+import {judgePrepare} from './prepare-outcome.ts';
+import {
+  completePrepare,
+  failPrepare,
+  listPrepares,
+  type OnPrepareFailed,
+  type ProjectPrepares,
+} from './prepare-store.ts';
+import {
+  INIT_CONTAINER_NAME,
+  prepareResourceName,
+  WORKSPACE_CONTAINER_NAME,
+} from './workspace-manifests.ts';
 import {
   completeSleepingWorkspace,
   type FailableWorkspace,
@@ -32,6 +46,8 @@ const POD_CREATION_TIMEOUT_MS = 180_000;
 const READY_TIMEOUT_MS = 300_000;
 /** The age from which a resource without a workspace is deleted. */
 const UNKNOWN_RESOURCE_GRACE_MS = 60_000;
+/** The time that the copies of all prepares stay after a new one has replaced another. */
+const REPLACED_COPY_GRACE_MS = 60_000;
 /** The longest time between two passes while a workspace is `sleeping`. */
 const SLEEP_POLL_INTERVAL_MS = 3_000;
 /** The time a `sleeping` workspace must not have changed for the lack of a pod to end its sleep. */
@@ -48,6 +64,10 @@ interface ReconcilerOptions {
   onWorkspaceFailed: OnWorkspaceFailed;
   /** The callback invoked when the token of a workspace that falls asleep stops working. */
   onWorkspaceRevoked: (workspaceId: string) => void;
+  /** The callback invoked when the token of a prepare that ended stops working. */
+  onPrepareRevoked: (runId: string) => void;
+  /** The listener for each prepare that a pass finds failed. */
+  onPrepareFailed: OnPrepareFailed;
   /** The listener for each pass that freed slots, or that queued a workspace. */
   onSlotsFreed: () => Promise<void>;
   /** The time between the end of a pass and the next one, unless a workspace is `sleeping`. */
@@ -57,9 +77,10 @@ interface ReconcilerOptions {
 }
 
 /**
- * A loop that compares the workspaces with their pods and volumes in the cluster. It fails the
- * workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to sleep, ends
- * their sleep once their pod is gone, and deletes the pods and volumes that no workspace needs.
+ * A loop that compares the workspaces and prepares with their pods and volumes in the cluster. It
+ * fails the workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to
+ * sleep, and ends their sleep once their pod is gone. It ends each prepare, whose copy new workspaces
+ * then clone if it succeeded. It deletes the pods and volumes that nothing needs.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
@@ -156,14 +177,20 @@ export class Reconciler {
     // In this order: a workspace is stored before its pod and volume are created, so those that are
     // listed without one are orphans
     const listedAt = Date.now();
-    const [pods, pvcs] = await Promise.all([cluster.listPods(), cluster.listPvcs()]);
+    const [pods, pvcs, preparePods, preparePvcs] = await Promise.all([
+      cluster.listPods(),
+      cluster.listPvcs(),
+      cluster.listPreparePods(),
+      cluster.listPreparePvcs(),
+    ]);
     const workspaces = new Map(
       (await listWorkspaceVersions(database)).map(workspace => [workspace.id, workspace]),
     );
     const isUnknownAndRecent = ({workspaceId, createdAt}: ClusterPod | ClusterPvc) =>
       !workspaces.has(workspaceId) && listedAt - createdAt.getTime() < UNKNOWN_RESOURCE_GRACE_MS;
 
-    const hasFreedSlots = await this.updateWorkspaces(workspaces, pods, listedAt);
+    const hasStoppedWorkspaces = await this.updateWorkspaces(workspaces, pods, listedAt);
+    const endedPrepares = await this.updatePrepares(preparePods, preparePvcs, listedAt);
 
     await this.deleteOrphans(
       pods.filter(
@@ -171,16 +198,26 @@ export class Reconciler {
           !isPodOfWorkspace(workspaces.get(pod.workspaceId), pod.startVersion) &&
           !isUnknownAndRecent(pod),
       ),
-      (name, options) => cluster.deletePod(name, options),
+      ({name}, options) => cluster.deletePod(name, options),
     );
     await this.deleteOrphans(
       pvcs.filter(
         pvc => !keepsVolume(workspaces.get(pvc.workspaceId)?.state) && !isUnknownAndRecent(pvc),
       ),
-      (name, options) => cluster.deletePvc(name, options),
+      ({name}, options) => cluster.deletePvc(name, options),
     );
+    // This pass has asked for the deletion of what the ended ones leave
+    const hasEnded = ({runId}: {runId: string}) =>
+      endedPrepares.some(prepare => prepare.runId === runId);
+    await this.deleteUnusedPrepares({
+      preparePods: preparePods.filter(pod => !hasEnded(pod)),
+      preparePvcs: preparePvcs.filter(pvc => !hasEnded(pvc)),
+      usedClaims: new Set([...pods, ...preparePods].flatMap(({pvcClaimNames}) => pvcClaimNames)),
+      replacedRunIds: endedPrepares.map(({replacedRunId}) => replacedRunId),
+      listedAt,
+    });
 
-    if (hasFreedSlots) {
+    if (hasStoppedWorkspaces || endedPrepares.length > 0) {
       await onSlotsFreed();
     }
   }
@@ -274,15 +311,105 @@ export class Reconciler {
     return false;
   }
 
+  /**
+   * Ends the prepares that succeeded or failed, and deletes what is no longer needed of them. Returns
+   * those that it ended.
+   */
+  private async updatePrepares(
+    pods: ClusterPreparePod[],
+    pvcs: ClusterPreparePvc[],
+    listedAt: number,
+  ): Promise<EndedPrepare[]> {
+    const {database, cluster, onPrepareFailed, onPrepareRevoked} = this.options;
+    const endedPrepares: EndedPrepare[] = [];
+
+    for (const {projectId, preparing} of await listPrepares(database)) {
+      if (this.isStopped) {
+        break;
+      }
+      if (!preparing) {
+        continue;
+      }
+      const {runId, startedAt} = preparing;
+      const run = {projectId, runId};
+      const pod = pods.find(candidate => candidate.runId === runId) ?? null;
+      const outcome = judgePrepare(pod, listedAt - startedAt.getTime());
+      if (outcome.state === 'running') {
+        continue;
+      }
+
+      const ended =
+        outcome.state === 'succeeded'
+          ? await completePrepare(database, run)
+          : (await failPrepare(database, run, outcome.reason, onPrepareFailed)) && {
+              replacedRunId: null,
+            };
+      // The project may have been edited meanwhile, which ends the prepare too
+      if (!ended) {
+        continue;
+      }
+
+      endedPrepares.push({runId, replacedRunId: ended.replacedRunId});
+      onPrepareRevoked(runId);
+      if (pod) {
+        await this.deleteResource(pod, (_pod, options) => cluster.deletePreparePod(runId, options));
+      }
+      const pvc = pvcs.find(candidate => candidate.runId === runId);
+      if (pvc && outcome.state === 'failed') {
+        await this.deleteResource(pvc, (_pvc, options) => cluster.deletePreparePvc(runId, options));
+      }
+    }
+    return endedPrepares;
+  }
+
+  /** Deletes the pods of prepares that ended, and the copies that nothing clones or uses anymore. */
+  private async deleteUnusedPrepares({
+    preparePods,
+    preparePvcs,
+    usedClaims,
+    replacedRunIds,
+    listedAt,
+  }: PrepareResources): Promise<void> {
+    const {database, cluster} = this.options;
+    // Read again, for the copies that this pass replaced
+    const prepares = await listPrepares(database);
+    const isOld = ({createdAt}: ClusterResource) =>
+      listedAt - createdAt.getTime() >= UNKNOWN_RESOURCE_GRACE_MS;
+
+    const runningIds = new Set(prepares.map(({preparing}) => preparing?.runId));
+    await this.deleteOrphans(
+      preparePods.filter(pod => !runningIds.has(pod.runId) && isOld(pod)),
+      ({runId}, options) => cluster.deletePreparePod(runId, options),
+    );
+
+    // A start may have read which copy to clone just before another one replaced it, and only then
+    // create its pod
+    if (prepares.some(project => wasReplacedSince(project, listedAt - REPLACED_COPY_GRACE_MS))) {
+      return;
+    }
+    const neededRunIds = [
+      ...prepares.flatMap(({preparedRunId, preparing}) => [preparedRunId, preparing?.runId]),
+      ...replacedRunIds,
+    ];
+    const neededClaims = new Set([
+      ...usedClaims,
+      ...neededRunIds.flatMap(runId => (runId ? [prepareResourceName(runId)] : [])),
+    ]);
+    await this.deleteOrphans(
+      preparePvcs.filter(pvc => !neededClaims.has(pvc.name) && isOld(pvc)),
+      ({runId}, options) => cluster.deletePreparePvc(runId, options),
+    );
+  }
+
   private async deletePod(pod: ClusterPod): Promise<void> {
-    await this.deleteResource(pod, (name, options) =>
+    await this.deleteResource(pod, ({name}, options) =>
       this.options.cluster.deletePod(name, options),
     );
   }
 
-  private async deleteOrphans(
-    resources: ClusterResource[],
-    deleteByName: DeleteByName,
+  private async deleteOrphans<Resource extends ClusterResource>(
+    resources: Resource[],
+    requestDeletion: RequestDeletion<Resource>,
   ): Promise<void> {
     for (const resource of resources) {
       if (this.isStopped) {
@@ -290,25 +417,53 @@ export class Reconciler {
       }
       if (resource.deletionTimestamp === null) {
         log.info('Deleting an orphan', {name: resource.name, uid: resource.uid});
-        await this.deleteResource(resource, deleteByName);
+        await this.deleteResource(resource, requestDeletion);
       }
     }
   }
 
   /** Deletes this very resource, never one that replaced it. Only logs a failure. */
-  private async deleteResource(
-    {name, uid}: ClusterResource,
-    deleteByName: DeleteByName,
+  private async deleteResource<Resource extends ClusterResource>(
+    resource: Resource,
+    requestDeletion: RequestDeletion<Resource>,
   ): Promise<void> {
+    const {name, uid} = resource;
     try {
-      await deleteByName(name, {uid, timeoutMs: DELETE_TIMEOUT_MS});
+      await requestDeletion(resource, {uid, timeoutMs: DELETE_TIMEOUT_MS});
     } catch (error) {
       log.warn('Resource not deleted yet', {name, uid, error});
     }
   }
 }
 
-type DeleteByName = (name: string, options: DeleteResourceOptions) => Promise<void>;
+/** The method of the cluster that deletes a kind of resource. */
+type RequestDeletion<Resource> = (
+  resource: Resource,
+  options: DeleteResourceOptions,
+) => Promise<void>;
+
+/** A prepare that a pass ended. */
+interface EndedPrepare {
+  runId: string;
+  /** The prepare whose copy it replaced, or null if it failed or there was none. */
+  replacedRunId: string | null;
+}
+
+/** What a pass knows about the pods and copies of prepares. */
+interface PrepareResources {
+  preparePods: ClusterPreparePod[];
+  preparePvcs: ClusterPreparePvc[];
+  /** The names of the volume claims that any pod uses. */
+  usedClaims: Set<string>;
+  /** The prepares whose copies this pass replaced. */
+  replacedRunIds: Array<string | null>;
+  listedAt: number;
+}
+
+/** Returns whether a project got a new copy since `cutoff`, in milliseconds since 1970. */
+function wasReplacedSince({preparedAt}: ProjectPrepares, cutoff: number): boolean {
+  return preparedAt !== null && preparedAt.getTime() > cutoff;
+}
 
 /** Returns why a workspace without a pod failed, or null if its pod can still appear. */
 function findMissingPodFailure(state: FailableState, unchangedMs: number): string | null {

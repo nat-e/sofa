@@ -1,5 +1,8 @@
 import {
   type CreateWorkspaceRequest,
+  type PrepareProjectRequest,
+  type Project,
+  type ProjectConfig,
   WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceConnectResponse,
@@ -7,7 +10,7 @@ import {
   type WorkspaceState,
 } from '@sofa/contract';
 import {type JobWithMetadata, PgBoss} from 'pg-boss';
-import type {Database} from './database.ts';
+import type {Database, SqlExecutor} from './database.ts';
 import {
   type ClusterPod,
   ClusterRefusedError,
@@ -15,10 +18,21 @@ import {
   type WorkspaceCluster,
 } from './k8s.ts';
 import {log} from './log.ts';
-import {findProject} from './project-store.ts';
+import {
+  authenticatePrepare,
+  failPrepare,
+  findPrepareInput,
+  issuePrepareToken,
+  type OnPrepareFailed,
+  requestNightlyPrepares,
+  requestPrepare,
+} from './prepare-store.ts';
+import {findProject, replaceProject} from './project-store.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
+  buildPreparePod,
+  buildPreparePvc,
   buildPvc,
   resourceName,
   WORKSPACE_CONTAINER_NAME,
@@ -39,7 +53,9 @@ import {
   keepsVolume,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
+  type PrepareRun,
   retryWorkspace,
+  type StartingPrepare,
   sleepWorkspace,
   WorkspaceRefusalError,
   type WorkspaceVersion,
@@ -52,6 +68,10 @@ const SCHEDULE_QUEUE = 'workspace.schedule';
 const START_QUEUE = 'workspace.start';
 /** The queue of jobs that delete what Kubernetes did not delete at once. */
 const CLEANUP_QUEUE = 'workspace.cleanup';
+/** The queue of the job that requests a prepare of every project, each night. */
+const NIGHTLY_PREPARE_QUEUE = 'project.prepare-nightly';
+/** The queue of jobs that create the volume and pod of a prepare that got a slot. */
+const PREPARE_START_QUEUE = 'project.prepare-start';
 
 /** The time a request waits for Kubernetes. A deletion that takes longer is left to `CLEANUP_QUEUE`. */
 const INLINE_TIMEOUT_MS = 2_000;
@@ -61,6 +81,16 @@ const STOP_TIMEOUT_MS = 20_000;
 
 const WORK_OPTIONS = {pollingIntervalSeconds: 0.5};
 
+/** The retries of a job that starts a pod. */
+const START_OPTIONS = {
+  // At least 75 seconds of retries, as an old pod can take 30 to stop
+  retryLimit: 4,
+  retryDelay: 5,
+  retryBackoff: true,
+  // More than an attempt can take, so that two never overlap
+  expireInSeconds: 60,
+};
+
 /** An error thrown when the pod of a running workspace cannot be reached now, or Sofa is restarting. */
 export class WorkspaceUnreachableError extends Error {
   override readonly name = 'WorkspaceUnreachableError';
@@ -68,6 +98,14 @@ export class WorkspaceUnreachableError extends Error {
 
 interface CleanupJob {
   workspaceId: string;
+}
+
+/** The time at which all projects are prepared. */
+export interface PrepareSchedule {
+  /** A cron expression, such as `0 3 * * *`. */
+  cron: string;
+  /** The IANA name of its time zone, such as `UTC`. */
+  timezone: string;
 }
 
 interface WorkspaceManagerOptions {
@@ -80,11 +118,17 @@ interface WorkspaceManagerOptions {
   onWorkspaceFailed: OnWorkspaceFailed;
   /** The callback invoked when a workspace begins to sleep, or must wake once it has. */
   onSleepActivity?: () => void;
+  prepareSchedule: PrepareSchedule;
+  /** The callback invoked when the token of a prepare stops working. */
+  onPrepareRevoked?: (runId: string) => void;
+  /** The listener for each prepare that cannot start. */
+  onPrepareFailed: OnPrepareFailed;
 }
 
 /**
- * The manager that creates, starts, wakes, retries and removes workspaces, and puts them to sleep. Slow or repeatable work runs in
- * jobs, which survive a restart of the API.
+ * The manager that creates, starts, wakes, retries and removes workspaces, puts them to sleep, and
+ * starts the prepares of the copies they clone. Slow or repeatable work runs in jobs, which survive a
+ * restart of the API.
  */
 export class WorkspaceManager {
   private readonly database: Database;
@@ -93,6 +137,9 @@ export class WorkspaceManager {
   private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly onWorkspaceFailed: OnWorkspaceFailed;
   private readonly onSleepActivity: () => void;
+  private readonly prepareSchedule: PrepareSchedule;
+  private readonly onPrepareRevoked: (runId: string) => void;
+  private readonly onPrepareFailed: OnPrepareFailed;
   private readonly boss: PgBoss;
   private hasStarted = false;
 
@@ -103,6 +150,9 @@ export class WorkspaceManager {
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
     onSleepActivity = () => undefined,
+    prepareSchedule,
+    onPrepareRevoked = () => undefined,
+    onPrepareFailed,
   }: WorkspaceManagerOptions) {
     this.database = database;
     this.cluster = cluster;
@@ -110,6 +160,9 @@ export class WorkspaceManager {
     this.onWorkspaceRevoked = onWorkspaceRevoked;
     this.onWorkspaceFailed = onWorkspaceFailed;
     this.onSleepActivity = onSleepActivity;
+    this.prepareSchedule = prepareSchedule;
+    this.onPrepareRevoked = onPrepareRevoked;
+    this.onPrepareFailed = onPrepareFailed;
 
     this.boss = new PgBoss({connectionString: database.url, schema: 'pgboss', max: 4});
     // Without a listener, a lost connection would crash Node
@@ -137,7 +190,10 @@ export class WorkspaceManager {
     for (const queue of [SCHEDULE_QUEUE, CLEANUP_QUEUE]) {
       await this.boss.createQueue(queue, {policy: 'stately'});
     }
-    await this.boss.createQueue(START_QUEUE, {policy: 'exclusive'});
+    for (const queue of [START_QUEUE, PREPARE_START_QUEUE]) {
+      await this.boss.createQueue(queue, {policy: 'exclusive'});
+    }
+    await this.boss.createQueue(NIGHTLY_PREPARE_QUEUE, {policy: 'singleton'});
 
     await this.boss.work(SCHEDULE_QUEUE, {...WORK_OPTIONS, localConcurrency: 1}, () =>
       this.scheduleWorkspaces(),
@@ -156,9 +212,27 @@ export class WorkspaceManager {
         await this.deleteResources(data.workspaceId);
       }
     });
+    await this.boss.work(NIGHTLY_PREPARE_QUEUE, WORK_OPTIONS, async () => {
+      await requestNightlyPrepares(this.database);
+      await this.requestSchedule();
+    });
+    await this.boss.work(
+      PREPARE_START_QUEUE,
+      {...WORK_OPTIONS, includeMetadata: true},
+      async (jobs: Array<JobWithMetadata<StartingPrepare>>) => {
+        for (const {data, retryCount, retryLimit} of jobs) {
+          await this.startPrepare(data, retryCount >= retryLimit);
+        }
+      },
+    );
 
     // Every minute too, for a limit that was raised or a pause that ended
     await this.boss.schedule(SCHEDULE_QUEUE, '* * * * *', null, {singletonKey: 'tick'});
+    const {cron, timezone} = this.prepareSchedule;
+    await this.boss.schedule(NIGHTLY_PREPARE_QUEUE, cron, null, {
+      tz: timezone,
+      singletonKey: 'nightly',
+    });
     await this.requestSchedule();
     this.hasStarted = true;
   }
@@ -284,6 +358,37 @@ export class WorkspaceManager {
   }
 
   /**
+   * Requests a prepare of a project's copy, which starts when there is a slot for it. Returns the
+   * project, or null if there is none with this name.
+   *
+   * @throws {WorkspaceRefusalError} If Sofa or the project is paused.
+   * @throws {ProjectNotPreparableError} If a copy of the project would be empty.
+   * @throws {DatabaseUnavailableError}
+   */
+  async prepareProject(name: string, request: PrepareProjectRequest): Promise<Project | null> {
+    const project = await requestPrepare(this.database, name, request);
+    if (project) {
+      await this.requestSchedule();
+    }
+    return project;
+  }
+
+  /**
+   * Replaces the config of the project with the same name, and ends a prepare that uses the old one:
+   * the reconciler deletes its pod. Returns the project, or null if there is none with this name.
+   *
+   * @throws {DatabaseUnavailableError}
+   */
+  async replaceProject(config: ProjectConfig): Promise<Project | null> {
+    const result = await replaceProject(this.database, config);
+    if (result && result.endedRunId !== null) {
+      this.onPrepareRevoked(result.endedRunId);
+      await this.requestSchedule();
+    }
+    return result?.project ?? null;
+  }
+
+  /**
    * Returns the address and host key of a workspace's SSH server, or null if there is no workspace
    * with this ID or name.
    *
@@ -331,19 +436,22 @@ export class WorkspaceManager {
   }
 
   private async scheduleWorkspaces(): Promise<void> {
-    await fillSlots(this.database, async (transaction, workspace) => {
+    const onStarting = async (transaction: SqlExecutor, workspace: WorkspaceVersion) => {
       await this.boss.send(START_QUEUE, workspace, {
         db: transaction,
         // A job of an earlier version, which may still wait to try again, must not hold this one back
         singletonKey: `${workspace.id}:${workspace.version}`,
-        // At least 75 seconds of retries, as an old pod can take 30 to stop
-        retryLimit: 4,
-        retryDelay: 5,
-        retryBackoff: true,
-        // More than an attempt can take, so that two never overlap
-        expireInSeconds: 60,
+        ...START_OPTIONS,
       });
-    });
+    };
+    const onPreparing = async (transaction: SqlExecutor, prepare: StartingPrepare) => {
+      await this.boss.send(PREPARE_START_QUEUE, prepare, {
+        db: transaction,
+        singletonKey: prepare.runId,
+        ...START_OPTIONS,
+      });
+    };
+    await fillSlots(this.database, onStarting, onPreparing);
   }
 
   /**
@@ -354,9 +462,7 @@ export class WorkspaceManager {
     try {
       await this.createResources(version);
     } catch (error) {
-      const isPermanent =
-        error instanceof ClusterRefusedError || error instanceof BootConfigTooLargeError;
-      if (!(error instanceof Error) || !(isPermanent || isLastAttempt)) {
+      if (!(error instanceof Error) || !(isPermanent(error) || isLastAttempt)) {
         throw error;
       }
       log.warn('Workspace could not start', {workspaceId: version.id, error});
@@ -412,6 +518,86 @@ export class WorkspaceManager {
     }
   }
 
+  /**
+   * Creates the volume and pod of a prepare. An error makes the job try again, unless this is its last
+   * attempt or Kubernetes would refuse again: the prepare then fails.
+   */
+  private async startPrepare(prepare: StartingPrepare, isLastAttempt: boolean): Promise<void> {
+    const {projectId, runId} = prepare;
+    try {
+      await this.createPrepareResources(prepare);
+    } catch (error) {
+      if (!(error instanceof Error) || !(isPermanent(error) || isLastAttempt)) {
+        throw error;
+      }
+      log.warn('Prepare could not start', {projectId, runId, error});
+      const {database, onPrepareFailed} = this;
+      if (await failPrepare(database, prepare, error.message, onPrepareFailed)) {
+        this.onPrepareRevoked(runId);
+        await this.deletePrepareResources(runId);
+        await this.requestSchedule();
+      }
+    }
+  }
+
+  private async createPrepareResources(prepare: StartingPrepare): Promise<void> {
+    const {runId, fresh} = prepare;
+    const input = await findPrepareInput(this.database, prepare);
+    if (!input) {
+      return;
+    }
+    if (input.hasToken) {
+      // A pod that an earlier attempt created works, as nothing has replaced its token
+      const pod = await this.cluster.getPreparePod(runId);
+      if (pod?.deletionTimestamp === null) {
+        return;
+      }
+    }
+    const token = await issuePrepareToken(this.database, prepare);
+    if (token === null) {
+      return;
+    }
+
+    const {project} = input;
+    const start = {runId, token, preparedRunId: fresh ? null : input.preparedRunId};
+    const pod = buildPreparePod(project, start, this.runtime);
+    await this.cluster.createPvc(buildPreparePvc(project, runId, this.runtime));
+    try {
+      await this.cluster.createPod(pod);
+    } catch (error) {
+      if (error instanceof PodAlreadyExistsError) {
+        await this.deleteOutdatedPreparePod(prepare, token);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Deletes the pod of a prepare that has another token than this one, for the next attempt to
+   * replace it. Kubernetes may create a pod after the request for it has timed out.
+   */
+  private async deleteOutdatedPreparePod({runId}: PrepareRun, token: string): Promise<void> {
+    const pod = await this.cluster.getPreparePod(runId);
+    // Read after the pod: if the token still works, no other attempt has created that pod since
+    const current = await authenticatePrepare(this.database, token);
+    if (pod && current) {
+      await this.cluster.deletePreparePod(runId, {uid: pod.uid});
+    }
+  }
+
+  /** Deletes what a prepare that failed created. The reconciler does it later if this fails. */
+  private async deletePrepareResources(runId: string): Promise<void> {
+    const options = {timeoutMs: INLINE_TIMEOUT_MS};
+    try {
+      await Promise.all([
+        this.cluster.deletePreparePod(runId, options),
+        this.cluster.deletePreparePvc(runId, options),
+      ]);
+    } catch (error) {
+      log.warn('Prepare not deleted yet', {runId, error});
+    }
+  }
+
   /** Deletes what a start created for a workspace that failed, or was removed meanwhile. */
   private async deleteIfStopped(workspaceId: string): Promise<void> {
     const workspace = await findWorkspace(this.database, workspaceId);
@@ -453,6 +639,11 @@ export class WorkspaceManager {
     }
     await Promise.all(deletions);
   }
+}
+
+/** Returns whether another attempt to create a pod would fail with the same error. */
+function isPermanent(error: Error): boolean {
+  return error instanceof ClusterRefusedError || error instanceof BootConfigTooLargeError;
 }
 
 /** Returns whether a pod stays and its workspace container runs, whatever its services do. */

@@ -62,6 +62,8 @@ beforeEach(async () => {
     cluster,
     onWorkspaceFailed: () => undefined,
     onWorkspaceRevoked,
+    onPrepareRevoked: () => undefined,
+    onPrepareFailed: () => undefined,
     onSlotsFreed: () => manager.requestSchedule(),
     intervalMs: 30 * SECOND,
     idleSleepMs: IDLE_SLEEP_MS,

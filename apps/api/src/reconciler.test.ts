@@ -59,6 +59,8 @@ function createReconciler(intervalMs = 30 * SECOND): Reconciler {
     cluster,
     onWorkspaceFailed,
     onWorkspaceRevoked: () => undefined,
+    onPrepareRevoked: () => undefined,
+    onPrepareFailed: () => undefined,
     onSlotsFreed,
     intervalMs,
     idleSleepMs: 30 * MINUTE,

@@ -4,10 +4,11 @@ import type {Hono} from 'hono';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createGitHubApp} from './github.ts';
+import {createGitHubApp, prepareUser} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {logPrepareFailure} from './prepare-store.ts';
 import {createPrivateApp} from './private-app.ts';
 import {Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
@@ -32,6 +33,8 @@ const {
   SOFA_GATEWAY_SSH_PUBLIC_KEY,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
+  SOFA_PREPARE_CRON = '0 3 * * *',
+  SOFA_PREPARE_TIMEZONE = 'UTC',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -86,8 +89,13 @@ const syncs = new WorkspaceSyncCoordinator();
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
-  github?.clearWorkspace(workspaceId);
+  github?.clearCredentials(workspaceId);
   syncs.revokeWorkspace(workspaceId);
+}
+
+/** Forgets the GitHub tokens of a prepare's pod, whose own token stopped working. */
+function onPrepareRevoked(runId: string): void {
+  github?.clearCredentials(prepareUser(runId).id);
 }
 
 const onWorkspaceFailed: OnWorkspaceFailed = event => {
@@ -111,12 +119,17 @@ const workspaces = new WorkspaceManager({
   onSleepActivity() {
     reconciler.onSleepActivity();
   },
+  prepareSchedule: {cron: SOFA_PREPARE_CRON, timezone: SOFA_PREPARE_TIMEZONE},
+  onPrepareRevoked,
+  onPrepareFailed: logPrepareFailure,
 });
 const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
   onWorkspaceRevoked,
+  onPrepareRevoked,
+  onPrepareFailed: logPrepareFailure,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseInterval(SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),

@@ -1,4 +1,8 @@
-import {ProjectConfigSchema, type ProjectListResponse} from '@sofa/contract';
+import {
+  PrepareProjectRequestSchema,
+  ProjectConfigSchema,
+  type ProjectListResponse,
+} from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
@@ -9,12 +13,15 @@ import {
   listProjects,
   ProjectAlreadyExistsError,
   ProjectHasWorkspacesError,
-  replaceProject,
+  ProjectNotPreparableError,
+  ProjectPreparingError,
 } from './project-store.ts';
 import {invalidBody, readBody} from './request-body.ts';
+import type {WorkspaceManager} from './workspace-manager.ts';
+import {WorkspaceRefusalError} from './workspace-store.ts';
 
-/** Returns the routes that list, read, create, replace and delete projects. */
-export function createProjectRoutes(database: Database): Hono {
+/** Returns the routes that list, read, create, replace, prepare and delete projects. */
+export function createProjectRoutes(database: Database, workspaces: WorkspaceManager): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
@@ -59,8 +66,19 @@ export function createProjectRoutes(database: Database): Hono {
       ]);
     }
 
-    const project = await replaceProject(database, body.value);
+    const project = await workspaces.replaceProject(body.value);
     return project ? c.json(project) : projectNotFound(c, name);
+  });
+
+  app.post('/:name/prepare', async c => {
+    const name = c.req.param('name');
+    const body = await readBody(c, PrepareProjectRequestSchema, {emptyValue: {}});
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid prepare request', body.errors);
+    }
+
+    const project = await workspaces.prepareProject(name, body.value);
+    return project ? c.json(project, 202) : projectNotFound(c, name);
   });
 
   app.delete('/:name', async c => {
@@ -79,6 +97,15 @@ function refusalCode(error: Error): ApiErrorCode | null {
   }
   if (error instanceof ProjectHasWorkspacesError) {
     return 'PROJECT_HAS_WORKSPACES';
+  }
+  if (error instanceof ProjectPreparingError) {
+    return 'PROJECT_PREPARING';
+  }
+  if (error instanceof ProjectNotPreparableError) {
+    return 'PROJECT_NOT_PREPARABLE';
+  }
+  if (error instanceof WorkspaceRefusalError) {
+    return error.code;
   }
   return null;
 }
