@@ -11,8 +11,20 @@ import {
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {containerStatus, createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {
+  containerStatus,
+  createTestManager,
+  FakeCluster,
+  type TestManager,
+} from '../test/fake-cluster.ts';
+import {
+  NO_LISTENERS,
+  PREVIEW_TOKEN,
+  PROJECT,
+  PUBLIC_KEY,
+  RUNTIME,
+  WORKSPACE,
+} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -21,7 +33,6 @@ import {type ClusterPod, ClusterRefusedError} from './k8s.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
   fillSlots,
@@ -41,7 +52,7 @@ const LIFE = ProjectConfigSchema.parse({name: 'life'});
 let database: Database;
 let sql: Client;
 let cluster: FakeCluster;
-let manager: WorkspaceManager;
+let manager: TestManager;
 let app: Hono;
 let internalApp: Hono;
 
@@ -55,10 +66,12 @@ beforeEach(async () => {
     database,
     syncs: new WorkspaceSyncCoordinator(),
     workspaces: manager,
+    schedules: manager.schedules,
     version: 'dev',
   });
   internalApp = createInternalApp({
     database,
+    workspaces: manager,
     syncs: new WorkspaceSyncCoordinator(),
     github: null,
   });
@@ -347,6 +360,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
   app = createPrivateApp({
     database: unreachable,
     workspaces: manager,
+    schedules: manager.schedules,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });
@@ -387,7 +401,7 @@ describe('the prepared copy of a project', () => {
     // It failed before it ran, so its volume may still lack the copy
     const {rows} = await sql.query('SELECT version FROM "Workspace"');
     const failable = {id, version: rows[0].version, state: 'starting'} as const;
-    await markWorkspaceFailed(database, failable, 'Failed', () => undefined);
+    await markWorkspaceFailed(database, failable, 'Failed', NO_LISTENERS);
     cluster.losePod(`ws-${id}`);
     await manager.retry('taxes');
     const secondToken = await waitForToken('taxes');
@@ -804,7 +818,7 @@ describe('GET /v1/workspaces/:idOrName/connect', () => {
     expect(await storedKeys()).toEqual([PUBLIC_KEY]);
 
     const {rows} = await sql.query('SELECT id, version, state FROM "Workspace"');
-    await markWorkspaceFailed(database, rows[0], 'Pod disappeared', () => undefined);
+    await markWorkspaceFailed(database, rows[0], 'Pod disappeared', NO_LISTENERS);
 
     expect(await storedKeys()).toEqual([null]);
   });
@@ -837,6 +851,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
     app = createPrivateApp({
       database,
       workspaces: manager,
+      schedules: manager.schedules,
       syncs: new WorkspaceSyncCoordinator(),
       previewDomain: 'preview.example',
       version: 'dev',
@@ -877,6 +892,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
     app = createPrivateApp({
       database,
       workspaces: manager,
+      schedules: manager.schedules,
       syncs: new WorkspaceSyncCoordinator(),
       version: 'dev',
     });

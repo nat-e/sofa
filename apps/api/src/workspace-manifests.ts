@@ -67,6 +67,8 @@ export interface WorkspaceRuntime {
   gatewaySshPublicKey?: string;
   /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
   previewDomain?: string;
+  /** The time after which Kubernetes stops the pod of a scheduled job. */
+  jobTimeoutMs: number;
 }
 
 interface EnvironmentVariable {
@@ -177,7 +179,8 @@ function buildVolumeClaim(metadata: Metadata, size: Project['size'], runtime: Wo
 
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
- * volume starts as a clone of the prepared copy, if there is one.
+ * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job runs only
+ * once, for a limited time, and nobody can connect to it.
  *
  * @throws {BootConfigTooLargeError}
  */
@@ -187,6 +190,7 @@ export function buildPod(
   {version, token, previewToken, preparedRunId}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
+  const isJob = workspace.kind === 'job';
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
@@ -204,14 +208,14 @@ export function buildPod(
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
       ...(runtime.chezmoiRepo ? {SOFA_CHEZMOI_REPO: runtime.chezmoiRepo} : {}),
-      ...(runtime.gatewaySshPublicKey
+      ...(runtime.gatewaySshPublicKey && !isJob
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
     }),
-    ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
+    ...(isJob ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
     ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
@@ -222,14 +226,20 @@ export function buildPod(
     size: workspace.size,
     preparedRunId,
     lifecycle: {
-      restartPolicy: 'Always',
+      ...(isJob
+        ? {
+            restartPolicy: 'Never',
+            activeDeadlineSeconds: Math.ceil(runtime.jobTimeoutMs / 1_000),
+          }
+        : {restartPolicy: 'Always'}),
       // For Pi to store its session, and for databases to shut down
       terminationGracePeriodSeconds: 30,
     },
     initContainers: [
       buildInitContainer(INIT_CONTAINER_NAME, 'workspace', project, preparedRunId, runtime),
+      ...(isJob ? buildServiceSidecars(project) : []),
     ],
-    containers: [workspaceContainer, ...buildServiceContainers(project)],
+    containers: [workspaceContainer, ...(isJob ? [] : buildServiceContainers(project))],
     runtime,
   });
 }
@@ -276,10 +286,7 @@ export function buildPreparePod(
     },
     initContainers: [
       buildInitContainer(PREPARE_INIT_CONTAINER_NAME, 'prepare', project, preparedRunId, runtime),
-      // As sidecars, which Kubernetes stops once the setup is done
-      ...buildServiceContainers(project).map(
-        (service): Container => ({...service, restartPolicy: 'Always'}),
-      ),
+      ...buildServiceSidecars(project),
     ],
     containers: [prepareContainer],
     runtime,
@@ -422,6 +429,14 @@ function buildServiceContainers(project: Project): Container[] {
     ],
     securityContext: CONTAINER_SECURITY,
   }));
+}
+
+/**
+ * Returns the containers of a project's services as sidecars, for a pod that ends by itself: they
+ * restart whatever the pod's policy is, and Kubernetes stops them once the main container is done.
+ */
+function buildServiceSidecars(project: Project): Container[] {
+  return buildServiceContainers(project).map(service => ({...service, restartPolicy: 'Always'}));
 }
 
 function buildMetadata(

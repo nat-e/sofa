@@ -18,10 +18,15 @@ import {
 } from './project-store.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
+import type {ScheduleManager} from './schedule-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
 /** Returns the routes that list, read, create, replace, prepare and delete projects. */
-export function createProjectRoutes(database: Database, workspaces: WorkspaceManager): Hono {
+export function createProjectRoutes(
+  database: Database,
+  workspaces: WorkspaceManager,
+  schedules: ScheduleManager,
+): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
@@ -83,8 +88,12 @@ export function createProjectRoutes(database: Database, workspaces: WorkspaceMan
 
   app.delete('/:name', async c => {
     const name = c.req.param('name');
-    const isDeleted = await deleteProject(database, name);
-    return isDeleted ? c.body(null, 204) : projectNotFound(c, name);
+    const scheduleIds = await deleteProject(database, name);
+    if (!scheduleIds) {
+      return projectNotFound(c, name);
+    }
+    await schedules.applyChanges(scheduleIds);
+    return c.body(null, 204);
   });
 
   return app;

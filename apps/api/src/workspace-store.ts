@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
-import {type PostgresClient, param} from '@prisma/orm-postgres/runtime';
+import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type AgentState,
   type CreateWorkspaceRequest,
@@ -20,6 +20,7 @@ import {
   ADVISORY_LOCKS,
   type Database,
   FOREIGN_KEY_VIOLATION,
+  lockInTransaction,
   type SqlExecutor,
   sqlExecutor,
   type Transaction,
@@ -30,6 +31,13 @@ import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
 import {findProject} from './project-store.ts';
 import {findPause, WorkspaceRefusalError} from './refusal.ts';
+import {
+  lockScheduleOfWorkspaceTx,
+  type OnSchedulePaused,
+  recordScheduleFailureTx,
+  resetScheduleFailuresTx,
+  type SchedulePausedEvent,
+} from './schedule-failures.ts';
 import {getOrCreateSettings} from './settings-store.ts';
 import {toSingleLine} from './single-line.ts';
 import {createToken, hashToken, isSameToken} from './token.ts';
@@ -60,7 +68,9 @@ const STOPPED_AGENT = {
   sshHostPublicKey: null,
 } as const;
 
+/** The most characters of a name before its suffix, which is 5 characters long, or 9 for a job. */
 const MAX_DERIVED_NAME_LENGTH = 24;
+const MAX_JOB_NAME_LENGTH = 21;
 const MAX_NAME_ATTEMPTS = 10;
 
 /** A workspace in one of its versions. Every change of state makes a new version. */
@@ -71,9 +81,12 @@ export interface WorkspaceVersion {
 
 /** A workspace in one of its versions, with what the cluster should have for it. */
 export interface WorkspaceSnapshot extends WorkspaceVersion {
+  kind: WorkspaceKind;
   state: WorkspaceState;
   agentState: AgentState;
   lastActiveAt: Date;
+  /** The time at which it failed or was removed, or null. */
+  endedAt: Date | null;
   /** The time of the last change to anything about it, not only its version. */
   updatedAt: Date;
 }
@@ -99,16 +112,25 @@ export function isPodOfWorkspace(
   return startVersion === null || startVersion === workspace.version - VERSIONS_SINCE_START[state];
 }
 
-/** Returns whether a workspace runs, but has had no work or key press since `cutoff`. */
+/**
+ * Returns whether a workspace runs, but has had no work or key press since `cutoff`. A job never is
+ * idle, as it ends by itself.
+ */
 export function isIdle(
   {
+    kind,
     state,
     agentState,
     lastActiveAt,
-  }: {state: WorkspaceState; agentState: AgentState; lastActiveAt: Date},
+  }: Pick<WorkspaceSnapshot, 'kind' | 'state' | 'agentState' | 'lastActiveAt'>,
   cutoff: Date,
 ): boolean {
-  return state === 'running' && IDLE_AGENT_STATES.includes(agentState) && lastActiveAt <= cutoff;
+  return (
+    kind !== 'job' &&
+    state === 'running' &&
+    IDLE_AGENT_STATES.includes(agentState) &&
+    lastActiveAt <= cutoff
+  );
 }
 
 /** Returns whether a workspace keeps its volume in this state, which is undefined if it is missing. */
@@ -144,9 +166,11 @@ export function listWorkspaceVersions(database: Database): Promise<WorkspaceSnap
     client.orm.public.Workspace.select(
       'id',
       'version',
+      'kind',
       'state',
       'agentState',
       'lastActiveAt',
+      'endedAt',
       'updatedAt',
     ).all(),
   );
@@ -175,6 +199,7 @@ export async function findWorkspace(
 interface WorkspaceSshHost {
   id: string;
   name: string;
+  kind: WorkspaceKind;
   state: Workspace['state'];
   /** The host key its pod reported, or null if it has not. */
   sshHostPublicKey: string | null;
@@ -196,7 +221,7 @@ export async function findSshHost(
   }
   return database.run(client =>
     client.orm.public.Workspace.where(key)
-      .select('id', 'name', 'state', 'sshHostPublicKey')
+      .select('id', 'name', 'kind', 'state', 'sshHostPublicKey')
       .first(),
   );
 }
@@ -299,7 +324,7 @@ export async function createWorkspace(
   if (name !== undefined) {
     return insertWorkspace(database, project, name, prompt);
   }
-  const derivedName = deriveName(prompt ?? projectName);
+  const derivedName = deriveName(prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
   for (let attempt = 1; ; attempt++) {
     const suffix = attempt === 1 ? '' : `-${randomBytes(2).toString('hex')}`;
     try {
@@ -314,13 +339,18 @@ export async function createWorkspace(
   }
 }
 
-/** Returns a workspace's name made from the start of a text. */
-function deriveName(text: string): string {
+/** Returns a name for the workspace of a schedule's job, unlikely to be taken. */
+export function deriveJobName(scheduleName: string): string {
+  return `${deriveName(scheduleName, MAX_JOB_NAME_LENGTH)}-${randomBytes(4).toString('hex')}`;
+}
+
+/** Returns the start of a workspace's name, made from the start of a text. */
+function deriveName(text: string, maxLength: number): string {
   const name = text
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replace(/^-/, '')
-    .slice(0, MAX_DERIVED_NAME_LENGTH)
+    .slice(0, maxLength)
     .replace(/-$/, '');
   return name || 'ws';
 }
@@ -334,24 +364,56 @@ async function insertWorkspace(
 ): Promise<Workspace | null> {
   try {
     return await database.run(client =>
-      client.transaction(async tx => {
-        const {id} = await tx.orm.public.Workspace.select('id').create({
-          projectId: project.id,
+      client.transaction(tx =>
+        insertWorkspaceTx(tx, project, {
           name,
           prompt: prompt ?? null,
-          previewToken: randomBytes(16).toString('hex'),
-          lastActiveAt: new Date(),
-        });
-        await tx.orm.public.WorkspaceBranch.createAndCount(
-          project.repos.map(repo => ({
-            workspaceId: id,
-            repo: repo.name,
-            branch: repo.access === 'read' ? repo.defaultBranch : `sofa/${name}`,
-          })),
-        );
-        return readWorkspace(tx, id);
-      }),
+          kind: 'task',
+          scheduleId: null,
+        }),
+      ),
     );
+  } catch (error) {
+    if (
+      SqlQueryError.is(error) &&
+      error.sqlState === FOREIGN_KEY_VIOLATION &&
+      error.constraint === 'Workspace_projectId_fkey'
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+interface NewWorkspace {
+  name: string;
+  prompt: string | null;
+  kind: WorkspaceKind;
+  /** The schedule that starts it, if there is one. */
+  scheduleId: string | null;
+}
+
+/**
+ * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it.
+ *
+ * @throws {WorkspaceRefusalError} If its name is taken.
+ */
+export async function insertWorkspaceTx(
+  tx: Transaction,
+  {id: projectId, repos}: {id: string; repos: Array<Omit<Project['repos'][number], 'url'>>},
+  {name, prompt, kind, scheduleId}: NewWorkspace,
+): Promise<Workspace> {
+  let id: string;
+  try {
+    ({id} = await tx.orm.public.Workspace.select('id').create({
+      projectId,
+      name,
+      kind,
+      prompt,
+      scheduleId,
+      previewToken: randomBytes(16).toString('hex'),
+      lastActiveAt: new Date(),
+    }));
   } catch (error) {
     if (
       SqlQueryError.is(error) &&
@@ -364,21 +426,22 @@ async function insertWorkspace(
         {cause: error},
       );
     }
-    if (
-      SqlQueryError.is(error) &&
-      error.sqlState === FOREIGN_KEY_VIOLATION &&
-      error.constraint === 'Workspace_projectId_fkey'
-    ) {
-      return null;
-    }
     throw error;
   }
+  await tx.orm.public.WorkspaceBranch.createAndCount(
+    repos.map(repo => ({
+      workspaceId: id,
+      repo: repo.name,
+      branch: repo.access === 'read' ? repo.defaultBranch : `sofa/${name}`,
+    })),
+  );
+  return readWorkspace(tx, id);
 }
 
 /**
  * Queues a failed workspace again, and returns it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it has not failed, or Sofa or its project is paused.
+ * @throws {WorkspaceRefusalError} If it is a job or has not failed, or Sofa or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function retryWorkspace(
@@ -386,7 +449,14 @@ export async function retryWorkspace(
   idOrName: string,
 ): Promise<Workspace | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
-    const {id, name, state, version} = locked;
+    const {id, name, kind, state, version} = locked;
+    // It could run next to another job of its schedule
+    if (kind === 'job') {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_FAILED',
+        'Scheduled jobs cannot be retried; use sofa schedules run',
+      );
+    }
     // Comes before the pauses, which do not matter to a workspace that cannot be retried
     if (state !== 'failed') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_FAILED', `Workspace ${name} has not failed`);
@@ -399,6 +469,7 @@ export async function retryWorkspace(
       ...STOPPED_AGENT,
       state: 'queued',
       failureReason: null,
+      endedAt: null,
       lastActiveAt: new Date(),
       version: version + 1,
     });
@@ -411,7 +482,7 @@ export async function retryWorkspace(
  * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call
  * changed it, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it has no pod to stop.
+ * @throws {WorkspaceRefusalError} If it is a job, or has no pod to stop.
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepWorkspace(
@@ -419,7 +490,13 @@ export async function sleepWorkspace(
   idOrName: string,
 ): Promise<{workspace: Workspace; isChanged: boolean} | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
-    const {id, name, state} = locked;
+    const {id, name, kind, state} = locked;
+    if (kind === 'job') {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_SLEEPABLE',
+        `Workspace ${name} is a scheduled job, which cannot sleep`,
+      );
+    }
     if (state !== 'running' && state !== 'sleeping' && state !== 'asleep') {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_SLEEPABLE',
@@ -514,8 +591,8 @@ export async function wakeWorkspace(
  * Stores a message to Pi, and wakes its workspace like `wakeWorkspace`. Returns the message and the
  * workspace's state, or null if there is none with this ID or name.
  *
- * @throws {WorkspaceRefusalError} If it can no longer or not yet run, or must start while Sofa or its
- *     project is paused.
+ * @throws {WorkspaceRefusalError} If it is a job, can no longer or not yet run, or must start while
+ *     Sofa or its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function createMessage(
@@ -524,7 +601,13 @@ export async function createMessage(
   text: string,
 ): Promise<{message: WorkspaceMessage; state: WorkspaceState} | null> {
   return changeWorkspace(database, idOrName, async (tx, locked) => {
-    const {id, name} = locked;
+    const {id, name, kind} = locked;
+    if (kind === 'job') {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_MESSAGEABLE',
+        `Workspace ${name} is a scheduled job, which cannot get messages`,
+      );
+    }
     if (!canRun(locked.state)) {
       throw new WorkspaceRefusalError(
         'WORKSPACE_NOT_MESSAGEABLE',
@@ -626,6 +709,7 @@ function lockWorkspace(tx: Transaction, key: WorkspaceKey) {
       'name',
       'projectId',
       'version',
+      'kind',
       'state',
       'agentState',
       'wakeRequested',
@@ -686,8 +770,8 @@ async function wakeLocked(tx: Transaction, locked: LockedWorkspace): Promise<Wor
   return state;
 }
 
-/** Returns the error that keeps a workspace from starting now, or null. */
-async function findPauseOf(tx: Transaction, {projectId}: LockedWorkspace) {
+/** Returns the error that keeps a workspace of a project from starting now, or null. */
+export async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
   const settings = await tx.orm.public.Settings.select('paused').first();
   const project = await tx.orm.public.Project.where({id: projectId})
     .select('name', 'paused')
@@ -727,50 +811,192 @@ export interface WorkspaceFailedEvent {
 /** A listener that alerts the user to a failure. Called once for each. */
 export type OnWorkspaceFailed = (event: WorkspaceFailedEvent) => Promise<void> | void;
 
+/** The listeners for what the failure of a workspace causes. */
+export interface FailureListeners {
+  onWorkspaceFailed: OnWorkspaceFailed;
+  onSchedulePaused: OnSchedulePaused;
+}
+
+/** The events to announce once the failure of a workspace is committed. */
+interface FailureEvents {
+  workspaceFailed: WorkspaceFailedEvent;
+  /** Null unless the workspace is a job, and its failure paused its schedule. */
+  schedulePaused: SchedulePausedEvent | null;
+}
+
 /**
- * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells
- * `onWorkspaceFailed`. Its volume stays, for a retry. Returns false, and does nothing, if its state
- * or version has changed. An error of `onWorkspaceFailed` is only logged.
+ * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells the
+ * listeners. Its volume stays, for a retry or, after a job, to find out why. The third failure in a
+ * row of a schedule's jobs pauses the schedule. Returns false, and does nothing, if the workspace's
+ * state or version has changed. An error of a listener is only logged.
  *
  * @throws {DatabaseUnavailableError}
  */
 export async function markWorkspaceFailed(
   database: Database,
+  workspace: FailableWorkspace,
+  failureReason: string,
+  listeners: FailureListeners,
+): Promise<boolean> {
+  const events = await database.run(client =>
+    client.transaction(tx => markWorkspaceFailedTx(tx, workspace, failureReason)),
+  );
+  if (events) {
+    await announceFailure(events, listeners);
+  }
+  return events !== null;
+}
+
+/**
+ * Does the part of `markWorkspaceFailed` that must be all or nothing. Returns what to announce once it
+ * is committed, or null if the workspace's state or version has changed.
+ */
+async function markWorkspaceFailedTx(
+  tx: Transaction,
   {id, version, state}: FailableWorkspace,
   failureReason: string,
-  onWorkspaceFailed: OnWorkspaceFailed,
-): Promise<boolean> {
+): Promise<FailureEvents | null> {
   const reason = toSingleLine(failureReason);
-  const failed = await database.run(client =>
-    client.transaction(async tx => {
-      const count = await tx.orm.public.Workspace.where({id, version, state}).updateAndCount({
-        ...STOPPED_AGENT,
-        state: 'failed',
-        wakeRequested: false,
-        failureReason: reason,
-        version: version + 1,
-      });
-      return count > 0
-        ? tx.orm.public.Workspace.where({id}).select('name').include('project').first()
-        : null;
-    }),
-  );
-  if (!failed) {
-    return false;
+  const occurredAt = new Date();
+  const schedule = await lockScheduleOfWorkspaceTx(tx, id);
+  const count = await tx.orm.public.Workspace.where({id, version, state}).updateAndCount({
+    ...STOPPED_AGENT,
+    state: 'failed',
+    wakeRequested: false,
+    failureReason: reason,
+    endedAt: occurredAt,
+    version: version + 1,
+  });
+  if (count === 0) {
+    return null;
   }
 
-  try {
-    await onWorkspaceFailed({
+  const failed = await tx.orm.public.Workspace.where({id})
+    .select('name')
+    .include('project')
+    .first();
+  return {
+    workspaceFailed: {
       workspaceId: id,
-      workspaceName: failed.name,
-      projectName: failed.project.name,
+      workspaceName: failed?.name ?? '',
+      projectName: failed?.project.name ?? '',
       failureReason: reason,
-      occurredAt: new Date(),
-    });
+      occurredAt,
+    },
+    schedulePaused: schedule && (await recordScheduleFailureTx(tx, schedule, reason)),
+  };
+}
+
+async function announceFailure(
+  {workspaceFailed, schedulePaused}: FailureEvents,
+  {onWorkspaceFailed, onSchedulePaused}: FailureListeners,
+): Promise<void> {
+  const {workspaceId} = workspaceFailed;
+  try {
+    await onWorkspaceFailed(workspaceFailed);
   } catch (error) {
-    log.error('Workspace failure not announced', {workspaceId: id, error});
+    log.error('Workspace failure not announced', {workspaceId, error});
   }
-  return true;
+  if (!schedulePaused) {
+    return;
+  }
+  try {
+    await onSchedulePaused(schedulePaused);
+  } catch (error) {
+    log.error('Schedule pause not announced', {scheduleId: schedulePaused.scheduleId, error});
+  }
+}
+
+/** The proof of a pod that it belongs to a workspace: the hash of the token that it sent. */
+type PodCredential = Pick<AuthenticatedWorkspace, 'id' | 'tokenHash'>;
+
+/**
+ * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of its
+ * schedule. Returns false, and does nothing, if its token was revoked, as when it has ended already.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export function completeJob(database: Database, credential: PodCredential): Promise<boolean> {
+  return database.run(client =>
+    client.transaction(async tx => {
+      const schedule = await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const running = await lockServingWorkspace(tx, credential);
+      if (!running) {
+        return false;
+      }
+      await tx.orm.public.Workspace.where({id: running.id}).updateAndCount({
+        ...STOPPED_AGENT,
+        agentState: 'done',
+        state: 'archived',
+        endedAt: new Date(),
+        version: running.version + 1,
+      });
+      if (schedule) {
+        await resetScheduleFailuresTx(tx, schedule);
+      }
+      return true;
+    }),
+  );
+}
+
+/**
+ * Marks a job as failed like `markWorkspaceFailed`, for the reason its pod reported. Returns false, and
+ * does nothing, if its token was revoked, as when it has ended already.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function failJob(
+  database: Database,
+  credential: PodCredential,
+  failureReason: string,
+  listeners: FailureListeners,
+): Promise<boolean> {
+  const events = await database.run(client =>
+    client.transaction(async tx => {
+      await lockScheduleOfWorkspaceTx(tx, credential.id);
+      const running = await lockServingWorkspace(tx, credential);
+      return running && markWorkspaceFailedTx(tx, running, failureReason);
+    }),
+  );
+  if (events) {
+    await announceFailure(events, listeners);
+  }
+  return events !== null;
+}
+
+/**
+ * Locks the workspace of a pod whose token still works, and returns its current version: another report
+ * may have changed it since the pod authenticated. Returns null if the token was revoked.
+ */
+async function lockServingWorkspace(
+  tx: Transaction,
+  {id, tokenHash}: PodCredential,
+): Promise<FailableWorkspace | null> {
+  const locked = await tx.orm.public.Workspace.where({id, tokenHash})
+    .select('id', 'version', 'state')
+    .forUpdate()
+    .first();
+  const state = SERVING_STATES.find(serving => serving === locked?.state);
+  return locked && state ? {id, version: locked.version, state} : null;
+}
+
+/**
+ * Archives a failed job that is still in this version, whose volume can then be deleted. Returns
+ * whether it did.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function archiveFailedJob(
+  database: Database,
+  {id, version}: WorkspaceVersion,
+): Promise<boolean> {
+  const count = await database.run(client =>
+    client.orm.public.Workspace.where({id, version, kind: 'job', state: 'failed'}).updateAndCount({
+      state: 'archived',
+      version: version + 1,
+    }),
+  );
+  return count > 0;
 }
 
 /** Logs the failure of a workspace. */
@@ -807,6 +1033,8 @@ export async function archiveWorkspace(
           wakeRequested: false,
           tokenHash: null,
           sshHostPublicKey: null,
+          // A workspace that failed before keeps the time of that
+          endedAt: fns.raw`COALESCE(${workspace.endedAt}, now())`.returns('pg/timestamptz-date@1'),
           version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
         }));
       const row = await selectWorkspaces(tx).where(key).first();
@@ -837,11 +1065,7 @@ export async function fillSlots(
 
   await database.run(client =>
     client.transaction(async tx => {
-      // Held until the end of the transaction
-      const lockKey = param(ADVISORY_LOCKS.fillSlots, {codecId: 'pg/int4@1'});
-      await tx.execute(
-        tx.raw.sql`SELECT pg_advisory_xact_lock(${lockKey})`.affectedCount().build(),
-      );
+      await lockInTransaction(tx, ADVISORY_LOCKS.fillSlots);
 
       const active = await tx.orm.public.Workspace.where(({state}) => state.in(ACTIVE_STATES))
         .select('projectId')

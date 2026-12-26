@@ -176,33 +176,37 @@ export function replaceProject(
 }
 
 /**
- * Deletes a project with its config. Returns whether there was one with this name. The reconciler
- * then deletes its prepared copy.
+ * Deletes a project with its config and schedules. Returns the IDs of these schedules, which must no
+ * longer be triggered, or null if there is no project with this name. The reconciler then deletes its
+ * prepared copy.
  *
  * @throws {ProjectHasWorkspacesError} If it has workspaces, removed ones included.
  * @throws {ProjectPreparingError} If a prepare of its copy runs.
  * @throws {DatabaseUnavailableError}
  */
-export async function deleteProject(database: Database, name: string): Promise<boolean> {
+export async function deleteProject(database: Database, name: string): Promise<string[] | null> {
   if (!ProjectNameSchema.safeParse(name).success) {
-    return false;
+    return null;
   }
   try {
     return await database.run(client =>
       client.transaction(async tx => {
-        // Locked, so that no prepare starts meanwhile
+        // Locked, so that no prepare starts and no schedule is created meanwhile
         const project = await tx.orm.public.Project.where({name})
           .select('id', 'preparingRunId')
           .forUpdate()
           .first();
         if (!project) {
-          return false;
+          return null;
         }
         if (project.preparingRunId !== null) {
           throw new ProjectPreparingError(`A prepare of project ${name} is running`);
         }
+        const schedules = await tx.orm.public.Schedule.where({projectId: project.id})
+          .select('id')
+          .all();
         await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
-        return true;
+        return schedules.map(({id}) => id);
       }),
     );
   } catch (error) {

@@ -1,15 +1,18 @@
-/** The reasons to refuse to create or change a workspace, or to connect to it. */
+/** The reasons to refuse to create or change a workspace or a schedule, or to connect to one. */
 export type WorkspaceRefusalCode =
   | 'PROJECT_PAUSED'
+  | 'SCHEDULE_ALREADY_EXISTS'
+  | 'SCHEDULE_ALREADY_RUNNING'
   | 'SOFA_PAUSED'
   | 'WORKSPACE_ALREADY_EXISTS'
+  | 'WORKSPACE_NOT_ATTACHABLE'
   | 'WORKSPACE_NOT_FAILED'
   | 'WORKSPACE_NOT_MESSAGEABLE'
   | 'WORKSPACE_NOT_RUNNING'
   | 'WORKSPACE_NOT_SLEEPABLE'
   | 'WORKSPACE_NOT_WAKEABLE';
 
-/** An error thrown when the state of a workspace, its project or Sofa does not allow a request. */
+/** An error thrown when the state of a workspace, schedule, project or Sofa does not allow a request. */
 export class WorkspaceRefusalError extends Error {
   override readonly name = 'WorkspaceRefusalError';
   readonly code: WorkspaceRefusalCode;

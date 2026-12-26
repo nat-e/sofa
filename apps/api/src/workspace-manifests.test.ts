@@ -191,6 +191,7 @@ describe('buildPod', () => {
       SOFA_BOOT_CONFIG: expect.any(String),
     });
     expect(bootConfig(spec)).toEqual({
+      kind: 'task',
       repos: [
         {
           name: 'watch_club',
@@ -318,6 +319,52 @@ describe('buildPod', () => {
     });
     for (const {volumeMounts} of spec.containers) {
       expect(volumeMounts.map(({name}) => name)).not.toContain('prepared');
+    }
+  });
+});
+
+describe('a scheduled job', () => {
+  const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
+  const {spec} = buildPod({...WORKSPACE, kind: 'job'}, PROJECT, START, runtime);
+
+  it('runs once, for a limited time', () => {
+    expect(spec).toMatchObject({
+      restartPolicy: 'Never',
+      activeDeadlineSeconds: 7_200,
+      terminationGracePeriodSeconds: 30,
+    });
+    expect(bootConfig(spec)).toMatchObject({kind: 'job', prompt: 'Fix the login'});
+
+    const short = {...runtime, jobTimeoutMs: 1_500};
+    expect(buildPod({...WORKSPACE, kind: 'job'}, PROJECT, START, short).spec).toMatchObject({
+      activeDeadlineSeconds: 2,
+    });
+  });
+
+  it('runs the services as sidecars, which restart and do not keep the pod from ending', () => {
+    const {containers, initContainers} = build();
+    const [workspace, ...services] = containers;
+
+    expect(spec.containers.map(({name}) => name)).toEqual([workspace?.name]);
+    expect(spec.initContainers).toEqual([
+      ...initContainers,
+      ...services.map(service => ({...service, restartPolicy: 'Always'})),
+    ]);
+  });
+
+  it('accepts no connection', () => {
+    expect(spec.containers[0]).not.toHaveProperty('ports');
+    expect(workspaceEnv(spec)).not.toHaveProperty('SOFA_GATEWAY_SSH_PUBLIC_KEY');
+    expect(JSON.stringify(spec)).not.toContain('2222');
+  });
+
+  it('is the only kind that ends', () => {
+    for (const kind of ['task', 'desk', 'triage'] as const) {
+      const other = build({}, {kind});
+
+      expect(other.restartPolicy).toBe('Always');
+      expect(other).not.toHaveProperty('activeDeadlineSeconds');
+      expect(bootConfig(other).kind).toBe(kind);
     }
   });
 });

@@ -17,6 +17,7 @@ import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
+import {createSchedule, setSchedulePaused} from './schedule-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {archiveWorkspace, createWorkspace, retryWorkspace} from './workspace-store.ts';
 
@@ -30,9 +31,11 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
+  const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
     database,
-    workspaces: createTestManager(database, new FakeCluster()),
+    workspaces: manager,
+    schedules: manager.schedules,
     syncs: new WorkspaceSyncCoordinator(),
     version: 'dev',
   });
@@ -58,6 +61,7 @@ interface WorkspaceFields {
   prompt?: string;
   failureReason?: string;
   lastActiveAt?: string;
+  endedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -70,7 +74,11 @@ async function addWorkspace(name: string, fields: WorkspaceFields): Promise<stri
   return id;
 }
 
-async function update(table: 'Project' | 'Workspace', id: string, fields: object): Promise<void> {
+async function update(
+  table: 'Project' | 'Schedule' | 'Workspace',
+  id: string,
+  fields: object,
+): Promise<void> {
   const columns = Object.keys(fields).map((column, index) => `"${column}" = $${index + 2}`);
   await sql.query(`UPDATE "${table}" SET ${columns.join(', ')} WHERE id = $1`, [
     id,
@@ -189,6 +197,40 @@ it('shows an error with several lines as a short one', async () => {
   expect((await readInbox())[0]?.detail).toBe(`Pod evicted: [31m ${'x'.repeat(200)}`.slice(0, 120));
 });
 
+it('shows when a workspace failed, and not when it last changed', async () => {
+  await addWorkspace('failed', {state: 'failed', endedAt: at(3), updatedAt: at(5)});
+
+  expect((await readInbox())[0]?.since).toBe(at(3));
+});
+
+it('shows the schedules that failures paused, but not those that the user did', async () => {
+  const schedule = {project: 'life', cron: '0 9 * * *', timeZone: 'UTC', prompt: 'Look'};
+  const add = async (name: string, fields: object) => {
+    const created = await createSchedule(database, {...schedule, name});
+    const id = created?.id ?? '';
+    await update('Schedule', id, fields);
+    return id;
+  };
+  const id = await add('failing', {paused: true, failuresInARow: 3, updatedAt: at(4)});
+  await add('paused-by-user', {paused: true, failuresInARow: 2});
+  await add('active', {failuresInARow: 2});
+
+  expect(await readInbox()).toEqual([
+    {
+      kind: 'schedule_paused',
+      id,
+      name: 'failing',
+      project: 'life',
+      workspaceKind: null,
+      detail: '3 failures in a row',
+      since: at(4),
+    },
+  ]);
+
+  await setSchedulePaused(database, id, false);
+  expect(await readInbox()).toEqual([]);
+});
+
 it('forgets an item once its cause is gone', async () => {
   const broken = await createProject(database, ProjectConfigSchema.parse({name: 'broken'}));
   await update('Project', broken.id, {prepareError: 'npm failed'});
@@ -222,6 +264,7 @@ it('is only for CLIs that are recent enough, on the private listener', async () 
 
   const internalApp = createInternalApp({
     database,
+    workspaces: createTestManager(database, new FakeCluster()),
     github: null,
     syncs: new WorkspaceSyncCoordinator(),
   });

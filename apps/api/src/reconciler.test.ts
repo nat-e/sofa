@@ -1,7 +1,12 @@
 import {ProjectConfigSchema, type WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {containerStatus, createTestManager, FakeCluster} from '../test/fake-cluster.ts';
+import {
+  containerStatus,
+  createTestManager,
+  FakeCluster,
+  type TestManager,
+} from '../test/fake-cluster.ts';
 import {PREVIEW_TOKEN, PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -10,7 +15,6 @@ import type {ClusterContainerStatus, ClusterPod, ClusterPvc} from './k8s.ts';
 import {createProject} from './project-store.ts';
 import {classifyPodFailure, Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
 import {
   createWorkspace,
@@ -31,7 +35,7 @@ let cluster: FakeCluster;
 let onWorkspaceFailed: ReturnType<typeof vi.fn<OnWorkspaceFailed>>;
 let onSlotsFreed: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let reconciler: Reconciler;
-let manager: WorkspaceManager;
+let manager: TestManager;
 
 beforeEach(async () => {
   database = new Database(databaseUrl());
@@ -58,12 +62,14 @@ function createReconciler(intervalMs = 30 * SECOND): Reconciler {
     database,
     cluster,
     onWorkspaceFailed,
+    onSchedulePaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked: () => undefined,
     onPrepareFailed: () => undefined,
     onSlotsFreed,
     intervalMs,
     idleSleepMs: 30 * MINUTE,
+    jobTimeoutMs: 120 * MINUTE,
   });
 }
 
@@ -769,6 +775,7 @@ describe('with the jobs', () => {
   async function report(token: string): Promise<number> {
     const response = await createInternalApp({
       database,
+      workspaces: manager,
       syncs: new WorkspaceSyncCoordinator(),
       github: null,
     }).request('/internal/report', {
