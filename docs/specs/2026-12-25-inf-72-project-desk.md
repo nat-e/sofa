@@ -233,7 +233,7 @@ export const WORKSPACE_TOOL_INPUTS = {
 
 - **The Outpost only answers a tool that Metorial listed for that connection**, under the name it was listed with, as Metorial can add a prefix. It keeps that list for a minute, and gets it first if a call comes without one. Any other call goes to Metorial. `INF-72` and `INF-79` share this: whichever comes first builds it.
 - **The provider in Metorial** is a hosted function that lists the tools, and answers a call with an error that says to connect through Sofa. A script publishes a new version when a definition changes.
-- **Which agents:** those whose endpoint has the provider: `triage` uses `readToolsUrl`; a `desk` uses `deskToolsUrl`, else `writeToolsUrl`, else `readToolsUrl`; the other kinds use `writeToolsUrl`, else `readToolsUrl`. No endpoint, no tools from Metorial. `INF-70`'s setup of a pod uses the same rule, so that a project with only `deskToolsUrl` still gives its desk tools. The token of each endpoint is in the project's secret.
+- **Which agents:** those whose endpoint has the provider: `triage` uses `readToolsUrl`; a `desk` uses `deskToolsUrl`, else `writeToolsUrl`, else `readToolsUrl`; the other kinds use `writeToolsUrl`, else `readToolsUrl`. No endpoint, no tools from Metorial. `INF-70`'s setup of a pod uses the same rule, so that a project with only `deskToolsUrl` still gives its desk tools. The tokens of the endpoints are in `Secret/sofa-metorial` (namespace `sofa`), which only `sofa-api` gets, and never in `project.secretName`.
 
 ```mermaid
 sequenceDiagram
