@@ -56,7 +56,7 @@ export type UpsertProviderCredentialsRequest = z.infer<
 export const PodProviderCredentialSchema = z.object({
   type: z.literal('oauth'),
   access: z.string().min(1),
-  /** Never has a refresh token: empty, or only the projects of `google` after a `|`. */
+  /** The place of the refresh token, never with one: empty, or the projects of `google` after a `|`. */
   refresh: z.string(),
   /** When the access token expires, in milliseconds since 1970. */
   expires: z.number().int().positive(),
