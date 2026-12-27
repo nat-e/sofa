@@ -1,0 +1,497 @@
+[
+  {
+    "id": "table.PhoneLoan",
+    "label": "Create table \"PhoneLoan\"",
+    "summary": "Creates table \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"PhoneLoan\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"PhoneLoan\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"PhoneLoan\"",
+        "sql": "CREATE TABLE \"public\".\"PhoneLoan\" (\n  \"cpu\" text,\n  \"createdAt\" timestamptz(3) NOT NULL,\n  \"endReason\" text,\n  \"full\" bool DEFAULT false NOT NULL,\n  \"heldAt\" timestamptz(3),\n  \"id\" uuid NOT NULL,\n  \"leaseId\" text,\n  \"platform\" text NOT NULL,\n  \"state\" text DEFAULT 'waiting' NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  \"workspaceId\" uuid NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"PhoneLoan_cpu_check_4553c9fb\" CHECK (\"cpu\" IN ('x86_64', 'arm64')),\n  CONSTRAINT \"PhoneLoan_platform_check_1117fe55\" CHECK (\"platform\" IN ('ios', 'android')),\n  CONSTRAINT \"PhoneLoan_state_check_c3437047\" CHECK (\"state\" IN ('waiting', 'held', 'ended')),\n  CONSTRAINT \"phone_loan_held_complete_10e8720a\" CHECK (state <> 'held' OR (\"leaseId\" IS NOT NULL AND cpu IS NOT NULL AND \"heldAt\" IS NOT NULL))\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"PhoneLoan\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"PhoneLoan\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "table.PhoneLoanPort",
+    "label": "Create table \"PhoneLoanPort\"",
+    "summary": "Creates table \"PhoneLoanPort\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "PhoneLoanPort"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"PhoneLoanPort\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoanPort\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"PhoneLoanPort\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"PhoneLoanPort\"",
+        "sql": "CREATE TABLE \"public\".\"PhoneLoanPort\" (\n  \"id\" uuid NOT NULL,\n  \"loanId\" uuid NOT NULL,\n  \"port\" int4 NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"phone_loan_port_range_24bdd99f\" CHECK (port BETWEEN 1024 AND 65535)\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"PhoneLoanPort\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoanPort\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"PhoneLoanPort\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "unique.PhoneLoanPort.PhoneLoanPort_loanId_port_key",
+    "label": "Add unique constraint on \"PhoneLoanPort\" (loanId, port)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "PhoneLoanPort_loanId_port_key",
+        "table": "PhoneLoanPort"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"PhoneLoanPort_loanId_port_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "PhoneLoanPort_loanId_port_key",
+          "public",
+          "\"public\".\"PhoneLoanPort\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"PhoneLoanPort_loanId_port_key\" on \"PhoneLoanPort\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"PhoneLoanPort_loanId_port_key\"",
+        "sql": "ALTER TABLE \"public\".\"PhoneLoanPort\" ADD CONSTRAINT \"PhoneLoanPort_loanId_port_key\" UNIQUE (\"loanId\", \"port\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"PhoneLoanPort_loanId_port_key\" exists on (loanId, port)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "PhoneLoanPort_loanId_port_key",
+          "public",
+          "\"public\".\"PhoneLoanPort\"",
+          "u",
+          "[\"loanId\",\"port\"]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.PhoneLoan.PhoneLoan_state_platform_createdAt_idx_7a57bd0b",
+    "label": "Create index \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\" on \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "PhoneLoan_state_platform_createdAt_idx_7a57bd0b",
+        "table": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\"",
+        "sql": "CREATE INDEX \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\" ON \"public\".\"PhoneLoan\" (\"state\", \"platform\", \"createdAt\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\" exists on \"PhoneLoan\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_state_platform_createdAt_idx_7a57bd0b\"",
+          "i",
+          "I",
+          "\"public\".\"PhoneLoan\"",
+          "btree",
+          "[\"state\",\"platform\",\"createdAt\"]",
+          "[0,0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.PhoneLoan.PhoneLoan_workspaceId_idx_ba65f874",
+    "label": "Create index \"PhoneLoan_workspaceId_idx_ba65f874\" on \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "PhoneLoan_workspaceId_idx_ba65f874",
+        "table": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"PhoneLoan_workspaceId_idx_ba65f874\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_workspaceId_idx_ba65f874\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"PhoneLoan_workspaceId_idx_ba65f874\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"PhoneLoan_workspaceId_idx_ba65f874\"",
+        "sql": "CREATE INDEX \"PhoneLoan_workspaceId_idx_ba65f874\" ON \"public\".\"PhoneLoan\" (\"workspaceId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"PhoneLoan_workspaceId_idx_ba65f874\" exists on \"PhoneLoan\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_workspaceId_idx_ba65f874\"",
+          "i",
+          "I",
+          "\"public\".\"PhoneLoan\"",
+          "btree",
+          "[\"workspaceId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.PhoneLoan.PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7",
+    "label": "Create index \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\" on \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7",
+        "table": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\"",
+        "sql": "CREATE INDEX \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\" ON \"public\".\"PhoneLoan\" (\"workspaceId\", \"platform\", \"createdAt\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\" exists on \"PhoneLoan\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7\"",
+          "i",
+          "I",
+          "\"public\".\"PhoneLoan\"",
+          "btree",
+          "[\"workspaceId\",\"platform\",\"createdAt\"]",
+          "[0,0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.PhoneLoan.phone_loan_open_25015c50",
+    "label": "Create index \"phone_loan_open_25015c50\" on \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "phone_loan_open_25015c50",
+        "table": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"phone_loan_open_25015c50\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"phone_loan_open_25015c50\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"phone_loan_open_25015c50\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"phone_loan_open_25015c50\"",
+        "sql": "CREATE UNIQUE INDEX \"phone_loan_open_25015c50\" ON \"public\".\"PhoneLoan\" (\"workspaceId\", \"platform\") WHERE (state <> 'ended')",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"phone_loan_open_25015c50\" exists on \"PhoneLoan\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND \"i\".\"indisunique\" AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NOT NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"phone_loan_open_25015c50\"",
+          "i",
+          "I",
+          "\"public\".\"PhoneLoan\"",
+          "btree",
+          "[\"workspaceId\",\"platform\"]",
+          "[0,0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.PhoneLoanPort.PhoneLoanPort_loanId_idx_d4eddfc5",
+    "label": "Create index \"PhoneLoanPort_loanId_idx_d4eddfc5\" on \"PhoneLoanPort\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "PhoneLoanPort_loanId_idx_d4eddfc5",
+        "table": "PhoneLoanPort"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"PhoneLoanPort_loanId_idx_d4eddfc5\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoanPort_loanId_idx_d4eddfc5\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"PhoneLoanPort_loanId_idx_d4eddfc5\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"PhoneLoanPort_loanId_idx_d4eddfc5\"",
+        "sql": "CREATE INDEX \"PhoneLoanPort_loanId_idx_d4eddfc5\" ON \"public\".\"PhoneLoanPort\" (\"loanId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"PhoneLoanPort_loanId_idx_d4eddfc5\" exists on \"PhoneLoanPort\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"PhoneLoanPort_loanId_idx_d4eddfc5\"",
+          "i",
+          "I",
+          "\"public\".\"PhoneLoanPort\"",
+          "btree",
+          "[\"loanId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.PhoneLoan.PhoneLoan_workspaceId_fkey",
+    "label": "Add foreign key \"PhoneLoan_workspaceId_fkey\" on \"PhoneLoan\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "PhoneLoan_workspaceId_fkey",
+        "table": "PhoneLoan"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"PhoneLoan_workspaceId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "PhoneLoan_workspaceId_fkey",
+          "public",
+          "\"public\".\"PhoneLoan\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"PhoneLoan_workspaceId_fkey\" on \"PhoneLoan\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"PhoneLoan_workspaceId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"PhoneLoan\"\nADD CONSTRAINT \"PhoneLoan_workspaceId_fkey\"\nFOREIGN KEY (\"workspaceId\")\nREFERENCES \"public\".\"Workspace\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"PhoneLoan_workspaceId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "PhoneLoan_workspaceId_fkey",
+          "public",
+          "\"public\".\"PhoneLoan\"",
+          "f",
+          "[\"workspaceId\"]",
+          "\"public\".\"Workspace\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.PhoneLoanPort.PhoneLoanPort_loanId_fkey",
+    "label": "Add foreign key \"PhoneLoanPort_loanId_fkey\" on \"PhoneLoanPort\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "PhoneLoanPort_loanId_fkey",
+        "table": "PhoneLoanPort"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"PhoneLoanPort_loanId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "PhoneLoanPort_loanId_fkey",
+          "public",
+          "\"public\".\"PhoneLoanPort\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"PhoneLoanPort_loanId_fkey\" on \"PhoneLoanPort\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"PhoneLoanPort_loanId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"PhoneLoanPort\"\nADD CONSTRAINT \"PhoneLoanPort_loanId_fkey\"\nFOREIGN KEY (\"loanId\")\nREFERENCES \"public\".\"PhoneLoan\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"PhoneLoanPort_loanId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "PhoneLoanPort_loanId_fkey",
+          "public",
+          "\"public\".\"PhoneLoanPort\"",
+          "f",
+          "[\"loanId\"]",
+          "\"public\".\"PhoneLoan\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  }
+]

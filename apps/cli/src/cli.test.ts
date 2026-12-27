@@ -43,6 +43,12 @@ describe('sofa status', () => {
     expect(requests[0]?.headers[API_VERSION_HEADER]).toBe('0.4.0');
   });
 
+  it('says whether the Mac that lends phones is there, if the API knows', async () => {
+    answer = {status: 200, body: JSON.stringify({...STATUS, mac: {state: 'disconnected'}})};
+
+    expect(await runCli(['status'])).toContain('\nMac for phones:        disconnected');
+  });
+
   it('prints JSON with --json, and ignores fields a newer API adds', async () => {
     answer = {status: 200, body: JSON.stringify({...STATUS, addedLater: {nested: true}})};
 

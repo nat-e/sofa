@@ -814,6 +814,7 @@ function formatStatus(status: StatusResponse, fetchedAt?: string): string {
     `Version:               ${status.version}`,
     `Minimum CLI version:   ${status.minCliVersion}`,
     `Database:              ${status.database}`,
+    ...(status.mac === undefined ? [] : [`Mac for phones:        ${status.mac.state}`]),
     ...(fetchedAt === undefined ? [] : [`Cached:                ${fetchedAt}`]),
   ].join('\n');
 }
