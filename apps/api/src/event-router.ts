@@ -31,7 +31,7 @@ export interface RuleMatch {
 export type EventRuleHandlerResult =
   | {action: 'queued_triage'; workspaceId: string; afterCommit?: AfterCommit}
   | {action: 'logged_only'; afterCommit?: AfterCommit}
-  /** Nothing happens, for the reason with this code. */
+  /** An event without an effect, for the reason with this code. */
   | {action: 'ignored'; reason: string};
 
 /** A listener that reacts to the events that match a rule. */

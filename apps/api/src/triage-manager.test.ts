@@ -1,10 +1,10 @@
-import type {
-  IngestEventResponse,
-  Workspace,
-  WorkspaceKind,
-  WorkspaceLinkInput,
+import {
+  type IngestEventResponse,
+  WORKSPACE_TOOLS,
+  type Workspace,
+  type WorkspaceKind,
+  type WorkspaceLinkInput,
 } from '@sofa/contract';
-import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
@@ -19,19 +19,10 @@ import {createEventRule} from './event-rule-store.ts';
 import type {MatchedRule} from './event-store.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createOutpost} from './outpost.ts';
-import {
-  type CallToolResult,
-  type PrivateToolContext,
-  PrivateToolRegistry,
-} from './private-tools.ts';
+import {type PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import {
-  createProposeWorkspaceTool,
-  formatTriagePrompt,
-  TriageManager,
-  type WorkspaceProposedEvent,
-} from './triage-manager.ts';
+import {formatTriagePrompt, TriageManager, type WorkspaceProposedEvent} from './triage-manager.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
   archiveFailedJob,
@@ -46,6 +37,7 @@ import {
   listWorkspaces,
   markWorkspaceFailed,
 } from './workspace-store.ts';
+import {registerWorkspaceTools} from './workspace-tools.ts';
 
 const ALERT: WorkspaceLinkInput = {source: 'sentry', externalId: '12345'};
 const ISSUE: WorkspaceLinkInput = {source: 'linear', externalId: 'INF-76'};
@@ -61,7 +53,7 @@ let router: EventRouter;
 let projectId: string;
 let ruleId: string;
 let eventCount: number;
-/** What happened after the commits, in order. */
+/** The effects after the commits, in order. */
 let effects: string[];
 let proposed: WorkspaceProposedEvent[];
 let logs: string;
@@ -480,7 +472,7 @@ describe('formatTriagePrompt', () => {
 });
 
 describe('workspace_propose', () => {
-  const INPUT = {title: 'Fix the login', prompt: `Fix it: ${SECRET}`};
+  const input = {title: 'Fix the login', prompt: `Fix it: ${SECRET}`};
 
   function contextOf(workspaceId: string, kind: WorkspaceKind = 'triage'): PrivateToolContext {
     return {
@@ -493,12 +485,26 @@ describe('workspace_propose', () => {
     };
   }
 
+  function registerTools(registry: PrivateToolRegistry): void {
+    registerWorkspaceTools(registry, {
+      database,
+      workspaces: manager,
+      schedules: manager.schedules,
+      triages,
+    });
+  }
+
   /** Calls the tool, and returns its text. That of a refusal starts with `!`. */
-  async function propose(context: PrivateToolContext, input: object = INPUT): Promise<string> {
-    const {content, isError}: CallToolResult = await createProposeWorkspaceTool(triages).execute(
-      {...input},
-      context,
-    );
+  async function propose(context: PrivateToolContext, args: object = input): Promise<string> {
+    const registry = new PrivateToolRegistry();
+    const register = vi.spyOn(registry, 'register');
+    registerTools(registry);
+    const {name} = WORKSPACE_TOOLS.workspacePropose;
+    const tool = register.mock.calls.map(([definition]) => definition).find(t => t.name === name);
+    if (!tool) {
+      throw new Error('The tool is not registered');
+    }
+    const {content, isError} = await tool.execute({...args}, context);
     const text = content.map(block => (block.type === 'text' ? block.text : '')).join('');
     return isError ? `!${text}` : text;
   }
@@ -515,8 +521,8 @@ describe('workspace_propose', () => {
       project: 'life',
       kind: 'task',
       state: 'proposed',
-      prompt: INPUT.prompt,
-      proposalSummary: INPUT.title,
+      prompt: input.prompt,
+      proposalSummary: input.title,
       eventRuleId: null,
       branches: [],
     });
@@ -553,8 +559,8 @@ describe('workspace_propose', () => {
   it.each(['task', 'desk'] as const)('is refused to a %s, whatever it sends', async kind => {
     const context = contextOf(await addWorkspace('other', kind), kind);
 
-    for (const input of [INPUT, {}]) {
-      expect(await propose(context, input)).toBe(
+    for (const args of [input, {}]) {
+      expect(await propose(context, args)).toBe(
         '!FORBIDDEN: Only triage and scheduled job workspaces can propose work',
       );
     }
@@ -573,7 +579,7 @@ describe('workspace_propose', () => {
     const id = await triage();
 
     const [field = ''] = Object.keys(fields);
-    expect(await propose(contextOf(id), {...INPUT, ...fields})).toMatch(
+    expect(await propose(contextOf(id), {...input, ...fields})).toMatch(
       new RegExp(`^!VALIDATION_ERROR: ${field}: `),
     );
     expect(proposed).toEqual([]);
@@ -583,8 +589,8 @@ describe('workspace_propose', () => {
     const id = await triage();
 
     const texts = await Promise.all([
-      propose(contextOf(id), {...INPUT, name: 'one'}),
-      propose(contextOf(id), {...INPUT, name: 'two'}),
+      propose(contextOf(id), {...input, name: 'one'}),
+      propose(contextOf(id), {...input, name: 'two'}),
     ]);
 
     const [proposal, ...others] = await listWorkspaces(database, {
@@ -617,11 +623,11 @@ describe('workspace_propose', () => {
     await createWorkspace(database, {project: 'life', name: 'taken'});
     const id = await triage();
 
-    expect(await propose(contextOf(id), {...INPUT, name: 'taken'})).toMatch(
+    expect(await propose(contextOf(id), {...input, name: 'taken'})).toMatch(
       /^!WORKSPACE_ALREADY_EXISTS: Workspace taken already exists/,
     );
     expect(refsOf(await read(id))).toEqual(['sentry:12345']);
-    expect(await propose(contextOf(id), {...INPUT, name: 'free'})).toMatch(/^Proposed/);
+    expect(await propose(contextOf(id), {...input, name: 'free'})).toMatch(/^Proposed/);
   });
 
   it('works while the project is paused', async () => {
@@ -644,9 +650,9 @@ describe('workspace_propose', () => {
       const metorial = await FakeMetorial.start();
       metorial.toolPages = [[listedName]];
       const registry = new PrivateToolRegistry();
-      registry.register(createProposeWorkspaceTool(triages));
+      registerTools(registry);
       const outpost = createOutpost(metorial.env, registry);
-      const app: Hono = createInternalApp({
+      const app = createInternalApp({
         database,
         workspaces: manager,
         syncs: new WorkspaceSyncCoordinator(),
@@ -673,7 +679,7 @@ describe('workspace_propose', () => {
             jsonrpc: '2.0',
             id: 1,
             method: 'tools/call',
-            params: {name: listedName, arguments: INPUT},
+            params: {name: listedName, arguments: input},
           }),
         });
 
@@ -698,7 +704,7 @@ describe('workspace_propose', () => {
             ok: true,
           },
         ]);
-        expect(logs).not.toContain(INPUT.title);
+        expect(logs).not.toContain(input.title);
       } finally {
         await outpost?.close();
         metorial.close();

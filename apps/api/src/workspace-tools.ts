@@ -15,6 +15,7 @@ import {WorkspaceRefusalError} from './refusal.ts';
 import {InvalidCronError, type ScheduleManager} from './schedule-manager.ts';
 import {listSchedules} from './schedule-store.ts';
 import {toSingleLine} from './single-line.ts';
+import type {TriageManager} from './triage-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   findProjectWorkspaceDetail,
@@ -49,13 +50,14 @@ interface WorkspaceToolsOptions {
   database: Database;
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
+  triages: TriageManager;
 }
 
 /**
  * Returns what `answer` says to a call, or why the call is refused: its arguments are invalid, or
  * `answer` throws an error that the agent can act on.
  */
-export async function answerCall<Input extends z.ZodType>(
+async function answerCall<Input extends z.ZodType>(
   input: Input,
   args: Record<string, unknown>,
   answer: (value: z.infer<Input>) => Promise<Answer>,
@@ -83,13 +85,12 @@ export async function answerCall<Input extends z.ZodType>(
 }
 
 /**
- * Makes a registry answer all of `WORKSPACE_TOOLS` but the one for proposals, which
- * `createProposeWorkspaceTool` returns. They only see and change the project of the
- * workspace that calls them: another project's workspace or schedule is like one that does not exist.
+ * Makes a registry answer `WORKSPACE_TOOLS`. They only see and change the project of the workspace that
+ * calls them: another project's workspace or schedule is like one that does not exist.
  */
 export function registerWorkspaceTools(
   registry: PrivateToolRegistry,
-  {database, workspaces, schedules}: WorkspaceToolsOptions,
+  {database, workspaces, schedules, triages}: WorkspaceToolsOptions,
 ): void {
   function register<Input extends z.ZodType>(
     {name, input}: ToolDefinition<Input>,
@@ -199,6 +200,26 @@ export function registerWorkspaceTools(
     const {id, name} = found(await schedules.remove(ref, {projectId}), `Schedule ${ref}`);
     return {text: `Deleted the schedule ${name}.`, logFields: {targetScheduleId: id}};
   });
+
+  const {name: proposeName, input: proposeInput} = WORKSPACE_TOOLS.workspacePropose;
+  registry.register({
+    name: proposeName,
+    providerSlug: WORKSPACE_TOOLS_PROVIDER,
+    async execute(args, {workspaceId, projectId, projectName, kind}) {
+      // Before the arguments are checked, as other kinds can never call it
+      if (!isAutonomousKind(kind)) {
+        return refuse('FORBIDDEN', 'Only triage and scheduled job workspaces can propose work');
+      }
+      return answerCall(proposeInput, args, async proposal => {
+        const proposer = {workspaceId, projectId, projectName, kind};
+        const {id, name} = await triages.propose(proposer, proposal);
+        return {
+          text: `Proposed workspace ${name} in project ${projectName} (state: proposed). Waiting for user approval.`,
+          logFields: {targetWorkspaceId: id},
+        };
+      });
+    },
+  });
 }
 
 /** Returns a value that exists, or throws a `NotFoundError` about `subject`, such as `Workspace a`. */
@@ -221,7 +242,7 @@ function refusalCode(error: unknown): string | null {
 }
 
 /** Returns the answer to a call that is refused, for the reason with this code. */
-export function refuse(code: string, reason: string): PrivateToolResult {
+function refuse(code: string, reason: string): PrivateToolResult {
   return {
     content: [{type: 'text', text: truncate(`${code}: ${reason}`, MAX_ANSWER_LENGTH)}],
     isError: true,

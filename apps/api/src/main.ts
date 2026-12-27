@@ -24,7 +24,7 @@ import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import {createProposeWorkspaceTool, TriageManager} from './triage-manager.ts';
+import {TriageManager} from './triage-manager.ts';
 import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -240,8 +240,7 @@ const triages = new TriageManager({
 const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHandler: triages});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
-registerWorkspaceTools(privateTools, {database, workspaces, schedules});
-privateTools.register(createProposeWorkspaceTool(triages));
+registerWorkspaceTools(privateTools, {database, workspaces, schedules, triages});
 const reconciler = new Reconciler({
   database,
   cluster,

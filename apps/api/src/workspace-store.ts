@@ -642,7 +642,7 @@ export interface NewProposal {
   /** One line that says what it is for. */
   title: string;
   prompt: string;
-  /** Made from the title when missing. */
+  /** The name of the workspace, made from the title when missing. */
   name?: string;
 }
 

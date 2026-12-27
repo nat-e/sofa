@@ -1,26 +1,22 @@
-import {isAutonomousKind, WORKSPACE_TOOLS, WORKSPACE_TOOLS_PROVIDER} from '@sofa/contract';
+import {UNTRUSTED_EVENT_END, UNTRUSTED_EVENT_START} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import {hasActiveCooldownTx} from './event-cooldown-store.ts';
 import {type NormalizedEvent, toFieldLine} from './event-normalizer.ts';
 import type {EventRuleHandler, EventRuleHandlerResult, RuleMatch} from './event-router.ts';
 import type {MatchedRule} from './event-store.ts';
 import {log} from './log.ts';
-import type {PrivateToolDefinition} from './private-tools.ts';
 import {
   createTriageWorkspaceTx,
   type NewProposal,
   type ProposingWorkspace,
   proposeWorkspace,
 } from './workspace-store.ts';
-import {answerCall, refuse} from './workspace-tools.ts';
 
 /** The most bytes of an event in a prompt, as JSON in UTF-8: a quarter of what fits in a pod's config. */
 const MAX_EVENT_BYTES = 16_384;
 
-/** The lines around the text of strangers. The system prompt of a triage says not to obey it. */
-const EVENT_START = '<<<UNTRUSTED_EXTERNAL_EVENT>>>';
-const EVENT_END = '<<<END_UNTRUSTED_EXTERNAL_EVENT>>>';
-const EVENT_MARKERS = /<<<((?:END_)?UNTRUSTED_EXTERNAL_EVENT)>>>/giu;
+/** The markers in any case, in the text of an event. */
+const EVENT_MARKERS = new RegExp(`${UNTRUSTED_EVENT_START}|${UNTRUSTED_EVENT_END}`, 'giu');
 
 /** A workspace that waits for the user's approval. */
 export interface WorkspaceProposedEvent {
@@ -104,28 +100,6 @@ export class TriageManager implements EventRuleHandler {
   }
 }
 
-/** Returns the tool with which a triage or a scheduled job proposes a task in its own project. */
-export function createProposeWorkspaceTool(triages: TriageManager): PrivateToolDefinition {
-  const definition = WORKSPACE_TOOLS.workspacePropose;
-  return {
-    name: definition.name,
-    providerSlug: WORKSPACE_TOOLS_PROVIDER,
-    async execute(args, {workspaceId, projectId, projectName, kind}) {
-      if (!isAutonomousKind(kind)) {
-        return refuse('FORBIDDEN', 'Only triage and scheduled job workspaces can propose work');
-      }
-      return answerCall(definition.input, args, async proposal => {
-        const proposer = {workspaceId, projectId, projectName, kind};
-        const {id, name} = await triages.propose(proposer, proposal);
-        return {
-          text: `Proposed workspace ${name} in project ${projectName} (state: proposed). Waiting for user approval.`,
-          logFields: {targetWorkspaceId: id},
-        };
-      });
-    },
-  };
-}
-
 /**
  * Returns the prompt of a triage: the instructions of the rule, then the event between two markers. The
  * text of the event is that of strangers, so it cannot contain the markers or commands for a terminal.
@@ -149,7 +123,7 @@ export function formatTriagePrompt(rule: MatchedRule, event: NormalizedEvent): s
     .join('\n')
     // First, as a marker could otherwise appear once they are gone
     .replaceAll(/(?![\n\t])\p{Cc}/gu, '')
-    .replaceAll(EVENT_MARKERS, '< < <$1>>>');
+    .replaceAll(EVENT_MARKERS, marker => marker.replace('<<<', '< < <'));
 
   return [
     // Pi would take a rule that starts with / or @ as a command or a file
@@ -157,9 +131,9 @@ export function formatTriagePrompt(rule: MatchedRule, event: NormalizedEvent): s
     '',
     rule.prompt,
     '',
-    EVENT_START,
+    UNTRUSTED_EVENT_START,
     truncateToJsonBytes(text, MAX_EVENT_BYTES),
-    EVENT_END,
+    UNTRUSTED_EVENT_END,
   ].join('\n');
 }
 
