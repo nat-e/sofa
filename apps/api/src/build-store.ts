@@ -1,4 +1,5 @@
 import {SqlQueryError} from '@prisma/orm-family-sql/errors';
+import {or} from '@prisma/orm-postgres/orm-client';
 import type {
   BuildLogPart,
   BuildResult,
@@ -28,6 +29,8 @@ const MAX_OPEN_BUILDS = 4;
 /** The most characters of a log to keep. */
 const MAX_LOG_TAIL_LENGTH = 12_000;
 const MAX_REQUEST_ATTEMPTS = 3;
+/** The processor of the real Android phone. Any Mac can build for it. */
+const REAL_PHONE_CPU: MacCpu = 'arm64';
 
 /** The state of a build: `uploading` until the API has its source, then in line for the Mac. */
 export type BuildState = (typeof SHARED_STATES)[number] | 'failed' | 'cancelled' | 'expired';
@@ -58,6 +61,8 @@ export interface BuildCaller {
 /** The app that a workspace asks for. */
 export interface BuildWish {
   platform: PhonePlatform;
+  /** Whether it is for the real phone, and not for a simulator or an emulator. */
+  real: boolean;
   command: string;
   /** The pattern of the path of the app, from the folder. */
   output: string;
@@ -99,6 +104,14 @@ function selectBuilds(orm: Orm) {
   return orm.public.Build.select(...BUILD_FIELDS);
 }
 
+/**
+ * Returns the query of the builds that a Mac with this processor can run: all for Android, as its tools
+ * build for any processor, and those for simulators of its own.
+ */
+function selectRunnableBuilds(orm: Orm, macCpu: MacCpu) {
+  return orm.public.Build.where(({platform, cpu}) => or(platform.eq('android'), cpu.eq(macCpu)));
+}
+
 /** Stores the processor of the Mac that asks for builds, for those to come. */
 export async function recordMac(database: Database, cpu: MacCpu): Promise<void> {
   await database.run(async client =>
@@ -111,7 +124,7 @@ export async function recordMac(database: Database, cpu: MacCpu): Promise<void> 
 }
 
 /**
- * Returns the build of the project that has the label of a wish and suits the last Mac, or else a new one
+ * Returns the build of the project that has the label of a wish and suits its phone, or else a new one
  * that waits for its source. The workspace gets a message once it ends.
  *
  * @throws {WorkspaceRefusalError} If the workspace does not run or has too many builds, its project has no
@@ -140,7 +153,7 @@ export async function requestBuild(
 async function requestBuildTx(
   tx: Transaction,
   {workspaceId, projectId}: BuildCaller,
-  {platform, command, output, repo: repoName, folder, label}: BuildWish,
+  {platform, real, command, output, repo: repoName, folder, label}: BuildWish,
 ): Promise<RequestedBuild> {
   // Before the workspace, as a new build locks it too
   await lockProjectTx(tx, projectId);
@@ -155,7 +168,7 @@ async function requestBuildTx(
   if (!mac) {
     throw new WorkspaceRefusalError('NO_MAC', 'No Mac that builds apps was ever connected');
   }
-  const {cpu} = mac;
+  const cpu = real ? REAL_PHONE_CPU : mac.cpu;
   const now = new Date();
 
   if (label !== undefined) {
@@ -236,14 +249,20 @@ export function findBuild(
 }
 
 /** Returns the place of an open build in the line of its Mac, from 1. */
-export async function findPlaceInLine(database: Database, {id, cpu}: Build): Promise<number> {
-  const line = await database.run(async client =>
-    client.orm.public.Build.where({cpu})
+export async function findPlaceInLine(
+  database: Database,
+  {id, platform, cpu}: Build,
+): Promise<number> {
+  const line = await database.run(async client => {
+    // The last Mac runs those for Android, whatever their processor
+    const mac =
+      platform === 'android' ? await client.orm.public.LastMac.select('cpu').first() : null;
+    return selectRunnableBuilds(client.orm, mac?.cpu ?? cpu)
       .where(({state}) => state.in(OPEN_STATES))
       .select('id')
       .orderBy([build => build.createdAt.asc(), build => build.id.asc()])
-      .all(),
-  );
+      .all();
+  });
   return Math.max(1, line.findIndex(build => build.id === id) + 1);
 }
 
@@ -292,14 +311,16 @@ export function awaitsSource(
 }
 
 /**
- * Returns the build that has waited longest for a Mac with this processor, or null if none does.
+ * Returns the build that has waited longest and that a Mac with this processor can run, or null if none
+ * waits.
  *
  * @throws {DatabaseUnavailableError}
  */
-export function findNextBuild(database: Database, cpu: MacCpu): Promise<MacBuild | null> {
+export function findNextBuild(database: Database, macCpu: MacCpu): Promise<MacBuild | null> {
   return database.run(async client => {
-    const next = await client.orm.public.Build.where({cpu, state: 'queued'})
-      .select('id', 'workspaceId', 'platform', 'repo', 'folder', 'command', 'outputGlob')
+    const next = await selectRunnableBuilds(client.orm, macCpu)
+      .where({state: 'queued'})
+      .select('id', 'workspaceId', 'platform', 'cpu', 'repo', 'folder', 'command', 'outputGlob')
       .orderBy([build => build.createdAt.asc(), build => build.id.asc()])
       .first();
     if (!next) {
@@ -377,7 +398,8 @@ export function finishBuild(database: Database, id: string, result: BuildResult)
 type OpenState = (typeof OPEN_STATES)[number];
 
 /**
- * Fails the builds in these states, and returns their IDs.
+ * Fails the builds in these states, and returns their IDs. With `macCpu`, only those that a Mac with this
+ * processor can run.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -385,12 +407,14 @@ export function failBuilds(
   database: Database,
   states: readonly OpenState[],
   error: string,
-  {id, cpu, createdBefore}: {id?: string; cpu?: MacCpu; createdBefore?: Date} = {},
+  {id, macCpu, createdBefore}: {id?: string; macCpu?: MacCpu; createdBefore?: Date} = {},
 ): Promise<string[]> {
   return database.run(async client => {
-    const failed = await client.orm.public.Build.where(({state}) => state.in(states))
+    const {orm} = client;
+    const candidates = macCpu === undefined ? orm.public.Build : selectRunnableBuilds(orm, macCpu);
+    const failed = await candidates
+      .where(({state}) => state.in(states))
       .with(builds => id !== undefined && builds.where({id}))
-      .with(builds => cpu !== undefined && builds.where({cpu}))
       .with(
         builds =>
           createdBefore !== undefined &&

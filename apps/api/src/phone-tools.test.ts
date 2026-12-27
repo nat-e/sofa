@@ -90,6 +90,7 @@ beforeEach(async () => {
     driver,
     workspaces,
     onMacAway: () => undefined,
+    onRealPhoneUnavailable: () => undefined,
     timings: {passIntervalMs: 20, borrowWaitMs: 200},
   });
   await phones.start();
@@ -218,6 +219,22 @@ describe('phone_borrow', () => {
     expect(await call('phone_borrow')).toContain('No Mac is connected');
   });
 
+  it.each([
+    ['unplugged', 'The real Android phone is not plugged in.'],
+    ['untrusted', 'The real Android phone needs USB debugging approval on its screen.'],
+    ['reclaiming', 'The real Android phone is cleaning up after the last workspace.'],
+    [
+      'quarantined',
+      'The real Android phone could not finish cleaning up and needs attention on the Mac.',
+    ],
+  ] as const)('says that the real phone is %s', async (state, expected) => {
+    driver.realAndroid = state;
+
+    expect(await call('phone_borrow', {platform: 'android', real: true})).toContain(
+      `${expected} You are number 1 in line, and keep that place.`,
+    );
+  });
+
   it('refuses invalid arguments', async () => {
     expect(await call('phone_borrow', {ports: [80]})).toMatch(/^!VALIDATION_ERROR: ports/);
     expect(driver.requests).toEqual([]);
@@ -244,6 +261,18 @@ it.each(USES)(
     expect(await call(tool, {...args, platform: 'android'})).toMatch(/^!NO_PHONE/);
   },
 );
+
+it.each(USES)('uses the real phone with $tool', async ({tool, args, call: expected}) => {
+  const real = {platform: 'android', real: true};
+  await call('phone_borrow', {platform: 'android'});
+  await call('phone_borrow', real);
+
+  expect(await call(tool, {...args, ...real})).not.toMatch(/^!/);
+
+  expect(driver.phones.map(({calls}) => calls)).toEqual([[], [expected]]);
+  expect(await call('phone_return', real)).toBe('Returned the phone.');
+  expect(driver.returned).toEqual(['lease-2']);
+});
 
 it("does not reach another workspace's phone", async () => {
   await call('phone_borrow');
@@ -304,6 +333,26 @@ describe('builds', () => {
 
     expect(await call('phone_install', {build})).toMatch(new RegExp(`^!${code}`));
     expect(driver.phones[0]?.calls).toEqual([]);
+  });
+
+  it.each([
+    {cpu: 'x86_64', real: true, reason: 'x86_64, not arm64. Rebuild with real: true'},
+    {cpu: 'arm64', real: false, reason: 'arm64, not x86_64. Rebuild with real: false'},
+  ])('says how to build again for Android with real: $real', async ({cpu, real, reason}) => {
+    const build = await addBuild({platform: 'android', cpu});
+    await call('phone_borrow', {platform: 'android', real});
+
+    expect(await call('phone_install', {platform: 'android', real, build})).toBe(
+      `!BUILD_NOT_FOUND: The build ${build} is for android on ${reason}`,
+    );
+  });
+
+  it('installs one for arm64 on the real phone', async () => {
+    const build = await addBuild({platform: 'android', cpu: 'arm64'});
+    const real = {platform: 'android', real: true};
+    await call('phone_borrow', real);
+
+    expect(await call('phone_install', {...real, build})).toContain(`Installed the build ${build}`);
   });
 
   it("does not see another project's", async () => {

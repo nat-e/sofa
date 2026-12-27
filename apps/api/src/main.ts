@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
-import {createAlerter} from './alerts.ts';
+import {type Alert, createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
 import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
@@ -39,7 +39,7 @@ import {registerWorkspaceTools} from './workspace-tools.ts';
 
 /** The time a refresh of a provider's login has to end when the API stops. */
 const PROVIDER_REFRESH_STOP_MS = 15_000;
-/** The time between two alerts that the Mac is away. */
+/** The time between two alerts of the same kind about the Mac or its phones. */
 const MAC_ALERT_INTERVAL_MS = 60 * 60_000;
 
 const {
@@ -252,15 +252,20 @@ const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHa
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
 
-/** The time of the last alert that the Mac is away, in milliseconds since 1970. */
-let macAlertedAt = 0;
+/** The time of the last alert of each kind about the Mac, in milliseconds since 1970. */
+const macAlertedAt = new Map<Alert['kind'], number>();
+
+/** Alerts the user to a problem of the Mac or its phones, unless the last such alert is recent. */
+function notifyAboutMac(alert: Alert): void {
+  if (Date.now() - (macAlertedAt.get(alert.kind) ?? 0) >= MAC_ALERT_INTERVAL_MS) {
+    macAlertedAt.set(alert.kind, Date.now());
+    alerter.notify(alert);
+  }
+}
 
 /** Alerts the user to a Mac that is away, once for the phones and the builds. */
 function onMacAway(): void {
-  if (Date.now() - macAlertedAt >= MAC_ALERT_INTERVAL_MS) {
-    macAlertedAt = Date.now();
-    alerter.notify({kind: 'mac_away'});
-  }
+  notifyAboutMac({kind: 'mac_away'});
 }
 
 const phones =
@@ -270,6 +275,9 @@ const phones =
     driver: phoneDriver,
     workspaces,
     onMacAway,
+    onRealPhoneUnavailable(state) {
+      notifyAboutMac({kind: 'real_phone_unavailable', state});
+    },
   });
 const builds = new BuildManager({
   database,

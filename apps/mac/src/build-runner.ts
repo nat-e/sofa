@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {glob, mkdir, rename, stat} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
-import type {BuildResult, MacBuild, MacCpu, PhonePlatform} from '@sofa/contract';
+import type {BuildResult, MacBuild, PhonePlatform} from '@sofa/contract';
 import {removeTree, resolveInside} from './files.ts';
 import {BUILD_ID_VARIABLE, killBuildProcesses} from './processes.ts';
 
@@ -22,7 +22,6 @@ interface RunOptions {
   treeFolder: string;
   /** The path to move the app to, without its extension. */
   appPath: string;
-  cpu: MacCpu;
   onOutput: (text: string) => void;
   /** The signal that stops the build. The message of its reason is for the agent. */
   signal: AbortSignal;
@@ -57,9 +56,9 @@ export async function runBuild(build: MacBuild, options: RunOptions): Promise<Bu
 
 /** Runs the command until it ends or `signal` aborts, and ends all that it started. */
 async function runCommand(
-  {id, command, platform}: MacBuild,
+  {id, command, platform, cpu}: MacBuild,
   cwd: string,
-  {cpu, onOutput, signal}: RunOptions,
+  {onOutput, signal}: RunOptions,
 ): Promise<void> {
   const [program = 'bash', ...args] = [...LOW_PRIORITY, 'bash', '-c', command];
   const child = spawn(program, args, {

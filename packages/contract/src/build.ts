@@ -16,12 +16,12 @@ export const MAX_BUILD_LOG_OFFSET = 2_147_483_647 - MAX_BUILD_LOG_PART_LENGTH;
 
 /** The kinds of phone that a Mac lends. */
 export const PhonePlatformSchema = z.enum(['ios', 'android']);
-/** The kind of a phone. A workspace borrows at most one of each. */
+/** The kind of a phone. */
 export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
 
-/** The kinds of processor of a Mac. */
+/** The kinds of processor of a Mac or a phone. */
 export const MacCpuSchema = z.enum(['x86_64', 'arm64']);
-/** The kind of processor of a Mac, which the builds of an app must match. */
+/** The kind of processor of a Mac or a phone. The builds of an app must match that of the phone. */
 export type MacCpu = z.infer<typeof MacCpuSchema>;
 
 /** The ID of a build of an app. */
@@ -42,6 +42,8 @@ export const MacBuildSchema = z.object({
   /** The workspace whose earlier builds this one can go on from. */
   workspaceId: WorkspaceIdSchema,
   platform: PhonePlatformSchema,
+  /** The processor to build for, which can differ from that of the Mac for Android. */
+  cpu: MacCpuSchema,
   repo: RepoNameSchema,
   /** The folder of the repo to run the command in, or null for the repo itself. */
   folder: RepoPathSchema.nullable(),

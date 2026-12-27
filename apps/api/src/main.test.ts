@@ -286,12 +286,17 @@ describe('with Postgres', () => {
     onTestFinished(() => {
       simlock.close();
     });
+    simlock.devices = [
+      {physical: true, state: 'absent', spec: {physical: true, platform: 'android'}},
+    ];
     simlock.leases.set('mac-1.lse_1', '0197f3a0-0000-7000-8000-000000000001');
 
     api = await startApi(simlock.env);
 
     const status = await api.get('private', '/v1/status');
-    expect(await status.json()).toMatchObject({mac: {state: 'connected'}});
+    expect(await status.json()).toMatchObject({
+      mac: {state: 'connected', realAndroid: 'unplugged'},
+    });
     await vi.waitFor(
       () => {
         expect(simlock.leases.size).toBe(0);

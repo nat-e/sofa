@@ -21,7 +21,14 @@ import {hashToken} from './token.ts';
 import {createWorkspace, findWorkspace, listPendingMessages} from './workspace-store.ts';
 
 const NEVER = new AbortController().signal;
-const WISH = {platform: 'ios', command: 'make', output: 'build/*.app'} satisfies BuildWish;
+const WISH = {
+  platform: 'ios',
+  real: false,
+  command: 'make',
+  output: 'build/*.app',
+} satisfies BuildWish;
+const APK_WISH = {...WISH, platform: 'android', output: 'build/*.apk'} satisfies BuildWish;
+const REAL_WISH = {...APK_WISH, real: true} satisfies BuildWish;
 const APP = '/builds/1/app.app';
 
 /** A workspace that runs, with the token of its pod. */
@@ -214,8 +221,8 @@ describe('a build', () => {
     expect(await upload(a, id)).toBe(200);
     expect(await stateOf(id)).toMatchObject({state: 'queued'});
     expect(await (await mac('next?cpu=x86_64')).json()).toEqual({
-      ...{id, workspaceId: a.workspaceId, platform: 'ios', repo: 'docs', folder: 'ios'},
-      ...{command: 'make', output: 'build/*.app'},
+      ...{id, workspaceId: a.workspaceId, platform: 'ios', cpu: 'x86_64'},
+      ...{repo: 'docs', folder: 'ios', command: 'make', output: 'build/*.app'},
     });
 
     expect(await (await mac(`builds/${id}/source`)).text()).toBe('files');
@@ -226,7 +233,7 @@ describe('a build', () => {
     expect(await messageOf(a)).toBe(
       `The build ${id} for ios has succeeded. Install it with phone_install.`,
     );
-    const phone = {platform: 'ios', cpu: 'x86_64'} as const;
+    const phone = {platform: 'ios', real: false, cpu: 'x86_64'} as const;
     expect(await builds.findApp(a, id, phone)).toBe(APP);
     await pass();
     expect(await messagesOf(a)).toHaveLength(1);
@@ -287,6 +294,74 @@ describe('a build', () => {
     expect(await look(b, second)).toMatchObject({position: 2});
     await succeed(first);
     expect(await look(b, second)).toMatchObject({position: 1});
+  });
+});
+
+describe('a build for the real Android phone', () => {
+  it('runs on an Intel Mac, for arm64, next to one for the emulator with the same label', async () => {
+    const a = await add('a');
+    const emulator = await queue(a, {...APK_WISH, label: 'abc'});
+    const real = await queue(a, {...REAL_WISH, label: 'abc'});
+    expect(real).not.toBe(emulator);
+    expect((await builds.request(a, {...REAL_WISH, label: 'abc'})).build.id).toBe(real);
+
+    expect(await (await mac('next?cpu=x86_64')).json()).toMatchObject({
+      id: emulator,
+      cpu: 'x86_64',
+    });
+    await succeed(await run());
+    expect(await (await mac('next?cpu=x86_64')).json()).toMatchObject({
+      ...{id: real, platform: 'android', cpu: 'arm64'},
+    });
+    await succeed(await run());
+
+    const phone = {platform: 'android', real: true, cpu: 'arm64'} as const;
+    expect(await builds.findApp(a, real, phone)).toBe(APP);
+    await expect(builds.findApp(a, emulator, phone)).rejects.toMatchObject({
+      code: 'BUILD_NOT_FOUND',
+      message: expect.stringContaining('Rebuild with real: true'),
+    });
+  });
+
+  it('waits in one line with the others that the Mac can run', async () => {
+    const [a, b] = [await add('a'), await add('b')];
+    // For simulators of another Mac, which this one leaves alone
+    const id = await queue(b);
+    await sql.query(`UPDATE "Build" SET cpu = 'arm64' WHERE id = $1`, [id]);
+    const first = await queue(a);
+    const second = await queue(a, REAL_WISH);
+    const third = await queue(b);
+
+    expect(await look(a, first)).toMatchObject({position: 1});
+    expect(await look(a, second)).toMatchObject({position: 2});
+    expect(await look(b, third)).toMatchObject({position: 3});
+    for (const next of [first, second, third]) {
+      expect(await run()).toBe(next);
+      await succeed(next);
+    }
+    expect((await mac('next?cpu=x86_64')).status).toBe(204);
+  });
+
+  it('fails if the Mac restarts, but not one for simulators of another Mac', async () => {
+    const a = await add('a');
+    const real = await queue(a, REAL_WISH);
+    await run();
+    const other = await queue(a);
+    await sql.query(`UPDATE "Build" SET cpu = 'arm64', state = 'running' WHERE id = $1`, [other]);
+
+    await mac('next?cpu=x86_64');
+
+    expect(await stateOf(real)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('The Mac restarted during the build'),
+    });
+    expect(await stateOf(other)).toMatchObject({state: 'running'});
+  });
+
+  it('is refused if no Mac was ever connected', async () => {
+    await sql.query('DELETE FROM "LastMac"');
+
+    await expect(builds.request(await add('a'), REAL_WISH)).rejects.toMatchObject({code: 'NO_MAC'});
   });
 });
 

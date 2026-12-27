@@ -36,6 +36,7 @@ interface BuilderOptions {
   api: MacApi;
   /** The folder with all files of `sofa-mac`. */
   folder: string;
+  /** The processor of this Mac, which decides the builds that it gets. */
   cpu: MacCpu;
   /** The signal to stop, which also stops the build that runs. */
   signal: AbortSignal;
@@ -142,7 +143,7 @@ export class Builder {
     archivePath: string,
     buildLog: BuildLog,
   ): Promise<BuildResult> {
-    const {signal, cpu} = this.options;
+    const {signal} = this.options;
     const {buildMs, logIntervalMs} = this.timings;
     const {id, workspaceId, repo} = build;
     const stop = new AbortController();
@@ -163,7 +164,6 @@ export class Builder {
       return await runBuild(build, {
         treeFolder,
         appPath: join(this.appsFolder, id, 'app'),
-        cpu,
         onOutput(text) {
           buildLog.append(text);
         },

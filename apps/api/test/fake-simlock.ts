@@ -47,6 +47,10 @@ export class FakeSimlock {
   readonly leases = new Map<string, string | null>();
 
   isMacConnected = true;
+  /** The phones of the Mac, as the status has them. */
+  devices: Array<Record<string, unknown>> = [];
+  /** The model and the version of the system of the phone. */
+  model = {device: 'iPhone 17', os: '26.2'};
   /** The answers to the requests for a phone, in order. The last one stays. */
   leaseRequests: Array<Record<string, unknown>> = [{state: 'granted'}];
   /** The refusals to give instead of an answer, by request. One without a code is that of a proxy. */
@@ -172,8 +176,7 @@ export class FakeSimlock {
     const lease = {
       id: LEASE_ID,
       platform: 'ios',
-      device: 'iPhone 17',
-      os: '26.2',
+      ...this.model,
       address: 'UDID-1',
       workerId: 'mac-1',
     };
@@ -187,6 +190,8 @@ export class FakeSimlock {
               id: 'mac-1',
               connection: this.isMacConnected ? 'connected' : 'disconnected',
               host: {arch: 'x64'},
+              drained: false,
+              devices: this.devices,
             },
           ],
         });

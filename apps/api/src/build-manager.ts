@@ -261,7 +261,7 @@ export class BuildManager {
   async findApp(
     caller: BuildCaller,
     buildId: string,
-    phone: {platform: PhonePlatform; cpu: MacCpu},
+    phone: {platform: PhonePlatform; real: boolean; cpu: MacCpu},
   ): Promise<string> {
     const {database} = this.options;
     const build = await findBuild(database, caller, buildId);
@@ -281,9 +281,13 @@ export class BuildManager {
       );
     }
     if (build.platform !== phone.platform || build.cpu !== phone.cpu) {
+      const target = `The build ${buildId} is for ${build.platform} on ${build.cpu}`;
+      const isOtherAndroid = build.platform === 'android' && phone.platform === 'android';
       throw new WorkspaceRefusalError(
         'BUILD_NOT_FOUND',
-        `The build ${buildId} is for ${build.platform} on ${build.cpu}, not for this phone`,
+        isOtherAndroid
+          ? `${target}, not ${phone.cpu}. Rebuild with real: ${phone.real}`
+          : `${target}, not for this phone`,
       );
     }
     await recordBuildUse(database, buildId);
@@ -372,7 +376,7 @@ export class BuildManager {
           database,
           ['running'],
           'The Mac restarted during the build. Ask for the build again',
-          {cpu},
+          {macCpu: cpu},
         ),
       );
 

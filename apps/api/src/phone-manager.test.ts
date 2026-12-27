@@ -1,4 +1,4 @@
-import type {PhonePlatform, WorkspaceKind, WorkspaceState} from '@sofa/contract';
+import type {PhonePlatform, RealAndroidState, WorkspaceKind, WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
@@ -6,12 +6,15 @@ import {FakePhoneDriver} from '../test/fake-phones.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {PhoneError, PhoneStartError} from './phone-driver.ts';
+import {PhoneError, PhoneStartError, PhoneUnavailableError} from './phone-driver.ts';
 import {type BorrowResult, PhoneManager, type PhoneTimings} from './phone-manager.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {createWorkspace, findWorkspace, listPendingMessages} from './workspace-store.ts';
 
 const NEVER = new AbortController().signal;
+const IPHONE = {platform: 'ios', real: false} as const;
+const EMULATOR = {platform: 'android', real: false} as const;
+const REAL_ANDROID = {platform: 'android', real: true} as const;
 
 let database: Database;
 let sql: Client;
@@ -19,6 +22,8 @@ let workspaces: TestManager;
 let driver: FakePhoneDriver;
 let phones: PhoneManager;
 let macAlerts: number;
+/** The states of the real phone that the user was alerted to. */
+let realPhoneAlerts: string[];
 let revoked: string[];
 
 beforeEach(async () => {
@@ -36,6 +41,7 @@ beforeEach(async () => {
   });
   driver = new FakePhoneDriver();
   macAlerts = 0;
+  realPhoneAlerts = [];
   await startPhones();
 });
 
@@ -55,6 +61,9 @@ async function startPhones(timings: Partial<PhoneTimings> = {}): Promise<void> {
     workspaces,
     onMacAway() {
       macAlerts++;
+    },
+    onRealPhoneUnavailable(state) {
+      realPhoneAlerts.push(state);
     },
     timings: {passIntervalMs: 20, borrowWaitMs: 200, ...timings},
   });
@@ -81,9 +90,9 @@ async function setState(id: string, state: WorkspaceState): Promise<void> {
 
 function borrow(
   workspaceId: string,
-  fields: {platform?: PhonePlatform; full?: boolean; ports?: number[]} = {},
+  fields: {platform?: PhonePlatform; real?: boolean; full?: boolean; ports?: number[]} = {},
 ): Promise<BorrowResult> {
-  return phones.borrow({workspaceId, platform: 'ios', ...fields}, NEVER);
+  return phones.borrow({workspaceId, ...IPHONE, ...fields}, NEVER);
 }
 
 /** Returns the texts of the messages that wait for a workspace. */
@@ -192,7 +201,7 @@ describe('borrowing', () => {
       };
     }
 
-    const wish = {workspaceId: id, platform: 'ios', ports: [8081]} as const;
+    const wish = {workspaceId: id, ...IPHONE, ports: [8081]};
 
     expect(await phones.borrow(wish, AbortSignal.timeout(100))).toMatchObject({
       state: 'ready',
@@ -240,7 +249,7 @@ describe('the line', () => {
     // The other platform has its own
     expect(await borrow(third, {platform: 'android'})).toMatchObject({state: 'ready'});
 
-    expect(await phones.giveBack(first, 'ios')).toBe(true);
+    expect(await phones.giveBack(first, IPHONE)).toBe(true);
     await vi.waitFor(async () => {
       expect(await messagesOf(second)).toEqual([
         'The iPhone that you asked for is ready (iPhone 17, iOS 26.2).',
@@ -250,7 +259,7 @@ describe('the line', () => {
     expect(driver.returned).toEqual(['lease-1']);
     expect(await borrow(second)).toMatchObject({state: 'ready'});
     expect(await borrow(third)).toMatchObject({state: 'waiting', position: 1});
-    expect(await phones.usePhone(second, 'ios', phone => phone.back(NEVER))).toBe('back');
+    expect(await phones.usePhone(second, IPHONE, phone => phone.back(NEVER))).toBe('back');
     expect(driver.phones.at(-1)?.calls).toEqual(['back']);
   });
 
@@ -308,7 +317,7 @@ describe('the line', () => {
     vi.spyOn(database, 'run').mockImplementationOnce(async queries => {
       const result = await run(queries);
       start();
-      await vi.waitFor(() => phones.usePhone(id, 'ios', async () => undefined));
+      await vi.waitFor(() => phones.usePhone(id, IPHONE, async () => undefined));
       return result;
     });
 
@@ -361,7 +370,7 @@ describe('the line', () => {
     await setState(second, 'asleep');
     phones.revokeWorkspace(second);
 
-    await phones.giveBack(first, 'ios');
+    await phones.giveBack(first, IPHONE);
 
     await vi.waitFor(async () => {
       expect((await findWorkspace(database, second))?.state).toBe('queued');
@@ -378,7 +387,7 @@ describe('the line', () => {
     await setProjectPaused(database, 'life', true);
     await borrow(third);
 
-    await phones.giveBack(first, 'ios');
+    await phones.giveBack(first, IPHONE);
 
     await vi.waitFor(async () => {
       expect(await loansOf(third)).toMatchObject([{state: 'held'}]);
@@ -407,7 +416,7 @@ describe('a phone goes back', () => {
       expect(driver.returned).toEqual(['lease-1']);
     });
     expect(driver.phones[0]?.isClosed).toBe(true);
-    await expect(phones.usePhone(first, 'ios', phone => phone.back(NEVER))).rejects.toMatchObject({
+    await expect(phones.usePhone(first, IPHONE, phone => phone.back(NEVER))).rejects.toMatchObject({
       code: 'NO_PHONE',
       message: expect.stringContaining('The workspace stopped'),
     });
@@ -453,7 +462,7 @@ describe('a phone goes back', () => {
     await borrow(id);
     const finished = Promise.withResolvers<void>();
 
-    const call = phones.usePhone(id, 'ios', () => finished.promise);
+    const call = phones.usePhone(id, IPHONE, () => finished.promise);
     await new Promise(resolve => setTimeout(resolve, 600));
     expect(driver.returned).toEqual([]);
     finished.resolve();
@@ -462,7 +471,7 @@ describe('a phone goes back', () => {
     await vi.waitFor(() => {
       expect(driver.returned).toEqual(['lease-1']);
     });
-    await expect(phones.usePhone(id, 'ios', phone => phone.back(NEVER))).rejects.toThrow(
+    await expect(phones.usePhone(id, IPHONE, phone => phone.back(NEVER))).rejects.toThrow(
       'It was not used for',
     );
   });
@@ -489,7 +498,7 @@ describe('a phone goes back', () => {
     const id = await add('a');
     await borrow(id);
     driver.isDown = true;
-    await phones.giveBack(id, 'ios');
+    await phones.giveBack(id, IPHONE);
     expect(driver.leases.size).toBe(1);
 
     driver.isDown = false;
@@ -504,9 +513,9 @@ describe('a phone goes back', () => {
     await borrow(id);
     const lost = new PhoneError('PHONE_LOST', 'Lost');
 
-    await expect(phones.usePhone(id, 'ios', () => Promise.reject(lost))).rejects.toBe(lost);
+    await expect(phones.usePhone(id, IPHONE, () => Promise.reject(lost))).rejects.toBe(lost);
 
-    await expect(phones.usePhone(id, 'ios', phone => phone.back(NEVER))).rejects.toMatchObject({
+    await expect(phones.usePhone(id, IPHONE, phone => phone.back(NEVER))).rejects.toMatchObject({
       code: 'NO_PHONE',
     });
     expect(await borrow(id)).toMatchObject({state: 'ready'});
@@ -528,7 +537,7 @@ describe('a phone goes back', () => {
   });
 
   it('returns nothing that a workspace does not have', async () => {
-    expect(await phones.giveBack(await add('a'), 'ios')).toBe(false);
+    expect(await phones.giveBack(await add('a'), IPHONE)).toBe(false);
   });
 });
 
@@ -546,7 +555,7 @@ describe('after a restart of the API', () => {
     expect(await borrow(second)).toMatchObject({state: 'waiting', position: 1});
     expect(await borrow(third)).toMatchObject({state: 'waiting', position: 2});
     expect(driver.returned).toEqual(expect.arrayContaining(['lease-1', 'never-saved']));
-    await expect(phones.usePhone(first, 'ios', phone => phone.back(NEVER))).rejects.toThrow(
+    await expect(phones.usePhone(first, IPHONE, phone => phone.back(NEVER))).rejects.toThrow(
       'Sofa restarted',
     );
     start();
@@ -636,11 +645,273 @@ describe('without a Mac', () => {
     await vi.waitFor(async () => {
       expect(await loansOf(id)).toMatchObject([{state: 'held'}]);
     });
-    await phones.giveBack(id, 'ios');
+    await phones.giveBack(id, IPHONE);
     driver.macState = 'disconnected';
     await borrow(id);
     await vi.waitFor(() => {
       expect(macAlerts).toBe(2);
+    });
+  });
+});
+
+describe('the real Android phone', () => {
+  it('is lent next to an iPhone and the emulator, each used on its own', async () => {
+    const id = await add('a');
+
+    const results = [await borrow(id), await borrow(id, EMULATOR), await borrow(id, REAL_ANDROID)];
+
+    expect(results.map(({state}) => state)).toEqual(['ready', 'ready', 'ready']);
+    expect(driver.requests).toMatchObject([IPHONE, EMULATOR, REAL_ANDROID]);
+    const {rows} = await sql.query('SELECT platform, real, cpu FROM "PhoneLoan" ORDER BY id');
+    expect(rows).toEqual([
+      {...IPHONE, cpu: 'x86_64'},
+      {...EMULATOR, cpu: 'x86_64'},
+      {...REAL_ANDROID, cpu: 'arm64'},
+    ]);
+    await phones.usePhone(id, REAL_ANDROID, phone => phone.back(NEVER));
+    expect(driver.phones.map(({calls}) => calls)).toEqual([[], [], ['back']]);
+
+    expect(await phones.giveBack(id, REAL_ANDROID)).toBe(true);
+    expect(driver.returned).toEqual(['lease-3']);
+    await expect(
+      phones.usePhone(id, REAL_ANDROID, phone => phone.back(NEVER)),
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/has no real Android phone.*This workspace returned it/),
+    });
+    await phones.usePhone(id, EMULATOR, phone => phone.back(NEVER));
+  });
+
+  it('has a line of its own', async () => {
+    const [first, second, third] = [await add('a'), await add('b'), await add('c')];
+    await borrow(first, REAL_ANDROID);
+
+    expect(await borrow(second, REAL_ANDROID)).toMatchObject({state: 'waiting', position: 1});
+    expect(await borrow(third, EMULATOR)).toMatchObject({state: 'ready'});
+
+    await phones.giveBack(first, REAL_ANDROID);
+    await vi.waitFor(async () => {
+      expect(await messagesOf(second)).toEqual([
+        'The real Android phone that you asked for is ready (SM-S901B, Android API 35, real phone).',
+      ]);
+    });
+  });
+
+  it.each([
+    {held: REAL_ANDROID, wanted: EMULATOR},
+    {held: EMULATOR, wanted: REAL_ANDROID},
+  ])('has turns of its own, with $held', async ({held, wanted}) => {
+    await restartPhones({turnMs: 300});
+    const [first, second, third] = [await add('a'), await add('b'), await add('c')];
+    await borrow(first, held);
+    await borrow(second, wanted);
+    await borrow(third, wanted);
+
+    await vi.waitFor(async () => {
+      expect(await loansOf(third)).toMatchObject([{state: 'held'}]);
+    });
+    expect(await loansOf(first)).toMatchObject([{state: 'held'}]);
+  });
+
+  it('is not tried again if none is registered', async () => {
+    driver.onStart = () => {
+      throw new PhoneStartError('No real Android phone is registered', {retryable: false});
+    };
+
+    await expect(borrow(await add('a'), REAL_ANDROID)).rejects.toMatchObject({
+      code: 'NO_PHONE',
+      message: expect.stringContaining('No real Android phone is registered'),
+    });
+    expect(driver.requests).toHaveLength(1);
+  });
+
+  it('is tried again while Simlock is busy with the emulator', async () => {
+    let refusals = 2;
+    driver.onStart = () => {
+      if (refusals-- > 0) {
+        throw new PhoneUnavailableError('Simlock answered REQUESTER_ALREADY_LEASED');
+      }
+    };
+
+    expect(await borrow(await add('a'), REAL_ANDROID)).toMatchObject({state: 'ready'});
+    expect(driver.requests).toHaveLength(3);
+  });
+
+  it.each(['unplugged', 'untrusted', 'quarantined'] as const)(
+    'says at once that it is %s, keeps the place in line and does not hold up the emulator',
+    async state => {
+      await restartPhones({borrowWaitMs: 60_000});
+      driver.realAndroid = state;
+      const id = await add('a');
+
+      expect(await borrow(id, REAL_ANDROID)).toMatchObject({
+        ...{state: 'waiting', position: 1, isMacAway: false},
+        realAndroidState: state,
+      });
+      expect(await borrow(id, EMULATOR)).toMatchObject({state: 'ready'});
+
+      driver.realAndroid = 'ready';
+      await vi.waitFor(async () => {
+        expect(await loansOf(id)).toMatchObject([{state: 'held'}, {state: 'held'}]);
+      });
+    },
+  );
+
+  it('waits silently while it is cleaned up', async () => {
+    await restartPhones({borrowWaitMs: 60_000, macAlertMs: 0});
+    driver.realAndroid = 'reclaiming';
+    const borrowed = borrow(await add('a'), REAL_ANDROID);
+    await vi.waitFor(() => {
+      expect(driver.requests.length).toBeGreaterThan(3);
+    });
+
+    driver.realAndroid = 'ready';
+
+    expect(await borrowed).toMatchObject({state: 'ready'});
+    expect(realPhoneAlerts).toEqual([]);
+  });
+
+  it('says that it is cleaned up once the call stops waiting', async () => {
+    driver.realAndroid = 'reclaiming';
+
+    expect(await borrow(await add('a'), REAL_ANDROID)).toMatchObject({
+      realAndroidState: 'reclaiming',
+    });
+  });
+
+  it('is left out of the answers about other phones, and of all while the Mac is away', async () => {
+    driver.realAndroid = 'unplugged';
+    const [first, second] = [await add('a'), await add('b')];
+    await borrow(first);
+    await borrow(first, REAL_ANDROID);
+
+    expect(await borrow(second)).toEqual({
+      ...{state: 'waiting', position: 1, isStarting: false, isMacAway: false},
+    });
+
+    driver.macState = 'disconnected';
+    await expect
+      .poll(() => borrow(first, REAL_ANDROID))
+      .toEqual({state: 'waiting', position: 1, isStarting: false, isMacAway: true});
+  });
+
+  describe('the alert', () => {
+    /** Changes the state of the phone, and lets a few tries go by. */
+    async function change(state: RealAndroidState): Promise<void> {
+      driver.realAndroid = state;
+      const {length} = driver.requests;
+      await vi.waitFor(() => {
+        expect(driver.requests.length).toBeGreaterThan(length + 2);
+      });
+    }
+
+    async function pass(ms = 100): Promise<void> {
+      await new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    it('is sent once, with the last problem', async () => {
+      await restartPhones({macAlertMs: 400});
+      await pass(500);
+      // Nobody waits
+      expect(realPhoneAlerts).toEqual([]);
+
+      driver.realAndroid = 'unplugged';
+      await borrow(await add('a'), REAL_ANDROID);
+      await change('quarantined');
+      // Phones of others do not count
+      const other = await add('b');
+      await borrow(other);
+      await borrow(other, EMULATOR);
+
+      await vi.waitFor(() => {
+        expect(realPhoneAlerts).toEqual(['quarantined']);
+      });
+      await pass(500);
+      expect(realPhoneAlerts).toHaveLength(1);
+      expect(macAlerts).toBe(0);
+    });
+
+    it.each([
+      {
+        why: 'the phone is cleaned up',
+        reset: async () => {
+          await change('reclaiming');
+          driver.realAndroid = 'unplugged';
+        },
+      },
+      {
+        why: 'nobody waits',
+        reset: async (id: string) => {
+          await phones.giveBack(id, REAL_ANDROID);
+          await pass();
+          await borrow(id, REAL_ANDROID);
+        },
+      },
+      {
+        why: 'the phone was lent',
+        reset: async (id: string) => {
+          driver.realAndroid = 'ready';
+          await vi.waitFor(async () => {
+            expect(await loansOf(id)).toMatchObject([{state: 'held'}]);
+          });
+          driver.realAndroid = 'unplugged';
+          await phones.giveBack(id, REAL_ANDROID);
+          await borrow(id, REAL_ANDROID);
+        },
+      },
+      {
+        why: 'the Mac was away',
+        reset: async () => {
+          driver.macState = 'disconnected';
+          await pass();
+          driver.macState = 'connected';
+        },
+      },
+    ])('is sent again after $why', async ({reset}) => {
+      await restartPhones({macAlertMs: 150});
+      driver.realAndroid = 'unplugged';
+      const id = await add('a');
+      await borrow(id, REAL_ANDROID);
+      await vi.waitFor(() => {
+        expect(realPhoneAlerts).toEqual(['unplugged']);
+      });
+
+      await reset(id);
+
+      await vi.waitFor(() => {
+        expect(realPhoneAlerts).toEqual(['unplugged', 'unplugged']);
+      });
+    });
+
+    it('is not sent besides the one that the Mac is away', async () => {
+      await restartPhones({macAlertMs: 150});
+      driver.realAndroid = 'unplugged';
+      driver.macState = 'disconnected';
+      await borrow(await add('a'), REAL_ANDROID);
+
+      await vi.waitFor(() => {
+        expect(macAlerts).toBe(1);
+      });
+      await pass(300);
+      expect(realPhoneAlerts).toEqual([]);
+    });
+  });
+
+  it('is only a plain Android phone, whatever the code does', async () => {
+    const id = await add('a');
+    const insert = (platform: string, full: boolean) =>
+      sql.query(
+        `INSERT INTO "PhoneLoan" (id, "workspaceId", platform, real, "full", "createdAt", "updatedAt")
+         VALUES (gen_random_uuid(), $1, $2, true, $3, now(), now())`,
+        [id, platform, full],
+      );
+    const constraint = expect.stringMatching(/^phone_loan_real_android_only_/);
+
+    await expect(insert('ios', false)).rejects.toMatchObject({constraint});
+    await expect(insert('android', true)).rejects.toMatchObject({constraint});
+    await borrow(id, EMULATOR);
+    await insert('android', false);
+    await expect(insert('android', false)).rejects.toMatchObject({
+      constraint: expect.stringMatching(/^phone_loan_open_/),
     });
   });
 });
