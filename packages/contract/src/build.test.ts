@@ -6,6 +6,7 @@ const BUILD = {
   id: ID,
   workspaceId: ID,
   platform: 'ios',
+  cpu: 'x86_64',
   repo: 'app',
   folder: null,
   command: 'make',

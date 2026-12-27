@@ -59,8 +59,23 @@ describe.each(INPUTS)('the input of %s', (key, input) => {
   });
 });
 
+it.each(INPUTS.filter(([, input]) => 'platform' in input))(
+  'takes %s for a real Android phone, but not for a real iPhone',
+  (key, input) => {
+    const schema = PHONE_TOOLS[key].input;
+    const android = {...input, platform: 'android'};
+
+    expect(schema.parse(android)).toMatchObject({real: false});
+    expect(schema.parse({...android, real: true})).toMatchObject({real: true});
+    expect(schema.safeParse({...input, platform: 'ios', real: true}).error?.issues).toMatchObject([
+      {path: ['real'], message: 'Only Android has a real phone'},
+    ]);
+  },
+);
+
 it.each([
   ['phoneBorrow', {platform: 'android', full: true}],
+  ['phoneBorrow', {platform: 'android', real: true, full: true}],
   ['phoneBorrow', {platform: 'ios', ports: [80]}],
   ['phoneBorrow', {platform: 'ios', ports: [2222]}],
   ['phoneBorrow', {platform: 'ios', ports: [8081, 8081]}],
