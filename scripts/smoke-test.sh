@@ -143,7 +143,10 @@ signature=$(printf '%s.{"type":"ping"}' "$time" | openssl dgst -sha256 -hmac "$w
 [[ $(webhook preview.example --header "metorial-signature: t=$time,v1=$signature") == 404 ]]
 
 # A project, which is only deleted once its workspaces are removed
-[[ $("$sofa" project rm "$project" 2>&1) == *"Remove them first: $project-hi" ]]
+if output=$("$sofa" project rm "$project" 2>&1) || [[ $output != *"Remove them first: $project-hi" ]]; then
+  echo "A project with workspaces must not be deleted: $output" >&2
+  exit 1
+fi
 "$sofa" rm "$project-hi"
 [[ -z $("$sofa" ls --tsv) ]]
 [[ -z $("$sofa" ls --tsv --live) ]]
