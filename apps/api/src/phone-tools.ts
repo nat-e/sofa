@@ -2,6 +2,7 @@ import {
   isAutonomousKind,
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
+  type PhonePlatform,
   type ToolDefinition,
   type WorkspaceKind,
 } from '@sofa/contract';
@@ -61,7 +62,7 @@ export function registerPhoneTools(
   }
 
   /** Registers a tool that uses a phone which the workspace has borrowed. */
-  function registerUse<Input extends z.ZodType<{platform: 'ios' | 'android'}>>(
+  function registerUse<Input extends z.ZodType<{platform: PhonePlatform}>>(
     definition: ToolDefinition<Input>,
     use: (phone: Phone, value: z.infer<Input>, signal: AbortSignal) => Promise<Answer>,
   ): void {

@@ -12,6 +12,11 @@ const PhonePlatformSchema = z.enum(['ios', 'android']);
 /** The kind of a phone. A workspace borrows at most one of each. */
 export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
 
+/** The kind of processor of a Mac, which the builds of an app must match. */
+export const MacCpuSchema = z.enum(['x86_64', 'arm64']);
+/** The kind of processor of a Mac. */
+export type MacCpu = z.infer<typeof MacCpuSchema>;
+
 const ScrollDirectionSchema = z.enum(['up', 'down', 'left', 'right']);
 /** A direction to scroll in: `down` shows what is below. */
 export type ScrollDirection = z.infer<typeof ScrollDirectionSchema>;

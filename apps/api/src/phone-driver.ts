@@ -4,7 +4,7 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {type AddressInfo, connect, createServer, type LookupFunction, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {MacState, PhonePlatform, ScrollDirection} from '@sofa/contract';
+import type {MacCpu, MacState, PhonePlatform, ScrollDirection} from '@sofa/contract';
 import {
   type AgentDeviceClient,
   createAgentDeviceClient,
@@ -103,9 +103,6 @@ export class PhoneError extends Error {
     this.code = code;
   }
 }
-
-/** The kind of processor of a Mac. */
-export type MacCpu = 'x86_64' | 'arm64';
 
 /** A picture of a phone's screen, in base64. */
 interface Picture {

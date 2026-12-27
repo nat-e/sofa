@@ -1,6 +1,5 @@
-import type {PhonePlatform, WorkspaceState} from '@sofa/contract';
+import type {MacCpu, PhonePlatform, WorkspaceState} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
-import type {MacCpu} from './phone-driver.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {
   createMessageTx,
@@ -146,7 +145,7 @@ export function findLastEndReason(
 }
 
 /** The phone that a loan got. */
-export interface HeldPhone {
+interface HeldPhone {
   leaseId: string;
   cpu: MacCpu;
 }
