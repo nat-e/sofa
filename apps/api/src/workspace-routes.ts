@@ -45,7 +45,7 @@ const WorkspaceQuerySchema = z.object({
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
-  syncs: PodCommandCoordinator,
+  podCommands: PodCommandCoordinator,
   previewDomain?: string,
 ): Hono {
   const app = new Hono();
@@ -177,7 +177,7 @@ export function createWorkspaceRoutes(
     if (state !== 'running') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
-    return c.json(await syncs.requestSync(id, name));
+    return c.json(await podCommands.requestSync(id, name));
   });
 
   app.post('/:idOrName/approve', async c => {

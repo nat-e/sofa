@@ -31,7 +31,7 @@ let sql: Client;
 let cluster: FakeCluster;
 let manager: TestManager;
 let reconciler: Reconciler;
-let syncs: PodCommandCoordinator;
+let podCommands: PodCommandCoordinator;
 let revoked: string[];
 let sleepActivityCount: number;
 let onSleepActivity: () => void;
@@ -43,7 +43,7 @@ beforeEach(async () => {
   await sql.connect();
   cluster = new FakeCluster();
   cluster.stopsSlowly = true;
-  syncs = new PodCommandCoordinator();
+  podCommands = new PodCommandCoordinator();
   revoked = [];
   sleepActivityCount = 0;
   onSleepActivity = () => undefined;
@@ -81,7 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  syncs.close();
+  podCommands.close();
   await reconciler.stop();
   await manager.stop();
   await database.close();
@@ -95,7 +95,7 @@ async function post(path: string, body?: unknown): Promise<Response> {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs,
+    podCommands,
     version: 'dev',
   });
   return app.request(`/v1/workspaces/${path}`, {
@@ -123,7 +123,7 @@ async function requestAsPod(
     database,
     workspaces: manager,
     github: null,
-    syncs,
+    podCommands,
   }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},

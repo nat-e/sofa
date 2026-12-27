@@ -1,5 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import type {PodCommand, PodCommandResult, WorkspaceSyncResponse} from '@sofa/contract';
+import {
+  type PodCommand,
+  type PodCommandResult,
+  SendSourceCommandResultSchema,
+  SyncCommandResultSchema,
+  type WorkspaceSyncResponse,
+} from '@sofa/contract';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {toSingleLine} from './single-line.ts';
 import {WorkspaceUnreachableError} from './workspace-manager.ts';
@@ -83,7 +89,7 @@ export class PodCommandCoordinator {
   async requestSync(workspaceId: string, name: string): Promise<WorkspaceSyncResponse> {
     const running = this.pending.get(workspaceId)?.find(({command}) => command.type === 'sync');
     const {connectMs, resultMs} = this.timeouts;
-    const result = await (running?.outcome.promise ??
+    const answer = await (running?.outcome.promise ??
       this.request(
         workspaceId,
         name,
@@ -94,13 +100,14 @@ export class PodCommandCoordinator {
           onTimeout: () => new WorkspaceSyncTimeoutError(`Workspace ${name} did not sync in time`),
         },
       ));
+    const result = SyncCommandResultSchema.safeParse(answer).data;
+    if (!result) {
+      throw new WorkspaceSyncFailedError(`Workspace ${name} did not say how it synced`);
+    }
     if (!result.ok) {
       throw new WorkspaceSyncFailedError(
         `Workspace ${name} could not sync: ${toSingleLine(result.error)}`,
       );
-    }
-    if (!('chezmoi' in result)) {
-      throw new WorkspaceSyncFailedError(`Workspace ${name} did not say how it synced`);
     }
     const {chezmoi, tmux, tmuxError, piTabs} = result;
     return {workspaceId, name, chezmoi, tmux, tmuxError, piTabs};
@@ -117,10 +124,14 @@ export class PodCommandCoordinator {
     source: {buildId: string; repo: string},
   ): Promise<void> {
     const command: PodCommand = {id: randomUUID(), type: 'send-source', ...source};
-    const result = await this.request(workspaceId, workspaceName, command, {
+    const answer = await this.request(workspaceId, workspaceName, command, {
       resultMs: this.timeouts.sourceMs,
       onTimeout: () => new Error('The workspace did not send its files in time'),
     });
+    const result = SendSourceCommandResultSchema.safeParse(answer).data;
+    if (!result) {
+      throw new Error('The workspace did not say whether it sent its files');
+    }
     if (!result.ok) {
       throw new Error(result.error);
     }

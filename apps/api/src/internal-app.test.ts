@@ -50,7 +50,7 @@ function createTestApp(appOutpost: Outpost | null): Hono {
   return createInternalApp({
     database,
     workspaces: createTestManager(database, new FakeCluster()),
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github: null,
     outpost: appOutpost,
   });

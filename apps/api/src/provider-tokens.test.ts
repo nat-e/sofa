@@ -61,17 +61,23 @@ function createManager(options: ManagerTimings = {}): ProviderTokenManager {
 /** Makes the apps use this manager. */
 function serve(providerTokens: ProviderTokenManager | null): void {
   const workspaces = createTestManager(database, new FakeCluster());
-  const syncs = new PodCommandCoordinator();
+  const podCommands = new PodCommandCoordinator();
   privateApp = createPrivateApp({
     database,
     workspaces,
     schedules: workspaces.schedules,
     events: workspaces.events,
-    syncs,
+    podCommands,
     providerTokens,
     version: 'dev',
   });
-  internalApp = createInternalApp({database, github: null, providerTokens, syncs, workspaces});
+  internalApp = createInternalApp({
+    database,
+    github: null,
+    providerTokens,
+    podCommands,
+    workspaces,
+  });
 }
 
 /** Makes the apps use a new manager with these options. */

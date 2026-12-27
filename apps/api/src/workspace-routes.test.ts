@@ -65,7 +65,7 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster);
   app = createPrivateApp({
     database,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -74,7 +74,7 @@ beforeEach(async () => {
   internalApp = createInternalApp({
     database,
     workspaces: manager,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github: null,
   });
   await createProject(database, WATCH_CLUB);
@@ -405,7 +405,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
 
@@ -875,7 +875,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       previewDomain: 'preview.example',
       version: 'dev',
     });
@@ -917,7 +917,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       version: 'dev',
     });
 

@@ -52,7 +52,7 @@ export function registerPhoneTools(
   /** Returns the manager of the phones, or refuses the call without any. */
   function requirePhones(): PhoneManager {
     if (!phones) {
-      throw new PhoneError('PHONES_NOT_CONFIGURED', 'Sofa has no phones to lend');
+      throw new WorkspaceRefusalError('PHONES_NOT_CONFIGURED', 'Sofa has no phones to lend');
     }
     return phones;
   }

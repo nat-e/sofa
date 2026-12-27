@@ -2,7 +2,7 @@ import {mkdir, readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {BuildResult, MacBuild, MacCpu} from '@sofa/contract';
-import {BuildIdSchema} from '@sofa/contract';
+import {BuildIdSchema, MAX_BUILD_ERROR_LENGTH, WorkspaceIdSchema} from '@sofa/contract';
 import {type MacApi, RefusedError} from './api.ts';
 import {BuildLog} from './build-log.ts';
 import {runBuild} from './build-runner.ts';
@@ -125,7 +125,7 @@ export class Builder {
     const startedAt = Date.now();
     log('Build started', {id});
     const buildLog = new BuildLog(api, id);
-    const result = await this.runWithLog(build, archivePath, buildLog);
+    const result = shortenError(await this.runWithLog(build, archivePath, buildLog));
     log('Build ended', {id, ok: result.ok, durationMs: Date.now() - startedAt});
     await this.repeat(async () => {
       // Each on its own, as the workspace must learn the result even without the end of the log
@@ -171,7 +171,7 @@ export class Builder {
       });
     } catch (error) {
       if (error instanceof InvalidSourceError) {
-        return {ok: false, error: error.message.slice(0, 1_000)};
+        return {ok: false, error: error.message};
       }
       // The next build starts from nothing, in case a file is the reason
       log('Build broke', {id, ...describeError(error)});
@@ -208,19 +208,28 @@ export class Builder {
   private async clean(): Promise<void> {
     const kept = await this.options.api.listKept();
     const folders = [
-      {folder: this.workspacesFolder, keptIds: new Set(kept.workspaces)},
-      {folder: this.appsFolder, keptIds: new Set(kept.builds)},
+      {
+        folder: this.workspacesFolder,
+        idSchema: WorkspaceIdSchema,
+        keptIds: new Set(kept.workspaces),
+      },
+      {folder: this.appsFolder, idSchema: BuildIdSchema, keptIds: new Set(kept.builds)},
     ];
-    for (const {folder, keptIds} of folders) {
+    for (const {folder, idSchema, keptIds} of folders) {
       for (const name of await readdir(folder)) {
         // Only what `sofa-mac` has made
-        if (BuildIdSchema.safeParse(name).success && !keptIds.has(name)) {
+        if (idSchema.safeParse(name).success && !keptIds.has(name)) {
           log('Files deleted', {id: name});
           await removeTree(join(folder, name));
         }
       }
     }
   }
+}
+
+/** Returns a result whose error is short enough for the API. */
+function shortenError(result: BuildResult): BuildResult {
+  return result.ok ? result : {ok: false, error: result.error.slice(0, MAX_BUILD_ERROR_LENGTH)};
 }
 
 /** Waits for a request about a build. Only logs that the API refuses it, as it would again. */

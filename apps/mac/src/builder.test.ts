@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {BuildResult, MacBuild} from '@sofa/contract';
+import {type BuildResult, MAX_BUILD_ERROR_LENGTH, type MacBuild} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createArchive} from '../test/create-archive.ts';
 import {FakeApi} from '../test/fake-api.ts';
@@ -182,6 +182,14 @@ describe('fails', () => {
       ok: false,
       error: 'The command left no .app at build/**/*.app',
     });
+  });
+
+  it('with the start of an error that is too long', async () => {
+    const output = `${'a'.repeat(1_019)}.app`;
+
+    const result = await resultOf(queue('true', {output}));
+
+    expect(result.ok ? '' : result.error).toHaveLength(MAX_BUILD_ERROR_LENGTH);
   });
 
   it('with an app that is a link out of the tree', async () => {

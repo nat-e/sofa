@@ -118,7 +118,9 @@ async function listEnvironments(processes: readonly Process[]): Promise<Map<numb
   const lines = new Map<number, string>();
   for (const line of stdout.split('\n')) {
     const [, pid, text] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
-    lines.set(Number(pid), text ?? '');
+    if (pid !== undefined) {
+      lines.set(Number(pid), text ?? '');
+    }
   }
   return new Map(
     processes.map(({pid, command}) => {

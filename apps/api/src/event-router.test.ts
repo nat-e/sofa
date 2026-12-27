@@ -661,7 +661,7 @@ describe('POST /v1/events', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       version: 'dev',
     });
     return app.request('/v1/events', {
@@ -728,7 +728,7 @@ describe('POST /v1/events', () => {
       database,
       workspaces: manager,
       github: null,
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
     });
     for (const app of [createApp('public'), internalApp]) {
       for (const path of ['/v1/events', '/v1/event-rules']) {

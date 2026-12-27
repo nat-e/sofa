@@ -41,7 +41,7 @@ const RESULT = {
 
 let database: Database;
 let sql: Client;
-let syncs: PodCommandCoordinator;
+let podCommands: PodCommandCoordinator;
 let manager: TestManager;
 let app: Hono;
 let internalApp: Hono;
@@ -58,7 +58,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  syncs.close();
+  podCommands.close();
   await manager.stop();
   await database.close();
   await sql.end();
@@ -66,10 +66,10 @@ afterEach(async () => {
 
 /** Replaces the apps by ones that wait this long. */
 function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinator>[0]): void {
-  syncs = new PodCommandCoordinator(timeouts);
+  podCommands = new PodCommandCoordinator(timeouts);
   manager = createTestManager(database, new FakeCluster(), {
     onWorkspaceRevoked(workspaceId) {
-      syncs.revokeWorkspace(workspaceId);
+      podCommands.revokeWorkspace(workspaceId);
     },
   });
   app = createPrivateApp({
@@ -77,14 +77,14 @@ function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinato
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs,
+    podCommands,
     version: 'dev',
   });
   internalApp = createInternalApp({
     database,
     workspaces: manager,
     github: null,
-    syncs,
+    podCommands,
   });
 }
 
@@ -253,7 +253,7 @@ describe('the files of a build', () => {
   const SOURCE = {buildId: '0197f3a0-0000-7000-8000-000000000003', repo: 'app'};
 
   it('are asked of the pod, which says when it has sent them', async () => {
-    const answer = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    const answer = podCommands.requestSource(workspace.id, 'taxes', SOURCE);
     const {id, ...command} = await takeCommand();
     expect(command).toEqual({type: 'send-source', ...SOURCE});
 
@@ -262,20 +262,36 @@ describe('the files of a build', () => {
   });
 
   it('are not sent for a reason of the pod, or in time, or once it stops', async () => {
-    const failed = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    const failed = podCommands.requestSource(workspace.id, 'taxes', SOURCE);
     await sendResult((await takeCommand()).id, {ok: false, error: 'No such repo'});
     await expect(failed).rejects.toThrow('No such repo');
 
-    const revoked = syncs.requestSource(workspace.id, 'taxes', SOURCE);
-    syncs.revokeWorkspace(workspace.id);
+    const revoked = podCommands.requestSource(workspace.id, 'taxes', SOURCE);
+    podCommands.revokeWorkspace(workspace.id);
     await expect(revoked).rejects.toThrow('stopped');
 
     useTimeouts({sourceMs: 50});
-    await expect(syncs.requestSource(workspace.id, 'taxes', SOURCE)).rejects.toThrow('in time');
+    await expect(podCommands.requestSource(workspace.id, 'taxes', SOURCE)).rejects.toThrow(
+      'in time',
+    );
+  });
+
+  it('and a sync both fail with the result of the other', async () => {
+    const source = podCommands.requestSource(workspace.id, 'taxes', SOURCE);
+    await sendResult((await takeCommand()).id, RESULT);
+    await expect(source).rejects.toThrow('did not say whether it sent its files');
+
+    const answer = sync();
+    await sendResult((await takeCommand()).id, {ok: true, source: 'sent'});
+    expect(await errorOf(await answer)).toEqual([
+      502,
+      'WORKSPACE_SYNC_FAILED',
+      'Workspace taxes did not say how it synced',
+    ]);
   });
 
   it('come before a later sync, which waits for its turn', async () => {
-    const source = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    const source = podCommands.requestSource(workspace.id, 'taxes', SOURCE);
     const {id: sourceId} = await takeCommand();
     const answer = sync();
     // More than the time that a pod has to ask for a sync
@@ -417,7 +433,7 @@ describe('over HTTP', () => {
     const socket = await openPoll();
     const answer = text(socket);
 
-    syncs.close();
+    podCommands.close();
     server.close();
     await once(server, 'close');
 
@@ -479,7 +495,7 @@ describe('the end of a workspace', () => {
     await markWorkspaceFailed(database, rows[0], 'Pod disappeared', {
       ...NO_LISTENERS,
       onWorkspaceFailed({workspaceId}) {
-        syncs.revokeWorkspace(workspaceId);
+        podCommands.revokeWorkspace(workspaceId);
       },
     });
 
@@ -495,7 +511,7 @@ describe('the end of the API', () => {
     await takeCommand();
     expect(await isOpen(waiting)).toBe(true);
 
-    syncs.close();
+    podCommands.close();
 
     for (const response of [await waiting, await poll()]) {
       expect(response.status).toBe(204);

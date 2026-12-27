@@ -37,7 +37,7 @@ beforeEach(async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   await createProject(database, projectConfig({name: 'life'}));
@@ -278,7 +278,7 @@ it('is only for CLIs that are recent enough, on the private listener', async () 
     database,
     workspaces: createTestManager(database, new FakeCluster()),
     github: null,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
   });
   for (const other of [createApp('public'), internalApp]) {
     expect((await other.request('/v1/inbox', {headers: HEADERS})).status).toBe(404);

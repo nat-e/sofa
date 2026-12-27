@@ -94,7 +94,7 @@ async function startApi(): Promise<void> {
   app = createInternalApp({
     database,
     workspaces: manager,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github: null,
     outpost,
   });

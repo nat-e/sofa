@@ -52,7 +52,7 @@ beforeEach(async () => {
   internalApp = createInternalApp({
     database,
     workspaces: createTestManager(database, new FakeCluster()),
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github,
   });
   fetchMock.mockReset().mockImplementation(async () => {
@@ -168,7 +168,7 @@ describe('the order of the checks', () => {
       createInternalApp({
         database,
         workspaces: createTestManager(database, new FakeCluster()),
-        syncs: new PodCommandCoordinator(),
+        podCommands: new PodCommandCoordinator(),
         github: null,
       }),
     );
@@ -179,7 +179,7 @@ describe('the order of the checks', () => {
     const unconfigured = createInternalApp({
       database,
       workspaces: createTestManager(database, new FakeCluster()),
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       github: null,
     });
     const forbidden = {host: 'gitlab.com', path: '../klabs'};

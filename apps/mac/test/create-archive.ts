@@ -3,7 +3,7 @@ import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {gzipSync} from 'node:zlib';
 
-/** What to put in an archive. */
+/** The content of an archive. */
 interface ArchiveOptions {
   /** The names to give to files at the top, instead of their own. `tar` would refuse some of them. */
   names?: {[name: string]: string};

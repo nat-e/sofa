@@ -221,23 +221,14 @@ export class BuildManager {
     const {workspaceId} = caller;
     const key = callKey(buildId, workspaceId);
     this.activeCalls.set(key, (this.activeCalls.get(key) ?? 0) + 1);
+    // Before the query, so as to miss no change after it
+    const waiter = this.waiters.arm(buildId);
     try {
-      // Before the query, so as to miss no change after it
-      const wait = new AbortController();
-      const changed = this.waiters.wait(
-        buildId,
-        this.timings.statusWaitMs,
-        AbortSignal.any([signal, wait.signal]),
-      );
-      let build = await findBuild(database, caller, buildId).catch((error: Error) => {
-        wait.abort();
-        throw error;
-      });
+      let build = await findBuild(database, caller, buildId);
       if (build && isOpenBuild(build)) {
-        await changed;
+        await waiter.wait(this.timings.statusWaitMs, signal);
         build = await findBuild(database, caller, buildId);
       }
-      wait.abort();
       if (!build) {
         throw buildNotFound(buildId);
       }
@@ -249,6 +240,7 @@ export class BuildManager {
       }
       return await this.describe(build);
     } finally {
+      waiter.cancel();
       const others = (this.activeCalls.get(key) ?? 1) - 1;
       if (others > 0) {
         this.activeCalls.set(key, others);
@@ -386,20 +378,18 @@ export class BuildManager {
 
       const deadline = Date.now() + waitMs;
       while (!this.hasClosed && !signal.aborted) {
-        const remainingMs = deadline - Date.now();
         // Before the query, so as to miss no build after it
-        const wait = new AbortController();
-        const changed = this.waiters.wait(
-          LINE_KEY,
-          Math.max(0, remainingMs),
-          AbortSignal.any([signal, wait.signal]),
-        );
-        const next = this.isStarted ? await findNextBuild(database, cpu) : null;
-        if (next || remainingMs <= 0) {
-          wait.abort();
-          return next;
+        const waiter = this.waiters.arm(LINE_KEY);
+        try {
+          const next = this.isStarted ? await findNextBuild(database, cpu) : null;
+          const remainingMs = deadline - Date.now();
+          if (next || remainingMs <= 0) {
+            return next;
+          }
+          await waiter.wait(remainingMs, signal);
+        } finally {
+          waiter.cancel();
         }
-        await changed;
       }
       return null;
     } finally {
@@ -489,7 +479,10 @@ export class BuildManager {
     try {
       await commands.requestSource(workspaceId, workspaceName, {buildId, repo});
     } catch (error) {
-      const reason = error instanceof Error ? toSingleLine(error.message) : 'Unknown error';
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      const reason = toSingleLine(error.message);
       try {
         // Not if the source came, but its result did not
         const failed = await failBuilds(database, ['uploading'], reason, {id: buildId});

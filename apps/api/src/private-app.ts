@@ -29,7 +29,7 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
-  syncs: PodCommandCoordinator;
+  podCommands: PodCommandCoordinator;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   /** The phones that a Mac lends, or null, the default, without any. */
@@ -48,7 +48,7 @@ export function createPrivateApp({
   workspaces,
   schedules,
   events,
-  syncs,
+  podCommands,
   providerTokens = null,
   phones = null,
   builds = null,
@@ -98,7 +98,10 @@ export function createPrivateApp({
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));
-  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
+  app.route(
+    '/v1/workspaces',
+    createWorkspaceRoutes(database, workspaces, podCommands, previewDomain),
+  );
 
   return app;
 }

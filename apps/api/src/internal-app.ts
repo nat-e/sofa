@@ -64,7 +64,7 @@ interface InternalAppOptions {
   outpost?: Outpost | null;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
-  syncs: PodCommandCoordinator;
+  podCommands: PodCommandCoordinator;
   /** The manager that ends the scheduled jobs and triages. */
   workspaces: WorkspaceManager;
   /** Does nothing by default. */
@@ -78,7 +78,7 @@ export function createInternalApp({
   github,
   outpost = null,
   providerTokens = null,
-  syncs,
+  podCommands,
   workspaces,
   onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
@@ -169,11 +169,11 @@ export function createInternalApp({
 
   routes.get('/commands', async c => {
     const workspace = c.get('workspace');
-    const command = await syncs.nextCommand(workspace.id, c.req.raw.signal);
+    const command = await podCommands.nextCommand(workspace.id, c.req.raw.signal);
     if (command) {
       return c.json(command);
     }
-    if (syncs.isClosed) {
+    if (podCommands.isClosed) {
       c.header('Connection', 'close');
     }
     return c.body(null, 204);
@@ -185,7 +185,7 @@ export function createInternalApp({
     if (!body.ok) {
       return invalidBody(c, 'Invalid command result', body.errors);
     }
-    const isSettled = syncs.settle(workspace.id, c.req.param('id'), body.value);
+    const isSettled = podCommands.settle(workspace.id, c.req.param('id'), body.value);
     return isSettled
       ? c.json({ok: true})
       : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);

@@ -8,7 +8,7 @@ import type {MacApi} from './api.ts';
 export class BuildLog {
   private readonly api: MacApi;
   private readonly buildId: string;
-  /** What the API may not have yet. */
+  /** The end of the log that the API may not have yet. */
   private pending = '';
   /** The number of characters before `pending`. */
   private offset = 0;

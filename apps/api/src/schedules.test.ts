@@ -130,7 +130,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   }).request(`/v1/${path}`, {
     method,
@@ -184,7 +184,7 @@ async function report(token: string, fields: Record<string, unknown> = {}): Prom
     database,
     workspaces: manager,
     github: null,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
   }).request('/internal/report', {
     method: 'POST',
     headers: {authorization: `Bearer ${token}`},

@@ -87,10 +87,16 @@ async function startBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {
   await builds.start();
   const {schedules, events} = workspaces;
   privateApp = createPrivateApp({
-    ...{database, workspaces, schedules, events, syncs: commands, builds},
+    ...{database, workspaces, schedules, events, podCommands: commands, builds},
     version: 'dev',
   });
-  internalApp = createInternalApp({database, workspaces, syncs: commands, github: null, builds});
+  internalApp = createInternalApp({
+    database,
+    workspaces,
+    podCommands: commands,
+    github: null,
+    builds,
+  });
 }
 
 async function restartBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {

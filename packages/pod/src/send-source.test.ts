@@ -18,7 +18,7 @@ import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {buffer} from 'node:stream/consumers';
-import {type PodCommandResult, PodCommandResultSchema} from '@sofa/contract';
+import {type SendSourceCommandResult, SendSourceCommandResultSchema} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {sendSource} from './send-source.ts';
 
@@ -75,13 +75,13 @@ function write(path: string, content: string): void {
   writeFileSync(join(repo, path), content);
 }
 
-async function send(repoName = 'app', maxBytes?: number): Promise<PodCommandResult> {
+async function send(repoName = 'app', maxBytes?: number): Promise<SendSourceCommandResult> {
   const reposFolder = join(directory, 'repos');
   const result = await sendSource(
     {buildId: BUILD_ID, repo: repoName},
     {apiUrl, token: 'secret', reposFolder, maxBytes},
   );
-  expect(PodCommandResultSchema.parse(result)).toEqual(result);
+  expect(SendSourceCommandResultSchema.parse(result)).toEqual(result);
   return result;
 }
 

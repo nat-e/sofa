@@ -655,7 +655,7 @@ describe('workspace_propose', () => {
       const app = createInternalApp({
         database,
         workspaces: manager,
-        syncs: new PodCommandCoordinator(),
+        podCommands: new PodCommandCoordinator(),
         github: null,
         outpost,
       });

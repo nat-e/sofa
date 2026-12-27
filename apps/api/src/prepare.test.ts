@@ -121,7 +121,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   return app.request(`/v1/projects/${path}`, {
@@ -673,8 +673,8 @@ async function requestInternal(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  const syncs = new PodCommandCoordinator();
-  return createInternalApp({database, github, syncs, workspaces: manager}).request(
+  const podCommands = new PodCommandCoordinator();
+  return createInternalApp({database, github, podCommands, workspaces: manager}).request(
     `/internal/${path}`,
     {
       method,

@@ -8,9 +8,13 @@ export const MAX_BUILD_SOURCE_BYTES = 200 * 1024 * 1024;
 /** The most characters of a `BuildLogPart`. */
 export const MAX_BUILD_LOG_PART_LENGTH = 65_536;
 
+/** The most characters of the error of a `BuildResult`. */
+export const MAX_BUILD_ERROR_LENGTH = 1_000;
+
 /** The highest offset of a `BuildLogPart`, so that Postgres can store where the part ends. */
 export const MAX_BUILD_LOG_OFFSET = 2_147_483_647 - MAX_BUILD_LOG_PART_LENGTH;
 
+/** The kinds of phone that a Mac lends. */
 export const PhonePlatformSchema = z.enum(['ios', 'android']);
 /** The kind of a phone. A workspace borrows at most one of each. */
 export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
@@ -52,7 +56,7 @@ export type MacBuild = z.infer<typeof MacBuildSchema>;
 export const BuildLogPartSchema = z.strictObject({
   /** The number of characters of the log before this part, those that were left out included. */
   offset: z.int().nonnegative().max(MAX_BUILD_LOG_OFFSET),
-  /** What was logged since. Empty to only ask whether to go on. */
+  /** The text logged since. Empty to only ask whether to go on. */
   text: z.string().max(MAX_BUILD_LOG_PART_LENGTH),
 });
 /** A part of the log of a build that runs. */
@@ -79,7 +83,10 @@ export const BuildResultSchema = z.discriminatedUnion('ok', [
         'Must be the absolute path of an app',
       ),
   }),
-  z.strictObject({ok: z.literal(false), error: TextSchema.trim().min(1).max(1_000)}),
+  z.strictObject({
+    ok: z.literal(false),
+    error: TextSchema.trim().min(1).max(MAX_BUILD_ERROR_LENGTH),
+  }),
 ]);
 /** The end of a build: the path of its app on the Mac, or the reason why there is none. */
 export type BuildResult = z.infer<typeof BuildResultSchema>;
@@ -91,5 +98,5 @@ export const KeptOnMacSchema = z.object({
   /** The IDs of the builds whose app to keep. */
   builds: z.array(BuildIdSchema),
 });
-/** What the Mac must keep. It deletes the files of all other workspaces and builds. */
+/** The workspaces and builds that the Mac must keep. It deletes the files of all other workspaces and builds. */
 export type KeptOnMac = z.infer<typeof KeptOnMacSchema>;

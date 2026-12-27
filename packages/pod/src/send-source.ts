@@ -9,8 +9,8 @@ import {createGzip} from 'node:zlib';
 import {
   ErrorEnvelopeSchema,
   MAX_BUILD_SOURCE_BYTES,
-  type PodCommandResult,
   RepoNameSchema,
+  type SendSourceCommandResult,
 } from '@sofa/contract';
 import {parseJson} from './protocol.ts';
 import {toErrorText} from './sync.ts';
@@ -43,7 +43,7 @@ interface SendSourceOptions {
 export async function sendSource(
   {buildId, repo}: {buildId: string; repo: string},
   {apiUrl, token, reposFolder, maxBytes = MAX_BUILD_SOURCE_BYTES}: SendSourceOptions,
-): Promise<PodCommandResult> {
+): Promise<SendSourceCommandResult> {
   try {
     const folder = join(reposFolder, RepoNameSchema.parse(repo));
     const paths = await listFiles(folder);
@@ -103,7 +103,7 @@ async function listFiles(folder: string): Promise<string[]> {
     ],
     {cwd: folder, maxBuffer: MAX_LIST_BYTES},
   );
-  /** Whether each folder is one, and not a link that can lead out of the repo. */
+  // Whether each folder is one, and not a link that can lead out of the repo
   const realFolders = new Map([['.', true]]);
   const isInRealFolder = async (path: string): Promise<boolean> => {
     const parent = dirname(path);

@@ -931,7 +931,7 @@ describe('with the jobs', () => {
     const response = await createInternalApp({
       database,
       workspaces: manager,
-      syncs: new PodCommandCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       github: null,
     }).request('/internal/report', {
       method: 'POST',

@@ -68,7 +68,7 @@ beforeEach(async () => {
   await sql.connect();
   const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
-    syncs: new PodCommandCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     database,
     workspaces: manager,
     schedules: manager.schedules,

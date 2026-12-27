@@ -299,7 +299,7 @@ const privateServer = createAppServer(
     workspaces,
     schedules,
     events,
-    syncs: podCommands,
+    podCommands,
     providerTokens,
     phones,
     builds,
@@ -314,7 +314,7 @@ const internalServer = createAppServer(
     github,
     outpost,
     providerTokens,
-    syncs: podCommands,
+    podCommands,
     workspaces,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;

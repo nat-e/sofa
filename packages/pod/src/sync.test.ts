@@ -1,7 +1,7 @@
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
-import {MAX_COMMAND_ERROR_LENGTH, PodCommandResultSchema, type TabReloads} from '@sofa/contract';
+import {MAX_COMMAND_ERROR_LENGTH, SyncCommandResultSchema, type TabReloads} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {fakeCommand} from '../test/fake-command.ts';
 import {syncWorkspace} from './sync.ts';
@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function sync(chezmoiRepo?: string) {
   const result = await syncWorkspace({home: directory, chezmoiRepo, reloadTabs});
-  expect(PodCommandResultSchema.parse(result)).toEqual(result);
+  expect(SyncCommandResultSchema.parse(result)).toEqual(result);
   return result;
 }
 
@@ -94,7 +94,7 @@ it('says why tmux refuses its config, and still reloads Pi', async () => {
   const result = await sync();
 
   expect(result).toMatchObject({ok: true, tmux: 'error', piTabs: TABS});
-  const text = 'tmuxError' in result ? result.tmuxError : null;
+  const text = result.ok ? result.tmuxError : null;
   expect(text).toContain('line 1: [31munknown0');
   expect(text).toHaveLength(MAX_COMMAND_ERROR_LENGTH);
 });
