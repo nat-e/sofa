@@ -863,7 +863,9 @@ describe('the ports', () => {
     controller.abort();
 
     const {socket} = tunnel();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => {
+      setTimeout(resolve, 100);
+    });
     expect(socket.readyState).toBe(socket.OPEN);
   });
 

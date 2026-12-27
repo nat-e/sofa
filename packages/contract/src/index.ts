@@ -58,7 +58,6 @@ export {
 export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
   type MacCpu,
-  MacCpuSchema,
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
   type PhonePlatform,
