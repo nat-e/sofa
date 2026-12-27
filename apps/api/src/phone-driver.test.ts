@@ -220,6 +220,19 @@ it('lists, renews and returns phones, also those that Simlock has forgotten', as
   expect(await driver.renewLease(leaseId)).toBe(false);
 });
 
+it('only calls a failure of a lease temporary if it is', async () => {
+  const {leaseId} = await start();
+  const request = `POST /v1/leases/${leaseId}/renew`;
+  simlock.refusals.set(request, {status: 503, code: 'WORKER_UNREACHABLE'});
+  await expect(driver.renewLease(leaseId)).rejects.toThrow(PhoneUnavailableError);
+
+  simlock.refusals.set(request, {status: 500, code: 'INTERNAL', message: 'Broken'});
+  await expect(driver.renewLease(leaseId)).rejects.toMatchObject({
+    name: 'SimlockError',
+    message: 'Broken',
+  });
+});
+
 /** The elements of a screen. */
 const NODES = [
   {ref: 'e1', kind: 'group', index: 0},
@@ -251,6 +264,30 @@ function settled(lines: Array<{kind: string; text: string}>, fields: object = {}
 /** Makes agent-device answer some commands, and all others with nothing. */
 function answerCommands(replies: Record<string, ReturnType<FakeSimlock['reply']>>): void {
   simlock.reply = ({command}) => replies[command] ?? {};
+}
+
+/** The failure of a command on a phone that a restarted agent-device has forgotten. */
+const FORGOTTEN = {
+  failure: {code: 'UNAUTHORIZED', message: 'Not active', reason: 'LEASE_NOT_FOUND'},
+};
+
+/** Makes agent-device forget the phone once, when it gets this command. */
+function forgetPhoneAt(name: string, reply: FakeSimlock['reply']): void {
+  let hasForgotten = false;
+  simlock.reply = command => {
+    if (command.command === name && !hasForgotten) {
+      hasForgotten = true;
+      return FORGOTTEN;
+    }
+    return reply(command);
+  };
+}
+
+/** Returns what agent-device was asked to do with logs, in order. */
+function logActions(): Array<string | undefined> {
+  return simlock.commands
+    .filter(({command}) => command === 'logs')
+    .map(({positionals: [action]}) => action);
 }
 
 function commandNames(): string[] {
@@ -525,6 +562,89 @@ describe('the logs', () => {
     expect(reads.map(({positionals}) => positionals[2])).toEqual(['c-0', 'c-9']);
   });
 
+  it('stays that of the app after a link that does not say which app opened it', async () => {
+    answerLogs([{raw: 'a line', level: 'info'}]);
+    const phone = await start({platform: 'android'});
+    await phone.open({app: 'com.example.app', restart: false}, NEVER);
+    const {reply} = simlock;
+    simlock.reply = command => (command.command === 'open' ? {} : reply(command));
+
+    await phone.open({url: 'app://settings', restart: false}, NEVER);
+
+    expect(await phone.readLogs(NEVER)).toMatch(/# Log of com\.example\.app .*\n\na line$/);
+    expect(logActions()).toEqual(['start', 'read']);
+  });
+
+  it('is not kept after a link that opens an unknown app first', async () => {
+    simlock.reply = () => ({nodes: []});
+    const phone = await start();
+
+    await phone.open({url: 'https://example.com', restart: false}, NEVER);
+
+    expect(logActions()).toEqual([]);
+    await expect(phone.readLogs(NEVER)).rejects.toThrow('No app was opened');
+  });
+
+  it('goes on from a new place after agent-device has restarted', async () => {
+    let hasRestarted = false;
+    let starts = 0;
+    simlock.reply = ({command, positionals: [action, , cursor]}) => {
+      if (command !== 'logs') {
+        return {appBundleId: 'com.example.app', nodes: []};
+      }
+      if (action === 'start') {
+        return {started: true, cursor: `start-${++starts}`};
+      }
+      if (!hasRestarted) {
+        hasRestarted = true;
+        return FORGOTTEN;
+      }
+      return cursor === 'start-2'
+        ? {entries: [{kind: 'log', raw: 'a line', level: 'info'}], endCursor: 'end'}
+        : {failure: {message: 'The cursor is not valid'}};
+    };
+    const phone = await start({platform: 'android'});
+    await phone.open({app: 'com.example.app', restart: false}, NEVER);
+
+    expect(await phone.readLogs(NEVER)).toMatch(/\n\na line$/);
+    expect(logActions()).toEqual(['start', 'read', 'start', 'read']);
+  });
+
+  it('still has the crashes if a restarted agent-device cannot keep the log', async () => {
+    let starts = 0;
+    simlock.reply = ({command, positionals: [action]}) => {
+      if (command !== 'logs') {
+        return {appBundleId: 'com.example.app', nodes: []};
+      }
+      if (action === 'start') {
+        return starts++ === 0 ? {cursor: 'c-0'} : {failure: {message: 'No app is open'}};
+      }
+      return FORGOTTEN;
+    };
+    const phone = await start({platform: 'android'});
+    await phone.open({app: 'com.example.app', restart: false}, NEVER);
+
+    expect(await phone.readLogs(NEVER)).toMatch(/last call\n\nNothing$/);
+  });
+
+  it('looks for the same crashes again after it could not read them', async () => {
+    answerLogs([]);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const phone = await start();
+    await phone.open({app: 'com.example.app', restart: false}, NEVER);
+    const request = `POST /v1/leases/${phone.leaseId}/exec`;
+
+    now.mockReturnValue(2_000_000);
+    simlock.refusals.set(request, {status: 503, code: 'WORKER_UNREACHABLE'});
+    await expect(phone.readLogs(NEVER)).rejects.toMatchObject({code: 'MAC_UNAVAILABLE'});
+    simlock.refusals.clear();
+    await phone.readLogs(NEVER);
+    await phone.readLogs(NEVER);
+
+    const starts = simlock.executed.map(({args}) => args[args.indexOf('--start') + 1]);
+    expect(starts).toEqual(['@1000', '@2000']);
+  });
+
   it('keeps the latest lines of a long log', async () => {
     answerLogs(
       Array.from({length: 400}, (_, index) => ({
@@ -612,16 +732,22 @@ describe('a failure', () => {
   });
 
   it('makes a phone join again after agent-device has restarted', async () => {
-    let failures = 1;
-    simlock.reply = ({command}) =>
-      command === 'back' && failures-- > 0
-        ? {failure: {code: 'UNAUTHORIZED', message: 'Not active', reason: 'LEASE_NOT_FOUND'}}
-        : {nodes: []};
+    forgetPhoneAt('back', () => ({nodes: []}));
     const phone = await start();
 
     await phone.back(NEVER);
 
     expect(simlock.commands.filter(({command}) => command === 'allocate')).toHaveLength(2);
+  });
+
+  it('does not end the wait for a text when agent-device has restarted', async () => {
+    forgetPhoneAt('wait', ({command}) => (command === 'wait' ? {waitedMs: 5} : {nodes: NODES}));
+    const phone = await start();
+
+    const {text} = await phone.look({waitFor: 'Welcome', waitMs: 100, picture: false}, NEVER);
+
+    expect(text).toBe(SCREEN);
+    expect(commandNames()).toEqual(['wait', 'wait', 'snapshot']);
   });
 });
 
@@ -723,6 +849,22 @@ describe('the ports', () => {
     await expect(phone.setPorts([8081])).rejects.toThrow(
       new PhoneError('PORT_UNAVAILABLE', message),
     );
+  });
+
+  it('stop to open when the call is aborted, but stay open after it', async () => {
+    const phone = await start();
+    await expect(phone.setPorts([port], AbortSignal.abort())).rejects.toMatchObject({
+      code: 'PORT_UNAVAILABLE',
+    });
+    expect(simlock.tunnels).toEqual([]);
+
+    const controller = new AbortController();
+    await phone.setPorts([port], controller.signal);
+    controller.abort();
+
+    const {socket} = tunnel();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(socket.readyState).toBe(socket.OPEN);
   });
 
   it('open again after the gateway has restarted, but not once they are closed', async () => {

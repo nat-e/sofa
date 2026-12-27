@@ -37,7 +37,7 @@ const ANDROID_PICTURE_SCALE = 0.4;
 /** The part of a list, on each side of its middle, that a finger moves over to scroll it. */
 const SCROLL_REACH = 0.3;
 
-/** Asks agent-device to wait for the screen to settle after an action, and to say what changed. */
+/** The options with which agent-device waits for the screen to settle, and says what changed. */
 const SETTLE = {settle: true, timeoutMs: SETTLE_TIMEOUT_MS} as const;
 
 /** The entries in the log of an iPhone about processes that a signal ended. */
@@ -156,7 +156,7 @@ export interface Phone {
   /** The model and the version of its system, such as `iPhone 17, iOS 26.2`. */
   readonly description: string;
   /** Makes `localhost` on the phone reach these ports of the workspace, and no others. */
-  setPorts(ports: readonly number[]): Promise<void>;
+  setPorts(ports: readonly number[], signal?: AbortSignal): Promise<void>;
   /** Installs the app at a path on the Mac. */
   install(path: string, signal: AbortSignal): Promise<void>;
   open(target: OpenTarget, signal: AbortSignal): Promise<Screen>;
@@ -341,21 +341,31 @@ function parseError(text: string): {code: string; message: string} | null {
   return ErrorSchema.safeParse(value).data?.error ?? null;
 }
 
+/** Returns a `PhoneUnavailableError` for a failure after which another try can succeed, or the error itself. */
+function toDriverError(error: unknown): unknown {
+  if (isMacAway(error)) {
+    return new PhoneUnavailableError('The Mac went away', {cause: error});
+  }
+  if (
+    error instanceof SimlockError &&
+    (TEMPORARY_CODES.has(error.code) || error.code.startsWith('HTTP_'))
+  ) {
+    return new PhoneUnavailableError(`Simlock answered ${error.code}`, {cause: error});
+  }
+  return error;
+}
+
 /** Returns the error for a phone that did not start, by whether another try later makes sense. */
 function toStartError(error: unknown): unknown {
-  if (isAgentDeviceError(error)) {
-    return isMacAway(error)
-      ? new PhoneUnavailableError('The Mac went away', {cause: error})
-      : new PhoneStartError(error.message, {cause: error});
+  const driverError = toDriverError(error);
+  if (driverError instanceof SimlockError) {
+    const {code, message} = driverError;
+    return new PhoneStartError(message === '' ? code : message, {cause: error});
   }
-  if (!(error instanceof SimlockError)) {
-    return error;
+  if (isAgentDeviceError(driverError)) {
+    return new PhoneStartError(driverError.message, {cause: error});
   }
-  const {code, message} = error;
-  if (TEMPORARY_CODES.has(code) || code.startsWith('HTTP_')) {
-    return new PhoneUnavailableError(`Simlock answered ${code}`, {cause: error});
-  }
-  return new PhoneStartError(message === '' ? code : message, {cause: error});
+  return driverError;
 }
 
 /** Returns the path of a lease, whose ID comes from Simlock. */
@@ -484,20 +494,25 @@ class PhoneTunnel {
   }
 
   /**
-   * Opens the tunnel, and resolves once the phone reaches the ports.
+   * Opens the tunnel, and resolves once the phone reaches the ports. Aborting it afterwards does nothing.
    *
-   * @throws {PhoneError} If the Mac cannot open one of the ports.
+   * @throws {PhoneError} If the Mac cannot open one of the ports, or not in time.
    */
-  async open(): Promise<void> {
+  async open(signal?: AbortSignal): Promise<void> {
     const ready = Promise.withResolvers<void>();
     const socket = new WebSocket(this.url, {headers: {authorization: `Bearer ${this.token}`}});
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
     let isReady = false;
-    const timer = setTimeout(() => {
+    const giveUp = () => {
       socket.close();
       ready.reject(new PhoneError('PORT_UNAVAILABLE', 'The Mac did not open the ports in time'));
-    }, TUNNEL_READY_TIMEOUT_MS);
+    };
+    const timer = setTimeout(giveUp, TUNNEL_READY_TIMEOUT_MS);
+    signal?.addEventListener('abort', giveUp, {once: true});
+    if (signal?.aborted) {
+      giveUp();
+    }
 
     socket.addEventListener('open', () => {
       const tunnels = this.ports.map(devicePort => ({kind: 'reverse', devicePort}));
@@ -533,6 +548,7 @@ class PhoneTunnel {
       await ready.promise;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', giveUp);
     }
   }
 
@@ -758,7 +774,7 @@ class SimlockPhone implements Phone {
   readonly cpu: MacCpu;
   readonly description: string;
   private readonly options: SimlockPhoneOptions;
-  /** The client of agent-device's own loan of the phone, which `join` replaces. */
+  /** The client of agent-device's own loan of the phone. Only `run` uses it, and replaces it. */
   private client: AgentDeviceClient;
   private tunnel?: PhoneTunnel;
   /** The bundle ID or package of the app that was opened last. */
@@ -786,7 +802,7 @@ class SimlockPhone implements Phone {
     return new SimlockPhone(options, await joinPhone(options, signal));
   }
 
-  async setPorts(ports: readonly number[]): Promise<void> {
+  async setPorts(ports: readonly number[], signal?: AbortSignal): Promise<void> {
     this.tunnel?.close();
     this.tunnel = undefined;
     if (ports.length === 0) {
@@ -797,7 +813,7 @@ class SimlockPhone implements Phone {
     url.protocol = 'ws:';
     const tunnel = new PhoneTunnel(url, secret, ports, findHost);
     this.tunnel = tunnel;
-    await tunnel.open();
+    await tunnel.open(signal);
   }
 
   async install(path: string, signal: AbortSignal): Promise<void> {
@@ -826,7 +842,8 @@ class SimlockPhone implements Phone {
         signal,
       }),
     );
-    this.openedApp = appId ?? app;
+    // A link alone can leave the app unknown, which is then most likely the same
+    this.openedApp = appId ?? app ?? this.openedApp;
     await this.followLog(signal);
     return this.look({waitMs: 0, picture: false}, signal);
   }
@@ -933,8 +950,8 @@ class SimlockPhone implements Phone {
   }
 
   /**
-   * Returns what agent-device does. Joins the phone again first if agent-device has restarted on the Mac
-   * and forgot it.
+   * Returns what agent-device does. If agent-device has restarted on the Mac and forgot the phone, joins it
+   * again, goes on with the log of the opened app, and calls `act` once more.
    *
    * @throws {PhoneError}
    */
@@ -950,9 +967,16 @@ class SimlockPhone implements Phone {
       }
     }
     try {
-      this.client = await joinPhone(this.options, signal);
+      const client = await joinPhone(this.options, signal);
+      this.client = client;
       this.loggedApp = undefined;
-      return await act(this.client);
+      this.logCursor = undefined;
+      try {
+        await this.startLog(client, signal);
+      } catch (error) {
+        this.skipLog(error, signal);
+      }
+      return await act(client);
     } catch (error) {
       throw toPhoneError(error, signal);
     }
@@ -978,14 +1002,20 @@ class SimlockPhone implements Phone {
   private async waitForText(text: string, waitMs: number, signal: AbortSignal): Promise<boolean> {
     const deadline = Date.now() + waitMs;
     for (;;) {
-      const timeoutMs = Math.max(Math.min(deadline - Date.now(), WAIT_SLICE_MS), 1_000);
-      try {
-        await this.client.command.wait({text, timeoutMs, signal});
-        return true;
-      } catch (error) {
-        if (reasonOf(error) !== 'wait_target_absent') {
-          throw toPhoneError(error, signal);
+      const isShown = await this.run(signal, async client => {
+        const timeoutMs = Math.max(Math.min(deadline - Date.now(), WAIT_SLICE_MS), 1_000);
+        try {
+          await client.command.wait({text, timeoutMs, signal});
+          return true;
+        } catch (error) {
+          if (reasonOf(error) !== 'wait_target_absent') {
+            throw error;
+          }
+          return false;
         }
+      });
+      if (isShown) {
+        return true;
       }
       if (Date.now() >= deadline) {
         return false;
@@ -997,18 +1027,20 @@ class SimlockPhone implements Phone {
 
   private async waitUntilStable(signal: AbortSignal): Promise<void> {
     try {
-      await this.client.command.wait({
-        stable: true,
-        quietMs: SETTLE_QUIET_MS,
-        timeoutMs: SETTLE_TIMEOUT_MS,
-        signal,
-      });
+      await this.run(signal, client =>
+        client.command.wait({
+          stable: true,
+          quietMs: SETTLE_QUIET_MS,
+          timeoutMs: SETTLE_TIMEOUT_MS,
+          signal,
+        }),
+      );
     } catch (error) {
       if (signal.aborted) {
-        throw toPhoneError(error, signal);
+        throw error;
       }
       // A screen that never stops moving can still be read
-      log.info('Screen of a phone did not settle', {reason: String(reasonOf(error))});
+      log.info('Screen of a phone did not settle', {...describeError(error)});
     }
   }
 
@@ -1042,11 +1074,13 @@ class SimlockPhone implements Phone {
         return snapshot;
       }
       try {
-        await this.client.interactions.press({ref: `@${wait.ref}`, ...SETTLE, signal});
+        await this.run(signal, client =>
+          client.interactions.press({ref: `@${wait.ref}`, ...SETTLE, signal}),
+        );
       } catch (error) {
         // It may have gone by itself, which the next look tells
         if (signal.aborted) {
-          throw toPhoneError(error, signal);
+          throw error;
         }
       }
     }
@@ -1102,39 +1136,54 @@ class SimlockPhone implements Phone {
 
   /** Makes agent-device keep the log of the opened app. A failure only makes that log shorter. */
   private async followLog(signal: AbortSignal): Promise<void> {
-    if (this.openedApp === this.loggedApp) {
+    try {
+      await this.run(signal, client => this.startLog(client, signal));
+    } catch (error) {
+      this.skipLog(error, signal);
+    }
+  }
+
+  /** Makes a client keep the log of the opened app, if there is one and its log is not kept yet. */
+  private async startLog({observability}: AgentDeviceClient, signal: AbortSignal): Promise<void> {
+    if (this.openedApp === undefined || this.openedApp === this.loggedApp) {
       return;
     }
-    const {observability} = this.client;
-    try {
-      if (this.loggedApp !== undefined) {
-        await observability.logs({action: 'stop', signal});
-        this.loggedApp = undefined;
-      }
-      const {cursor} = await observability.logs({action: 'start', signal});
-      this.logCursor = cursor;
-      this.loggedApp = this.openedApp;
-    } catch (error) {
-      if (signal.aborted) {
-        throw toPhoneError(error, signal);
-      }
-      log.warn('Log of an app not kept', {...describeError(error)});
+    if (this.loggedApp !== undefined) {
+      await observability.logs({action: 'stop', signal});
+      this.loggedApp = undefined;
     }
+    const {cursor} = await observability.logs({action: 'start', signal});
+    this.logCursor = cursor;
+    this.loggedApp = this.openedApp;
+  }
+
+  /** Goes on without the log of the app after `startLog` failed, unless the call was aborted. */
+  private skipLog(error: unknown, signal: AbortSignal): void {
+    if (signal.aborted) {
+      throw toPhoneError(error, signal);
+    }
+    log.warn('Log of an app not kept', {...describeError(error)});
   }
 
   /** Returns the lines of the app itself that it logged since the last call. */
   private async readLogLines(signal: AbortSignal): Promise<string[]> {
     const lines: string[] = [];
-    let hasMore = this.loggedApp !== undefined;
+    let hasMore = true;
     while (hasMore) {
-      const page = await this.run(signal, client =>
-        client.observability.logs({
-          action: 'read',
-          limit: LOG_PAGE_SIZE,
-          cursor: this.logCursor,
-          signal,
-        }),
+      const page = await this.run(signal, async client =>
+        // `run` may have joined the phone again, but not its log
+        this.loggedApp === undefined
+          ? null
+          : client.observability.logs({
+              action: 'read',
+              limit: LOG_PAGE_SIZE,
+              cursor: this.logCursor,
+              signal,
+            }),
       );
+      if (!page) {
+        break;
+      }
       this.logCursor = page.endCursor;
       hasMore = page.nextCursor !== undefined;
       for (const {kind, raw, level = 'info', source = ''} of page.entries) {
@@ -1153,7 +1202,11 @@ class SimlockPhone implements Phone {
     const args = ['logcat', '-b', 'crash', '-d', '-v', 'epoch', '-s', 'AndroidRuntime:E'];
     const {stdout} = await this.execute(args, signal);
     const lines = stdout.split('\n').flatMap(line => {
-      const time = Number(/^\s*(\d+)\.\d+\s/.exec(line)?.[1]);
+      const match = /^\s*(\d+)\.\d+\s/.exec(line);
+      if (!match) {
+        return [];
+      }
+      const time = Number(match[1]);
       return time > this.crashesReadAt ? [{time, line}] : [];
     });
     this.crashesReadAt = Math.max(this.crashesReadAt, ...lines.map(({time}) => time));
@@ -1166,8 +1219,10 @@ class SimlockPhone implements Phone {
       ...['spawn', this.options.lease.address, 'log', 'show', '--style', 'compact'],
       ...['--start', `@${this.crashesReadAt}`, '--predicate', CRASH_PREDICATE],
     ];
-    this.crashesReadAt = Math.floor(Date.now() / 1_000);
+    const readAt = Math.floor(Date.now() / 1_000);
     const {stdout} = await this.execute(args, signal);
+    // Not before, or the next call would miss the crashes that this one could not read
+    this.crashesReadAt = readAt;
     return stdout.split('\n').flatMap(line => {
       // 2 stands for a signal. Simlock and agent-device stop an app in other ways
       const match = /^(\S+ \S+).*\[app<([\w.-]+)[^\]]*\] termination .*\(2, (\d+), \d+\)/.exec(
@@ -1509,7 +1564,7 @@ class SimlockDriver implements PhoneDriver {
       const {leases} = await this.api.send(LeaseListSchema, 'GET', '/v1/leases');
       return leases.map(({id, runId}) => ({leaseId: id, loanId: runId ?? null}));
     } catch (error) {
-      throw toStartError(error);
+      throw toDriverError(error);
     }
   }
 
@@ -1521,7 +1576,7 @@ class SimlockDriver implements PhoneDriver {
       if (error instanceof SimlockError && error.code === 'UNKNOWN_LEASE') {
         return false;
       }
-      throw toStartError(error);
+      throw toDriverError(error);
     }
   }
 
@@ -1530,7 +1585,7 @@ class SimlockDriver implements PhoneDriver {
       await this.api.sendForText('DELETE', leasePath(leaseId));
     } catch (error) {
       if (!(error instanceof SimlockError && error.code === 'UNKNOWN_LEASE')) {
-        throw toStartError(error);
+        throw toDriverError(error);
       }
     }
   }

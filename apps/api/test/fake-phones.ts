@@ -17,15 +17,15 @@ export class FakePhone implements Phone {
   readonly portCalls: Array<readonly number[]> = [];
   isClosed = false;
   /** Runs before a method does its work, and makes it fail by throwing. */
-  before: (method: string) => Promise<void> | void = () => undefined;
+  before: (method: string, signal?: AbortSignal) => Promise<void> | void = () => undefined;
 
   constructor(leaseId: string) {
     this.leaseId = leaseId;
   }
 
-  async setPorts(ports: readonly number[]): Promise<void> {
+  async setPorts(ports: readonly number[], signal?: AbortSignal): Promise<void> {
     this.portCalls.push(ports);
-    await this.before('setPorts');
+    await this.before('setPorts', signal);
   }
 
   async install(path: string): Promise<void> {
