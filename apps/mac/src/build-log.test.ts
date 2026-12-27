@@ -8,7 +8,10 @@ import {expect, it, vi} from 'vitest';
 import {MacApi} from './api.ts';
 import {BuildLog} from './build-log.ts';
 
-it('still asks whether to stop once the log is too long for the API', async () => {
+// Such a long log takes several seconds to build in CI
+it('still asks whether to stop once the log is too long for the API', {
+  timeout: 30_000,
+}, async () => {
   const api = new MacApi('http://localhost', new AbortController().signal);
   const parts: BuildLogPart[] = [];
   let cancelled = false;
