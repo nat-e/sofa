@@ -14,7 +14,8 @@ import {
   failPhoneLoan,
   findLastEndReason,
   holdPhoneLoan,
-  type LoanNotice,
+  type LoanNews,
+  type LoanSettlement,
   listOpenPhoneLoans,
   openPhoneLoan,
   type PhoneLoan,
@@ -72,7 +73,7 @@ interface HeldPhone {
   phone: Phone;
   /** The ports that the phone reaches. */
   ports: readonly number[];
-  /** Why it does not reach them, or null if it does. */
+  /** The reason that it does not reach them, or null if it does. */
   portProblem: string | null;
   /** The calls that use it now. */
   activeCalls: number;
@@ -97,7 +98,7 @@ export type BorrowResult =
       /** The model and the version of its system. */
       description: string;
       ports: readonly number[];
-      /** Why the phone does not reach the ports, or null if it does. */
+      /** The reason that the phone does not reach the ports, or null if it does. */
       portProblem: string | null;
     }
   | {
@@ -189,33 +190,30 @@ export class PhoneManager {
     const {workspaceId, platform, ports} = wish;
     const {id} = await openPhoneLoan(database, wish);
     this.requestPass();
-    if (!this.held.has(id)) {
+    const wasHeld = this.held.has(id);
+    if (!wasHeld) {
       await this.waitForChange(id, signal);
     }
+    const loans = this.held.has(id) ? [] : await listOpenPhoneLoans(database);
 
+    // Only now, as the phone can become ready during the query
     const held = this.held.get(id);
     if (held) {
       held.lastUsedAt = Date.now();
-      if (ports && (held.portProblem !== null || !isSameSet(ports, held.ports))) {
-        await setPorts(held, ports);
+      // Ports that have just failed at the start would only fail again
+      const mustRetry = wasHeld && held.portProblem !== null;
+      if (ports && (mustRetry || !isSameSet(ports, held.ports))) {
+        await setPorts(held, ports, signal);
       }
       const {phone, portProblem} = held;
       return {state: 'ready', description: phone.description, ports: held.ports, portProblem};
     }
 
-    const waiting = (await listOpenPhoneLoans(database)).filter(
-      loan => loan.platform === platform && loan.state === 'waiting',
-    );
-    const index = waiting.findIndex(loan => loan.id === id);
-    if (index === -1) {
+    const place = this.findPlace(id, platform, loans);
+    if (!place) {
       throw await this.explainMissing(workspaceId, platform);
     }
-    return {
-      state: 'waiting',
-      position: index + 1,
-      isStarting: this.starting.get(platform)?.loanId === id && this.macAwaySince === null,
-      isMacAway: this.macAwaySince !== null,
-    };
+    return place;
   }
 
   /**
@@ -274,6 +272,31 @@ export class PhoneManager {
     }
     // Also ends the place in line of a workspace that has ended
     this.requestPass();
+  }
+
+  /** Returns the place in line of a loan, or null if it no longer waits for a phone. */
+  private findPlace(
+    loanId: string,
+    platform: PhonePlatform,
+    loans: readonly PhoneLoan[],
+  ): BorrowResult | null {
+    const isStarting = this.starting.get(platform)?.loanId === loanId;
+    if (isStarting && loans.some(({id, state}) => id === loanId && state === 'held')) {
+      // `handOver` has stored the loan, but not finished
+      return {state: 'waiting', position: 1, isStarting: true, isMacAway: false};
+    }
+    const waiting = loans.filter(loan => loan.platform === platform && loan.state === 'waiting');
+    const index = waiting.findIndex(({id}) => id === loanId);
+    if (index === -1) {
+      return null;
+    }
+    const isMacAway = this.macAwaySince !== null;
+    return {
+      state: 'waiting',
+      position: index + 1,
+      isStarting: isStarting && !isMacAway,
+      isMacAway,
+    };
   }
 
   /** Returns the error that says why a workspace has no phone. */
@@ -437,15 +460,17 @@ export class PhoneManager {
       if (Date.now() - held.renewedAt < this.timings.renewIntervalMs) {
         continue;
       }
+      let isRenewed: boolean;
       try {
-        const isRenewed = await this.options.driver.renewLease(held.phone.leaseId);
-        held.renewedAt = Date.now();
-        if (!isRenewed) {
-          await this.endLoan(held.loan, 'The Mac took it back');
-        }
+        isRenewed = await this.options.driver.renewLease(held.phone.leaseId);
       } catch (error) {
         // Simlock keeps it for a while without this
         log.warn('Phone loan not renewed yet', {loanId: held.loan.id, ...describeError(error)});
+        continue;
+      }
+      held.renewedAt = Date.now();
+      if (!isRenewed) {
+        await this.endLoan(held.loan, 'The Mac took it back');
       }
     }
   }
@@ -562,23 +587,24 @@ export class PhoneManager {
     const current = (await listOpenPhoneLoans(database)).find(({id}) => id === loanId);
     await setPorts(held, current?.ports ?? []);
 
-    const text = formatReadyMessage(platform, held);
-    const isAwaited = this.waiters.has(loanId);
-    const notice = await holdPhoneLoan(database, loan, phone, isAwaited ? null : text);
-    if (!notice) {
+    const isSettled = await this.settleAndNotify(
+      loan,
+      formatReadyMessage(platform, held),
+      async news => {
+        const settlement = await holdPhoneLoan(database, loan, phone, news);
+        if (settlement.settled) {
+          this.failedStarts.delete(loanId);
+          this.held.set(loanId, held);
+        }
+        return settlement;
+      },
+    );
+    if (!isSettled) {
       phone.close();
       // It may only sleep and be unable to wake, and must not get a phone each time
       await this.endLoan(loan, 'The workspace could not use it');
       await this.returnToMac(phone.leaseId, loanId);
-      return;
     }
-    this.failedStarts.delete(loanId);
-    this.held.set(loanId, held);
-    if (!this.notifyWaiters(loanId) && isAwaited) {
-      // The call has just stopped waiting
-      await this.tellWorkspace(loan, text);
-    }
-    await this.finishNotice(loan, notice);
   }
 
   /** Lets a loan try once more to start a phone, or ends it with the reason of the Mac. */
@@ -593,19 +619,9 @@ export class PhoneManager {
     }
     this.failedStarts.delete(loanId);
     const text = `Sofa could not start the ${PHONE_NAMES[platform]} that you asked for: ${reason}`;
-    const isAwaited = this.waiters.has(loanId);
-    const notice = await failPhoneLoan(
-      this.options.database,
-      loan,
-      `The phone could not start: ${reason}`,
-      isAwaited ? null : text,
+    await this.settleAndNotify(loan, text, news =>
+      failPhoneLoan(this.options.database, loan, `The phone could not start: ${reason}`, news),
     );
-    if (notice) {
-      if (!this.notifyWaiters(loanId) && isAwaited) {
-        await this.tellWorkspace(loan, text);
-      }
-      await this.finishNotice(loan, notice);
-    }
   }
 
   /** Notes whether the Mac is away or only busy. The loan keeps its place in line. */
@@ -622,27 +638,38 @@ export class PhoneManager {
     this.notifyWaiters(loanId);
   }
 
-  /** Does what must follow the commit of a loan's message. */
-  private async finishNotice({id: loanId}: PhoneLoan, {delivery}: LoanNotice): Promise<void> {
-    if (delivery) {
-      try {
-        await this.options.workspaces.finishDelivery(delivery);
-      } catch (error) {
-        log.error('Workspace not told about a phone', {loanId, error});
-      }
+  /**
+   * Runs `settle` for a loan that waits, and tells its workspace the outcome: through the call that waits
+   * for it, or else with a message, if it can get one. Returns whether the loan was settled.
+   */
+  private async settleAndNotify(
+    loan: PhoneLoan,
+    text: string,
+    settle: (news: LoanNews) => Promise<LoanSettlement>,
+  ): Promise<boolean> {
+    const {id: loanId, workspaceId} = loan;
+    const {workspaces} = this.options;
+    const isAwaited = this.waiters.has(loanId);
+    const settlement = await settle({text, isAwaited});
+    if (!settlement.settled) {
+      return false;
     }
-  }
 
-  /** Sends a message to the workspace of a loan, if it can get one. */
-  private async tellWorkspace({id: loanId, workspaceId}: PhoneLoan, text: string): Promise<void> {
+    const isAnswered = this.notifyWaiters(loanId);
     try {
-      await this.options.workspaces.sendMessage(workspaceId, text, {source: 'event'});
+      if (settlement.delivery) {
+        await workspaces.finishDelivery(settlement.delivery);
+      } else if (isAwaited && !isAnswered) {
+        // The call has just stopped waiting
+        await workspaces.sendMessage(workspaceId, text, {source: 'event'});
+      }
     } catch (error) {
       // A job can get none, and asks again
       if (!(error instanceof WorkspaceRefusalError)) {
         log.error('Workspace not told about a phone', {loanId, error});
       }
     }
+    return true;
   }
 
   private endLoanSoon(loan: PhoneLoan, endReason: string): void {
@@ -705,11 +732,15 @@ export class PhoneManager {
 }
 
 /** Makes a phone reach these ports of its workspace, or notes why it does not. */
-async function setPorts(held: HeldPhone, ports: readonly number[]): Promise<void> {
+async function setPorts(
+  held: HeldPhone,
+  ports: readonly number[],
+  signal?: AbortSignal,
+): Promise<void> {
   held.ports = ports;
   held.portProblem = null;
   try {
-    await held.phone.setPorts(ports);
+    await held.phone.setPorts(ports, signal);
   } catch (error) {
     if (!(error instanceof PhoneError)) {
       throw error;

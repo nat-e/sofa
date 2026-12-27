@@ -150,11 +150,21 @@ interface HeldPhone {
   cpu: MacCpu;
 }
 
-/** A change of a loan that is stored, with the message that tells its workspace. */
-export interface LoanNotice {
-  /** The message, for `WorkspaceManager.finishDelivery`. Null if none was stored. */
-  delivery: MessageDelivery | null;
+/** The news about a loan for its workspace. */
+export interface LoanNews {
+  text: string;
+  /** Whether a call of the workspace waits for it, so that it needs no message while it runs. */
+  isAwaited: boolean;
 }
+
+/** The outcome of giving a phone to a loan that waits, or of ending it. Nothing changed if not settled. */
+export type LoanSettlement =
+  | {settled: false}
+  | {
+      settled: true;
+      /** The message with the news, for `WorkspaceManager.finishDelivery`. Null if none was stored. */
+      delivery: MessageDelivery | null;
+    };
 
 /** An error that undoes the transaction of a loan which can no longer change. Never leaves this file. */
 class LoanChangedError extends Error {
@@ -162,9 +172,8 @@ class LoanChangedError extends Error {
 }
 
 /**
- * Gives a phone to the loan that waited for it, and sends the `message` to its workspace if there is one,
- * which wakes the workspace if it sleeps. Returns null, and changes nothing, if the loan no longer waits,
- * or its workspace neither runs nor can wake.
+ * Gives a phone to the loan that waited for it, and sends the news to its workspace, which wakes it if it
+ * sleeps. Does not settle the loan if it no longer waits, or its workspace neither runs nor can wake.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -172,9 +181,9 @@ export function holdPhoneLoan(
   database: Database,
   loan: PhoneLoan,
   {leaseId, cpu}: HeldPhone,
-  message: string | null,
-): Promise<LoanNotice | null> {
-  return settleWaitingLoan(database, loan, message, (tx, workspace, delivery) => {
+  news: LoanNews,
+): Promise<LoanSettlement> {
+  return settleWaitingLoan(database, loan, news, (tx, workspace, delivery) => {
     const canUsePhone = workspace.state === 'running' || (delivery?.wakeState ?? null) !== null;
     if (!canUsePhone) {
       throw new LoanChangedError('The workspace cannot use the phone');
@@ -189,8 +198,8 @@ export function holdPhoneLoan(
 }
 
 /**
- * Ends a loan whose phone cannot start, and sends the `message` to its workspace like `holdPhoneLoan`.
- * Returns null, and changes nothing, if the loan no longer waits.
+ * Ends a loan whose phone cannot start, and sends the news to its workspace like `holdPhoneLoan`. Does not
+ * settle the loan if it no longer waits.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -198,9 +207,9 @@ export function failPhoneLoan(
   database: Database,
   loan: PhoneLoan,
   endReason: string,
-  message: string | null,
-): Promise<LoanNotice | null> {
-  return settleWaitingLoan(database, loan, message, tx =>
+  news: LoanNews,
+): Promise<LoanSettlement> {
+  return settleWaitingLoan(database, loan, news, tx =>
     tx.orm.public.PhoneLoan.where({id: loan.id, state: 'waiting'}).updateAndCount({
       state: 'ended',
       endReason,
@@ -211,36 +220,38 @@ export function failPhoneLoan(
 type LockedWorkspace = NonNullable<Awaited<ReturnType<typeof lockWorkspaceTx>>>;
 
 /**
- * Stores a message to the workspace of a loan, if it can get one, and runs `settle` in the same
- * transaction. Returns null, and stores nothing, if `settle` changes no loan or throws a
+ * Stores a message with the news to the workspace of a loan, if it needs and can get one, and runs
+ * `settle` in the same transaction. Stores nothing if `settle` changes no loan or throws a
  * `LoanChangedError`.
  */
 async function settleWaitingLoan(
   database: Database,
   {workspaceId}: PhoneLoan,
-  message: string | null,
+  {text, isAwaited}: LoanNews,
   settle: (
     tx: Transaction,
     workspace: LockedWorkspace,
     delivery: MessageDelivery | null,
   ) => Promise<number>,
-): Promise<LoanNotice | null> {
+): Promise<LoanSettlement> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
         // Before the loan, like in all transactions
         const workspace = await lockWorkspaceTx(tx, workspaceId);
+        // A call that waits cannot keep its workspace awake
+        const needsMessage = !isAwaited || workspace?.state !== 'running';
         const delivery =
-          workspace && message !== null ? await tellWorkspaceTx(tx, workspace, message) : null;
+          workspace && needsMessage ? await tellWorkspaceTx(tx, workspace, text) : null;
         if (!workspace || (await settle(tx, workspace, delivery)) === 0) {
           throw new LoanChangedError('The loan no longer waits');
         }
-        return {delivery};
+        return {settled: true, delivery};
       }),
     );
   } catch (error) {
     if (error instanceof LoanChangedError) {
-      return null;
+      return {settled: false};
     }
     throw error;
   }

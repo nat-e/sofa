@@ -171,10 +171,33 @@ describe('borrowing', () => {
     });
 
     const [phone] = driver.phones;
+    // Not twice for the call that waited
+    expect(phone?.portCalls).toEqual([[8081]]);
     if (phone) {
       phone.before = () => undefined;
     }
     expect(await borrow(id, {ports: [8081]})).toMatchObject({portProblem: null});
+  });
+
+  it('stops to open ports when the call is aborted', async () => {
+    const id = await add('a');
+    await borrow(id);
+    const [phone] = driver.phones;
+    if (phone) {
+      phone.before = async (_method, signal) => {
+        await new Promise(resolve => {
+          signal?.addEventListener('abort', resolve);
+        });
+        throw new PhoneError('PORT_UNAVAILABLE', 'not in time');
+      };
+    }
+
+    const wish = {workspaceId: id, platform: 'ios', ports: [8081]} as const;
+
+    expect(await phones.borrow(wish, AbortSignal.timeout(100))).toMatchObject({
+      state: 'ready',
+      portProblem: 'not in time',
+    });
   });
 
   it.each(['asleep', 'failed', 'archived'] as const)(
@@ -241,6 +264,71 @@ describe('the line', () => {
     await vi.waitFor(async () => {
       expect(await messagesOf(id)).toHaveLength(1);
     });
+  });
+
+  it('says that a phone is starting while the loan is stored but the phone not handed over', async () => {
+    const start = holdStarts();
+    const id = await add('a');
+    const release = Promise.withResolvers<void>();
+    const run = database.run.bind(database);
+    vi.spyOn(database, 'run').mockImplementation(async queries => {
+      const result = await run(queries);
+      if (typeof result === 'object' && result !== null && 'settled' in result) {
+        await release.promise;
+      }
+      return result;
+    });
+
+    const borrowed = borrow(id);
+    start();
+
+    expect(await borrowed).toEqual({
+      state: 'waiting',
+      position: 1,
+      isStarting: true,
+      isMacAway: false,
+    });
+    expect(await loansOf(id)).toMatchObject([{state: 'held'}]);
+    release.resolve();
+    await vi.waitFor(async () => {
+      expect(await messagesOf(id)).toHaveLength(1);
+    });
+  });
+
+  it('lends a phone that becomes ready just as the call stops waiting', async () => {
+    await restartPhones({passIntervalMs: 60_000});
+    const start = holdStarts();
+    const id = await add('a');
+    const borrowed = borrow(id);
+    await vi.waitFor(() => {
+      expect(driver.requests).toHaveLength(1);
+    });
+    const run = database.run.bind(database);
+    // The next query is the one for the place in line
+    vi.spyOn(database, 'run').mockImplementationOnce(async queries => {
+      const result = await run(queries);
+      start();
+      await vi.waitFor(() => phones.usePhone(id, 'ios', async () => undefined));
+      return result;
+    });
+
+    expect(await borrowed).toMatchObject({state: 'ready'});
+  });
+
+  it('wakes a workspace that fell asleep during its call', async () => {
+    await restartPhones({borrowWaitMs: 60_000});
+    const start = holdStarts();
+    const id = await add('a');
+    const borrowed = borrow(id);
+    await vi.waitFor(() => {
+      expect(driver.requests).toHaveLength(1);
+    });
+    await setState(id, 'asleep');
+    start();
+
+    expect(await borrowed).toMatchObject({state: 'ready'});
+    expect((await findWorkspace(database, id))?.state).toBe('queued');
+    expect(await messagesOf(id)).toHaveLength(1);
   });
 
   it('gives a job no message, but its phone when it asks again', async () => {
