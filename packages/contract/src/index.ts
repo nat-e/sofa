@@ -60,7 +60,6 @@ export {
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
   type PhonePlatform,
-  PhonePlatformSchema,
   type ScrollDirection,
 } from './phone-tools.ts';
 export {

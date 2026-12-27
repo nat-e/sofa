@@ -81,7 +81,7 @@ export class PhoneStartError extends Error {
 }
 
 /** The reasons why a phone did not do what it was asked. */
-export type PhoneErrorCode =
+type PhoneErrorCode =
   | 'BUILD_NOT_FOUND'
   | 'ELEMENT_OUTDATED'
   | 'MAC_UNAVAILABLE'
@@ -108,19 +108,19 @@ export class PhoneError extends Error {
 export type MacCpu = 'x86_64' | 'arm64';
 
 /** A picture of a phone's screen, in base64. */
-export interface Picture {
+interface Picture {
   data: string;
   mimeType: string;
 }
 
 /** The screen of a phone, as a line for each element, with a picture if one was asked for. */
-export interface Screen {
+interface Screen {
   text: string;
   picture?: Picture;
 }
 
 /** The app or link to open on a phone, or both. */
-export interface OpenTarget {
+interface OpenTarget {
   app?: string;
   url?: string;
   /** Whether to stop the app first. */
@@ -128,7 +128,7 @@ export interface OpenTarget {
 }
 
 /** The part of a screen to return, and when. */
-export interface LookOptions {
+interface LookOptions {
   /** The text to wait for. */
   waitFor?: string;
   /** The time to wait for it. */
@@ -137,7 +137,7 @@ export interface LookOptions {
 }
 
 /** The text to type on a phone. */
-export interface TypedText {
+interface TypedText {
   text: string;
   /** The field to type into. Without it, the one that has the focus. */
   element?: string;

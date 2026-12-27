@@ -8,8 +8,7 @@ export const PHONE_TOOLS_PROVIDER = 'sofa-phones';
 /** The most ports of a workspace that a phone reaches. Simlock allows no more. */
 const MAX_PHONE_PORTS = 8;
 
-/** The kind of a phone. */
-export const PhonePlatformSchema = z.enum(['ios', 'android']);
+const PhonePlatformSchema = z.enum(['ios', 'android']);
 /** The kind of a phone. A workspace borrows at most one of each. */
 export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
 
