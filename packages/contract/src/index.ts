@@ -2,6 +2,26 @@ import {z} from 'zod';
 
 export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
+  BuildIdSchema,
+  type BuildLogAnswer,
+  BuildLogAnswerSchema,
+  type BuildLogPart,
+  BuildLogPartSchema,
+  type BuildResult,
+  BuildResultSchema,
+  type KeptOnMac,
+  KeptOnMacSchema,
+  MAX_BUILD_ERROR_LENGTH,
+  MAX_BUILD_LOG_OFFSET,
+  MAX_BUILD_LOG_PART_LENGTH,
+  MAX_BUILD_SOURCE_BYTES,
+  type MacBuild,
+  MacBuildSchema,
+  type MacCpu,
+  MacCpuSchema,
+  type PhonePlatform,
+} from './build.ts';
+export {
   type ErrorEnvelope,
   ErrorEnvelopeSchema,
   type ValidationDetail,
@@ -57,6 +77,11 @@ export {
 } from './inbox.ts';
 export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
+  PHONE_TOOLS,
+  PHONE_TOOLS_PROVIDER,
+  type ScrollDirection,
+} from './phone-tools.ts';
+export {
   type PrepareConfig,
   PrepareConfigSchema,
   type PrepareProjectRequest,
@@ -82,6 +107,7 @@ export {
   parseProjectConfig,
   type RepoAccess,
   RepoAccessSchema,
+  RepoNameSchema,
   WORKSPACE_SSH_PORT,
 } from './project.ts';
 export {
@@ -131,6 +157,10 @@ export {
   type PodCommandResult,
   PodCommandResultSchema,
   PodCommandSchema,
+  type SendSourceCommandResult,
+  SendSourceCommandResultSchema,
+  type SyncCommandResult,
+  SyncCommandResultSchema,
   type TabReloads,
   type WorkspaceSyncResponse,
   WorkspaceSyncResponseSchema,
@@ -201,11 +231,41 @@ export const HealthResponseSchema = z.discriminatedUnion('ok', [
 /** The answer to a health probe. */
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
+/** The state of the Mac that lends phones: `unknown` while Simlock's gateway does not answer. */
+export const MacStateSchema = z.enum(['connected', 'disconnected', 'unknown']);
+/** The state of the Mac that lends phones. */
+export type MacState = z.infer<typeof MacStateSchema>;
+
+/**
+ * The states of the real Android phone of the Mac: `reclaiming` while it is cleaned up after a loan,
+ * `untrusted` while it does not allow USB debugging, and `quarantined` if its cleanup failed.
+ */
+export const RealAndroidStateSchema = z.enum([
+  'ready',
+  'leased',
+  'reclaiming',
+  'unplugged',
+  'untrusted',
+  'quarantined',
+]);
+/** The state of the real Android phone of the Mac. */
+export type RealAndroidState = z.infer<typeof RealAndroidStateSchema>;
+
+const MacStatusSchema = z.object({
+  state: MacStateSchema,
+  /** The state of the real Android phone. Missing if the Mac is not connected or has none. */
+  realAndroid: RealAndroidStateSchema.optional(),
+});
+/** The state of the Mac that lends phones, and of its real Android phone. */
+export type MacStatus = z.infer<typeof MacStatusSchema>;
+
 /** The body of `GET /v1/status`. */
 export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
+  /** The Mac that lends phones. Missing if Sofa has no phones, or is older than them. */
+  mac: MacStatusSchema.optional(),
 });
 /** The control plane's version and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

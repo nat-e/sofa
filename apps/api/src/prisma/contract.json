@@ -4,6 +4,14 @@
   "target": "postgres",
   "profileHash": "920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7",
   "roots": {
+    "Build": {
+      "model": "Build",
+      "namespace": "public"
+    },
+    "BuildWaiter": {
+      "model": "BuildWaiter",
+      "namespace": "public"
+    },
     "EventCooldown": {
       "model": "EventCooldown",
       "namespace": "public"
@@ -12,8 +20,20 @@
       "model": "EventRule",
       "namespace": "public"
     },
+    "LastMac": {
+      "model": "LastMac",
+      "namespace": "public"
+    },
     "Message": {
       "model": "Message",
+      "namespace": "public"
+    },
+    "PhoneLoan": {
+      "model": "PhoneLoan",
+      "namespace": "public"
+    },
+    "PhoneLoanPort": {
+      "model": "PhoneLoanPort",
       "namespace": "public"
     },
     "Preview": {
@@ -98,6 +118,39 @@
               }
             ]
           },
+          "BuildState": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "uploading",
+                "value": "uploading"
+              },
+              {
+                "name": "queued",
+                "value": "queued"
+              },
+              {
+                "name": "running",
+                "value": "running"
+              },
+              {
+                "name": "succeeded",
+                "value": "succeeded"
+              },
+              {
+                "name": "failed",
+                "value": "failed"
+              },
+              {
+                "name": "cancelled",
+                "value": "cancelled"
+              },
+              {
+                "name": "expired",
+                "value": "expired"
+              }
+            ]
+          },
           "EventSource": {
             "codecId": "pg/text@1",
             "members": [
@@ -116,6 +169,49 @@
               {
                 "name": "custom",
                 "value": "custom"
+              }
+            ]
+          },
+          "MacCpu": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "x86_64",
+                "value": "x86_64"
+              },
+              {
+                "name": "arm64",
+                "value": "arm64"
+              }
+            ]
+          },
+          "PhoneLoanState": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "waiting",
+                "value": "waiting"
+              },
+              {
+                "name": "held",
+                "value": "held"
+              },
+              {
+                "name": "ended",
+                "value": "ended"
+              }
+            ]
+          },
+          "PhonePlatform": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "ios",
+                "value": "ios"
+              },
+              {
+                "name": "android",
+                "value": "android"
               }
             ]
           },
@@ -209,6 +305,359 @@
           }
         },
         "models": {
+          "Build": {
+            "fields": {
+              "command": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "cpu": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "MacCpu",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "error": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "folder": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "label": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "lastUsedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "logLength": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "logTail": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "outputGlob": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "outputPath": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "platform": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "PhonePlatform",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "projectId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "repo": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "state": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BuildState",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "workspaceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "project": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "projectId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Project",
+                  "namespace": "public"
+                }
+              },
+              "waiters": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "buildId"
+                  ]
+                },
+                "to": {
+                  "model": "BuildWaiter",
+                  "namespace": "public"
+                }
+              },
+              "workspace": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "workspaceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "command": {
+                  "column": "command"
+                },
+                "cpu": {
+                  "column": "cpu"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "error": {
+                  "column": "error"
+                },
+                "folder": {
+                  "column": "folder"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "label": {
+                  "column": "label"
+                },
+                "lastUsedAt": {
+                  "column": "lastUsedAt"
+                },
+                "logLength": {
+                  "column": "logLength"
+                },
+                "logTail": {
+                  "column": "logTail"
+                },
+                "outputGlob": {
+                  "column": "outputGlob"
+                },
+                "outputPath": {
+                  "column": "outputPath"
+                },
+                "platform": {
+                  "column": "platform"
+                },
+                "projectId": {
+                  "column": "projectId"
+                },
+                "repo": {
+                  "column": "repo"
+                },
+                "state": {
+                  "column": "state"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "workspaceId": {
+                  "column": "workspaceId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "Build"
+            }
+          },
+          "BuildWaiter": {
+            "fields": {
+              "buildId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "workspaceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "build": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "buildId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Build",
+                  "namespace": "public"
+                }
+              },
+              "workspace": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "workspaceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "buildId": {
+                  "column": "buildId"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "workspaceId": {
+                  "column": "workspaceId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "BuildWaiter"
+            }
+          },
           "EventCooldown": {
             "fields": {
               "createdAt": {
@@ -477,6 +926,56 @@
               "table": "EventRule"
             }
           },
+          "LastMac": {
+            "fields": {
+              "cpu": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "MacCpu",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "fields": {
+                "cpu": {
+                  "column": "cpu"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "LastMac"
+            }
+          },
           "Message": {
             "fields": {
               "createdAt": {
@@ -559,6 +1058,254 @@
               },
               "namespaceId": "public",
               "table": "Message"
+            }
+          },
+          "PhoneLoan": {
+            "fields": {
+              "cpu": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "MacCpu",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "endReason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "full": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "heldAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "platform": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "PhonePlatform",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "real": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "state": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "PhoneLoanState",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "workspaceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "ports": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "loanId"
+                  ]
+                },
+                "to": {
+                  "model": "PhoneLoanPort",
+                  "namespace": "public"
+                }
+              },
+              "workspace": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "workspaceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "cpu": {
+                  "column": "cpu"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "endReason": {
+                  "column": "endReason"
+                },
+                "full": {
+                  "column": "full"
+                },
+                "heldAt": {
+                  "column": "heldAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "leaseId": {
+                  "column": "leaseId"
+                },
+                "platform": {
+                  "column": "platform"
+                },
+                "real": {
+                  "column": "real"
+                },
+                "state": {
+                  "column": "state"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "workspaceId": {
+                  "column": "workspaceId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "PhoneLoan"
+            }
+          },
+          "PhoneLoanPort": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "loanId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "port": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "loan": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "loanId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PhoneLoan",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "id": {
+                  "column": "id"
+                },
+                "loanId": {
+                  "column": "loanId"
+                },
+                "port": {
+                  "column": "port"
+                }
+              },
+              "namespaceId": "public",
+              "table": "PhoneLoanPort"
             }
           },
           "Preview": {
@@ -826,6 +1573,21 @@
               }
             },
             "relations": {
+              "builds": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "projectId"
+                  ]
+                },
+                "to": {
+                  "model": "Build",
+                  "namespace": "public"
+                }
+              },
               "eventCooldowns": {
                 "cardinality": "1:N",
                 "on": {
@@ -1908,6 +2670,36 @@
                   "namespace": "public"
                 }
               },
+              "buildWaiters": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "workspaceId"
+                  ]
+                },
+                "to": {
+                  "model": "BuildWaiter",
+                  "namespace": "public"
+                }
+              },
+              "builds": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "workspaceId"
+                  ]
+                },
+                "to": {
+                  "model": "Build",
+                  "namespace": "public"
+                }
+              },
               "eventRule": {
                 "cardinality": "N:1",
                 "nullable": true,
@@ -1951,6 +2743,21 @@
                 },
                 "to": {
                   "model": "Message",
+                  "namespace": "public"
+                }
+              },
+              "phoneLoans": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "workspaceId"
+                  ]
+                },
+                "to": {
+                  "model": "PhoneLoan",
                   "namespace": "public"
                 }
               },
@@ -2293,6 +3100,348 @@
       "public": {
         "entries": {
           "table": {
+            "Build": {
+              "checks": [
+                {
+                  "expression": "\"cpu\" IN ('x86_64', 'arm64')",
+                  "name": "Build_cpu_check_4553c9fb",
+                  "prefix": "Build_cpu_check"
+                },
+                {
+                  "expression": "\"platform\" IN ('ios', 'android')",
+                  "name": "Build_platform_check_1117fe55",
+                  "prefix": "Build_platform_check"
+                },
+                {
+                  "expression": "\"state\" IN ('uploading', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired')",
+                  "name": "Build_state_check_072f1e38",
+                  "prefix": "Build_state_check"
+                },
+                {
+                  "expression": "state <> 'succeeded' OR \"outputPath\" IS NOT NULL",
+                  "name": "build_succeeded_complete_48ff8427",
+                  "prefix": "build_succeeded_complete"
+                }
+              ],
+              "columns": {
+                "command": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "cpu": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "MacCpu",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "error": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "folder": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "label": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "lastUsedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "logLength": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "logTail": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": ""
+                  },
+                  "nullable": false
+                },
+                "outputGlob": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "outputPath": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "platform": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "PhonePlatform",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "projectId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "repo": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "state": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "uploading"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BuildState",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "workspaceId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "Build_projectId_idx_a96e4d92"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "projectId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Build"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Project"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "Build_workspaceId_idx_ba65f874"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "workspaceId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Build"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "Build_projectId_idx_a96e4d92",
+                  "prefix": "Build_projectId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "state",
+                    "createdAt"
+                  ],
+                  "name": "Build_state_createdAt_idx_f9712fdb",
+                  "prefix": "Build_state_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "workspaceId"
+                  ],
+                  "name": "Build_workspaceId_idx_ba65f874",
+                  "prefix": "Build_workspaceId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "projectId",
+                    "label",
+                    "platform",
+                    "cpu"
+                  ],
+                  "name": "build_label_open_d04e439d",
+                  "prefix": "build_label_open",
+                  "unique": true,
+                  "where": "label IS NOT NULL AND state IN ('uploading', 'queued', 'running', 'succeeded')"
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
+            "BuildWaiter": {
+              "columns": {
+                "buildId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "workspaceId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "BuildWaiter_buildId_idx_521017a5"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "buildId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "BuildWaiter"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Build"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "BuildWaiter_workspaceId_idx_ba65f874"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "workspaceId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "BuildWaiter"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "buildId"
+                  ],
+                  "name": "BuildWaiter_buildId_idx_521017a5",
+                  "prefix": "BuildWaiter_buildId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "workspaceId"
+                  ],
+                  "name": "BuildWaiter_workspaceId_idx_ba65f874",
+                  "prefix": "BuildWaiter_workspaceId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "buildId",
+                    "workspaceId"
+                  ]
+                }
+              ]
+            },
             "EventCooldown": {
               "checks": [
                 {
@@ -2548,6 +3697,58 @@
               },
               "uniques": []
             },
+            "LastMac": {
+              "checks": [
+                {
+                  "expression": "\"cpu\" IN ('x86_64', 'arm64')",
+                  "name": "LastMac_cpu_check_4553c9fb",
+                  "prefix": "LastMac_cpu_check"
+                },
+                {
+                  "expression": "id = 1",
+                  "name": "last_mac_single_row_7faf435e",
+                  "prefix": "last_mac_single_row"
+                }
+              ],
+              "columns": {
+                "cpu": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "MacCpu",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "id": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 1
+                  },
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "Message": {
               "columns": {
                 "createdAt": {
@@ -2630,6 +3831,278 @@
                 ]
               },
               "uniques": []
+            },
+            "PhoneLoan": {
+              "checks": [
+                {
+                  "expression": "\"cpu\" IN ('x86_64', 'arm64')",
+                  "name": "PhoneLoan_cpu_check_4553c9fb",
+                  "prefix": "PhoneLoan_cpu_check"
+                },
+                {
+                  "expression": "\"platform\" IN ('ios', 'android')",
+                  "name": "PhoneLoan_platform_check_1117fe55",
+                  "prefix": "PhoneLoan_platform_check"
+                },
+                {
+                  "expression": "\"state\" IN ('waiting', 'held', 'ended')",
+                  "name": "PhoneLoan_state_check_c3437047",
+                  "prefix": "PhoneLoan_state_check"
+                },
+                {
+                  "expression": "state <> 'held' OR (\"leaseId\" IS NOT NULL AND cpu IS NOT NULL AND \"heldAt\" IS NOT NULL)",
+                  "name": "phone_loan_held_complete_10e8720a",
+                  "prefix": "phone_loan_held_complete"
+                },
+                {
+                  "expression": "NOT \"real\" OR (platform = 'android' AND NOT \"full\")",
+                  "name": "phone_loan_real_android_only_c6ffb7e2",
+                  "prefix": "phone_loan_real_android_only"
+                }
+              ],
+              "columns": {
+                "cpu": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "MacCpu",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "endReason": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "full": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "heldAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "leaseId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "platform": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "PhonePlatform",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "real": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "state": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "waiting"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "PhoneLoanState",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "workspaceId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "PhoneLoan_workspaceId_idx_ba65f874"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "workspaceId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PhoneLoan"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "state",
+                    "platform",
+                    "real",
+                    "createdAt"
+                  ],
+                  "name": "PhoneLoan_state_platform_real_createdAt_idx_9e0ac936",
+                  "prefix": "PhoneLoan_state_platform_real_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "workspaceId"
+                  ],
+                  "name": "PhoneLoan_workspaceId_idx_ba65f874",
+                  "prefix": "PhoneLoan_workspaceId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "workspaceId",
+                    "platform",
+                    "real",
+                    "createdAt"
+                  ],
+                  "name": "PhoneLoan_workspaceId_platform_real_createdAt_idx_017966df",
+                  "prefix": "PhoneLoan_workspaceId_platform_real_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "workspaceId",
+                    "platform",
+                    "real"
+                  ],
+                  "name": "phone_loan_open_72469f99",
+                  "prefix": "phone_loan_open",
+                  "unique": true,
+                  "where": "state <> 'ended'"
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
+            "PhoneLoanPort": {
+              "checks": [
+                {
+                  "expression": "port BETWEEN 1024 AND 65535",
+                  "name": "phone_loan_port_range_24bdd99f",
+                  "prefix": "phone_loan_port_range"
+                }
+              ],
+              "columns": {
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "loanId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "port": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "PhoneLoanPort_loanId_idx_d4eddfc5"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "loanId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PhoneLoanPort"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PhoneLoan"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "loanId"
+                  ],
+                  "name": "PhoneLoanPort_loanId_idx_d4eddfc5",
+                  "prefix": "PhoneLoanPort_loanId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "loanId",
+                    "port"
+                  ]
+                }
+              ]
             },
             "Preview": {
               "checks": [
@@ -4092,6 +5565,18 @@
                 "error"
               ]
             },
+            "BuildState": {
+              "kind": "valueSet",
+              "values": [
+                "uploading",
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "expired"
+              ]
+            },
             "EventSource": {
               "kind": "valueSet",
               "values": [
@@ -4099,6 +5584,28 @@
                 "linear",
                 "sentry",
                 "custom"
+              ]
+            },
+            "MacCpu": {
+              "kind": "valueSet",
+              "values": [
+                "x86_64",
+                "arm64"
+              ]
+            },
+            "PhoneLoanState": {
+              "kind": "valueSet",
+              "values": [
+                "waiting",
+                "held",
+                "ended"
+              ]
+            },
+            "PhonePlatform": {
+              "kind": "valueSet",
+              "values": [
+                "ios",
+                "android"
               ]
             },
             "PrepareMode": {
@@ -4144,10 +5651,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "a04bfc549323e5e8045ed47c6dd5a20bd1249cd3d28ff09ef285adde8d1ebc78"
+    "storageHash": "1b15f61e601ec6a0875309119f136b10831ffb8463a5c123c211a89263a06e4a"
   },
   "execution": {
-    "executionHash": "6b8ed9d0bd7cf3acb75e0a7a92a0111d371f3b406f303e7cdcfdaa765697dec9",
+    "executionHash": "87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e",
     "mutations": {
       "defaults": [
         {
@@ -4159,6 +5666,77 @@
             }
           },
           "ref": {
+            "entry": "Build",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "Build",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Build",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "BuildWaiter",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "BuildWaiter",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
             "entry": "EventCooldown",
             "field": "createdAt",
             "namespace": "public"
@@ -4250,6 +5828,27 @@
               "precision": 3
             }
           },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "LastMac",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
           "ref": {
             "entry": "Message",
             "field": "createdAt",
@@ -4263,6 +5862,63 @@
           },
           "ref": {
             "entry": "Message",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "PhoneLoan",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "PhoneLoan",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "PhoneLoan",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "PhoneLoanPort",
             "field": "id",
             "namespace": "public"
           }

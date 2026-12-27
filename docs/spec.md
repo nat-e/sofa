@@ -21,7 +21,7 @@ Pi sessions run in pods on my Hetzner server instead of my Mac. I open one from 
 - Sleep and wake
 - Metorial tools and skills through one endpoint, with private factory tools added to it
 - Events, triage, scheduled jobs, inbox and phone alerts
-- iPhone and Android phones that a Mac lends to workspaces, and app builds on it ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md))
+- iPhone and Android phones that a Mac lends to workspaces, my Galaxy S22 included, and app builds on it ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md), [INF-80](specs/2026-12-27-inf-80-galaxy-s22.md))
 
 **Out of scope, each with its own spec later:**
 
@@ -168,7 +168,7 @@ The setup command also runs in each workspace, on its branch, so it must be safe
 
 ### Sleeping
 
-A workspace sleeps after 30 minutes without a key press and with every tab `idle` or `done`. An open connection doesn't count, as mosh stays connected for days with the laptop closed. Neither does the dev stack.
+A workspace sleeps after 30 minutes without a key press and with every tab `idle` or `done`. An open connection doesn't count, as mosh stays connected for days with the laptop closed. Neither does the dev stack. A build of its own that runs on the Mac keeps it awake.
 
 The pod is deleted and its volume stays until the workspace is archived, so waking restores files, uncommitted changes, chats and the services' data. Running processes and extra tabs are lost.
 
@@ -398,7 +398,7 @@ Pi has one MCP server configured: the Outpost, in the control plane. Metorial's 
 | `workspace_propose` | Suggest a workspace, which I approve | Triage, jobs |
 | `workspace_list`, `workspace_read`, `workspace_start`, `workspace_message`, `workspace_wake` | Follow and start work in the caller's project | Desks |
 | `schedule_*` | Manage the caller's project's schedules | Desks |
-| `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md)) | Test mobile apps on phones that a Mac lends | Projects with a mobile app |
+| `phone_*`, `app_build*` ([INF-79](specs/2026-12-26-inf-79-phones-from-a-mac.md), [INF-80](specs/2026-12-27-inf-80-galaxy-s22.md)) | Test mobile apps on phones that a Mac lends | Projects with a mobile app |
 
 A tool only ever acts in the project of the workspace that calls it. None starts a task in a project that has 10 open ones.
 

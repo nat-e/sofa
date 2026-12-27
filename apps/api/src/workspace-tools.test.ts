@@ -9,10 +9,10 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createOutpost, type Outpost} from './outpost.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {listSchedules} from './schedule-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {TriageManager} from './triage-manager.ts';
 import {createWorkspace, findWorkspace, issueToken, listWorkspaces} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
@@ -94,7 +94,7 @@ async function startApi(): Promise<void> {
   app = createInternalApp({
     database,
     workspaces: manager,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github: null,
     outpost,
   });

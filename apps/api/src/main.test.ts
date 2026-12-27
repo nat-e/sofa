@@ -7,8 +7,9 @@ import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {API_VERSION_HEADER, MIN_CLI_VERSION, type WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
-import {afterEach, describe, expect, it, onTestFinished} from 'vitest';
+import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createCredential, FakeMetorial} from '../test/fake-metorial.ts';
+import {FakeSimlock} from '../test/fake-simlock.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -280,6 +281,33 @@ describe('with Postgres', () => {
       .toEqual({ok: true, database: 'ok'});
   });
 
+  it('returns the phones of an earlier process, and says whether the Mac is there', async () => {
+    const simlock = await FakeSimlock.start();
+    onTestFinished(() => {
+      simlock.close();
+    });
+    simlock.devices = [
+      {physical: true, state: 'absent', spec: {physical: true, platform: 'android'}},
+    ];
+    simlock.leases.set('mac-1.lse_1', '0197f3a0-0000-7000-8000-000000000001');
+
+    api = await startApi(simlock.env);
+
+    const status = await api.get('private', '/v1/status');
+    expect(await status.json()).toMatchObject({
+      mac: {state: 'connected', realAndroid: 'unplugged'},
+    });
+    await vi.waitFor(
+      () => {
+        expect(simlock.leases.size).toBe(0);
+      },
+      {timeout: 15_000},
+    );
+    api.process.kill('SIGTERM');
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    expect(api.logs.join('')).not.toContain('slk_');
+  });
+
   it('asks missing, malformed and outdated CLI versions to upgrade', async () => {
     api = await startApi();
 
@@ -522,6 +550,21 @@ describe('with Postgres', () => {
     expect(response.headers.get('connection')).toBe('close');
     expect(await once(api.process, 'exit')).toEqual([0, null]);
     // Less than the request would have stayed open
+    expect(performance.now() - startedAt).toBeLessThan(15_000);
+  });
+
+  it('exits at once although the Mac, which has no version of the CLI, waits for a build', async () => {
+    api = await startApi();
+    const waiting = api.get('private', '/mac/next?cpu=arm64&wait=25', /* cliVersion= */ null);
+    expect(await Promise.race([waiting, sleep(500)])).toBeUndefined();
+
+    const startedAt = performance.now();
+    api.process.kill('SIGTERM');
+
+    const response = await waiting;
+    expect(response.status).toBe(204);
+    expect(response.headers.get('connection')).toBe('close');
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
     expect(performance.now() - startedAt).toBeLessThan(15_000);
   });
 

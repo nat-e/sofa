@@ -67,6 +67,7 @@ model Project {
   eventRules         EventRule[]
   eventCooldowns     EventCooldown[]
   workspaces         Workspace[]
+  builds             Build[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
 }
@@ -315,6 +316,9 @@ model Workspace {
   messages              Message[]
   links                 WorkspaceLink[]
   proposedWorkspaces    Workspace[]    @relation("ProposedWorkspaces")
+  phoneLoans            PhoneLoan[]
+  builds                Build[]
+  buildWaiters          BuildWaiter[]
 
   @@index([projectId])
   @@index([state, createdAt])
@@ -367,6 +371,148 @@ model Message {
   createdAt   temporal.CreatedAt
 
   @@index([workspaceId, deliveredAt, createdAt])
+}
+
+/// The kind of a phone.
+enum PhonePlatform {
+  @@type("pg/text@1")
+  ios
+  android
+}
+
+/// Where a phone loan is: in line for a phone, with one, or over.
+enum PhoneLoanState {
+  @@type("pg/text@1")
+  waiting
+  held
+  ended
+}
+
+/// The kind of processor of a Mac, which its simulators share, or of a real phone.
+enum MacCpu {
+  @@type("pg/text@1")
+  x86_64
+  arm64
+}
+
+/// A phone that a workspace borrows from a Mac, or waits for.
+model PhoneLoan {
+  id          Uuid               @id @onCreate(uuid(7))
+  workspaceId Uuid
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  platform    PhonePlatform
+  state       PhoneLoanState     @default(waiting)
+  /// Whether it is a real phone, and not a simulator or an emulator. Each of the two has its own line.
+  real        Boolean            @default(false)
+  /// Whether an iPhone has every service of iOS, which makes it slower to start.
+  full        Boolean            @default(false)
+  /// The processor of the phone: its own if it is real, or else that of the Mac. Null until it is held.
+  cpu         MacCpu?
+  /// Simlock's ID for the loan. Null until it is held.
+  leaseId     String?
+  /// When the workspace got the phone.
+  heldAt      DateTime?
+  /// Why it ended, for the agent. Null while it is open.
+  endReason   String?
+  /// Its place in line: the oldest one that waits for such a phone is next.
+  createdAt   temporal.CreatedAt
+  updatedAt   temporal.UpdatedAt
+
+  ports       PhoneLoanPort[]
+
+  @@index([workspaceId, platform, real], unique: true, where: sql`state <> 'ended'`, name: "phone_loan_open")
+  @@index([workspaceId, platform, real, createdAt])
+  @@index([state, platform, real, createdAt])
+  @@check(expression: sql`state <> 'held' OR ("leaseId" IS NOT NULL AND cpu IS NOT NULL AND "heldAt" IS NOT NULL)`, name: "phone_loan_held_complete")
+  // Quoted, as Postgres reserves the word full
+  @@check(expression: sql`NOT "real" OR (platform = 'android' AND NOT "full")`, name: "phone_loan_real_android_only")
+}
+
+/// A port of a workspace that its phone reaches as `localhost`.
+model PhoneLoanPort {
+  id     Uuid      @id @onCreate(uuid(7))
+  loanId Uuid
+  loan   PhoneLoan @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  port   Int
+
+  @@unique([loanId, port])
+  @@index([loanId])
+  @@check(expression: sql`port BETWEEN 1024 AND 65535`, name: "phone_loan_port_range")
+}
+
+/// Where a build is: its source is on the way, in line for the Mac, there, or over. The app of an
+/// `expired` one is no longer on the Mac.
+enum BuildState {
+  @@type("pg/text@1")
+  uploading
+  queued
+  running
+  succeeded
+  failed
+  cancelled
+  expired
+}
+
+/// An app that the Mac builds from a repo of a workspace, and then keeps.
+model Build {
+  id          Uuid               @id @onCreate(uuid(7))
+  projectId   Uuid
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// The workspace whose files it is made from.
+  workspaceId Uuid
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  platform    PhonePlatform
+  /// What the agent calls its content. The whole project shares it, or only the workspace when null.
+  label       String?
+  /// The processor of the Mac that builds it.
+  cpu         MacCpu
+  repo        String
+  /// Where in the repo the command runs. The repo itself when null.
+  folder      String?
+  command     String
+  /// Where the command leaves the app, from that folder.
+  outputGlob  String
+  state       BuildState         @default(uploading)
+  /// Where the app is on the Mac, once it succeeded.
+  outputPath  String?
+  /// Why it has no app, for the agent. Null while it has one, or can still get one.
+  error       String?
+  /// The end of its log.
+  logTail     String             @default("")
+  /// How many characters the Mac has logged, to ignore those that it sends twice.
+  logLength   Int                @default(0)
+  /// When a workspace last asked for it or installed it. Ends the life of one with a label.
+  lastUsedAt  DateTime
+  /// Its place in line: the oldest one that is queued is next.
+  createdAt   temporal.CreatedAt
+  updatedAt   temporal.UpdatedAt
+
+  waiters     BuildWaiter[]
+
+  @@index([projectId, label, platform, cpu], unique: true, where: sql`label IS NOT NULL AND state IN ('uploading', 'queued', 'running', 'succeeded')`, name: "build_label_open")
+  @@index([state, createdAt])
+  @@check(expression: sql`state <> 'succeeded' OR "outputPath" IS NOT NULL`, name: "build_succeeded_complete")
+}
+
+/// A workspace that gets a message once a build ends.
+model BuildWaiter {
+  id          Uuid               @id @onCreate(uuid(7))
+  buildId     Uuid
+  build       Build              @relation(fields: [buildId], references: [id], onDelete: Cascade)
+  workspaceId Uuid
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt   temporal.CreatedAt
+
+  @@unique([buildId, workspaceId])
+}
+
+/// The Mac that last asked for builds, for those that start while it is off. Has one row at most.
+model LastMac {
+  id        Int                @id @default(1)
+  cpu       MacCpu
+  updatedAt temporal.UpdatedAt
+
+  @@check(expression: sql`id = 1`, name: "last_mac_single_row")
 }
 
 /// The login to a model subscription, whose tokens only the control plane refreshes.

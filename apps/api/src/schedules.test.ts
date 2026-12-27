@@ -24,11 +24,11 @@ import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import type {ClusterPod} from './k8s.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
 import {findSchedule, listSchedules, spawnScheduledWorkspace} from './schedule-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {TriggerPausedEvent} from './trigger-failures.ts';
 import {authenticateWorkspace, findWorkspace} from './workspace-store.ts';
 
@@ -130,7 +130,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   }).request(`/v1/${path}`, {
     method,
@@ -184,7 +184,7 @@ async function report(token: string, fields: Record<string, unknown> = {}): Prom
     database,
     workspaces: manager,
     github: null,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
   }).request('/internal/report', {
     method: 'POST',
     headers: {authorization: `Bearer ${token}`},

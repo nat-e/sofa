@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {MAX_COMMAND_ERROR_LENGTH, type PodCommandResult, type TabReloads} from '@sofa/contract';
+import {MAX_COMMAND_ERROR_LENGTH, type SyncCommandResult, type TabReloads} from '@sofa/contract';
 import {syncDotfiles} from './dotfiles.ts';
 
 const TMUX_TIMEOUT_MS = 3_000;
@@ -31,7 +31,7 @@ export async function syncWorkspace({
   chezmoiRepo,
   mcpUrl,
   reloadTabs,
-}: SyncWorkspaceOptions): Promise<PodCommandResult> {
+}: SyncWorkspaceOptions): Promise<SyncCommandResult> {
   try {
     const chezmoi = await syncDotfiles({home, repoUrl: chezmoiRepo, mcpUrl});
     const tmux = await reloadTmux(join(home, '.tmux.conf'));
@@ -69,7 +69,7 @@ async function reloadTmux(configPath: string): Promise<TmuxReload> {
 }
 
 /** Returns the message of an error on one line, short enough for the control plane. */
-function toErrorText({message}: Error): string {
+export function toErrorText({message}: Error): string {
   const text = message
     .replaceAll(/[\p{Cc}\s]+/gu, ' ')
     .trim()

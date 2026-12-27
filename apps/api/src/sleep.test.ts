@@ -15,10 +15,10 @@ import {PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {findWorkspace, sleepIfIdle, type WorkspaceWakeLimitEvent} from './workspace-store.ts';
 
 const SECOND = 1_000;
@@ -31,7 +31,7 @@ let sql: Client;
 let cluster: FakeCluster;
 let manager: TestManager;
 let reconciler: Reconciler;
-let syncs: WorkspaceSyncCoordinator;
+let podCommands: PodCommandCoordinator;
 let revoked: string[];
 let sleepActivityCount: number;
 let onSleepActivity: () => void;
@@ -43,7 +43,7 @@ beforeEach(async () => {
   await sql.connect();
   cluster = new FakeCluster();
   cluster.stopsSlowly = true;
-  syncs = new WorkspaceSyncCoordinator();
+  podCommands = new PodCommandCoordinator();
   revoked = [];
   sleepActivityCount = 0;
   onSleepActivity = () => undefined;
@@ -81,7 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  syncs.close();
+  podCommands.close();
   await reconciler.stop();
   await manager.stop();
   await database.close();
@@ -95,7 +95,7 @@ async function post(path: string, body?: unknown): Promise<Response> {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs,
+    podCommands,
     version: 'dev',
   });
   return app.request(`/v1/workspaces/${path}`, {
@@ -123,7 +123,7 @@ async function requestAsPod(
     database,
     workspaces: manager,
     github: null,
-    syncs,
+    podCommands,
   }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},
@@ -357,6 +357,29 @@ describe('an idle workspace', () => {
     expect(await stateOf()).toBe('running');
 
     await acknowledge(token, id);
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('sleeping');
+  });
+
+  it('stays awake while the Mac runs its build, but not while one waits or once it ended', async () => {
+    const {id} = await run();
+    const other = await run('other');
+    await age();
+    const {rows} = await sql.query(
+      `INSERT INTO "Build" (id, "projectId", "workspaceId", platform, cpu, repo, command,
+         "outputGlob", state, "lastUsedAt", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), "projectId", id, 'ios', 'arm64', 'app', 'make', '*.app',
+         CASE WHEN id = $1 THEN 'running' ELSE 'queued' END, now(), now(), now()
+       FROM "Workspace" WHERE id IN ($1, $2) RETURNING id, "workspaceId"`,
+      [id, other.id],
+    );
+    expect(rows).toHaveLength(2);
+
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('running');
+    expect(await stateOf('other')).toBe('sleeping');
+
+    await sql.query(`UPDATE "Build" SET state = 'failed'`);
     await reconciler.reconcileOnce();
     expect(await stateOf()).toBe('sleeping');
   });

@@ -6,6 +6,7 @@
 !apps/api
 !apps/gateway
 !images/gateway
+!images/simlock
 !images/workspace
 !packages/contract
 !packages/pod

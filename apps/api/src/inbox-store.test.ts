@@ -15,10 +15,10 @@ import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {createSchedule, setSchedulePaused} from './schedule-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {archiveWorkspace, createWorkspace, retryWorkspace} from './workspace-store.ts';
 
 const HEADERS = {[API_VERSION_HEADER]: MIN_CLI_VERSION};
@@ -37,7 +37,7 @@ beforeEach(async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   await createProject(database, projectConfig({name: 'life'}));
@@ -278,7 +278,7 @@ it('is only for CLIs that are recent enough, on the private listener', async () 
     database,
     workspaces: createTestManager(database, new FakeCluster()),
     github: null,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
   });
   for (const other of [createApp('public'), internalApp]) {
     expect((await other.request('/v1/inbox', {headers: HEADERS})).status).toBe(404);

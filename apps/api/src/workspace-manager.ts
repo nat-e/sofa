@@ -517,7 +517,7 @@ export class WorkspaceManager {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
 
-    const podIp = await this.reachablePodIp(id);
+    const podIp = await this.findPodIp(id);
     if (podIp === null || sshHostPublicKey === null) {
       throw new WorkspaceUnreachableError(`Workspace ${name} does not accept connections now`);
     }
@@ -526,7 +526,7 @@ export class WorkspaceManager {
   }
 
   /** Returns the address of a workspace's pod, or null unless its own container is known to run. */
-  private async reachablePodIp(workspaceId: string): Promise<string | null> {
+  async findPodIp(workspaceId: string): Promise<string | null> {
     try {
       const pod = await this.cluster.getPod(resourceName(workspaceId), {
         timeoutMs: INLINE_TIMEOUT_MS,

@@ -15,6 +15,7 @@ import {databaseUrl} from './db-url.ts';
 import {createGitHubApp, type GitHubApp, prepareUser} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {
   issuePrepareToken,
   type OnPrepareFailed,
@@ -25,7 +26,6 @@ import {
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {Reconciler} from './reconciler.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {buildPod, buildPreparePod, buildPreparePvc, buildPvc} from './workspace-manifests.ts';
 import {createWorkspace, fillSlots} from './workspace-store.ts';
 
@@ -121,7 +121,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   return app.request(`/v1/projects/${path}`, {
@@ -673,8 +673,8 @@ async function requestInternal(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  const syncs = new WorkspaceSyncCoordinator();
-  return createInternalApp({database, github, syncs, workspaces: manager}).request(
+  const podCommands = new PodCommandCoordinator();
+  return createInternalApp({database, github, podCommands, workspaces: manager}).request(
     `/internal/${path}`,
     {
       method,

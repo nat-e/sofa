@@ -12,9 +12,9 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import type {ClusterContainerStatus, ClusterPod, ClusterPvc} from './k8s.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createProject, deleteProject} from './project-store.ts';
 import {classifyPodFailure, Reconciler} from './reconciler.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
 import {
   createWorkspace,
@@ -941,7 +941,7 @@ describe('with the jobs', () => {
     const response = await createInternalApp({
       database,
       workspaces: manager,
-      syncs: new WorkspaceSyncCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       github: null,
     }).request('/internal/report', {
       method: 'POST',

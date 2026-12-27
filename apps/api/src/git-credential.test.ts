@@ -9,8 +9,8 @@ import {databaseUrl} from './db-url.ts';
 import {createGitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createProject, replaceProject} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {createWorkspace, fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
 
 const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
@@ -52,7 +52,7 @@ beforeEach(async () => {
   internalApp = createInternalApp({
     database,
     workspaces: createTestManager(database, new FakeCluster()),
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     github,
   });
   fetchMock.mockReset().mockImplementation(async () => {
@@ -168,7 +168,7 @@ describe('the order of the checks', () => {
       createInternalApp({
         database,
         workspaces: createTestManager(database, new FakeCluster()),
-        syncs: new WorkspaceSyncCoordinator(),
+        podCommands: new PodCommandCoordinator(),
         github: null,
       }),
     );
@@ -179,7 +179,7 @@ describe('the order of the checks', () => {
     const unconfigured = createInternalApp({
       database,
       workspaces: createTestManager(database, new FakeCluster()),
-      syncs: new WorkspaceSyncCoordinator(),
+      podCommands: new PodCommandCoordinator(),
       github: null,
     });
     const forbidden = {host: 'gitlab.com', path: '../klabs'};
