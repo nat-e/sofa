@@ -1,4 +1,5 @@
 import type {MacState, PhonePlatform} from '@sofa/contract';
+import {ChangeWaiters} from './change-waiters.ts';
 import type {Database} from './database.ts';
 import {describeError, log} from './log.ts';
 import {
@@ -22,6 +23,7 @@ import {
   type PhoneWish,
 } from './phone-store.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
+import {RepeatingTask} from './repeating-task.ts';
 import {toSingleLine} from './single-line.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
@@ -124,24 +126,24 @@ export class PhoneManager {
   /** The starts of each loan that failed. */
   private readonly failedStarts = new Map<string, number>();
   /** The calls that wait for a loan to change, by its ID. */
-  private readonly waiters = new Map<string, Set<() => void>>();
+  private readonly waiters = new ChangeWaiters();
 
   /** The time since which a workspace waits without a Mac, or null. */
   private macAwaySince: number | null = null;
   /** Whether the user knows that the Mac is away. */
   private isMacAlertSent = false;
 
-  private isStarted = false;
+  /** The look at the line that repeats. */
+  private readonly passes: RepeatingTask;
   private isStopped = false;
-  private timer?: NodeJS.Timeout;
-  private currentPass = Promise.resolve();
-  private isPassRunning = false;
-  /** Whether something changed during a pass, which may have missed it. */
-  private isPassRequested = false;
 
   constructor(options: PhoneManagerOptions) {
     this.options = options;
     this.timings = {...DEFAULT_TIMINGS, ...options.timings};
+    this.passes = new RepeatingTask(() => this.runPass(), {
+      failureMessage: 'Could not serve the line for phones',
+      intervalMs: this.timings.passIntervalMs,
+    });
   }
 
   /**
@@ -152,19 +154,17 @@ export class PhoneManager {
    */
   async start(): Promise<void> {
     await endHeldPhoneLoans(this.options.database, 'Sofa restarted');
-    this.isStarted = true;
-    this.requestPass();
+    this.passes.start();
   }
 
   /** Stops to serve the line, and forgets the phones. The next process returns them. */
   async stop(): Promise<void> {
     this.isStopped = true;
-    clearTimeout(this.timer);
     const starts = [...this.starting.values()];
     for (const {controller} of starts) {
       controller.abort();
     }
-    await Promise.all([this.currentPass, ...starts.map(({done}) => done)]);
+    await Promise.all([this.passes.stop(), ...starts.map(({done}) => done)]);
     for (const {phone} of this.held.values()) {
       phone.close();
     }
@@ -189,10 +189,10 @@ export class PhoneManager {
     const {database} = this.options;
     const {workspaceId, platform, ports} = wish;
     const {id} = await openPhoneLoan(database, wish);
-    this.requestPass();
+    this.passes.request();
     const wasHeld = this.held.has(id);
     if (!wasHeld) {
-      await this.waitForChange(id, signal);
+      await this.waiters.wait(id, this.timings.borrowWaitMs, signal);
     }
     const loans = this.held.has(id) ? [] : await listOpenPhoneLoans(database);
 
@@ -271,7 +271,7 @@ export class PhoneManager {
       }
     }
     // Also ends the place in line of a workspace that has ended
-    this.requestPass();
+    this.passes.request();
   }
 
   /** Returns the place in line of a loan, or null if it no longer waits for a phone. */
@@ -319,69 +319,6 @@ export class PhoneManager {
       'NO_PHONE',
       `This workspace has no ${name}, so borrow one first${reason}`,
     );
-  }
-
-  /** Waits until a loan gets its phone, ends or cannot go on, but only for a while. */
-  private async waitForChange(loanId: string, signal: AbortSignal): Promise<void> {
-    const changed = Promise.withResolvers<void>();
-    const waiters = this.waiters.get(loanId) ?? new Set();
-    this.waiters.set(loanId, waiters.add(changed.resolve));
-    const timer = setTimeout(changed.resolve, this.timings.borrowWaitMs);
-    signal.addEventListener(
-      'abort',
-      () => {
-        changed.resolve();
-      },
-      {once: true},
-    );
-    if (signal.aborted) {
-      changed.resolve();
-    }
-    await changed.promise;
-    clearTimeout(timer);
-    waiters.delete(changed.resolve);
-    if (waiters.size === 0 && this.waiters.get(loanId) === waiters) {
-      this.waiters.delete(loanId);
-    }
-  }
-
-  /** Makes the calls that wait for a loan look at it. Returns whether there were any. */
-  private notifyWaiters(loanId: string): boolean {
-    const waiters = this.waiters.get(loanId) ?? new Set();
-    // Those that come later wait for another change
-    this.waiters.delete(loanId);
-    for (const resolve of waiters) {
-      resolve();
-    }
-    return waiters.size > 0;
-  }
-
-  /** Makes a pass look at the line now, or right after the one that runs. */
-  private requestPass(): void {
-    if (!this.isStarted || this.isStopped) {
-      return;
-    }
-    if (this.isPassRunning) {
-      this.isPassRequested = true;
-      return;
-    }
-    clearTimeout(this.timer);
-    this.isPassRunning = true;
-    this.isPassRequested = false;
-    this.currentPass = this.runPass()
-      .catch((error: Error) => {
-        log.error('Could not serve the line for phones', {error});
-      })
-      .then(() => {
-        this.isPassRunning = false;
-        if (this.isPassRequested) {
-          this.requestPass();
-        } else if (!this.isStopped) {
-          this.timer = setTimeout(() => {
-            this.requestPass();
-          }, this.timings.passIntervalMs);
-        }
-      });
   }
 
   /**
@@ -635,7 +572,7 @@ export class PhoneManager {
       this.macAwaySince = Date.now();
       log.warn('No Mac to start a phone', {loanId, reason: error.message});
     }
-    this.notifyWaiters(loanId);
+    this.waiters.notify(loanId);
   }
 
   /**
@@ -655,7 +592,7 @@ export class PhoneManager {
       return false;
     }
 
-    const isAnswered = this.notifyWaiters(loanId);
+    const isAnswered = this.waiters.notify(loanId);
     try {
       if (settlement.delivery) {
         await workspaces.finishDelivery(settlement.delivery);
@@ -697,11 +634,11 @@ export class PhoneManager {
     if (starting?.loanId === loanId) {
       starting.controller.abort();
     }
-    this.notifyWaiters(loanId);
+    this.waiters.notify(loanId);
     if (leaseId !== null) {
       await this.returnToMac(leaseId, loanId);
     }
-    this.requestPass();
+    this.passes.request();
   }
 
   private forgetPhone(loanId: string): void {

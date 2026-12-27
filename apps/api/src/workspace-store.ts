@@ -814,7 +814,7 @@ async function changeProposal(
  * Keeps a project from being deleted until the end of the transaction. Must come before all other locks,
  * see `lockTriggerOfWorkspaceTx`: storing a row that refers to the project takes the same lock.
  */
-async function lockProjectTx(tx: Transaction, id: string): Promise<void> {
+export async function lockProjectTx(tx: Transaction, id: string): Promise<void> {
   await tx.orm.public.Project.where({id}).select('id').forKeyShare().first();
 }
 
@@ -1315,6 +1315,25 @@ export async function createMessageTx(
   }
   const message = await tx.orm.public.Message.create({workspaceId: id, text});
   return {message: toMessage(message), ...wake};
+}
+
+/**
+ * Stores a message from an event like `createMessageTx`, or returns null if the workspace can get none
+ * now: a job never can, nor can one that sleeps while its project is paused.
+ */
+export async function sendEventMessageTx(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  text: string,
+): Promise<MessageDelivery | null> {
+  try {
+    return await createMessageTx(tx, locked, text, 'event');
+  } catch (error) {
+    if (error instanceof WorkspaceRefusalError) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** Returns whether a workspace can get messages, now or once something wakes it. */
