@@ -73,7 +73,7 @@ export const SendSourceCommandResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ok: z.literal(true), source: z.literal('sent')}),
   FailedCommandSchema,
 ]);
-/** Whether a pod has sent the files of a build, or the reason it failed. */
+/** The outcome of a `send-source`, or the reason it failed. */
 export type SendSourceCommandResult = z.infer<typeof SendSourceCommandResultSchema>;
 
 /** The body of `POST /internal/commands/:id/result`, which a workspace's pod sends. */
