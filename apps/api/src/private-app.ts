@@ -12,6 +12,7 @@ import type {EventRouter} from './event-router.ts';
 import {createEventRoutes, createEventRuleRoutes} from './event-routes.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
+import type {PhoneManager} from './phone-manager.ts';
 import {createProjectRoutes} from './project-routes.ts';
 import {createProviderRoutes} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
@@ -29,6 +30,8 @@ interface PrivateAppOptions {
   syncs: WorkspaceSyncCoordinator;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
+  /** The phones that a Mac lends, or null, the default, without any. */
+  phones?: PhoneManager | null;
   /** The domain that previews are under. Without it, workspaces have no preview URLs. */
   previewDomain?: string;
   /** The control plane's own version. */
@@ -43,6 +46,7 @@ export function createPrivateApp({
   events,
   syncs,
   providerTokens = null,
+  phones = null,
   previewDomain,
   version,
 }: PrivateAppOptions): Hono {
@@ -71,6 +75,7 @@ export function createPrivateApp({
       version,
       minCliVersion: MIN_CLI_VERSION,
       database: 'ok',
+      ...(phones ? {mac: {state: await phones.getMacState()}} : {}),
     };
     return c.json(status);
   });

@@ -86,6 +86,9 @@ importers:
       '@sofa/contract':
         specifier: workspace:*
         version: link:../../packages/contract
+      agent-device:
+        specifier: 0.22.15
+        version: 0.22.15
       hono:
         specifier: 5.0.5
         version: 5.0.5
@@ -114,12 +117,18 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
 
   apps/cli:
     dependencies:
@@ -1752,6 +1761,16 @@ packages:
   agent-base@9.0.0:
     resolution: {integrity: sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA==}
     engines: {node: '>= 20'}
+
+  agent-device@0.22.15:
+    resolution: {integrity: sha512-Vi2lGi+HyRDiAHTahiWcoq1V9lomf9pR2QpupVIOGMb7kZksFf63FnKiY2ORv1SUPtpZXEQLqY9g+lYn+MYyzQ==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
@@ -4939,6 +4958,8 @@ snapshots:
   agent-base@7.1.4: {}
 
   agent-base@9.0.0: {}
+
+  agent-device@0.22.15: {}
 
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:

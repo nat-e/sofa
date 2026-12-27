@@ -145,7 +145,7 @@ erDiagram
     datetime lastUsedAt }
 ```
 
-One open `PhoneLoan` per workspace and platform, and one `Build` per project, label, platform and CPU that's `uploading`, `queued`, `running` or `succeeded`, as partial unique indexes. `Settings` keeps the CPU of the Mac that was last connected, for builds asked while it's off. Transactions lock a project, its schedule, the workspace, then a loan or build.
+One open `PhoneLoan` per workspace and platform, and one `Build` per project, label, platform and CPU that's `uploading`, `queued`, `running` or `succeeded`, as partial unique indexes. A table that comes with builds keeps the CPU of the Mac that was last connected, for builds asked while it's off. Transactions lock a project, its schedule, the workspace, then a loan or build.
 
 ### 3. Routes
 
@@ -166,9 +166,12 @@ The Mac's routes are outside `/v1`, which checks the CLI's version. `PodCommand`
 - **Driving a phone:** Sofa leases it with Simlock's `agent` key, then makes a key for that lease only (a *handover*), with which `agent-device` joins it instead of leasing another. Each loan has its own session, so both platforms work at once. `agent-device` reaches Simlock through a local port, as it refuses plain HTTP to another host. No key leaves `sofa-api`.
 - **iPhones are "slim"** unless `full`: without push notifications, universal links, Siri or StoreKit. They're ready in 49 s and settle in 8 s, instead of 70 and 110. A clean Android phone takes 9 s.
 - **Taking a phone back:** when its workspace sleeps, fails or is removed; after 5 minutes without a call; after 30 minutes, if another workspace waits for that platform.
+- **A workspace that sleeps keeps its place in line,** as its turn wakes it. If it can't wake, the next one gets the phone.
 - **When `sofa-api` starts, it returns all phones that were borrowed.** The line stays.
-- **`onWorkspaceRevoked` returns phones fast, and `Reconciler` makes sure.** Simlock's requests carry the loan's ID, so that it finds leases whose loan has ended, or was never saved. Simlock can't cancel a phone that's starting: the next workspace's turn comes once that phone is ready and returned.
+- **`onWorkspaceRevoked` returns phones fast, and a pass of `phone-manager.ts` every 5 seconds makes sure.** It doesn't wait for Kubernetes, as `Reconciler` does. Simlock's requests carry the loan's ID, so that it finds leases whose loan has ended, or was never saved. Simlock can't cancel a phone that's starting: the next workspace's turn comes once that phone is ready and returned.
 - **A phone that fails to start is tried once more**, then the loan ends with Simlock's reason.
+- **Until Sofa makes builds itself,** the ID of a build is the name of an app that I put in `SOFA_MAC_BUILDS_DIR` on the Mac, without `.app` or `.apk`.
+- **Logs** leave out what the libraries of iOS and Android's debug lines say. A crash on an iPhone is one line with its signal, as its report stays on the Mac.
 - **Android's "isn't responding" message:** on this Mac, it can cover an app that loads for the first time. `phone-driver.ts` answers "Wait" when it's about the system, not about the app, and looks again.
 
 ### 5. Builds

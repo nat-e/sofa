@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'a04bfc549323e5e8045ed47c6dd5a20bd1249cd3d28ff09ef285adde8d1ebc78'>;
+  StorageHashBase<'08ce3b457dbc0d27fd499828685c856311be046e942adab4872c8e1c4a1f809a'>;
 export type ExecutionHash =
-  ExecutionHashBase<'6b8ed9d0bd7cf3acb75e0a7a92a0111d371f3b406f303e7cdcfdaa765697dec9'>;
+  ExecutionHashBase<'2f56cd17535b2dd1f4c953d219474c4b65cf5b330349100d4e8d2a6bc8e3547f'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -305,6 +305,17 @@ type FieldTypeOverrides = {
           readonly input: 'github' | 'linear' | 'sentry' | 'custom';
         };
       };
+      readonly PhoneLoan: {
+        readonly cpu: { readonly output: 'x86_64' | 'arm64'; readonly input: 'x86_64' | 'arm64' };
+        readonly platform: {
+          readonly output: 'ios' | 'android';
+          readonly input: 'ios' | 'android';
+        };
+        readonly state: {
+          readonly output: 'waiting' | 'held' | 'ended';
+          readonly input: 'waiting' | 'held' | 'ended';
+        };
+      };
       readonly Project: {
         readonly prepareRequest: {
           readonly output: 'incremental' | 'fresh';
@@ -390,6 +401,14 @@ type ColumnTypeOverrides = {
       readonly source: {
         readonly output: 'github' | 'linear' | 'sentry' | 'custom';
         readonly input: 'github' | 'linear' | 'sentry' | 'custom';
+      };
+    };
+    readonly PhoneLoan: {
+      readonly cpu: { readonly output: 'x86_64' | 'arm64'; readonly input: 'x86_64' | 'arm64' };
+      readonly platform: { readonly output: 'ios' | 'android'; readonly input: 'ios' | 'android' };
+      readonly state: {
+        readonly output: 'waiting' | 'held' | 'ended';
+        readonly input: 'waiting' | 'held' | 'ended';
       };
     };
     readonly Project: {
@@ -498,6 +517,29 @@ export namespace Models {
     workspaceId: FieldOutputTypes['public']['Message']['workspaceId'];
     workspace: public_Workspace;
     readonly [RelationKeys]?: 'workspace';
+  };
+  export type public_PhoneLoan = {
+    cpu: FieldOutputTypes['public']['PhoneLoan']['cpu'];
+    createdAt: FieldOutputTypes['public']['PhoneLoan']['createdAt'];
+    endReason: FieldOutputTypes['public']['PhoneLoan']['endReason'];
+    full: FieldOutputTypes['public']['PhoneLoan']['full'];
+    heldAt: FieldOutputTypes['public']['PhoneLoan']['heldAt'];
+    id: FieldOutputTypes['public']['PhoneLoan']['id'];
+    leaseId: FieldOutputTypes['public']['PhoneLoan']['leaseId'];
+    platform: FieldOutputTypes['public']['PhoneLoan']['platform'];
+    state: FieldOutputTypes['public']['PhoneLoan']['state'];
+    updatedAt: FieldOutputTypes['public']['PhoneLoan']['updatedAt'];
+    workspaceId: FieldOutputTypes['public']['PhoneLoan']['workspaceId'];
+    ports: public_PhoneLoanPort[];
+    workspace: public_Workspace;
+    readonly [RelationKeys]?: 'ports' | 'workspace';
+  };
+  export type public_PhoneLoanPort = {
+    id: FieldOutputTypes['public']['PhoneLoanPort']['id'];
+    loanId: FieldOutputTypes['public']['PhoneLoanPort']['loanId'];
+    port: FieldOutputTypes['public']['PhoneLoanPort']['port'];
+    loan: public_PhoneLoan;
+    readonly [RelationKeys]?: 'loan';
   };
   export type public_Preview = {
     id: FieldOutputTypes['public']['Preview']['id'];
@@ -651,6 +693,7 @@ export namespace Models {
     eventRule: public_EventRule | null;
     links: public_WorkspaceLink[];
     messages: public_Message[];
+    phoneLoans: public_PhoneLoan[];
     project: public_Project;
     proposedByWorkspace: public_Workspace | null;
     proposedWorkspaces: public_Workspace[];
@@ -660,6 +703,7 @@ export namespace Models {
       | 'eventRule'
       | 'links'
       | 'messages'
+      | 'phoneLoans'
       | 'project'
       | 'proposedByWorkspace'
       | 'proposedWorkspaces'
@@ -691,6 +735,8 @@ export declare const models: {
     EventCooldown: Models.public_EventCooldown;
     EventRule: Models.public_EventRule;
     Message: Models.public_Message;
+    PhoneLoan: Models.public_PhoneLoan;
+    PhoneLoanPort: Models.public_PhoneLoanPort;
     Preview: Models.public_Preview;
     Project: Models.public_Project;
     ProviderToken: Models.public_ProviderToken;
@@ -976,6 +1022,176 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'Workspace';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly PhoneLoan: {
+              columns: {
+                readonly cpu: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly endReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly full: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly heldAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly leaseId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly platform: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly state: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'waiting'>;
+                  };
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly workspaceId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'PhoneLoan_state_platform_createdAt_idx_7a57bd0b';
+                  readonly prefix: 'PhoneLoan_state_platform_createdAt_idx';
+                  readonly columns: readonly ['state', 'platform', 'createdAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'PhoneLoan_workspaceId_idx_ba65f874';
+                  readonly prefix: 'PhoneLoan_workspaceId_idx';
+                  readonly columns: readonly ['workspaceId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7';
+                  readonly prefix: 'PhoneLoan_workspaceId_platform_createdAt_idx';
+                  readonly columns: readonly ['workspaceId', 'platform', 'createdAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'phone_loan_open_25015c50';
+                  readonly prefix: 'phone_loan_open';
+                  readonly columns: readonly ['workspaceId', 'platform'];
+                  readonly where: "state <> 'ended'";
+                  readonly unique: true;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'PhoneLoan';
+                    readonly columns: readonly ['workspaceId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Workspace';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly PhoneLoanPort: {
+              columns: {
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly loanId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly port: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['loanId', 'port'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'PhoneLoanPort_loanId_idx_d4eddfc5';
+                  readonly prefix: 'PhoneLoanPort_loanId_idx';
+                  readonly columns: readonly ['loanId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'PhoneLoanPort';
+                    readonly columns: readonly ['loanId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'PhoneLoan';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -2107,6 +2323,18 @@ type ContractBase = Omit<
               readonly kind: 'valueSet';
               readonly values: readonly ['github', 'linear', 'sentry', 'custom'];
             };
+            readonly MacCpu: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['x86_64', 'arm64'];
+            };
+            readonly PhoneLoanState: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['waiting', 'held', 'ended'];
+            };
+            readonly PhonePlatform: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['ios', 'android'];
+            };
             readonly PrepareMode: {
               readonly kind: 'valueSet';
               readonly values: readonly ['incremental', 'fresh'];
@@ -2149,6 +2377,11 @@ type ContractBase = Omit<
     };
     readonly EventRule: { readonly namespace: 'public' & NamespaceId; readonly model: 'EventRule' };
     readonly Message: { readonly namespace: 'public' & NamespaceId; readonly model: 'Message' };
+    readonly PhoneLoan: { readonly namespace: 'public' & NamespaceId; readonly model: 'PhoneLoan' };
+    readonly PhoneLoanPort: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'PhoneLoanPort';
+    };
     readonly Preview: { readonly namespace: 'public' & NamespaceId; readonly model: 'Preview' };
     readonly Project: { readonly namespace: 'public' & NamespaceId; readonly model: 'Project' };
     readonly ProviderToken: {
@@ -2402,6 +2635,147 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly text: { readonly column: 'text' };
                 readonly workspaceId: { readonly column: 'workspaceId' };
+              };
+            };
+          };
+          readonly PhoneLoan: {
+            readonly fields: {
+              readonly cpu: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly endReason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly full: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly heldAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly leaseId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly platform: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly state: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly workspaceId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly ports: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PhoneLoanPort';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['loanId'];
+                };
+              };
+              readonly workspace: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Workspace';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['workspaceId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'PhoneLoan';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly cpu: { readonly column: 'cpu' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly endReason: { readonly column: 'endReason' };
+                readonly full: { readonly column: 'full' };
+                readonly heldAt: { readonly column: 'heldAt' };
+                readonly id: { readonly column: 'id' };
+                readonly leaseId: { readonly column: 'leaseId' };
+                readonly platform: { readonly column: 'platform' };
+                readonly state: { readonly column: 'state' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly workspaceId: { readonly column: 'workspaceId' };
+              };
+            };
+          };
+          readonly PhoneLoanPort: {
+            readonly fields: {
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly loanId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly port: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+            };
+            readonly relations: {
+              readonly loan: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PhoneLoan';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['loanId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'PhoneLoanPort';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly id: { readonly column: 'id' };
+                readonly loanId: { readonly column: 'loanId' };
+                readonly port: { readonly column: 'port' };
               };
             };
           };
@@ -3262,6 +3636,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['workspaceId'];
                 };
               };
+              readonly phoneLoans: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PhoneLoan';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['workspaceId'];
+                };
+              };
               readonly project: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -3480,6 +3865,28 @@ type ContractBase = Omit<
               { readonly name: 'custom'; readonly value: 'custom' },
             ];
           };
+          readonly MacCpu: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'x86_64'; readonly value: 'x86_64' },
+              { readonly name: 'arm64'; readonly value: 'arm64' },
+            ];
+          };
+          readonly PhoneLoanState: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'waiting'; readonly value: 'waiting' },
+              { readonly name: 'held'; readonly value: 'held' },
+              { readonly name: 'ended'; readonly value: 'ended' },
+            ];
+          };
+          readonly PhonePlatform: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'ios'; readonly value: 'ios' },
+              { readonly name: 'android'; readonly value: 'android' },
+            ];
+          };
           readonly PrepareMode: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
@@ -3532,6 +3939,19 @@ type ContractBase = Omit<
             { readonly name: 'linear'; readonly value: 'linear' },
             { readonly name: 'sentry'; readonly value: 'sentry' },
             { readonly name: 'custom'; readonly value: 'custom' },
+          ];
+          readonly MacCpu: readonly [
+            { readonly name: 'x86_64'; readonly value: 'x86_64' },
+            { readonly name: 'arm64'; readonly value: 'arm64' },
+          ];
+          readonly PhoneLoanState: readonly [
+            { readonly name: 'waiting'; readonly value: 'waiting' },
+            { readonly name: 'held'; readonly value: 'held' },
+            { readonly name: 'ended'; readonly value: 'ended' },
+          ];
+          readonly PhonePlatform: readonly [
+            { readonly name: 'ios'; readonly value: 'ios' },
+            { readonly name: 'android'; readonly value: 'android' },
           ];
           readonly PrepareMode: readonly [
             { readonly name: 'incremental'; readonly value: 'incremental' },
@@ -3682,6 +4102,51 @@ type ContractBase = Omit<
           readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
           readonly ref: {
             readonly entry: 'Message';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'PhoneLoan';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'PhoneLoan';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'PhoneLoan';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'PhoneLoanPort';
             readonly field: 'id';
             readonly namespace: 'public';
           };

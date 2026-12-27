@@ -57,6 +57,13 @@ export {
 } from './inbox.ts';
 export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
+  type MacCpu,
+  PHONE_TOOLS,
+  PHONE_TOOLS_PROVIDER,
+  type PhonePlatform,
+  type ScrollDirection,
+} from './phone-tools.ts';
+export {
   type PrepareConfig,
   PrepareConfigSchema,
   type PrepareProjectRequest,
@@ -201,11 +208,18 @@ export const HealthResponseSchema = z.discriminatedUnion('ok', [
 /** The answer to a health probe. */
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
+/** The state of the Mac that lends phones: `unknown` while Simlock's gateway does not answer. */
+export const MacStateSchema = z.enum(['connected', 'disconnected', 'unknown']);
+/** The state of the Mac that lends phones. */
+export type MacState = z.infer<typeof MacStateSchema>;
+
 /** The body of `GET /v1/status`. */
 export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
+  /** The Mac that lends phones. Missing if Sofa has no phones, or is older than them. */
+  mac: z.object({state: MacStateSchema}).optional(),
 });
 /** The control plane's version and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

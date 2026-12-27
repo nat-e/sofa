@@ -13,6 +13,9 @@ import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createOutpost} from './outpost.ts';
+import {createPhoneDriver} from './phone-driver.ts';
+import {PhoneManager} from './phone-manager.ts';
+import {registerPhoneTools} from './phone-tools.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain, parseWebhookHost} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -57,6 +60,7 @@ const {
   SOFA_PREPARE_TIMEZONE = 'UTC',
   SOFA_TOKEN_ENCRYPTION_KEY,
   SOFA_PROVIDER_REFRESH_INTERVAL_MS = '300000',
+  SOFA_MAC_BUILDS_DIR = '',
 } = process.env;
 
 function parsePort(value: string): number {
@@ -94,6 +98,19 @@ function parseIdleSleep(minutes: string): number {
   return ms;
 }
 
+/** Returns the folder of the builds on the Mac, or null if it is not set. */
+function parseBuildsFolder(value: string): string | null {
+  if (value === '') {
+    return null;
+  }
+  if (!/^(?:\/[\w. -]+)+$/.test(value) || value.split('/').includes('..')) {
+    throw new Error(
+      'Invalid SOFA_MAC_BUILDS_DIR: it must be an absolute path without a slash at the end',
+    );
+  }
+  return value;
+}
+
 function listen(listener: string, server: Server, port: string): void {
   server.listen(parsePort(port), '0.0.0.0', () => {
     const address = server.address();
@@ -126,6 +143,7 @@ if (webhookSecret !== null && github !== null && selfIdentity.githubAppSlug === 
 const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);
+const phoneDriver = createPhoneDriver(process.env);
 const encryptionKey = parseTokenEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
@@ -166,6 +184,7 @@ function onWorkspaceRevoked(workspaceId: string): void {
   outpost?.revokeWorkspace(workspaceId);
   syncs.revokeWorkspace(workspaceId);
   providerTokens?.revokeWorkspace(workspaceId);
+  phones?.revokeWorkspace(workspaceId);
   publicServer.revokeWorkspace(workspaceId);
 }
 
@@ -240,6 +259,17 @@ const triages = new TriageManager({
 const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHandler: triages});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
+const phones =
+  phoneDriver &&
+  new PhoneManager({
+    database,
+    driver: phoneDriver,
+    workspaces,
+    onMacAway() {
+      alerter.notify({kind: 'mac_away'});
+    },
+  });
+registerPhoneTools(privateTools, {phones, buildsFolder: parseBuildsFolder(SOFA_MAC_BUILDS_DIR)});
 registerWorkspaceTools(privateTools, {database, workspaces, schedules, triages});
 const reconciler = new Reconciler({
   database,
@@ -262,6 +292,7 @@ const privateServer = createAppServer(
     events,
     syncs,
     providerTokens,
+    phones,
     previewDomain,
     version: SOFA_VERSION,
   }),
@@ -314,6 +345,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
       closeServer(internalServer),
     ]);
     await reconciler.stop();
+    await phones?.stop();
     await stopJobQueue(boss);
     // Only the answer of a provider has the new refresh token
     await providerTokens?.drain(PROVIDER_REFRESH_STOP_MS);
@@ -332,6 +364,7 @@ async function startJobs(): Promise<void> {
   providerTokens?.start();
   await workspaces.start();
   await schedules.start();
+  await phones?.start();
   // Needs the jobs, to give the slots it frees to queued workspaces
   reconciler.start();
 }

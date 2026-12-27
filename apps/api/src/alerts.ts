@@ -21,6 +21,8 @@ export type Alert =
       workspaceName: string;
       projectName: string;
     }
+  // Has no item in the inbox: `sofa status` shows it
+  | {kind: 'mac_away'}
   | {kind: 'prepare_failed'; projectName: string}
   | {kind: 'schedule_paused'; scheduleName: string; projectName: string}
   | {kind: 'rule_paused'; ruleName: string; projectName: string};
@@ -40,6 +42,7 @@ const STYLES: Record<Alert['kind'], AlertStyle> = {
   workspace_failed: {title: 'Workspace failed', priority: 'high', tag: 'rotating_light'},
   workspace_proposed: {title: 'Workspace proposed', priority: 'default', tag: 'bulb'},
   workspace_wake_limit: {title: 'Workspace stays asleep', priority: 'default', tag: 'zzz'},
+  mac_away: {title: 'Mac for phones is away', priority: 'default', tag: 'iphone'},
   prepare_failed: {title: 'Prepared copy failed', priority: 'default', tag: 'warning'},
   schedule_paused: {title: 'Schedule paused', priority: 'default', tag: 'pause_button'},
   rule_paused: {title: 'Event rule paused', priority: 'default', tag: 'pause_button'},
@@ -186,6 +189,8 @@ function subjectOf(alert: Alert): string {
     case 'workspace_proposed':
     case 'workspace_wake_limit':
       return stripControls(`${alert.workspaceName} (${alert.projectName})`);
+    case 'mac_away':
+      return 'A workspace waits for a phone';
     case 'prepare_failed':
       return stripControls(alert.projectName);
     case 'schedule_paused':

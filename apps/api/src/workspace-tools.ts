@@ -2,7 +2,6 @@ import {
   isAutonomousKind,
   type Schedule,
   type ToolDefinition,
-  validationDetails,
   WORKSPACE_TOOLS,
   WORKSPACE_TOOLS_PROVIDER,
   type Workspace,
@@ -10,11 +9,12 @@ import {
 } from '@sofa/contract';
 import type {z} from 'zod';
 import type {Database} from './database.ts';
-import type {PrivateToolContext, PrivateToolRegistry, PrivateToolResult} from './private-tools.ts';
+import type {PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {InvalidCronError, type ScheduleManager} from './schedule-manager.ts';
 import {listSchedules} from './schedule-store.ts';
 import {toSingleLine} from './single-line.ts';
+import {type Answer, answerCall, MAX_ANSWER_LENGTH, refuse, truncate} from './tool-answers.ts';
 import type {TriageManager} from './triage-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {
@@ -29,17 +29,8 @@ import {
  */
 const MAX_OPEN_TASKS = 10;
 
-/** The most characters of an answer. */
-const MAX_ANSWER_LENGTH = 16_000;
 /** The most characters of a prompt or a message in an answer. */
 const MAX_EXCERPT_LENGTH = 1_000;
-
-/** The answer of a tool to the agent. */
-interface Answer {
-  text: string;
-  /** The IDs of what the call was about, for the log. */
-  logFields?: {[field: string]: string};
-}
 
 /** An error thrown when the project of the caller does not have what a call is about. */
 class NotFoundError extends Error {
@@ -51,37 +42,6 @@ interface WorkspaceToolsOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   triages: TriageManager;
-}
-
-/**
- * Returns what `answer` says to a call, or why the call is refused: its arguments are invalid, or
- * `answer` throws an error that the agent can act on.
- */
-async function answerCall<Input extends z.ZodType>(
-  input: Input,
-  args: Record<string, unknown>,
-  answer: (value: z.infer<Input>) => Promise<Answer>,
-): Promise<PrivateToolResult> {
-  const parsed = input.safeParse(args);
-  if (!parsed.success) {
-    const problems = validationDetails(parsed.error).map(({path, message}) =>
-      path === '' ? message : `${path}: ${message}`,
-    );
-    return refuse('VALIDATION_ERROR', problems.join('\n'));
-  }
-  try {
-    const {text, logFields} = await answer(parsed.data);
-    return {
-      content: [{type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)}],
-      logFields: {...logFields, outcome: 'OK'},
-    };
-  } catch (error) {
-    const code = refusalCode(error);
-    if (code === null || !(error instanceof Error)) {
-      throw error;
-    }
-    return refuse(code, error.message);
-  }
 }
 
 /**
@@ -99,7 +59,8 @@ export function registerWorkspaceTools(
     registry.register({
       name,
       providerSlug: WORKSPACE_TOOLS_PROVIDER,
-      execute: (args, caller) => answerCall(input, args, value => answer(value, caller)),
+      execute: (args, caller) =>
+        answerCall(input, args, value => answer(value, caller), refusalCode),
     });
   }
 
@@ -210,14 +171,15 @@ export function registerWorkspaceTools(
       if (!isAutonomousKind(kind)) {
         return refuse('FORBIDDEN', 'Only triage and scheduled job workspaces can propose work');
       }
-      return answerCall(proposeInput, args, async proposal => {
+      const propose = async (proposal: z.infer<typeof proposeInput>) => {
         const proposer = {workspaceId, projectId, projectName, kind};
         const {id, name} = await triages.propose(proposer, proposal);
         return {
           text: `Proposed workspace ${name} in project ${projectName} (state: proposed). Waiting for user approval.`,
           logFields: {targetWorkspaceId: id},
         };
-      });
+      };
+      return answerCall(proposeInput, args, propose, refusalCode);
     },
   });
 }
@@ -239,15 +201,6 @@ function refusalCode(error: unknown): string | null {
     return 'NOT_FOUND';
   }
   return error instanceof InvalidCronError ? 'VALIDATION_ERROR' : null;
-}
-
-/** Returns the answer to a call that is refused, for the reason with this code. */
-function refuse(code: string, reason: string): PrivateToolResult {
-  return {
-    content: [{type: 'text', text: truncate(`${code}: ${reason}`, MAX_ANSWER_LENGTH)}],
-    isError: true,
-    logFields: {outcome: code},
-  };
 }
 
 /** Returns a few lines about a workspace. */
@@ -314,17 +267,4 @@ function formatSchedule(schedule: Schedule, nextRunAt: Date | null): string {
 
 function excerpt(text: string): string {
   return truncate(text, MAX_EXCERPT_LENGTH);
-}
-
-/** Returns a text with at most `maxLength` characters, which says so if it was cut. */
-function truncate(text: string, maxLength: number): string {
-  if (text.length <= maxLength) {
-    return text;
-  }
-  const mark = `… [cut, ${text.length} characters in all]`;
-  const start = text
-    .slice(0, maxLength - mark.length)
-    // The first half of a character that was cut in two
-    .replace(/[\uD800-\uDBFF]$/, '');
-  return `${start}${mark}`;
 }
