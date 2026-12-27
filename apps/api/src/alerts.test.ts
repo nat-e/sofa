@@ -205,7 +205,7 @@ describe('notify', () => {
       ['Workspace failed', 'high', 'taxes (life)', undefined],
       ['Workspace proposed', 'default', 'taxes (life)', undefined],
       ['Workspace stays asleep', 'default', 'taxes (life)', undefined],
-      ['Mac for phones is away', 'default', 'A workspace waits for a phone', undefined],
+      ['Mac for phones is away', 'default', 'A workspace waits for a phone or a build', undefined],
       ['Prepared copy failed', 'default', 'life', undefined],
       ['Schedule paused', 'default', 'nightly (life)', undefined],
       ['Event rule paused', 'default', 'Fehler für Ada ✨ (life)', undefined],

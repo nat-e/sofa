@@ -14,12 +14,16 @@ export class ChangeWaiters {
     const waiters = this.waiters.get(key) ?? new Set();
     this.waiters.set(key, waiters.add(resolve));
     const timer = setTimeout(resolve, timeoutMs);
-    signal.addEventListener('abort', () => resolve(), {once: true});
-    if (signal.aborted) {
+    const onAbort = () => {
       resolve();
+    };
+    signal.addEventListener('abort', onAbort, {once: true});
+    if (signal.aborted) {
+      onAbort();
     }
     await changed.promise;
     clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
     waiters.delete(resolve);
     if (waiters.size === 0 && this.waiters.get(key) === waiters) {
       this.waiters.delete(key);
