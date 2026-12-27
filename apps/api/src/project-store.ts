@@ -8,7 +8,7 @@ import {
   type ProjectSummary,
   type Resources,
 } from '@sofa/contract';
-import {type Database, RESTRICT_VIOLATION, type Transaction, UNIQUE_VIOLATION} from './database.ts';
+import {type Database, type Transaction, UNIQUE_VIOLATION} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
 
 /** An error thrown when a new project has the name of another one. */
@@ -16,7 +16,7 @@ export class ProjectAlreadyExistsError extends Error {
   override readonly name = 'ProjectAlreadyExistsError';
 }
 
-/** An error thrown when a project cannot be deleted, because it has workspaces. */
+/** An error thrown when a project cannot be deleted, because some of its workspaces are not removed. */
 export class ProjectHasWorkspacesError extends Error {
   override readonly name = 'ProjectHasWorkspacesError';
 }
@@ -214,11 +214,11 @@ export async function setProjectPaused(
 }
 
 /**
- * Deletes a project with its config and schedules. Returns the IDs of these schedules, which must no
- * longer be triggered, or null if there is no project with this name. The reconciler then deletes its
- * prepared copy.
+ * Deletes a project with its config, schedules, event rules and removed workspaces. Returns the IDs of
+ * these schedules, which must no longer be triggered, or null if there is no project with this name. The
+ * reconciler then deletes its prepared copy.
  *
- * @throws {ProjectHasWorkspacesError} If it has workspaces, removed ones included.
+ * @throws {ProjectHasWorkspacesError} If it has workspaces that are not removed.
  * @throws {ProjectPreparingError} If a prepare of its copy runs.
  * @throws {DatabaseUnavailableError}
  */
@@ -226,33 +226,41 @@ export async function deleteProject(database: Database, name: string): Promise<s
   if (!ProjectNameSchema.safeParse(name).success) {
     return null;
   }
-  try {
-    return await database.run(client =>
-      client.transaction(async tx => {
-        // Locked, so that no prepare starts and no schedule is created meanwhile
-        const project = await tx.orm.public.Project.where({name})
-          .select('id', 'preparingRunId')
-          .forUpdate()
-          .first();
-        if (!project) {
-          return null;
-        }
-        if (project.preparingRunId !== null) {
-          throw new ProjectPreparingError(`A prepare of project ${name} is running`);
-        }
-        const schedules = await tx.orm.public.Schedule.where({projectId: project.id})
-          .select('id')
-          .all();
-        await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
-        return schedules.map(({id}) => id);
-      }),
-    );
-  } catch (error) {
-    if (SqlQueryError.is(error) && error.sqlState === RESTRICT_VIOLATION) {
-      throw new ProjectHasWorkspacesError(`Project ${name} has workspaces`, {cause: error});
-    }
-    throw error;
-  }
+  return database.run(client =>
+    client.transaction(async tx => {
+      // Locked, so that no prepare starts, and no schedule or workspace is created meanwhile
+      const project = await tx.orm.public.Project.where({name})
+        .select('id', 'preparingRunId')
+        .forUpdate()
+        .first();
+      if (!project) {
+        return null;
+      }
+      if (project.preparingRunId !== null) {
+        throw new ProjectPreparingError(`A prepare of project ${name} is running`);
+      }
+      const children = {projectId: project.id};
+      const open = await tx.orm.public.Workspace.where(children)
+        .where(({state}) => state.neq('archived'))
+        .select('name')
+        .orderBy(workspace => workspace.name.asc())
+        .all();
+      if (open.length > 0) {
+        const names = open.map(workspace => workspace.name).join(', ');
+        throw new ProjectHasWorkspacesError(
+          `Project ${name} still has workspaces. Remove them first: ${names}`,
+        );
+      }
+
+      // Both before the workspaces, see `lockTriggerOfWorkspaceTx`
+      const schedules = await tx.orm.public.Schedule.where(children).select('id').forUpdate().all();
+      await tx.orm.public.EventRule.where(children).select('id').forUpdate().all();
+      // Never brought back, so they are all still archived
+      await tx.orm.public.Workspace.where({...children, state: 'archived'}).deleteAndCount();
+      await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
+      return schedules.map(({id}) => id);
+    }),
+  );
 }
 
 /** Returns the columns of `Project` that the user can edit. */

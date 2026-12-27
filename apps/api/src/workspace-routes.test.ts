@@ -1272,6 +1272,53 @@ describe('DELETE /v1/workspaces/:idOrName', () => {
       .toBe(0);
   });
 
+  it('goes on in the job once the project is deleted', async () => {
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await waitForToken('taxes');
+    await waitForJobs('workspace.start');
+    let isDown = true;
+    cluster.before = method => {
+      if (isDown && (method === 'deletePod' || method === 'deletePvc')) {
+        throw new Error('No answer');
+      }
+    };
+    await remove('taxes');
+
+    expect((await request('DELETE', '/v1/projects/life')).status).toBe(204);
+    expect([cluster.pods.size, cluster.pvcs.size]).toEqual([1, 1]);
+    isDown = false;
+
+    await expect
+      .poll(async () => {
+        await hurry('workspace.cleanup');
+        return [cluster.pods.size, cluster.pvcs.size];
+      })
+      .toEqual([0, 0]);
+  });
+
+  it('deletes the pod that a start creates once the project is deleted', async () => {
+    const creating = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    cluster.before = async method => {
+      if (method === 'createPod') {
+        creating.resolve();
+        await finished.promise;
+      }
+    };
+    await manager.start();
+    await create({project: 'life', name: 'taxes'});
+    await creating.promise;
+
+    await remove('taxes');
+    expect((await request('DELETE', '/v1/projects/life')).status).toBe(204);
+    finished.resolve();
+
+    await waitForJobs('workspace.start');
+    expect(cluster.calls).toContain('createPod');
+    expect([cluster.pods.size, cluster.pvcs.size]).toEqual([0, 0]);
+  });
+
   it('keeps a deletion that is requested while another one runs', async () => {
     const creating = Promise.withResolvers<void>();
     const created = Promise.withResolvers<void>();

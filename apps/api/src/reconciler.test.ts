@@ -12,7 +12,7 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import type {ClusterContainerStatus, ClusterPod, ClusterPvc} from './k8s.ts';
-import {createProject} from './project-store.ts';
+import {createProject, deleteProject} from './project-store.ts';
 import {classifyPodFailure, Reconciler} from './reconciler.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
 import {buildPod, buildPvc} from './workspace-manifests.ts';
@@ -683,6 +683,16 @@ describe('orphans', () => {
 
     expect(cluster.pods.size).toBe(count);
     expect(cluster.pvcs.size).toBe(count);
+  });
+
+  it('of a removed workspace are deleted although its project is gone', async () => {
+    const id = await addWorkspace('taxes', 'archived', {createdAt: ago(70 * SECOND)});
+    addPvc(id, {createdAt: ago(70 * SECOND)});
+    await deleteProject(database, 'life');
+
+    await reconciler.reconcileOnce();
+
+    expect([cluster.pods.size, cluster.pvcs.size]).toEqual([0, 0]);
   });
 
   it('are not deleted twice', async () => {
