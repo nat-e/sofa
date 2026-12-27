@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs Simlock's gateway in the foreground, with the settings of the image. Its log, which it only writes
+# to a file, goes to stdout too.
+set -eu
+umask 077
+
+folder="$SIMLOCK_HOME/gateway"
+mkdir -p "$folder"
+cp /etc/simlock/config.json "$folder/config.json"
+tail --follow=name --retry --lines=0 "$folder/daemon.log" 2>/dev/null &
+exec node "$(npm root --global)/simlock/dist/daemon/main.js" --gateway
