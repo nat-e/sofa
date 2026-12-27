@@ -68,6 +68,7 @@ function queue(command: string, fields: Partial<MacBuild> = {}): MacBuild {
     id: randomUUID(),
     workspaceId: WORKSPACE_ID,
     platform: 'ios',
+    cpu: 'x86_64',
     repo: 'app',
     folder: null,
     command,
@@ -132,6 +133,17 @@ it('builds an app from the files, and moves it to its own folder', async () => {
   expect(existsSync(join(folder, 'workspaces', WORKSPACE_ID, 'app/tree/ios/build/x/My.app'))).toBe(
     false,
   );
+});
+
+it('builds for the processor of the build, and not that of the Mac', async () => {
+  start();
+  const build = queue('mkdir build && echo "$SOFA_BUILD_PLATFORM $SOFA_BUILD_CPU" > build/a.apk', {
+    ...{platform: 'android', cpu: 'arm64', output: 'build/*.apk'},
+  });
+
+  await resultOf(build);
+
+  expect(readFileSync(join(folder, 'builds', build.id, 'app.apk'), 'utf8')).toBe('android arm64\n');
 });
 
 it('goes on from the last build of the workspace', async () => {
