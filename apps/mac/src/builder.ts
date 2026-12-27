@@ -7,7 +7,7 @@ import {type MacApi, RefusedError} from './api.ts';
 import {BuildLog} from './build-log.ts';
 import {runBuild} from './build-runner.ts';
 import {removeTree} from './files.ts';
-import {log} from './log.ts';
+import {describeError, log} from './log.ts';
 import {killBuildProcesses} from './processes.ts';
 import {InvalidSourceError, updateSource} from './source.ts';
 
@@ -98,7 +98,7 @@ export class Builder {
         if (signal.aborted) {
           return;
         }
-        log('Failed, and tries again', {error: String(error), retryMs});
+        log('Failed, and tries again', {...describeError(error), retryMs});
         await sleep(retryMs, undefined, {signal}).catch(() => undefined);
         retryMs = Math.min(retryMs * 2, maxRetryMs);
       }
@@ -128,15 +128,9 @@ export class Builder {
     const result = await this.runWithLog(build, archivePath, buildLog);
     log('Build ended', {id, ok: result.ok, durationMs: Date.now() - startedAt});
     await this.repeat(async () => {
-      try {
-        await buildLog.send();
-        await api.sendResult(id, result);
-      } catch (error) {
-        if (!(error instanceof RefusedError)) {
-          throw error;
-        }
-        log('Result refused', {id, error: error.message});
-      }
+      // Each on its own, as the workspace must learn the result even without the end of the log
+      await allowRefusal('Log refused', id, buildLog.send());
+      await allowRefusal('Result refused', id, api.sendResult(id, result));
       return true;
     });
     await removeTree(this.tmpFolder);
@@ -180,7 +174,7 @@ export class Builder {
         return {ok: false, error: error.message.slice(0, 1_000)};
       }
       // The next build starts from nothing, in case a file is the reason
-      log('Build broke', {id, error: String(error)});
+      log('Build broke', {id, ...describeError(error)});
       await removeTree(join(this.workspacesFolder, workspaceId, repo));
       return {ok: false, error: 'The Mac could not run the build. Ask for it again'};
     } finally {
@@ -226,5 +220,17 @@ export class Builder {
         }
       }
     }
+  }
+}
+
+/** Waits for a request about a build. Only logs that the API refuses it, as it would again. */
+async function allowRefusal(message: string, id: string, request: Promise<unknown>): Promise<void> {
+  try {
+    await request;
+  } catch (error) {
+    if (!(error instanceof RefusedError)) {
+      throw error;
+    }
+    log(message, {id, status: error.status});
   }
 }

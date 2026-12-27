@@ -8,6 +8,9 @@ export const MAX_BUILD_SOURCE_BYTES = 200 * 1024 * 1024;
 /** The most characters of a `BuildLogPart`. */
 export const MAX_BUILD_LOG_PART_LENGTH = 65_536;
 
+/** The highest offset of a `BuildLogPart`, so that Postgres can store where the part ends. */
+export const MAX_BUILD_LOG_OFFSET = 2_147_483_647 - MAX_BUILD_LOG_PART_LENGTH;
+
 export const PhonePlatformSchema = z.enum(['ios', 'android']);
 /** The kind of a phone. A workspace borrows at most one of each. */
 export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
@@ -48,10 +51,7 @@ export type MacBuild = z.infer<typeof MacBuildSchema>;
 /** The body of `POST /mac/builds/:id/log`. */
 export const BuildLogPartSchema = z.strictObject({
   /** The number of characters of the log before this part, those that were left out included. */
-  offset: z
-    .int()
-    .nonnegative()
-    .max(2_147_483_647 - MAX_BUILD_LOG_PART_LENGTH),
+  offset: z.int().nonnegative().max(MAX_BUILD_LOG_OFFSET),
   /** What was logged since. Empty to only ask whether to go on. */
   text: z.string().max(MAX_BUILD_LOG_PART_LENGTH),
 });

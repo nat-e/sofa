@@ -1134,8 +1134,9 @@ export async function sleepWorkspace(
 }
 
 /**
- * Puts a workspace to sleep like `sleepWorkspace`, but only if it is still idle since `cutoff` and no
- * message waits for it. Returns whether it did.
+ * Puts a workspace to sleep like `sleepWorkspace`, but only if it is still idle since `cutoff`, no
+ * message waits for it and the Mac runs no build of it, which the sleep could cancel. Returns whether it
+ * did.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -1147,7 +1148,11 @@ export async function sleepIfIdle(database: Database, id: string, cutoff: Date):
     const waiting = await tx.orm.public.Message.where({workspaceId: id, deliveredAt: null})
       .select('id')
       .first();
-    if (waiting) {
+    // Ends by itself, as the Mac limits the time of a build
+    const build = await tx.orm.public.Build.where({workspaceId: id, state: 'running'})
+      .select('id')
+      .first();
+    if (waiting || build) {
       return false;
     }
     await fallAsleep(tx, locked);

@@ -182,6 +182,7 @@ The Mac's routes are outside `/v1`, which checks the CLI's version. `PodCommand`
 - **A workspace whose own build was cancelled as it stopped** only gets the message once it runs again, or it could never sleep.
 - **A Mac that doesn't come back** within 15 minutes has lost the build that it ran.
 - **Low priority** (`taskpolicy -b`), so that phones stay usable. At normal priority, an Android phone failed to start next to a build.
+- **A workspace stays awake while the Mac runs its build,** although its agent is idle, or a build of more than 30 minutes would cancel itself. The limit of 60 minutes also limits this. One in line doesn't keep it awake.
 - **It ends** after 60 minutes, or when its workspace stops, unless it has a label. However it ends, `sofa-mac` kills every process with the build's ID in its environment, which finds Gradle's daemon too.
 - **The output** is the newest match of the glob, moved to a folder of the build's own. A labelled build expires after 30 days without use, another with its workspace. One that's missing from the disk expires when an install fails to find it.
 

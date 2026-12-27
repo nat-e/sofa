@@ -199,6 +199,17 @@ describe('fails', () => {
     });
   });
 
+  it('with a link to nothing as its folder, and keeps what earlier builds made', async () => {
+    await resultOf(queue('mkdir -p Pods build/a.app'));
+    symlinkSync('gone', join(repo, 'android'));
+
+    expect(await resultOf(queue('true', {folder: 'android'}))).toEqual({
+      ok: false,
+      error: 'The repo has no folder android',
+    });
+    expect(existsSync(join(folder, 'workspaces', WORKSPACE_ID, 'app/tree/Pods'))).toBe(true);
+  });
+
   it('with a link out of the repo', async () => {
     symlinkSync('/etc', join(repo, 'etc'));
 
@@ -317,6 +328,13 @@ describe('without the API', () => {
 
     expect(await resultOf(build)).toMatchObject({ok: true});
     expect(api.logOf(build.id)).toBe('one\ntwo\n');
+  });
+
+  it('sends the result even if the API refuses the log', async () => {
+    start();
+    api.refusesLogs = true;
+
+    expect(await resultOf(queue('echo one; mkdir -p build/a.app'))).toMatchObject({ok: true});
   });
 
   it('skips a build that was cancelled before it had its files', async () => {

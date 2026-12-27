@@ -219,6 +219,7 @@ describe('refuses, before any change,', () => {
     '/tmp/sofa-evil.ts',
     '.git/hooks/pre-push',
     './.GIT/config',
+    './/.git/config',
   ])('the path %s', async path => {
     await expect(update(createArchive(repo, {names: {'main.ts': path}}))).rejects.toThrow(
       /leads out of the repo|\.git folder/,

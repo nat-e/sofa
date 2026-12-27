@@ -22,6 +22,8 @@ export class FakeApi {
   kept: KeptOnMac = {workspaces: [], builds: []};
   /** Whether all requests fail. */
   isDown = false;
+  /** Whether it refuses all parts of logs. */
+  refusesLogs = false;
   private readonly server: Server;
 
   private constructor(server: Server) {
@@ -80,6 +82,9 @@ export class FakeApi {
       return this.cancelled.has(id) || !source ? [404] : [200, source];
     }
     if (action === 'log') {
+      if (this.refusesLogs) {
+        return [400];
+      }
       const parts = this.logParts.get(id) ?? [];
       this.logParts.set(id, [...parts, BuildLogPartSchema.parse(body)]);
       return [200, {cancelled: this.cancelled.has(id)}];

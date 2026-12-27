@@ -21,8 +21,20 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** The time to download 200 MB over a slow line. */
 const DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
+/** An error thrown when the API answers a request with an error. */
+export class ApiError extends Error {
+  override readonly name: string = 'ApiError';
+  /** The status of HTTP. */
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`The API answered HTTP ${status}`);
+    this.status = status;
+  }
+}
+
 /** An error thrown when the API refuses a request, which another try would not change. */
-export class RefusedError extends Error {
+export class RefusedError extends ApiError {
   override readonly name = 'RefusedError';
 }
 
@@ -99,9 +111,7 @@ export class MacApi {
       return response;
     }
     await response.body?.cancel();
-    const message = `The API answered HTTP ${response.status}`;
-    throw response.status >= 400 && response.status < 500
-      ? new RefusedError(message)
-      : new Error(message);
+    const {status} = response;
+    throw status >= 400 && status < 500 ? new RefusedError(status) : new ApiError(status);
   }
 }

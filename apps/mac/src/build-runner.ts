@@ -3,7 +3,7 @@ import {once} from 'node:events';
 import {glob, mkdir, rename, stat} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import type {BuildResult, MacBuild, MacCpu, PhonePlatform} from '@sofa/contract';
-import {findStats, removeTree, resolveInside} from './files.ts';
+import {removeTree, resolveInside} from './files.ts';
 import {BUILD_ID_VARIABLE, killBuildProcesses} from './processes.ts';
 
 /** The time that the output of a build has to end once all its processes have. */
@@ -36,7 +36,9 @@ export async function runBuild(build: MacBuild, options: RunOptions): Promise<Bu
   const {treeFolder} = options;
   try {
     const folder = join(treeFolder, build.folder ?? '.');
-    if (!(await findStats(folder)) || !(await stat(folder)).isDirectory()) {
+    // Also null for a link to nothing
+    const stats = await stat(folder).catch(() => null);
+    if (!stats?.isDirectory()) {
       throw new BuildError(`The repo has no folder ${build.folder}`);
     }
     const cwd = await resolveInside(treeFolder, folder);

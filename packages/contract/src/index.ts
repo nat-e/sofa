@@ -11,6 +11,7 @@ export {
   BuildResultSchema,
   type KeptOnMac,
   KeptOnMacSchema,
+  MAX_BUILD_LOG_OFFSET,
   MAX_BUILD_LOG_PART_LENGTH,
   MAX_BUILD_SOURCE_BYTES,
   type MacBuild,

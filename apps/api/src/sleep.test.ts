@@ -361,6 +361,29 @@ describe('an idle workspace', () => {
     expect(await stateOf()).toBe('sleeping');
   });
 
+  it('stays awake while the Mac runs its build, but not while one waits or once it ended', async () => {
+    const {id} = await run();
+    const other = await run('other');
+    await age();
+    const {rows} = await sql.query(
+      `INSERT INTO "Build" (id, "projectId", "workspaceId", platform, cpu, repo, command,
+         "outputGlob", state, "lastUsedAt", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), "projectId", id, 'ios', 'arm64', 'app', 'make', '*.app',
+         CASE WHEN id = $1 THEN 'running' ELSE 'queued' END, now(), now(), now()
+       FROM "Workspace" WHERE id IN ($1, $2) RETURNING id, "workspaceId"`,
+      [id, other.id],
+    );
+    expect(rows).toHaveLength(2);
+
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('running');
+    expect(await stateOf('other')).toBe('sleeping');
+
+    await sql.query(`UPDATE "Build" SET state = 'failed'`);
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('sleeping');
+  });
+
   it.each([
     ['a key press', `UPDATE "Workspace" SET "lastActiveAt" = now()`],
     ['work', `UPDATE "Workspace" SET "agentState" = 'working'`],

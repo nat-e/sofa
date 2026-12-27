@@ -100,7 +100,8 @@ async function unpack(archivePath: string, folder: string): Promise<void> {
     if (path.startsWith('/') || segments.includes('..')) {
       throw new InvalidSourceError(`The path ${path} leads out of the repo`);
     }
-    if (segments.find(segment => segment !== '.')?.toLowerCase() === '.git') {
+    const first = segments.find(segment => segment !== '' && segment !== '.');
+    if (first?.toLowerCase() === '.git') {
       throw new InvalidSourceError('The files must not have a .git folder');
     }
   }
