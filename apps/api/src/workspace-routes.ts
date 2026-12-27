@@ -14,14 +14,14 @@ import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {z} from 'zod';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {
+  type PodCommandCoordinator,
+  WorkspaceSyncFailedError,
+  WorkspaceSyncTimeoutError,
+} from './pod-commands.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import {
-  type WorkspaceSyncCoordinator,
-  WorkspaceSyncFailedError,
-  WorkspaceSyncTimeoutError,
-} from './sync.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
 import {
   dismissWorkspace,
@@ -45,7 +45,7 @@ const WorkspaceQuerySchema = z.object({
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
-  syncs: WorkspaceSyncCoordinator,
+  podCommands: PodCommandCoordinator,
   previewDomain?: string,
 ): Hono {
   const app = new Hono();
@@ -177,7 +177,7 @@ export function createWorkspaceRoutes(
     if (state !== 'running') {
       throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
     }
-    return c.json(await syncs.requestSync(id, name));
+    return c.json(await podCommands.requestSync(id, name));
   });
 
   app.post('/:idOrName/approve', async c => {

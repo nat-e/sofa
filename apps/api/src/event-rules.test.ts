@@ -13,9 +13,9 @@ import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {NO_LISTENERS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import type {TriggerPausedEvent} from './trigger-failures.ts';
 import {
   completeAutonomousWorkspace,
@@ -40,7 +40,7 @@ beforeEach(async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new WorkspaceSyncCoordinator(),
+    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   await createProject(database, projectConfig({name: 'life'}));

@@ -1,9 +1,12 @@
 import {createServer, type Server, type ServerOptions} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {getRequestListener} from '@hono/node-server';
 import {SshEd25519PublicKeySchema} from '@sofa/contract';
 import type {Hono} from 'hono';
-import {createAlerter} from './alerts.ts';
+import {type Alert, createAlerter} from './alerts.ts';
 import {createApp} from './app.ts';
+import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {EventRouter} from './event-router.ts';
@@ -13,6 +16,10 @@ import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
 import {createOutpost} from './outpost.ts';
+import {createPhoneDriver} from './phone-driver.ts';
+import {PhoneManager} from './phone-manager.ts';
+import {registerPhoneTools} from './phone-tools.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain, parseWebhookHost} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -23,7 +30,6 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {TriageManager} from './triage-manager.ts';
 import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
@@ -33,6 +39,8 @@ import {registerWorkspaceTools} from './workspace-tools.ts';
 
 /** The time a refresh of a provider's login has to end when the API stops. */
 const PROVIDER_REFRESH_STOP_MS = 15_000;
+/** The time between two alerts of the same kind about the Mac or its phones. */
+const MAC_ALERT_INTERVAL_MS = 60 * 60_000;
 
 const {
   PUBLIC_PORT = '8080',
@@ -126,6 +134,7 @@ if (webhookSecret !== null && github !== null && selfIdentity.githubAppSlug === 
 const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);
+const phoneDriver = createPhoneDriver(process.env);
 const encryptionKey = parseTokenEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
@@ -148,7 +157,7 @@ const publicServer = createPublicServer({
   webhookHost,
   fallbackApp: publicApp,
 });
-const syncs = new WorkspaceSyncCoordinator();
+const podCommands = new PodCommandCoordinator();
 const providerTokens =
   encryptionKey &&
   new ProviderTokenManager({
@@ -164,8 +173,10 @@ const providerTokens =
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
   outpost?.revokeWorkspace(workspaceId);
-  syncs.revokeWorkspace(workspaceId);
+  podCommands.revokeWorkspace(workspaceId);
   providerTokens?.revokeWorkspace(workspaceId);
+  phones?.revokeWorkspace(workspaceId);
+  builds.onWorkspaceStopped();
   publicServer.revokeWorkspace(workspaceId);
 }
 
@@ -240,6 +251,42 @@ const triages = new TriageManager({
 const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHandler: triages});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
+
+/** The time of the last alert of each kind about the Mac, in milliseconds since 1970. */
+const macAlertedAt = new Map<Alert['kind'], number>();
+
+/** Alerts the user to a problem of the Mac or its phones, unless the last such alert is recent. */
+function notifyAboutMac(alert: Alert): void {
+  if (Date.now() - (macAlertedAt.get(alert.kind) ?? 0) >= MAC_ALERT_INTERVAL_MS) {
+    macAlertedAt.set(alert.kind, Date.now());
+    alerter.notify(alert);
+  }
+}
+
+/** Alerts the user to a Mac that is away, once for the phones and the builds. */
+function onMacAway(): void {
+  notifyAboutMac({kind: 'mac_away'});
+}
+
+const phones =
+  phoneDriver &&
+  new PhoneManager({
+    database,
+    driver: phoneDriver,
+    workspaces,
+    onMacAway,
+    onRealPhoneUnavailable(state) {
+      notifyAboutMac({kind: 'real_phone_unavailable', state});
+    },
+  });
+const builds = new BuildManager({
+  database,
+  workspaces,
+  commands: podCommands,
+  sourcesFolder: join(tmpdir(), 'sofa-build-sources'),
+  onMacAway,
+});
+registerPhoneTools(privateTools, {phones, builds});
 registerWorkspaceTools(privateTools, {database, workspaces, schedules, triages});
 const reconciler = new Reconciler({
   database,
@@ -260,8 +307,10 @@ const privateServer = createAppServer(
     workspaces,
     schedules,
     events,
-    syncs,
+    podCommands,
     providerTokens,
+    phones,
+    builds,
     previewDomain,
     version: SOFA_VERSION,
   }),
@@ -269,10 +318,11 @@ const privateServer = createAppServer(
 const internalServer = createAppServer(
   createInternalApp({
     database,
+    builds,
     github,
     outpost,
     providerTokens,
-    syncs,
+    podCommands,
     workspaces,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;
@@ -303,7 +353,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
 
   // The servers wait for all requests, and those of the pods for commands, tokens and tools stay
   // open
-  syncs.close();
+  podCommands.close();
+  builds.close();
   providerTokens?.close();
   const outpostClosed = outpost?.close();
   try {
@@ -314,6 +365,8 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
       closeServer(internalServer),
     ]);
     await reconciler.stop();
+    await phones?.stop();
+    await builds.stop();
     await stopJobQueue(boss);
     // Only the answer of a provider has the new refresh token
     await providerTokens?.drain(PROVIDER_REFRESH_STOP_MS);
@@ -332,6 +385,8 @@ async function startJobs(): Promise<void> {
   providerTokens?.start();
   await workspaces.start();
   await schedules.start();
+  await phones?.start();
+  await builds.start();
   // Needs the jobs, to give the slots it frees to queued workspaces
   reconciler.start();
 }

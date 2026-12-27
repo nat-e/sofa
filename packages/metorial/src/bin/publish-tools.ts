@@ -4,7 +4,7 @@
  */
 
 import {fileURLToPath} from 'node:url';
-import {WORKSPACE_TOOLS_PROVIDER} from '@sofa/contract';
+import {PHONE_TOOLS_PROVIDER, WORKSPACE_TOOLS_PROVIDER} from '@sofa/contract';
 import {publishProvider} from '../publish-provider.ts';
 
 const {METORIAL_API_KEY: apiKey} = process.env;
@@ -12,12 +12,20 @@ if (!apiKey) {
   throw new Error('METORIAL_API_KEY is missing');
 }
 
-const version = await publishProvider(
+const PROVIDERS = [
   {
     slug: WORKSPACE_TOOLS_PROVIDER,
     description: "Follow and start work in the project of Sofa's workspace that calls them",
     entryPoint: fileURLToPath(new URL('../workspace-tools-server.ts', import.meta.url)),
   },
-  {apiKey},
-);
-console.log(`Published version ${version} of ${WORKSPACE_TOOLS_PROVIDER}`);
+  {
+    slug: PHONE_TOOLS_PROVIDER,
+    description: 'Test mobile apps on iPhones and Android phones, from a workspace of Sofa',
+    entryPoint: fileURLToPath(new URL('../phone-tools-server.ts', import.meta.url)),
+  },
+];
+
+for (const provider of PROVIDERS) {
+  const version = await publishProvider(provider, {apiKey});
+  console.log(`Published version ${version} of ${provider.slug}`);
+}
