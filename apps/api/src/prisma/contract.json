@@ -4,6 +4,10 @@
   "target": "postgres",
   "profileHash": "920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7",
   "roots": {
+    "EventCooldown": {
+      "model": "EventCooldown",
+      "namespace": "public"
+    },
     "EventRule": {
       "model": "EventRule",
       "namespace": "public"
@@ -205,6 +209,119 @@
           }
         },
         "models": {
+          "EventCooldown": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "expiresAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "externalId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "projectId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "source": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "EventSource",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "project": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "projectId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Project",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "expiresAt": {
+                  "column": "expiresAt"
+                },
+                "externalId": {
+                  "column": "externalId"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "projectId": {
+                  "column": "projectId"
+                },
+                "source": {
+                  "column": "source"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "EventCooldown"
+            }
+          },
           "EventRule": {
             "fields": {
               "createdAt": {
@@ -709,6 +826,21 @@
               }
             },
             "relations": {
+              "eventCooldowns": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "projectId"
+                  ]
+                },
+                "to": {
+                  "model": "EventCooldown",
+                  "namespace": "public"
+                }
+              },
               "eventRules": {
                 "cardinality": "1:N",
                 "on": {
@@ -1680,6 +1812,20 @@
                   "kind": "scalar"
                 }
               },
+              "proposalSummary": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "proposedByWorkspaceId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
               "scheduleId": {
                 "nullable": true,
                 "type": {
@@ -1824,6 +1970,37 @@
                   "namespace": "public"
                 }
               },
+              "proposedByWorkspace": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "proposedByWorkspaceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              },
+              "proposedWorkspaces": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "proposedByWorkspaceId"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              },
               "schedule": {
                 "cardinality": "N:1",
                 "nullable": true,
@@ -1890,6 +2067,12 @@
                 },
                 "prompt": {
                   "column": "prompt"
+                },
+                "proposalSummary": {
+                  "column": "proposalSummary"
+                },
+                "proposedByWorkspaceId": {
+                  "column": "proposedByWorkspaceId"
                 },
                 "scheduleId": {
                   "column": "scheduleId"
@@ -2110,6 +2293,121 @@
       "public": {
         "entries": {
           "table": {
+            "EventCooldown": {
+              "checks": [
+                {
+                  "expression": "\"source\" IN ('github', 'linear', 'sentry', 'custom')",
+                  "name": "EventCooldown_source_check_109e250a",
+                  "prefix": "EventCooldown_source_check"
+                }
+              ],
+              "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "expiresAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "externalId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "projectId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "source": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "EventSource",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "EventCooldown_projectId_idx_a96e4d92"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "projectId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "EventCooldown"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Project"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "expiresAt"
+                  ],
+                  "name": "EventCooldown_expiresAt_idx_6b6b8c10",
+                  "prefix": "EventCooldown_expiresAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "EventCooldown_projectId_idx_a96e4d92",
+                  "prefix": "EventCooldown_projectId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "projectId",
+                    "source",
+                    "externalId"
+                  ]
+                }
+              ]
+            },
             "EventRule": {
               "checks": [
                 {
@@ -3347,6 +3645,16 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "proposalSummary": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "proposedByWorkspaceId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
                 "scheduleId": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
@@ -3452,6 +3760,26 @@
                 },
                 {
                   "index": {
+                    "name": "Workspace_proposedByWorkspaceId_idx_379510cb"
+                  },
+                  "onDelete": "setNull",
+                  "source": {
+                    "columns": [
+                      "proposedByWorkspaceId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  }
+                },
+                {
+                  "index": {
                     "name": "Workspace_scheduleId_idx_5a3bfbcb"
                   },
                   "onDelete": "setNull",
@@ -3504,6 +3832,14 @@
                   ],
                   "name": "Workspace_projectId_idx_a96e4d92",
                   "prefix": "Workspace_projectId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "proposedByWorkspaceId"
+                  ],
+                  "name": "Workspace_proposedByWorkspaceId_idx_379510cb",
+                  "prefix": "Workspace_proposedByWorkspaceId_idx",
                   "unique": false
                 },
                 {
@@ -3808,12 +4144,58 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "6b8e149387cfa60fbdaa342dc4cecabfe288959e52fb5eed72caf9d13711726e"
+    "storageHash": "a04bfc549323e5e8045ed47c6dd5a20bd1249cd3d28ff09ef285adde8d1ebc78"
   },
   "execution": {
-    "executionHash": "f8fdbcff2d9bb9ea52dddfe398bca8e6a6f176a635ceb8c1df168ac793b98512",
+    "executionHash": "6b8ed9d0bd7cf3acb75e0a7a92a0111d371f3b406f303e7cdcfdaa765697dec9",
     "mutations": {
       "defaults": [
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "EventCooldown",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "EventCooldown",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "EventCooldown",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
         {
           "onCreate": {
             "id": "timestampNow",

@@ -60,6 +60,7 @@ interface WorkspaceFields {
   agentState?: string;
   waitingFor?: string;
   prompt?: string;
+  proposalSummary?: string;
   failureReason?: string;
   lastActiveAt?: string;
   endedAt?: string;
@@ -189,6 +190,16 @@ it.each([
   await addWorkspace('proposed', {state: 'proposed', prompt});
 
   expect((await readInbox())[0]?.detail).toBe(detail);
+});
+
+it('shows the summary of a proposal instead of its prompt', async () => {
+  await addWorkspace('proposed', {
+    state: 'proposed',
+    prompt: 'You are in a repo',
+    proposalSummary: 'Fix the login',
+  });
+
+  expect((await readInbox())[0]?.detail).toBe('Fix the login');
 });
 
 it('shows an error with several lines as a short one', async () => {

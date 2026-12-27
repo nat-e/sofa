@@ -830,16 +830,33 @@ describe('the result of a job', () => {
     expect(await findWorkspace(database, id)).toMatchObject({state: 'failed'});
   });
 
-  it('is refused from a workspace that is no job', async () => {
+  it.each(['task', 'desk'])('is refused from a %s', async kind => {
     const task = await manager.create({project: 'life', name: 'taxes'});
     const id = task?.id ?? '';
     await expect.poll(() => podToken(id)).toBeDefined();
+    await sql.query('UPDATE "Workspace" SET kind = $1', [kind]);
 
     const response = await finish(podToken(id) ?? '', {status: 'succeeded'});
 
     expect(response.status).toBe(400);
     expect(await errorOf(response)).toMatchObject({details: [{path: 'jobResult'}]});
     expect(await findWorkspace(database, id)).toMatchObject({state: 'starting'});
+  });
+
+  it.each([
+    [{status: 'succeeded'}, 'archived'],
+    [FAILURE, 'failed'],
+  ] as const)('is taken from a triage: %j', async (result, state) => {
+    const triage = await manager.create({project: 'life', name: 'look'});
+    const id = triage?.id ?? '';
+    await expect.poll(() => podToken(id)).toBeDefined();
+    await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
+
+    expect((await finish(podToken(id) ?? '', result)).status).toBe(200);
+
+    expect(await findWorkspace(database, id)).toMatchObject({state});
+    expect(cluster.pods.has(`ws-${id}`)).toBe(false);
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(state === 'failed');
   });
 
   it('counts at most once with a timeout at the same time', async () => {

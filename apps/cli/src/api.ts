@@ -39,6 +39,7 @@ import {
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
+  type WorkspaceState,
   type WorkspaceSyncResponse,
   WorkspaceSyncResponseSchema,
   type WorkspaceUrlsResponse,
@@ -160,17 +161,32 @@ export function openDesk(apiUrl: string, name: string): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'projects', name)}/desk`);
 }
 
+/** The workspaces to ask for. */
+interface WorkspaceFilter {
+  /** Whether to return the removed ones too. False by default. */
+  includeArchived?: boolean;
+  /** The only state to return. */
+  state?: WorkspaceState;
+  /** The name of the only project to return. */
+  project?: string;
+}
+
 /**
- * Returns the workspaces, newest first.
+ * Returns the workspaces that a filter matches, newest first.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function fetchWorkspaces(
   apiUrl: string,
-  {includeArchived}: {includeArchived: boolean},
+  {includeArchived = false, state, project}: WorkspaceFilter,
 ): Promise<WorkspaceListResponse> {
-  const query = includeArchived ? '?includeArchived=true' : '';
-  return request(WorkspaceListResponseSchema, 'GET', `${apiUrl}/v1/workspaces${query}`);
+  const query = new URLSearchParams({
+    ...(includeArchived ? {includeArchived: 'true'} : {}),
+    ...(state === undefined ? {} : {state}),
+    ...(project === undefined ? {} : {project}),
+  });
+  const url = `${apiUrl}/v1/workspaces${query.size === 0 ? '' : `?${query}`}`;
+  return request(WorkspaceListResponseSchema, 'GET', url);
 }
 
 /**
@@ -224,6 +240,25 @@ export function createWorkspace(
   workspace: CreateWorkspaceRequest,
 ): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, {body: workspace});
+}
+
+/**
+ * Approves the proposed workspace with this name or ID, which then starts, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function approveWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/approve`);
+}
+
+/**
+ * Dismisses the proposed workspace with this name or ID, whose events are then ignored for a while, and
+ * returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function dismissWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/dismiss`);
 }
 
 /**

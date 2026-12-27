@@ -179,7 +179,7 @@ async function createThirdJob(): Promise<string> {
 
 /**
  * Creates an event rule whose workspace, after two that failed, waits for its pod. Returns the pod's
- * token. The workspace is a job, the only kind that can report its end.
+ * token.
  */
 async function createThirdWorkspaceOfRule(): Promise<string> {
   const database = new Database(databaseUrl());
@@ -196,7 +196,7 @@ async function createThirdWorkspaceOfRule(): Promise<string> {
     });
     const workspace = await createWorkspace(database, {project: 'life', name: 'look'});
     await sql.query('UPDATE "EventRule" SET "failuresInARow" = 2');
-    await sql.query(`UPDATE "Workspace" SET kind = 'job', "eventRuleId" = $1`, [rule?.id]);
+    await sql.query(`UPDATE "Workspace" SET kind = 'triage', "eventRuleId" = $1`, [rule?.id]);
     await fillSlots(database, async () => undefined);
     return (await issueToken(database, {id: workspace?.id ?? '', version: 2})) ?? '';
   } finally {
@@ -374,6 +374,67 @@ describe('with Postgres', () => {
         {kind: 'rule_paused', subject: 'linear/issue.created (life)'},
       ]);
     expect(JSON.stringify(loggedAlerts())).not.toContain('secret');
+  });
+
+  it('queues a triage for an event that matches a rule', async () => {
+    const database = new Database(databaseUrl());
+    try {
+      await createProject(database, projectConfig({name: 'life'}));
+      await createEventRule(database, {
+        project: 'life',
+        source: 'custom',
+        eventType: 'backup.failed',
+        label: null,
+        prompt: 'Look',
+      });
+    } finally {
+      await database.close();
+    }
+    api = await startApi();
+    const {origin} = new URL((await api.get('private', '/v1/status')).url);
+
+    const response = await fetch(`${origin}/v1/events`, {
+      method: 'POST',
+      headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+      body: JSON.stringify({source: 'custom', eventType: 'backup.failed', title: 'Disk full'}),
+    });
+
+    expect(await response.json()).toMatchObject({outcome: 'queued_triage'});
+  });
+
+  it('alerts the user to a proposal, without what it says', async () => {
+    const metorial = await FakeMetorial.start();
+    onTestFinished(() => {
+      metorial.close();
+    });
+    metorial.toolPages = [['sofa_workspaces_workspace_propose']];
+    const token = await createStartingWorkspace();
+    const sql = new Client({connectionString: databaseUrl()});
+    await sql.connect();
+    await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
+    await sql.query('UPDATE "Project" SET "readToolsUrl" = $1', [
+      `${metorial.origin}/connect/magic/read`,
+    ]);
+    await sql.end();
+    api = await startApi(metorial.env);
+    await expect.poll(() => api?.logs.join('')).toContain('Outpost registered');
+
+    const input = {title: 'Secret title', prompt: 'Secret prompt', name: 'fix'};
+    const response = await api.requestTools(token, {
+      method: 'POST',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {name: 'sofa_workspaces_workspace_propose', arguments: input},
+      }),
+    });
+
+    expect(await response.text()).toContain('Proposed workspace fix in project life');
+    await expect
+      .poll(loggedAlerts)
+      .toMatchObject([{kind: 'workspace_proposed', subject: 'fix (life)'}]);
+    expect(api.logs.join('')).not.toContain('Secret');
   });
 
   it('takes the webhooks of Metorial on their own host, next to previews', async () => {

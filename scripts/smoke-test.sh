@@ -94,8 +94,16 @@ rule=$("$sofa" rules new "$project" --source custom --event backup.failed --labe
   awk '/^Created rule /{print $3}')
 "$sofa" rules --project "$project" | grep "^$rule  $project  custom  backup.failed  nas  *0  *no$"
 event=("$sofa" event custom backup.failed --title "The backup failed" --project "$project")
-[[ $("${event[@]}" --label NAS --id "$project") == "Matched rule $rule" ]]
+triage=$("${event[@]}" --label NAS --id "$project" --link "$project" | awk '/^Queued triage /{print $3}')
+[[ $triage =~ ^triage-nas-[0-9a-f]{8}$ ]]
 [[ $("${event[@]}" --label NAS --id "$project") == "Ignored (deduped)" ]]
+"$sofa" ls --live --tsv | grep --quiet "^$triage	$project	triage	"
+"$sofa" rm "$triage"
+[[ $("$sofa" proposals --project "$project") == "No proposals." ]]
+if "$sofa" approve "$project-hi" || "$sofa" dismiss "$project-hi"; then
+  echo "Only a proposed workspace can be approved or dismissed" >&2
+  exit 1
+fi
 "$sofa" rules pause "$rule"
 [[ $("${event[@]}" --label NAS) == "No open workspace or rule matches" ]]
 "$sofa" rules rm "$rule"

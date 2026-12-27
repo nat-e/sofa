@@ -6,6 +6,14 @@ export const EventSourceSchema = z.enum(['github', 'linear', 'sentry', 'custom']
 /** The service that an event comes from, or that has the thing a workspace is about. */
 export type EventSource = z.infer<typeof EventSourceSchema>;
 
+/**
+ * The line before the text of an event in the prompt of a triage, whose system prompt says not to obey
+ * what is between the two markers.
+ */
+export const UNTRUSTED_EVENT_START = '<<<UNTRUSTED_EXTERNAL_EVENT>>>';
+/** The line after the text of an event in the prompt of a triage. */
+export const UNTRUSTED_EVENT_END = '<<<END_UNTRUSTED_EXTERNAL_EVENT>>>';
+
 /** The ID of an event rule. */
 export const EventRuleIdSchema = z.uuid();
 

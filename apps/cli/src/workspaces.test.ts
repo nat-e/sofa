@@ -168,7 +168,7 @@ describe('sofa ls', () => {
     expect(await runCli(['ls'])).toMatchInlineSnapshot(`
       "NAME       PROJECT     KIND  STATE    AGENT    BRANCH          REASON
       fix-login  watch_club  task  running  working  sofa/fix-login  -
-      taxes      life        task  failed   idle     -               Pod evicted: [31mlow on memory"
+      taxes      life        task  failed   idle     -               Pod evicted: low on memory"
     `);
     const lines = (await runCli(['ls', '--tsv'])).split('\n').map(line => line.split('\t'));
     expect(lines).toEqual([
@@ -204,9 +204,9 @@ describe('sofa ls', () => {
   });
 
   it.each([
-    ['\u001b]52;c;cHduZWQ=\u0007Deploy?', ' ]52;c;cHduZWQ= Deploy?'],
-    ['\u001b[31mDeploy?\u001b[0m', ' [31mDeploy? [0m'],
-    ['\u009b31mDeploy?\b\b', ' 31mDeploy? '],
+    ['\u001b]52;c;cHduZWQ=\u0007Deploy?', 'Deploy?'],
+    ['\u001b[31mDeploy?\u001b[0m', 'Deploy?'],
+    ['\u009b31mDeploy?\b\b', 'Deploy? '],
   ])(
     'takes the escape sequences out of the question %j with --tsv',
     async (waitingFor, cleaned) => {

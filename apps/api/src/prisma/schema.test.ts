@@ -84,6 +84,14 @@ const LINK = {
   createdAt: NOW,
   updatedAt: NOW,
 };
+const COOLDOWN = {
+  projectId: PROJECT_ID,
+  source: 'sentry',
+  externalId: '12',
+  expiresAt: NOW,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
 const EVENT = {dedupKey: 'private:1', source: 'custom', eventType: 'a', receivedAt: NOW};
 const MESSAGE = {workspaceId: WORKSPACE_ID, text: 'Do it', createdAt: NOW};
 
@@ -104,6 +112,7 @@ beforeEach(async () => {
   await insert('WorkspaceLink', LINK);
   await insert('Message', MESSAGE);
   await insert('ReceivedEvent', EVENT);
+  await insert('EventCooldown', COOLDOWN);
 });
 
 afterEach(() => sql.end());
@@ -148,6 +157,14 @@ it.each([
   ['WorkspaceLink', LINK, 'workspace_link_open_'],
   ['WorkspaceLink', {...LINK, source: 'gitlab'}, 'WorkspaceLink_source_check'],
   ['WorkspaceLink', {...LINK, workspaceId: SERVICE_ID, externalId: 'a'}, 'workspaceId_fkey'],
+  ['EventCooldown', COOLDOWN, 'EventCooldown_projectId_source_externalId_key'],
+  ['EventCooldown', {...COOLDOWN, source: 'gitlab'}, 'EventCooldown_source_check'],
+  ['EventCooldown', {...COOLDOWN, projectId: SERVICE_ID}, 'EventCooldown_projectId_fkey'],
+  [
+    'Workspace',
+    {...OTHER_WORKSPACE, proposedByWorkspaceId: SERVICE_ID},
+    'Workspace_proposedByWorkspaceId_fkey',
+  ],
   ['ReceivedEvent', EVENT, 'ReceivedEvent_dedupKey_key'],
   ['Workspace', {...OTHER_WORKSPACE, eventRuleId: SERVICE_ID}, 'Workspace_eventRuleId_fkey'],
   [
@@ -176,6 +193,17 @@ it('has one open desk for each project, and any number of other workspaces', asy
   await insert('Workspace', {...another, name: 'e', previewToken: 'e', state: 'archived'});
   await sql.query(`UPDATE "Workspace" SET state = 'archived' WHERE name = 'a'`);
   await insert('Workspace', another);
+});
+
+it('keeps a proposal when the workspace that made it is deleted', async () => {
+  await insert('Workspace', {...OTHER_WORKSPACE, proposedByWorkspaceId: WORKSPACE_ID});
+
+  await sql.query('DELETE FROM "Workspace" WHERE id = $1', [WORKSPACE_ID]);
+
+  const {rows} = await sql.query(
+    'SELECT name, "proposedByWorkspaceId", "proposalSummary" FROM "Workspace"',
+  );
+  expect(rows).toEqual([{name: 'a', proposedByWorkspaceId: null, proposalSummary: null}]);
 });
 
 it('creates a workspace that is queued', async () => {

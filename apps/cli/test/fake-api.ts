@@ -64,6 +64,7 @@ export const WORKSPACE: Workspace = {
   agentState: 'working',
   waitingFor: null,
   prompt: null,
+  proposalSummary: null,
   failureReason: null,
   branches: [{repo: 'notes', branch: 'sofa/taxes'}],
   scheduleId: null,

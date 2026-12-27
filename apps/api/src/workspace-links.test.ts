@@ -17,7 +17,7 @@ import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {WorkspaceSyncCoordinator} from './sync.ts';
-import {archiveFailedJob, completeJob} from './workspace-store.ts';
+import {archiveFailedJob, completeAutonomousWorkspace} from './workspace-store.ts';
 
 const PULL_REQUEST: WorkspaceLinkInput = {source: 'github', externalId: 'nat-e/app#1'};
 const ISSUE: WorkspaceLinkInput = {source: 'linear', externalId: 'INF-75'};
@@ -229,9 +229,9 @@ describe('the links of a workspace are closed', () => {
     const {id} = await create('taxes', [ISSUE]);
     await setWorkspace('taxes', `kind = 'job', state = 'running', "tokenHash" = 'hash'`);
 
-    expect(await completeJob(database, {id, tokenHash: 'other'})).toBe(false);
+    expect(await completeAutonomousWorkspace(database, {id, tokenHash: 'other'})).toBe(false);
     expect(await openLinks('taxes')).toHaveLength(1);
-    expect(await completeJob(database, {id, tokenHash: 'hash'})).toBe(true);
+    expect(await completeAutonomousWorkspace(database, {id, tokenHash: 'hash'})).toBe(true);
 
     expect(await openLinks('taxes')).toEqual([]);
   });

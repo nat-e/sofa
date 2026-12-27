@@ -63,6 +63,11 @@ export class BootConfigTooLargeError extends Error {
   override readonly name = 'BootConfigTooLargeError';
 }
 
+/** An error thrown for a triage that could not propose anything, as it would have no tools. */
+export class TriageToolsNotConfiguredError extends Error {
+  override readonly name = 'TriageToolsNotConfiguredError';
+}
+
 /** The settings that the pods and volumes of all workspaces share. */
 export interface WorkspaceRuntime {
   /** The image of the workspace's own container. */
@@ -164,20 +169,37 @@ export function prepareResourceName(runId: string): string {
 
 /**
  * Returns the parts of a project that a kind of workspace gets. A desk is small and starts fast, so it
- * has no services, dev command or previews, and only the setup command of a project that fits in it.
+ * has no services, dev command or previews, and only the setup command of a project that fits in it. A
+ * triage reads what strangers wrote, so it gets nothing that it could leak or change: no secret, service,
+ * command or preview, and only repos to read.
  */
 function projectOfKind(project: Project, kind: WorkspaceKind): Project {
-  if (kind !== 'desk') {
-    return project;
+  switch (kind) {
+    case 'task':
+    case 'job':
+      return project;
+    case 'desk':
+      return {
+        ...project,
+        resources: DESK_RESOURCES,
+        setupCommand: fitsResources(project.resources, DESK_RESOURCES)
+          ? project.setupCommand
+          : null,
+        devCommand: null,
+        services: [],
+        previews: [],
+      };
+    case 'triage':
+      return {
+        ...project,
+        repos: project.repos.map(repo => ({...repo, access: 'read'})),
+        secretName: null,
+        setupCommand: null,
+        devCommand: null,
+        services: [],
+        previews: [],
+      };
   }
-  return {
-    ...project,
-    resources: DESK_RESOURCES,
-    setupCommand: fitsResources(project.resources, DESK_RESOURCES) ? project.setupCommand : null,
-    devCommand: null,
-    services: [],
-    previews: [],
-  };
 }
 
 /** Returns the volume claim of a workspace, which holds its repos, home and services' data. */
@@ -215,9 +237,11 @@ function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: Wor
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
  * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job or a triage
- * runs only once, for a limited time, and nobody can connect to it. That of a desk only runs Pi.
+ * runs only once, for a limited time, and nobody can connect to it. Those of a desk and a triage only run
+ * Pi.
  *
  * @throws {BootConfigTooLargeError}
+ * @throws {TriageToolsNotConfiguredError}
  */
 export function buildPod(
   workspace: Workspace,
@@ -226,9 +250,17 @@ export function buildPod(
   runtime: WorkspaceRuntime,
 ): PodManifest {
   const project = projectOfKind(fullProject, workspace.kind);
-  // A copy can be larger than the disk of a desk
-  const preparedRunId = workspace.kind === 'desk' ? null : givenRunId;
+  // A copy can be larger than the disk of a desk, and could tell a triage what the project's secret does
+  const preparedRunId =
+    workspace.kind === 'desk' || workspace.kind === 'triage' ? null : givenRunId;
   const isAutonomous = isAutonomousKind(workspace.kind);
+  const hasTools = runtime.outpostEnabled && selectToolsUrl(project, workspace.kind) !== null;
+  // It would otherwise end without a proposal, as if it had decided to ignore the event
+  if (workspace.kind === 'triage' && !hasTools) {
+    throw new TriageToolsNotConfiguredError(
+      'Triage requires an active Metorial Outpost and a project readToolsUrl',
+    );
+  }
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
@@ -253,9 +285,7 @@ export function buildPod(
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
-      ...(runtime.outpostEnabled && selectToolsUrl(project, workspace.kind) !== null
-        ? {SOFA_MCP_ENABLED: '1'}
-        : {}),
+      ...(hasTools ? {SOFA_MCP_ENABLED: '1'} : {}),
     }),
     ...(isAutonomous ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
     ...buildSecretEnv(project),

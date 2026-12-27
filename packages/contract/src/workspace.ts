@@ -106,6 +106,8 @@ export const WorkspaceSchema = z.object({
   /** The question Pi waits for an answer to, when it has a title. */
   waitingFor: z.string().nullable(),
   prompt: z.string().nullable(),
+  /** The line that says what a proposed workspace is for, or null if nothing proposed it. */
+  proposalSummary: z.string().nullable().default(null),
   failureReason: z.string().nullable(),
   /** The branches, in the order of the project's repos. */
   branches: z.array(WorkspaceBranchSchema),
@@ -175,7 +177,7 @@ export const WorkspaceUrlsResponseSchema = z.object({
 /** The previews of a workspace, ordered by name. They only open while it is `running`. */
 export type WorkspaceUrlsResponse = z.infer<typeof WorkspaceUrlsResponseSchema>;
 
-/** The end of a scheduled job. */
+/** The end of a scheduled job or a triage. */
 export const JobResultSchema = z.discriminatedUnion('status', [
   z.object({status: z.literal('succeeded')}),
   z.object({
@@ -183,7 +185,7 @@ export const JobResultSchema = z.discriminatedUnion('status', [
     reason: TextSchema.trim().min(1).max(MAX_JOB_FAILURE_REASON_LENGTH),
   }),
 ]);
-/** The success of a job, or the reason why it failed. */
+/** The success of a job or a triage, or the reason why it failed. */
 export type JobResult = z.infer<typeof JobResultSchema>;
 
 /** The body of `POST /internal/report`, which a workspace's pod sends. */
@@ -208,7 +210,7 @@ export const WorkspaceReportSchema = z.strictObject({
   lastOutput: TextSchema.trim().min(1).max(MAX_LAST_OUTPUT_LENGTH).optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
-  /** The end of a job, which is its last report. Only a workspace of the kind `job` has one. */
+  /** The end of the work, in the last report. Only a workspace of the kind `job` or `triage` has one. */
   jobResult: JobResultSchema.optional(),
 });
 /** The state of a workspace, as its pod reports it. */

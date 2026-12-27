@@ -3,6 +3,7 @@ import {SqlQueryError} from '@prisma/orm-family-sql/errors';
 import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import {
   type AgentState,
+  type AutonomousKind,
   type CreateWorkspaceRequest,
   isAutonomousKind,
   MAX_AUTO_WAKES_IN_A_ROW,
@@ -33,6 +34,7 @@ import {
   UNIQUE_VIOLATION,
   withSavepoint,
 } from './database.ts';
+import {recordCooldownsTx} from './event-cooldown-store.ts';
 import {log} from './log.ts';
 import {type StartingPrepare, takePrepareSlot} from './prepare-store.ts';
 import type {Contract} from './prisma/contract.d.ts';
@@ -48,7 +50,13 @@ import {
   resetTriggerFailuresTx,
   type TriggerPausedEvent,
 } from './trigger-failures.ts';
-import {closeLinksOfTx, closeLinkTx, insertLinksTx, toWorkspaceLink} from './workspace-links.ts';
+import {
+  closeLinksOfTx,
+  closeLinkTx,
+  insertLinksTx,
+  moveLinksTx,
+  toWorkspaceLink,
+} from './workspace-links.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -82,9 +90,14 @@ const NO_AUTO_WAKES = {autoWakesInARow: 0, autoWakeLimitedAt: null} as const;
 /** The most characters of a name before its suffix, which is 5 characters long, or 9 for a job. */
 const MAX_DERIVED_NAME_LENGTH = 24;
 const MAX_JOB_NAME_LENGTH = 21;
+/** The most characters of an event's name in that of its triage, which also has `triage-` and a suffix. */
+const MAX_TRIAGE_SEED_LENGTH = 14;
 /** The most characters of a project's name in that of its desk, which also has `-desk`. */
 const MAX_DESK_PROJECT_LENGTH = 25;
 const MAX_NAME_ATTEMPTS = 10;
+
+/** The most workspaces that one run of each kind can propose. */
+const MAX_PROPOSALS: Record<AutonomousKind, number> = {triage: 1, job: 3};
 
 /** The most messages of a workspace to read at once. */
 const MAX_RECENT_MESSAGES = 20;
@@ -159,18 +172,44 @@ export function keepsVolume(state: WorkspaceState | undefined): boolean {
   return state !== undefined && state !== 'archived' && state !== 'proposed';
 }
 
+/** The workspaces to list. */
+interface WorkspaceFilter {
+  /** Whether to list the archived ones too. Does not matter with a `state`. */
+  includeArchived: boolean;
+  /** The only state to list. */
+  state?: WorkspaceState;
+  /** The name of the only project to list, which may not exist. */
+  project?: string;
+}
+
 /**
- * Returns the workspaces, newest first.
+ * Returns the workspaces that a filter matches, newest first.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function listWorkspaces(
   database: Database,
-  {includeArchived}: {includeArchived: boolean},
+  {includeArchived, state: onlyState, project: projectName}: WorkspaceFilter,
 ): Promise<Workspace[]> {
   return database.run(async client => {
+    const project =
+      projectName === undefined
+        ? undefined
+        : await client.orm.public.Project.where({name: projectName}).select('id').first();
+    if (project === null) {
+      return [];
+    }
     const rows = await selectWorkspaces(client)
-      .with(workspaces => !includeArchived && workspaces.where(({state}) => state.neq('archived')))
+      .where({
+        ...(onlyState === undefined ? {} : {state: onlyState}),
+        ...(project === undefined ? {} : {projectId: project.id}),
+      })
+      .with(
+        workspaces =>
+          onlyState === undefined &&
+          !includeArchived &&
+          workspaces.where(({state}) => state.neq('archived')),
+      )
       .orderBy([workspace => workspace.createdAt.desc(), workspace => workspace.id.desc()])
       .all();
     return rows.map(row => toWorkspace(row));
@@ -383,7 +422,7 @@ export async function findWorkspaceByPreviewToken(
   return {id, name, state, version, previews: previewsOf(row)};
 }
 
-/** Returns the previews of a workspace. A desk has none, as it does not run the project. */
+/** Returns the previews of a workspace. A desk and a triage have none, as they do not run the project. */
 function previewsOf({
   kind,
   project,
@@ -391,7 +430,7 @@ function previewsOf({
   kind: WorkspaceKind;
   project: {previews: Preview[]} | null;
 }): Preview[] {
-  return kind === 'desk' ? [] : (project?.previews ?? []);
+  return kind === 'desk' || kind === 'triage' ? [] : (project?.previews ?? []);
 }
 
 /** Returns the query of workspaces with what `previewsOf` needs. */
@@ -443,9 +482,8 @@ export async function createWorkspace(
   if (name !== undefined) {
     return insertTask(database, project, {name, ...content}, options);
   }
-  const derivedName = deriveName(content.prompt ?? projectName, MAX_DERIVED_NAME_LENGTH);
   return insertUnderFreeName(
-    attempt => (attempt === 1 ? derivedName : `${derivedName}-${randomBytes(2).toString('hex')}`),
+    attempt => deriveTaskName(content.prompt ?? projectName, attempt),
     freeName => insertTask(database, project, {name: freeName, ...content}, options),
   );
 }
@@ -517,7 +555,7 @@ async function openDeskTx(
   const workspace = await insertWorkspaceTx(
     tx,
     {id: project.id, repos},
-    {name, prompt: null, kind: 'desk', scheduleId: null},
+    {name, prompt: null, kind: 'desk'},
   );
   return {workspace, isCreated: true};
 }
@@ -547,6 +585,245 @@ export async function createJobWorkspaceTx(
         insertWorkspaceTx(tx, {id: projectId, repos}, {name, prompt, kind: 'job', scheduleId}),
       ),
   );
+}
+
+/** The triage of an event to create a workspace for. */
+interface NewTriage {
+  projectId: string;
+  eventRuleId: string;
+  /** The text to make its name from. */
+  nameSeed: string;
+  prompt: string;
+  /** The things that the event is about. */
+  links: readonly WorkspaceLinkInput[];
+}
+
+/**
+ * Stores the workspace of a new triage, which waits for a slot, and returns it. Returns null, and leaves
+ * the transaction as it was, if an open workspace is about one of the same things.
+ */
+export async function createTriageWorkspaceTx(
+  tx: Transaction,
+  {projectId, eventRuleId, nameSeed, prompt, links}: NewTriage,
+): Promise<Workspace | null> {
+  // Before the rule and the workspace, like in all transactions
+  await lockProjectTx(tx, projectId);
+  const repos = await readBranchedRepos(tx, projectId);
+  try {
+    return await insertUnderFreeName(
+      () => deriveTriageName(nameSeed),
+      name =>
+        // Undoes both the workspace and its links
+        withSavepoint(tx, () =>
+          insertWorkspaceTx(
+            tx,
+            {id: projectId, repos},
+            {name, prompt, kind: 'triage', eventRuleId, links},
+          ),
+        ),
+    );
+  } catch (error) {
+    if (error instanceof WorkspaceRefusalError && error.code === 'WORKSPACE_LINK_ALREADY_OPEN') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** The workspace that proposes another one. */
+export interface ProposingWorkspace {
+  workspaceId: string;
+  projectId: string;
+  kind: AutonomousKind;
+}
+
+/** The task that a workspace proposes. */
+export interface NewProposal {
+  /** One line that says what it is for. */
+  title: string;
+  prompt: string;
+  /** The name of the workspace, made from the title when missing. */
+  name?: string;
+}
+
+/**
+ * Stores a task that only starts once the user approves it, in the project of the workspace that proposes
+ * it, and returns it. It takes over the links of a triage. Also works while the project is paused.
+ *
+ * @throws {WorkspaceRefusalError} If the workspace that proposes it has ended or has proposed enough, or
+ *     the name is taken.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function proposeWorkspace(
+  database: Database,
+  {workspaceId, projectId, kind}: ProposingWorkspace,
+  {title, prompt, name}: NewProposal,
+): Promise<Workspace> {
+  return database.run(client =>
+    client.transaction(async tx => {
+      await lockProjectTx(tx, projectId);
+      // Concurrent calls wait here, and then count each other's proposal
+      const proposer = await tx.orm.public.Workspace.where({id: workspaceId, projectId, kind})
+        .where(({state}) => state.in(SERVING_STATES))
+        .select('id')
+        .forUpdate()
+        .first();
+      if (!proposer) {
+        throw new WorkspaceRefusalError(
+          'WORKSPACE_NOT_RUNNING',
+          'The workspace that proposes this has ended',
+        );
+      }
+      await checkProposalsTx(tx, workspaceId, kind);
+
+      const insert = (freeName: string) =>
+        withSavepoint(tx, () =>
+          insertWorkspaceTx(
+            tx,
+            // Its branches come with the approval, for the repos that the project has then
+            {id: projectId, repos: []},
+            {
+              name: freeName,
+              prompt,
+              kind: 'task',
+              proposal: {summary: title, proposedByWorkspaceId: workspaceId},
+            },
+          ),
+        );
+      const proposed =
+        name === undefined
+          ? await insertUnderFreeName(attempt => deriveTaskName(title, attempt), insert)
+          : await insert(name);
+      if (kind === 'triage') {
+        await moveLinksTx(tx, workspaceId, proposed.id);
+      }
+      return readWorkspace(tx, proposed.id);
+    }),
+  );
+}
+
+/**
+ * Refuses another proposal of a workspace that has made all it can. The caller must have locked the
+ * workspace.
+ *
+ * @throws {WorkspaceRefusalError}
+ */
+async function checkProposalsTx(
+  tx: Transaction,
+  proposedByWorkspaceId: string,
+  kind: AutonomousKind,
+): Promise<void> {
+  const proposals = await tx.orm.public.Workspace.where({proposedByWorkspaceId})
+    .select('name')
+    .orderBy([workspace => workspace.createdAt.asc(), workspace => workspace.id.asc()])
+    .all();
+  if (proposals.length < MAX_PROPOSALS[kind]) {
+    return;
+  }
+  const names = proposals.map(({name}) => name).join(', ');
+  throw new WorkspaceRefusalError(
+    'PROPOSAL_LIMIT_REACHED',
+    kind === 'triage'
+      ? `This triage already proposed workspace ${names}; only one proposal per triage run is allowed`
+      : `This job already proposed workspaces ${names}; only ${MAX_PROPOSALS[kind]} proposals per job run are allowed`,
+  );
+}
+
+/**
+ * Queues a proposed workspace, with a branch in each repo that its project has now, and returns it.
+ * Returns null if there is none with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If it is not proposed, or its project is paused.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function approveWorkspace(
+  database: Database,
+  idOrName: string,
+): Promise<Workspace | null> {
+  return changeProposal(database, idOrName, async (tx, locked) => {
+    const {id, projectId, version} = locked;
+    const pause = await findPauseOf(tx, locked);
+    if (pause) {
+      throw pause;
+    }
+    await updateLocked(tx, locked, {
+      state: 'queued',
+      lastActiveAt: new Date(),
+      version: version + 1,
+    });
+    await insertBranchesTx(tx, locked, await readBranchedRepos(tx, projectId));
+    return readWorkspace(tx, id);
+  });
+}
+
+/**
+ * Archives a proposed workspace, and returns it. The events about the same things then start no triage in
+ * its project for 7 days. Returns null if there is none with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If it is not proposed.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function dismissWorkspace(
+  database: Database,
+  idOrName: string,
+): Promise<Workspace | null> {
+  return changeProposal(database, idOrName, async (tx, locked) => {
+    const {id, projectId, version} = locked;
+    const now = new Date();
+    await updateLocked(tx, locked, {state: 'archived', endedAt: now, version: version + 1});
+    const links = await closeLinksOfTx(tx, id);
+    await recordCooldownsTx(tx, projectId, links, now);
+    return readWorkspace(tx, id);
+  });
+}
+
+/**
+ * Runs `change` in a transaction that locks a proposed workspace, after its project. Returns its result,
+ * or null if there is no workspace with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If the workspace is not proposed.
+ */
+async function changeProposal(
+  database: Database,
+  idOrName: string,
+  change: (tx: Transaction, locked: LockedWorkspace) => Promise<Workspace>,
+): Promise<Workspace | null> {
+  const key = workspaceKey(idOrName);
+  if (!key) {
+    return null;
+  }
+  return database.run(client =>
+    client.transaction(async tx => {
+      await lockProjectOfWorkspaceTx(tx, key);
+      const locked = await lockFirst(tx.orm.public.Workspace.where(key));
+      if (!locked) {
+        return null;
+      }
+      if (locked.state !== 'proposed') {
+        throw new WorkspaceRefusalError(
+          'WORKSPACE_NOT_PROPOSED',
+          `Workspace ${locked.name} is ${locked.state}, not proposed`,
+        );
+      }
+      return change(tx, locked);
+    }),
+  );
+}
+
+/**
+ * Keeps a project from being deleted until the end of the transaction. Must come before all other locks,
+ * see `lockTriggerOfWorkspaceTx`: storing a row that refers to the project takes the same lock.
+ */
+async function lockProjectTx(tx: Transaction, id: string): Promise<void> {
+  await tx.orm.public.Project.where({id}).select('id').forKeyShare().first();
+}
+
+/** Locks the project of a workspace like `lockProjectTx`, if there is such a workspace. */
+async function lockProjectOfWorkspaceTx(tx: Transaction, key: WorkspaceKey): Promise<void> {
+  const workspace = await tx.orm.public.Workspace.where(key).select('projectId').first();
+  if (workspace) {
+    await lockProjectTx(tx, workspace.projectId);
+  }
 }
 
 /**
@@ -589,6 +866,17 @@ function deriveDeskName(projectName: string, attempt: number): string {
   }
   const suffix = `-${randomBytes(2).toString('hex')}`;
   return `${deriveName(projectName, MAX_DESK_PROJECT_LENGTH - suffix.length)}-desk${suffix}`;
+}
+
+/** Returns a name for a task, made from a text. Only the first attempt has no random suffix. */
+function deriveTaskName(text: string, attempt: number): string {
+  const name = deriveName(text, MAX_DERIVED_NAME_LENGTH);
+  return attempt === 1 ? name : `${name}-${randomBytes(2).toString('hex')}`;
+}
+
+/** Returns a name for the triage of an event, unlikely to be taken. */
+function deriveTriageName(seed: string): string {
+  return `triage-${deriveName(seed, MAX_TRIAGE_SEED_LENGTH)}-${randomBytes(4).toString('hex')}`;
 }
 
 /** Returns a name for the workspace of a schedule's job, unlikely to be taken. */
@@ -641,7 +929,6 @@ async function insertTask(
           name,
           prompt: prompt ?? null,
           kind: 'task',
-          scheduleId: null,
           links,
         });
       }),
@@ -697,21 +984,24 @@ interface NewWorkspace {
   prompt: string | null;
   kind: WorkspaceKind;
   /** The schedule that starts it, if there is one. */
-  scheduleId: string | null;
+  scheduleId?: string;
+  /** The event rule that starts it, if there is one. */
+  eventRuleId?: string;
+  /** The part of a proposal that other workspaces lack. Without it, the workspace is queued. */
+  proposal?: {summary: string; proposedByWorkspaceId: string};
   /** The things that it is about. None by default. */
   links?: readonly WorkspaceLinkInput[];
 }
 
 /**
- * Stores a new workspace, with a branch of its own in each repo that it can write to, and returns it. A
- * desk works on the default branches.
+ * Stores a new workspace, with a branch in each of these repos, and returns it.
  *
  * @throws {WorkspaceRefusalError} If its name is taken, or another open workspace has one of its links.
  */
 async function insertWorkspaceTx(
   tx: Transaction,
   {id: projectId, repos}: {id: string; repos: BranchedRepo[]},
-  {name, prompt, kind, scheduleId, links = []}: NewWorkspace,
+  {name, prompt, kind, scheduleId, eventRuleId, proposal, links = []}: NewWorkspace,
 ): Promise<Workspace> {
   let id: string;
   try {
@@ -719,8 +1009,12 @@ async function insertWorkspaceTx(
       projectId,
       name,
       kind,
+      state: proposal ? 'proposed' : 'queued',
       prompt,
       scheduleId,
+      eventRuleId,
+      proposalSummary: proposal?.summary,
+      proposedByWorkspaceId: proposal?.proposedByWorkspaceId,
       previewToken: randomBytes(16).toString('hex'),
       lastActiveAt: new Date(),
     }));
@@ -738,15 +1032,28 @@ async function insertWorkspaceTx(
     }
     throw error;
   }
+  await insertBranchesTx(tx, {id, name, kind}, repos);
+  await insertLinksTx(tx, id, links);
+  return readWorkspace(tx, id);
+}
+
+/**
+ * Stores the branch of a workspace in each of these repos: its own where it can write, or else the
+ * default one. A desk and a triage work on the default branches.
+ */
+async function insertBranchesTx(
+  tx: Transaction,
+  {id, name, kind}: {id: string; name: string; kind: WorkspaceKind},
+  repos: readonly BranchedRepo[],
+): Promise<void> {
+  const hasOwnBranch = kind === 'task' || kind === 'job';
   await tx.orm.public.WorkspaceBranch.createAndCount(
     repos.map(repo => ({
       workspaceId: id,
       repo: repo.name,
-      branch: repo.access === 'read' || kind === 'desk' ? repo.defaultBranch : `sofa/${name}`,
+      branch: hasOwnBranch && repo.access !== 'read' ? `sofa/${name}` : repo.defaultBranch,
     })),
   );
-  await insertLinksTx(tx, id, links);
-  return readWorkspace(tx, id);
 }
 
 /**
@@ -1267,6 +1574,12 @@ export interface FailableWorkspace extends WorkspaceVersion {
   state: ServingState;
 }
 
+/** A workspace whose pod has just proved who it is, locked in its current version. */
+interface ServingWorkspace extends FailableWorkspace {
+  kind: WorkspaceKind;
+  projectId: string;
+}
+
 /** The failure of a workspace that was `starting` or `running`. */
 export interface WorkspaceFailedEvent {
   workspaceId: string;
@@ -1294,8 +1607,9 @@ interface FailureEvents {
 
 /**
  * Marks a workspace as failed, which frees its slot, revokes its token and host key, and tells the
- * listeners. Its volume stays, for a retry or, after a job, to find out why. The third failure in a
- * row of the workspaces of a schedule or an event rule pauses it. Returns false, and does nothing, if
+ * listeners. Its volume stays, for a retry or, after a job or a triage, to find out why. The links of a
+ * triage are closed, so that the next event starts another one. The third failure in a row of the
+ * workspaces of a schedule or an event rule pauses it. Returns false, and does nothing, if
  * the workspace's state or version has changed. An error of a listener is only logged.
  *
  * @throws {DatabaseUnavailableError}
@@ -1344,9 +1658,13 @@ async function markWorkspaceFailedTx(
   }
 
   const failed = await tx.orm.public.Workspace.where({id})
-    .select('name')
+    .select('name', 'kind')
     .include('project')
     .first();
+  // Without a cooldown, as nobody has looked at the event. Those of a proposal are no longer its own
+  if (failed?.kind === 'triage') {
+    await closeLinksOfTx(tx, id);
+  }
   return {
     workspaceFailed: {
       workspaceId: id,
@@ -1387,29 +1705,46 @@ interface PodCredential {
 }
 
 /**
- * Archives a job that succeeded, which revokes its token, and forgets the earlier failures of what
- * started it. Returns false, and does nothing, if its token was revoked, as when it has ended already.
+ * Archives a job or a triage that succeeded, which revokes its token, and forgets the earlier failures of
+ * what started it. After a triage without a proposal, the events about the same things start no other one
+ * in its project for 7 days. Returns false, and does nothing, if its token was revoked, as when it has
+ * ended already.
  *
  * @throws {DatabaseUnavailableError}
  */
-export function completeJob(database: Database, credential: PodCredential): Promise<boolean> {
+export function completeAutonomousWorkspace(
+  database: Database,
+  credential: PodCredential,
+): Promise<boolean> {
   return database.run(client =>
     client.transaction(async tx => {
+      await lockProjectOfWorkspaceTx(tx, {id: credential.id});
       const trigger = await lockTriggerOfWorkspaceTx(tx, credential.id);
       const running = await lockServingWorkspace(tx, credential);
       if (!running) {
         return false;
       }
-      await tx.orm.public.Workspace.where({id: running.id}).updateAndCount({
+      const {id, kind, projectId, version} = running;
+      const now = new Date();
+      if (trigger) {
+        await resetTriggerFailuresTx(tx, trigger);
+      }
+      await tx.orm.public.Workspace.where({id}).updateAndCount({
         ...STOPPED_AGENT,
         agentState: 'done',
         state: 'archived',
-        endedAt: new Date(),
-        version: running.version + 1,
+        endedAt: now,
+        version: version + 1,
       });
-      await closeLinksOfTx(tx, running.id);
-      if (trigger) {
-        await resetTriggerFailuresTx(tx, trigger);
+      const links = await closeLinksOfTx(tx, id);
+      if (kind === 'triage') {
+        const proposal = await tx.orm.public.Workspace.where({proposedByWorkspaceId: id})
+          .select('id')
+          .first();
+        // The user decides about a proposal, and may have dismissed it already
+        if (!proposal) {
+          await recordCooldownsTx(tx, projectId, links, now);
+        }
       }
       return true;
     }),
@@ -1417,7 +1752,7 @@ export function completeJob(database: Database, credential: PodCredential): Prom
 }
 
 /**
- * Marks a job as failed like `markWorkspaceFailed`, for the reason its pod reported. Returns false, and
+ * Marks a job or a triage as failed like `markWorkspaceFailed`, for the reason its pod reported. Returns false, and
  * does nothing, if its token was revoked, as when it has ended already.
  *
  * @throws {DatabaseUnavailableError}
@@ -1448,17 +1783,21 @@ export async function failJob(
 async function lockServingWorkspace(
   tx: Transaction,
   {id, tokenHash}: PodCredential,
-): Promise<FailableWorkspace | null> {
+): Promise<ServingWorkspace | null> {
   const locked = await tx.orm.public.Workspace.where({id, tokenHash})
-    .select('id', 'version', 'state')
+    .select('version', 'state', 'kind', 'projectId')
     .forUpdate()
     .first();
   const state = SERVING_STATES.find(serving => serving === locked?.state);
-  return locked && state ? {id, version: locked.version, state} : null;
+  if (!locked || !state) {
+    return null;
+  }
+  const {version, kind, projectId} = locked;
+  return {id, version, state, kind, projectId};
 }
 
 /**
- * Archives a failed job that is still in this version, whose volume can then be deleted. Returns
+ * Archives a failed job or triage that is still in this version, whose volume can then be deleted. Returns
  * whether it did.
  *
  * @throws {DatabaseUnavailableError}
@@ -1472,9 +1811,10 @@ export async function archiveFailedJob(
       const count = await tx.orm.public.Workspace.where({
         id,
         version,
-        kind: 'job',
         state: 'failed',
-      }).updateAndCount({state: 'archived', version: version + 1});
+      })
+        .where(({kind}) => kind.in(['job', 'triage']))
+        .updateAndCount({state: 'archived', version: version + 1});
       if (count > 0) {
         await closeLinksOfTx(tx, id);
       }
@@ -1652,7 +1992,7 @@ interface StartingWorkspace {
   previewToken: string;
   /**
    * The prepare whose copy it starts from: the latest of its project, until the workspace has run
-   * once. Null if it must keep its files, is a desk, or if there is no copy.
+   * once. Null if it must keep its files, is a desk or a triage, or if there is no copy.
    */
   preparedRunId: string | null;
 }
@@ -1672,8 +2012,9 @@ export function findStartingWorkspace(
     if (!row) {
       return null;
     }
-    const isNew = row.firstStartedAt === null && row.kind !== 'desk';
-    const preparedRunId = isNew ? row.project?.preparedRunId : null;
+    const usesCopy = row.kind !== 'desk' && row.kind !== 'triage';
+    const preparedRunId =
+      usesCopy && row.firstStartedAt === null ? row.project?.preparedRunId : null;
     return {
       workspace: toWorkspace(row),
       previewToken: row.previewToken,
@@ -1914,6 +2255,7 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     agentState: row.agentState,
     waitingFor: row.waitingFor,
     prompt: row.prompt,
+    proposalSummary: row.proposalSummary,
     failureReason: row.failureReason,
     branches: row.branches.toSorted((a, b) => position(a.repo) - position(b.repo)),
     scheduleId: row.scheduleId,

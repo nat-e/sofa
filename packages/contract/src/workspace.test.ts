@@ -116,6 +116,7 @@ describe('WorkspaceSchema', () => {
     agentState: 'waiting',
     waitingFor: 'Which year?',
     prompt: null,
+    proposalSummary: null,
     failureReason: null,
     branches: [{repo: 'notes', branch: 'sofa/taxes'}],
     scheduleId: null,
@@ -141,6 +142,7 @@ describe('WorkspaceSchema', () => {
 
   // An older API, or the cache of an older CLI, does not have these
   const {
+    proposalSummary: _proposalSummary,
     scheduleId: _scheduleId,
     eventRuleId: _eventRuleId,
     links: _links,
@@ -154,7 +156,7 @@ describe('WorkspaceSchema', () => {
     expect(WorkspaceSchema.safeParse({...workspace, [field]: undefined}).success).toBe(false);
   });
 
-  it('has no schedule, no end and no wakes by default', () => {
+  it('has no proposal, no schedule, no end and no wakes by default', () => {
     expect(WorkspaceSchema.parse(required)).toEqual(workspace);
   });
 

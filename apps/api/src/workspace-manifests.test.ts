@@ -14,6 +14,7 @@ import {
   buildPreparePod,
   buildPreparePvc,
   buildPvc,
+  TriageToolsNotConfiguredError,
 } from './workspace-manifests.ts';
 
 const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null};
@@ -289,7 +290,6 @@ describe('buildPod', () => {
     expect(isEnabled({readToolsUrl})).toBe(true);
     expect(isEnabled({writeToolsUrl})).toBe(true);
     expect(isEnabled({readToolsUrl}, 'triage')).toBe(true);
-    expect(isEnabled({writeToolsUrl}, 'triage')).toBe(false);
     expect(isEnabled({deskToolsUrl}, 'desk')).toBe(true);
     expect(isEnabled({deskToolsUrl}, 'task')).toBe(false);
     expect(isEnabled({})).toBe(false);
@@ -366,9 +366,12 @@ describe('buildPod', () => {
   });
 });
 
+const READ_TOOLS = {readToolsUrl: 'https://metorial.example/connect/magic/read'};
+
 describe.each(['job', 'triage'] as const)('a %s', kind => {
-  const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
-  const {spec} = buildPod({...WORKSPACE, kind}, PROJECT, START, runtime);
+  const project = {...PROJECT, ...READ_TOOLS};
+  const runtime = {...RUNTIME, outpostEnabled: true, gatewaySshPublicKey: PUBLIC_KEY};
+  const {spec} = buildPod({...WORKSPACE, kind}, project, START, runtime);
 
   it('runs once, for a limited time', () => {
     expect(spec).toMatchObject({
@@ -379,26 +382,91 @@ describe.each(['job', 'triage'] as const)('a %s', kind => {
     expect(bootConfig(spec)).toMatchObject({kind, prompt: 'Fix the login'});
 
     const short = {...runtime, jobTimeoutMs: 1_500};
-    expect(buildPod({...WORKSPACE, kind}, PROJECT, START, short).spec).toMatchObject({
+    expect(buildPod({...WORKSPACE, kind}, project, START, short).spec).toMatchObject({
       activeDeadlineSeconds: 2,
     });
-  });
-
-  it('runs the services as sidecars, which restart and do not keep the pod from ending', () => {
-    const {containers, initContainers} = build();
-    const [workspace, ...services] = containers;
-
-    expect(spec.containers.map(({name}) => name)).toEqual([workspace?.name]);
-    expect(spec.initContainers).toEqual([
-      ...initContainers,
-      ...services.map(service => ({...service, restartPolicy: 'Always'})),
-    ]);
   });
 
   it('accepts no connection', () => {
     expect(spec.containers[0]).not.toHaveProperty('ports');
     expect(workspaceEnv(spec)).not.toHaveProperty('SOFA_GATEWAY_SSH_PUBLIC_KEY');
     expect(JSON.stringify(spec)).not.toContain('2222');
+  });
+});
+
+it('runs the services of a job as sidecars, which restart and do not keep the pod from ending', () => {
+  const spec = build({}, {kind: 'job'});
+  const {containers, initContainers} = build();
+  const [workspace, ...services] = containers;
+
+  expect(spec.containers.map(({name}) => name)).toEqual([workspace?.name]);
+  expect(spec.initContainers).toEqual([
+    ...initContainers,
+    ...services.map(service => ({...service, restartPolicy: 'Always'})),
+  ]);
+});
+
+describe('a triage', () => {
+  const triage: Workspace = {...WORKSPACE, kind: 'triage'};
+  const project: Project = {
+    ...PROJECT,
+    ...READ_TOOLS,
+    repos: PROJECT.repos.map(repo => ({...repo, access: 'direct'})),
+    previews: [{name: 'web', port: 5173}],
+  };
+  const runtime = {...RUNTIME, outpostEnabled: true, previewDomain: 'preview.example'};
+  const {spec} = buildPod(triage, project, {...START, preparedRunId: RUN_ID}, runtime);
+
+  it('has the tools that read, but neither secrets, services, previews nor the prepared copy', () => {
+    const [workspace, ...others] = spec.containers;
+
+    expect(others).toEqual([]);
+    expect(workspace).not.toHaveProperty('envFrom');
+    expect(workspaceEnv(spec)).toMatchObject({
+      SOFA_MCP_ENABLED: '1',
+      SOFA_WORKSPACE_KIND: 'triage',
+      SOFA_PROJECT_NAME: 'watch_club',
+    });
+    expect(spec.initContainers.map(({name, command}) => [name, command])).toEqual([
+      [
+        'init-workspace',
+        [
+          ...['node', '/opt/sofa/init-workspace.js', '--mode', 'workspace'],
+          ...['--dir', '/workspace/home', '--dir', '/workspace/repos'],
+        ],
+      ],
+    ]);
+    expect(spec.volumes.map(({name}) => name)).not.toContain('prepared');
+    for (const text of ['SOFA_PREVIEW_URL', 'sofa-project-watch-club', 'postgres']) {
+      expect(JSON.stringify(spec)).not.toContain(text);
+    }
+  });
+
+  it('runs no command of the project, and can only read its repos', () => {
+    expect(bootConfig(spec)).toMatchObject({
+      kind: 'triage',
+      setupCommand: null,
+      devCommand: null,
+      instructions: 'Be brief.\n',
+      repos: [{access: 'read'}, {access: 'read'}],
+    });
+  });
+
+  it('has the resources of its project', () => {
+    expect(spec.resources.limits.memory).toBe('8Gi');
+    expect(buildPvc(triage, project, runtime).spec.resources.requests.storage).toBe('25Gi');
+  });
+
+  it('is refused without the tools that read, as it could not propose anything', () => {
+    const writeToolsUrl = 'https://metorial.example/connect/magic/write';
+    const withoutTools = {...project, readToolsUrl: null, writeToolsUrl};
+
+    expect(() => buildPod(triage, withoutTools, START, runtime)).toThrow(
+      TriageToolsNotConfiguredError,
+    );
+    expect(() => buildPod(triage, project, START, {...runtime, outpostEnabled: false})).toThrow(
+      TriageToolsNotConfiguredError,
+    );
   });
 });
 

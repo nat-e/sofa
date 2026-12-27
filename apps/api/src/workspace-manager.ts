@@ -41,15 +41,17 @@ import {
   buildPreparePvc,
   buildPvc,
   resourceName,
+  TriageToolsNotConfiguredError,
   WORKSPACE_CONTAINER_NAME,
   type WorkspaceRuntime,
 } from './workspace-manifests.ts';
 import {
   type AuthenticatedWorkspace,
+  approveWorkspace,
   archiveWorkspace,
   authenticateWorkspace,
   type CreateWorkspaceOptions,
-  completeJob,
+  completeAutonomousWorkspace,
   createMessage,
   createWorkspace,
   type FailureListeners,
@@ -274,6 +276,21 @@ export class WorkspaceManager {
   }
 
   /**
+   * Approves a proposed workspace, which then starts when there is a slot for it. Returns it, or null if
+   * there is none with this ID or name.
+   *
+   * @throws {WorkspaceRefusalError} If it is not proposed, or its project is paused.
+   * @throws {DatabaseUnavailableError}
+   */
+  async approve(idOrName: string): Promise<Workspace | null> {
+    const workspace = await approveWorkspace(this.database, idOrName);
+    if (workspace) {
+      await this.requestSchedule();
+    }
+    return workspace;
+  }
+
+  /**
    * Queues a failed workspace again, which then starts on the volume it had. Returns it, or null if
    * there is none with this ID or name.
    *
@@ -392,16 +409,16 @@ export class WorkspaceManager {
   }
 
   /**
-   * Ends a job with the result that its pod reported, and deletes its pod. Archives one that succeeded
-   * and deletes its volume too. One that failed counts for its schedule, and keeps its volume. Returns
-   * false, and does nothing, if the token of the pod was revoked.
+   * Ends a job or a triage with the result that its pod reported, and deletes its pod. Archives one that
+   * succeeded and deletes its volume too. One that failed counts for what started it, and keeps its
+   * volume. Returns false, and does nothing, if the token of the pod was revoked.
    *
    * @throws {DatabaseUnavailableError}
    */
   async finishJob(job: AuthenticatedWorkspace, result: JobResult): Promise<boolean> {
     const hasEnded =
       result.status === 'succeeded'
-        ? await completeJob(this.database, job)
+        ? await completeAutonomousWorkspace(this.database, job)
         : await failJob(this.database, job, result.reason, this.failureListeners);
     if (hasEnded) {
       await this.releaseResources(job.id);
@@ -738,7 +755,11 @@ export class WorkspaceManager {
 
 /** Returns whether another attempt to create a pod would fail with the same error. */
 function isPermanent(error: Error): boolean {
-  return error instanceof ClusterRefusedError || error instanceof BootConfigTooLargeError;
+  return (
+    error instanceof ClusterRefusedError ||
+    error instanceof BootConfigTooLargeError ||
+    error instanceof TriageToolsNotConfiguredError
+  );
 }
 
 /** Returns whether a pod stays and its workspace container runs, whatever its services do. */

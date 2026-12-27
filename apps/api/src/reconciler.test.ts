@@ -25,6 +25,7 @@ import {
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
+const DAY = 24 * 60 * MINUTE;
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 /** The version of a workspace that was queued, then started, while it is `starting`. */
 const START_VERSION = 2;
@@ -425,6 +426,22 @@ describe('a triage', () => {
     expect(cluster.deletions).toEqual([{method: 'deletePod', name: `ws-${id}`, uid}]);
   });
 
+  it('that failed is archived after 7 days, and its volume deleted', async () => {
+    const id = await addWorkspace('look', 'failed', null);
+    const setEndedAt = (endedAt: Date) =>
+      sql.query(`UPDATE "Workspace" SET kind = 'triage', "endedAt" = $1`, [endedAt]);
+    await setEndedAt(ago(7 * DAY - MINUTE));
+    await reconciler.reconcileOnce();
+    expect(await stateOf(id)).toBe('failed');
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
+
+    await setEndedAt(ago(7 * DAY));
+    await reconciler.reconcileOnce();
+
+    expect(await stateOf(id)).toBe('archived');
+    expect(cluster.pvcs.has(`ws-${id}`)).toBe(false);
+  });
+
   it('never falls asleep, although it seems idle', async () => {
     const id = await addTriage({createdAt: ago(119 * MINUTE)});
 
@@ -719,9 +736,31 @@ it.each(['listPods', 'listPvcs'] as const)('changes nothing when %s fails', asyn
   expect(await stateOf(lost)).toBe('failed');
 });
 
-describe('the received events', () => {
-  const DAY = 24 * 60 * MINUTE;
+it('deletes the cooldowns that have ended, with a look once an hour', async () => {
+  const addCooldown = (externalId: string, expiresAt: Date) =>
+    sql.query(
+      `INSERT INTO "EventCooldown"
+         (id, "projectId", source, "externalId", "expiresAt", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), id, 'sentry', $1, $2, now(), now() FROM "Project"
+       WHERE name = 'life'`,
+      [externalId, expiresAt],
+    );
+  const list = async () => {
+    const {rows} = await sql.query('SELECT "externalId" FROM "EventCooldown"');
+    return rows.map(({externalId}) => externalId);
+  };
+  await addCooldown('ended', ago(SECOND));
+  await addCooldown('active', ago(-MINUTE));
 
+  await reconciler.reconcileOnce();
+  expect(await list()).toEqual(['active']);
+
+  await addCooldown('ended', ago(SECOND));
+  await reconciler.reconcileOnce();
+  expect(await list()).toHaveLength(2);
+});
+
+describe('the received events', () => {
   async function addEvent(dedupKey: string, receivedAt: Date): Promise<void> {
     await sql.query(
       `INSERT INTO "ReceivedEvent" (id, "dedupKey", source, "eventType", "receivedAt")

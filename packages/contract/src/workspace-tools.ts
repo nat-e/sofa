@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {MAX_PROPOSAL_SUMMARY_LENGTH} from './limits.ts';
 import {TextSchema} from './project.ts';
 import {
   CreateScheduleRequestSchema,
@@ -71,6 +72,26 @@ export const WORKSPACE_TOOLS = {
     name: 'workspace_wake',
     description: 'Wake a workspace of this project that sleeps, without a message to its agent.',
     input: WorkspaceInputSchema,
+  },
+  workspacePropose: {
+    name: 'workspace_propose',
+    description:
+      'Propose a new task in this project. The user must approve it before any work starts. Only for ' +
+      'the triage of an event, which can propose one task, and for scheduled jobs, which can propose ' +
+      'three.',
+    input: z.strictObject({
+      title: TextSchema.trim()
+        .min(1)
+        .max(MAX_PROPOSAL_SUMMARY_LENGTH)
+        // Terminals show it, and would obey its escape sequences
+        .refine(value => !/\p{Cc}/u.test(value), 'Must be a single line without control characters')
+        .describe('One line that tells the user what the task is for'),
+      prompt: LongTextSchema.refine(
+        value => !/(?![\n\r\t])\p{Cc}/u.test(value),
+        'Must not contain control characters other than newlines and tabs',
+      ).describe('The first message to the agent of the task, with all that it needs'),
+      name: WorkspaceNameSchema.optional().describe('Made from the title when missing'),
+    }),
   },
   scheduleList: {
     name: 'schedule_list',

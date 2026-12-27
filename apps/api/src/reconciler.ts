@@ -1,5 +1,6 @@
 import {type AutonomousKind, isAutonomousKind, type WorkspaceKind} from '@sofa/contract';
 import {ADVISORY_LOCKS, type Database} from './database.ts';
+import {pruneExpiredCooldowns} from './event-cooldown-store.ts';
 import {pruneReceivedEvents} from './event-store.ts';
 import {
   type ClusterContainerStatus,
@@ -58,12 +59,12 @@ const SLEEPING_GRACE_MS = 2_000;
 /** The time a deletion can take. The next pass repeats one that failed. */
 const DELETE_TIMEOUT_MS = 2_000;
 
-/** The time that the volume of a failed job stays, for the user to find out why it failed. */
+/** The time that the volume of a failed job or triage stays, for the user to find out why it failed. */
 const FAILED_JOB_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 /** The time that an event is remembered: longer than its sender repeats it. */
 const RECEIVED_EVENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
-/** The time between two deletions of old events. */
+/** The time between two deletions of old events and cooldowns. */
 const PRUNE_INTERVAL_MS = 60 * 60_000;
 
 type FailableState = FailableWorkspace['state'];
@@ -91,8 +92,9 @@ interface ReconcilerOptions extends FailureListeners {
  * A loop that compares the workspaces and prepares with their pods and volumes in the cluster. It
  * fails the workspaces whose pod crashed, disappeared or is not ready in time, puts idle ones to
  * sleep, and ends their sleep once their pod is gone. It ends each prepare, whose copy new workspaces
- * then clone if it succeeded. It archives failed jobs after 7 days, and deletes the pods and volumes
- * that nothing needs. Each hour, it also forgets the events of more than 30 days ago.
+ * then clone if it succeeded. It archives failed jobs and triages after 7 days, and deletes the pods and
+ * volumes that nothing needs. Each hour, it also forgets the events of more than 30 days ago, and the
+ * cooldowns that have ended.
  */
 export class Reconciler {
   private readonly options: ReconcilerOptions;
@@ -103,7 +105,7 @@ export class Reconciler {
   /** Whether the next pass must come soon, for a workspace that is `sleeping`. */
   private fastPollRequested = false;
   private currentPass = Promise.resolve();
-  /** The time of the last deletion of old events, in milliseconds since 1970. */
+  /** The time of the last deletion of old events and cooldowns, in milliseconds since 1970. */
   private lastPrunedAt = 0;
 
   constructor(options: ReconcilerOptions) {
@@ -234,26 +236,30 @@ export class Reconciler {
     if (hasStoppedWorkspaces || endedPrepares.length > 0) {
       await onSlotsFreed();
     }
-    await this.pruneEvents(listedAt);
+    await this.prune(listedAt);
   }
 
-  /** Deletes the old events, at most once an hour. The next pass tries again after a failure. */
-  private async pruneEvents(now: number): Promise<void> {
+  /**
+   * Deletes the old events and the cooldowns that have ended, at most once an hour. The next pass tries
+   * again after a failure.
+   */
+  private async prune(now: number): Promise<void> {
     if (now - this.lastPrunedAt < PRUNE_INTERVAL_MS) {
       return;
     }
     const cutoff = new Date(now - RECEIVED_EVENT_RETENTION_MS);
     try {
       await pruneReceivedEvents(this.options.database, cutoff);
+      await pruneExpiredCooldowns(this.options.database, new Date(now));
       this.lastPrunedAt = now;
     } catch (error) {
-      log.warn('Old events not deleted yet', {error});
+      log.warn('Old events and cooldowns not deleted yet', {error});
     }
   }
 
   /**
    * Brings the state of each workspace that should have a pod in line with that pod, and archives the
-   * jobs that failed long ago, also in `workspaces`. Returns whether any freed its slot.
+   * jobs and triages that failed long ago, also in `workspaces`. Returns whether any freed its slot.
    */
   private async updateWorkspaces(
     workspaces: Map<string, WorkspaceSnapshot>,
@@ -276,7 +282,7 @@ export class Reconciler {
         hasFreedSlot = await this.checkHealth({...workspace, state}, pod, listedAt);
       } else if (isExpiredJob(workspace, listedAt)) {
         if (await archiveFailedJob(this.options.database, workspace)) {
-          log.info('Failed job archived', {workspaceId: workspace.id});
+          log.info('Failed job archived', {workspaceId: workspace.id, kind: workspace.kind});
           workspaces.set(workspace.id, {
             ...workspace,
             state: 'archived',
@@ -503,10 +509,10 @@ function wasReplacedSince({preparedAt}: ProjectPrepares, cutoff: number): boolea
   return preparedAt !== null && preparedAt.getTime() > cutoff;
 }
 
-/** Returns whether a workspace is a job that failed so long ago that its volume can go. */
+/** Returns whether a workspace is a job or a triage that failed so long ago that its volume can go. */
 function isExpiredJob({kind, state, endedAt}: WorkspaceSnapshot, listedAt: number): boolean {
   return (
-    kind === 'job' &&
+    isAutonomousKind(kind) &&
     state === 'failed' &&
     endedAt !== null &&
     listedAt - endedAt.getTime() >= FAILED_JOB_RETENTION_MS

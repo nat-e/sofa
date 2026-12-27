@@ -1,4 +1,4 @@
-import type {Workspace, WorkspaceSyncResponse} from '@sofa/contract';
+import {isAutonomousKind, type Workspace, type WorkspaceSyncResponse} from '@sofa/contract';
 import {fetchWorkspaces, syncWorkspace} from './api.ts';
 import {CliError, PartialFailureError} from './cli-error.ts';
 import {pickWorkspace} from './picker.ts';
@@ -75,10 +75,10 @@ export async function syncAllWorkspaces(apiUrl: string, format: SyncFormat): Pro
   return output;
 }
 
-/** Returns the workspaces that can sync: all those that run, except scheduled jobs. */
+/** Returns the workspaces that can sync: all those that run, except scheduled jobs and triages. */
 async function fetchRunningWorkspaces(apiUrl: string): Promise<Workspace[]> {
   const {workspaces} = await fetchWorkspaces(apiUrl, {includeArchived: false});
-  return workspaces.filter(({kind, state}) => kind !== 'job' && state === 'running');
+  return workspaces.filter(({kind, state}) => !isAutonomousKind(kind) && state === 'running');
 }
 
 async function trySync(apiUrl: string, {id, name}: Workspace): Promise<SyncResult> {

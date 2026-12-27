@@ -57,7 +57,7 @@ export function eventRuleName({source, eventType, label}: NamedEventRule): strin
 /**
  * Locks what started a workspace, and returns it, or null if the user did. Must come before any lock of
  * the workspace: all transactions lock a project, then a schedule, then an event rule, then a workspace,
- * so that none waits for another in a circle.
+ * then its links, then cooldowns, so that none waits for another in a circle.
  */
 export async function lockTriggerOfWorkspaceTx(
   tx: Transaction,

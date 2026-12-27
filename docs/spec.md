@@ -353,7 +353,7 @@ JSON. `/v1` changes only add fields: the CLI ignores those it doesn't know, and 
 
 | Port | Routes |
 | --- | --- |
-| **Private**, through the gateway | `projects`, `projects/:name/{desk,prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,wake,sleep,messages,links}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
+| **Private**, through the gateway | `projects`, `projects/:name/{desk,prepare,pause,resume}`, `workspaces`, `workspaces/:id/{approve,dismiss,wake,sleep,messages,links}`, `schedules`, `event-rules`, `events` (my own scripts), `inbox`, `providers`, `providers/:provider` |
 | **Internal**, workspace pods with their own token | `report`, `messages`, `provider-tokens`, `git-credential`, `mcp` |
 | **Public** | `POST /webhooks/metorial` on `sofa.k-labs.io`, and previews on `<preview-domain>` |
 
@@ -361,7 +361,7 @@ A workspace's token is created when its pod starts and stops working when it sle
 
 ### CLI
 
-`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `approve`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause <project>`, `resume <project>`, `providers`, `login <provider>`, `logout <provider>`. Picking uses `fzf`.
+`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `proposals [workspace]`, `approve`, `dismiss`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause <project>`, `resume <project>`, `providers`, `login <provider>`, `logout <provider>`. Picking uses `fzf`.
 
 ## Model subscriptions
 

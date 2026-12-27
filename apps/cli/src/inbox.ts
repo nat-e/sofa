@@ -1,11 +1,5 @@
 import {type InboxItem, type InboxResponse, isAutonomousKind} from '@sofa/contract';
-import {formatTable, stripControls} from './table.ts';
-
-const MAX_DETAIL_LENGTH = 60;
-
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+import {formatAge, formatExcerpt, formatTable} from './table.ts';
 
 /** Returns a table of what needs the user, with the command that deals with each item. */
 export function formatInbox({items}: InboxResponse): string {
@@ -19,7 +13,7 @@ export function formatInbox({items}: InboxResponse): string {
       item.kind,
       item.name,
       item.project ?? '-',
-      truncate(stripControls(item.detail ?? '-')),
+      formatExcerpt(item.detail ?? '-'),
       formatAge(item.since, now),
       actionFor(item),
     ]),
@@ -48,32 +42,4 @@ function actionFor({kind, id, name, project, workspaceKind}: InboxItem): string 
       // A rule's name can be a label with spaces
       return `sofa rules resume ${id}`;
   }
-}
-
-/** Returns the start of a text that is too long, with an ellipsis. */
-function truncate(text: string): string {
-  // By code points, so as not to cut an emoji in half
-  const characters = Array.from(text);
-  return characters.length > MAX_DETAIL_LENGTH
-    ? `${characters.slice(0, MAX_DETAIL_LENGTH - 1).join('')}…`
-    : text;
-}
-
-/** Returns how long ago a time was, or its date if it is in the future. */
-function formatAge(since: string, now: number): string {
-  const age = now - Date.parse(since);
-  // The clocks of this machine and the server can differ a little
-  if (age < -MINUTE_MS) {
-    return new Date(since).toISOString().slice(0, 10);
-  }
-  if (age < MINUTE_MS) {
-    return 'just now';
-  }
-  if (age < HOUR_MS) {
-    return `${Math.floor(age / MINUTE_MS)}m ago`;
-  }
-  if (age < DAY_MS) {
-    return `${Math.floor(age / HOUR_MS)}h ago`;
-  }
-  return `${Math.floor(age / DAY_MS)}d ago`;
 }
