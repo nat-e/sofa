@@ -48,7 +48,7 @@ interface Edit {
 
 interface Answer {
   status: number;
-  /** The JSON to send. The connection is closed instead when missing. */
+  /** The JSON to send. When missing, the connection is closed instead, except for 204. */
   body?: unknown;
 }
 
@@ -79,9 +79,14 @@ beforeEach(async () => {
   requests = [];
   answers = [];
   server = createServer(async (request, response) => {
-    const body = request.method === 'GET' ? undefined : await json(request);
+    const hasBody = request.method === 'POST' || request.method === 'PUT';
+    const body = hasBody ? await json(request) : undefined;
     requests.push({method: request.method, url: request.url, body});
     const answer = answers.shift();
+    if (answer?.status === 204) {
+      response.writeHead(204).end();
+      return;
+    }
     if (answer?.body === undefined) {
       request.socket.destroy();
       return;
@@ -381,6 +386,30 @@ describe('sofa project edit', () => {
   });
 });
 
+describe('sofa project rm', () => {
+  it('deletes the project', async () => {
+    answers = [{status: 204}];
+
+    expect(await runCli(['project', 'rm', 'life'])).toBe('Removed project life');
+    expect(requests).toEqual([{method: 'DELETE', url: '/v1/projects/life'}]);
+  });
+
+  it('prints why the API refuses', async () => {
+    const message = 'Project life still has workspaces. Remove them first: taxes';
+    answers = [{status: 409, body: {error: {code: 'PROJECT_HAS_WORKSPACES', message}}}];
+
+    await expect(runCli(['project', 'rm', 'life'])).rejects.toThrow(message);
+  });
+
+  it.each(['Welcome', null])('fails when a server that is not Sofa answers %j', async body => {
+    answers = [{status: 200, body}];
+
+    await expect(runCli(['project', 'rm', 'life'])).rejects.toThrow(
+      'did not answer like a Sofa API',
+    );
+  });
+});
+
 describe('--file', () => {
   beforeEach(() => {
     terminal = {...terminal, isInteractive: false};
@@ -459,7 +488,10 @@ describe('--file', () => {
 
 it.each([
   [['project'], /^Unknown command: project\./],
-  [['project', 'rm', 'life'], /^Unknown command: project rm/],
+  [['project', 'remove', 'life'], /^Unknown command: project remove/],
+  [['project', 'rm'], /^Give the name of a project/],
+  [['project', 'rm', 'life', 'work'], /^Too many arguments: work/],
+  [['project', 'rm', 'life', '--json'], /--json/],
   [['project', 'edit'], /^Give the name/],
   [['project', 'export', 'life', 'work'], /^Too many arguments: work/],
   [['project', 'export', 'life', '--json'], /--json/],

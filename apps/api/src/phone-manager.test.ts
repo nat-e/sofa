@@ -8,7 +8,7 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {PhoneError, PhoneStartError, PhoneUnavailableError} from './phone-driver.ts';
 import {type BorrowResult, PhoneManager, type PhoneTimings} from './phone-manager.ts';
-import {createProject, setProjectPaused} from './project-store.ts';
+import {createProject, deleteProject, setProjectPaused} from './project-store.ts';
 import {createWorkspace, findWorkspace, listPendingMessages} from './workspace-store.ts';
 
 const NEVER = new AbortController().signal;
@@ -506,6 +506,36 @@ describe('a phone goes back', () => {
     await vi.waitFor(() => {
       expect(driver.leases.size).toBe(0);
     });
+  });
+
+  it('once the Mac can be reached again, although its project is deleted', async () => {
+    const id = await add('a');
+    await borrow(id);
+    driver.isDown = true;
+    await workspaces.remove(id);
+    await deleteProject(database, 'life');
+    expect(driver.leases.size).toBe(1);
+
+    driver.isDown = false;
+
+    await vi.waitFor(() => {
+      expect(driver.returned).toEqual(['lease-1']);
+    });
+  });
+
+  it('as soon as it is ready if its project was deleted while it started', async () => {
+    const start = holdStarts();
+    const id = await add('a');
+    await borrow(id);
+    await workspaces.remove(id);
+    await deleteProject(database, 'life');
+
+    start();
+
+    await vi.waitFor(() => {
+      expect(driver.returned).toEqual(['lease-1']);
+    });
+    expect(driver.phones[0]?.isClosed).toBe(true);
   });
 
   it('when it says that the Mac took it', async () => {

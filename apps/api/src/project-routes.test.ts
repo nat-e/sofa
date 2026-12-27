@@ -98,6 +98,23 @@ async function store(config: ProjectConfig): Promise<Project> {
   return ProjectSchema.parse(await response.json());
 }
 
+/** Stores a workspace of a project in this state, and returns its ID. */
+async function addWorkspace(
+  project: Project,
+  name: string,
+  state: string,
+  kind = 'task',
+): Promise<string> {
+  const {rows} = await sql.query(
+    `INSERT INTO "Workspace"
+       (id, "projectId", name, state, kind, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
+     VALUES (gen_random_uuid(), $1, $2, $3, $4, $2, now(), now(), now())
+     RETURNING id`,
+    [project.id, name, state, kind],
+  );
+  return String(rows[0].id);
+}
+
 async function read(name: string): Promise<unknown> {
   return (await request('GET', `/v1/projects/${name}`)).json();
 }
@@ -324,22 +341,117 @@ describe('DELETE /v1/projects/:name', () => {
     expect(await read('life')).toEqual(life);
   });
 
-  it.each(['queued', 'archived'])('refuses a project with a workspace that is %s', async state => {
+  it('deletes its removed workspaces with all that refers to them', async () => {
     const project = await store(WATCH_CLUB);
+    const life = await store(LIFE);
+    const triage = await addWorkspace(project, 'triage', 'archived');
+    const task = await addWorkspace(project, 'task', 'archived');
+    await addWorkspace(project, 'watch-club-desk', 'archived', 'desk');
+    await addWorkspace(life, 'taxes', 'archived');
+    await sql.query('UPDATE "Workspace" SET "proposedByWorkspaceId" = $1 WHERE id = $2', [
+      triage,
+      task,
+    ]);
     await sql.query(
-      `INSERT INTO "Workspace"
-         (id, "projectId", name, state, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
-       VALUES (gen_random_uuid(), $1, 'fix', $2, 'token', now(), now(), now())`,
-      [project.id, state],
+      `INSERT INTO "Message" (id, "workspaceId", text, "createdAt")
+       VALUES (gen_random_uuid(), $1, 'Hello', now())`,
+      [task],
+    );
+    await sql.query(
+      `INSERT INTO "WorkspaceBranch" (id, "workspaceId", repo, branch)
+       VALUES (gen_random_uuid(), $1, 'docs', 'sofa/task')`,
+      [task],
+    );
+    await sql.query(
+      `INSERT INTO "WorkspaceLink"
+         (id, "workspaceId", source, "externalId", "closedAt", "createdAt", "updatedAt")
+       VALUES (gen_random_uuid(), $1, 'sentry', '12', now(), now(), now())`,
+      [task],
+    );
+    await sql.query(
+      `WITH loan AS (
+         INSERT INTO "PhoneLoan" (id, "workspaceId", platform, "createdAt", "updatedAt")
+         VALUES (gen_random_uuid(), $1, 'ios', now(), now())
+         RETURNING id
+       )
+       INSERT INTO "PhoneLoanPort" (id, "loanId", port) SELECT gen_random_uuid(), id, 8081 FROM loan`,
+      [task],
+    );
+    await sql.query(
+      `WITH build AS (
+         INSERT INTO "Build"
+           (id, "projectId", "workspaceId", platform, cpu, repo, command, "outputGlob", "lastUsedAt",
+            "createdAt", "updatedAt")
+         VALUES (gen_random_uuid(), $1, $2, 'ios', 'arm64', 'docs', 'make', '*.app', now(), now(), now())
+         RETURNING id
+       )
+       INSERT INTO "BuildWaiter" (id, "buildId", "workspaceId", "createdAt")
+       SELECT gen_random_uuid(), id, $3, now() FROM build`,
+      [project.id, task, triage],
     );
 
-    const response = await request('DELETE', '/v1/projects/watch_club');
+    expect((await request('DELETE', '/v1/projects/watch_club')).status).toBe(204);
 
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: {code: 'PROJECT_HAS_WORKSPACES', message: 'Project watch_club has workspaces'},
-    });
-    expect(await read('watch_club')).toEqual(project);
+    expect((await sql.query('SELECT name FROM "Workspace"')).rows).toEqual([{name: 'taxes'}]);
+    const tables = ['Message', 'WorkspaceBranch', 'WorkspaceLink', 'PhoneLoanPort', 'BuildWaiter'];
+    for (const table of [...tables, 'PhoneLoan', 'Build']) {
+      expect((await sql.query(`SELECT FROM "${table}"`)).rowCount).toBe(0);
+    }
+  });
+
+  it.each(['queued', 'proposed', 'starting', 'running', 'sleeping', 'asleep', 'failed'])(
+    'refuses a project with a workspace that is %s, and keeps the removed ones',
+    async state => {
+      const project = await store(WATCH_CLUB);
+      await addWorkspace(project, 'old', 'archived');
+      await addWorkspace(project, 'fix', state);
+      await addWorkspace(project, 'desk', state, 'desk');
+
+      const response = await request('DELETE', '/v1/projects/watch_club');
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'PROJECT_HAS_WORKSPACES',
+          message: 'Project watch_club still has workspaces. Remove them first: desk, fix',
+        },
+      });
+      expect(await read('watch_club')).toEqual(project);
+      expect((await sql.query('SELECT FROM "Workspace"')).rowCount).toBe(3);
+    },
+  );
+
+  it.each([
+    ['Schedule', `name, cron) VALUES ($1, $2, now(), now(), 'Look', 'nightly', '0 9 * * *')`],
+    [
+      'EventRule',
+      `source, "eventType") VALUES ($1, $2, now(), now(), 'Look', 'sentry', 'issue.created')`,
+    ],
+  ])('locks each %s before the workspaces, like the end of a job', async (table, fields) => {
+    const project = await store(LIFE);
+    const triggerId = crypto.randomUUID();
+    await sql.query(
+      `INSERT INTO "${table}" (id, "projectId", "createdAt", "updatedAt", prompt, ${fields}`,
+      [triggerId, project.id],
+    );
+    const id = await addWorkspace(project, 'old', 'archived', 'job');
+    await sql.query('BEGIN');
+    await sql.query(`SELECT FROM "${table}" WHERE id = $1 FOR UPDATE`, [triggerId]);
+    const deletion = request('DELETE', '/v1/projects/life');
+    await expect
+      .poll(async () => {
+        const {rowCount} = await sql.query(
+          `SELECT FROM pg_locks JOIN pg_stat_activity USING (pid)
+           WHERE NOT granted AND datname = current_database()`,
+        );
+        return rowCount;
+      })
+      .toBe(1);
+
+    await sql.query('SELECT FROM "Workspace" WHERE id = $1 FOR UPDATE NOWAIT', [id]);
+    await sql.query('COMMIT');
+
+    expect((await deletion).status).toBe(204);
   });
 });
 

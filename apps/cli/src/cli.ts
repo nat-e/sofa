@@ -7,6 +7,7 @@ import {
   changeSchedulePause,
   createWorkspace,
   deleteEventRule,
+  deleteProject,
   deleteProviderLogin,
   deleteSchedule,
   dismissWorkspace,
@@ -84,6 +85,7 @@ Commands:
   project new [name] [--file <path>]   Create a project in your editor
   project edit <name> [--file <path>]  Change a project in your editor
   project export <name>                Print a project as YAML
+  project rm <name>                    Delete a project whose workspaces are all removed
   prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
@@ -495,6 +497,13 @@ async function runProjectCommand(
       const project = requireName(name, 'project');
       rejectArguments(rest);
       return formatProjectYaml(await fetchProject(await loadApiUrl(), project));
+    }
+    case 'rm': {
+      allowOptions(options);
+      const project = requireName(name, 'project');
+      rejectArguments(rest);
+      await deleteProject(await loadApiUrl(), project);
+      return `Removed project ${project}`;
     }
     default:
       throw unknownCommand(action ? `project ${action}` : 'project');
