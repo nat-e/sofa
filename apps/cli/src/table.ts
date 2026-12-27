@@ -8,8 +8,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 /**
- * Returns rows as text, with aligned columns. The first row has the titles. Control characters in
- * cells become spaces.
+ * Returns rows as text, with aligned columns. The first row has the titles. Cells have no escape
+ * sequences, and spaces for control characters.
  */
 export function formatTable(rows: string[][]): string {
   const cleanRows = rows.map(cells => cells.map(cell => stripControls(cell)));
@@ -26,9 +26,12 @@ export function formatTable(rows: string[][]): string {
     .join('\n');
 }
 
-/** Replaces control characters, which could break a line or command the terminal, with spaces. */
+/**
+ * Returns a text without escape sequences, and with spaces for the other control characters, which could
+ * break a line or command the terminal.
+ */
 export function stripControls(text: string): string {
-  return text.replaceAll(/\p{Cc}+/gu, ' ');
+  return stripVTControlCharacters(text).replaceAll(/\p{Cc}+/gu, ' ');
 }
 
 /** Returns a text of several lines without the escape sequences and characters that command terminals. */

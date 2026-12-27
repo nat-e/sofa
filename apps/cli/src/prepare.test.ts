@@ -125,7 +125,7 @@ describe('sofa prepare --wait', () => {
     const failed: Project = {...QUEUED, prepareState: 'idle', prepareError: 'Exit\u001b[31m 1'};
     serve(QUEUED, failed);
 
-    await expect(prepare('--wait')).rejects.toThrow('Prepare failed for watch_club: Exit [31m 1');
+    await expect(prepare('--wait')).rejects.toThrow('Prepare failed for watch_club: Exit 1');
 
     serve(QUEUED, failed);
     const error = await prepare('--wait', '--json').catch((reason: unknown) => reason);

@@ -127,7 +127,7 @@ it('prints no control characters', async () => {
 
   expect(lines).toHaveLength(4);
   expect(lines.join('')).not.toMatch(/\p{Cc}/u);
-  expect(lines[1]).toContain('a [2J b c');
+  expect(lines[1]).toContain('a b c');
 });
 
 it('prints JSON with --json', async () => {

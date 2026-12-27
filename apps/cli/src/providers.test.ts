@@ -559,7 +559,7 @@ describe('sofa providers', () => {
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
       "PROVIDER   STATUS       EXPIRES  DETAIL
       anthropic  ready        in 7h    -
-      openai     needs_login  in 42m   Refresh refused: HTTP 400, invalid_grant [2J
+      openai     needs_login  in 42m   Refresh refused: HTTP 400, invalid_grant
       google     expiring     expired  Refresh failed: HTTP 503"
     `);
   });

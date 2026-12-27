@@ -69,7 +69,7 @@ describe('sofa proposals', () => {
       fix-login  life     sentry:12       Fix the login                                                 1h ago
       two        life     sentry:12 (+2)  Fix the login                                                 1h ago
       none       life     -               xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…  1h ago
-      tricky     life     -               a [2Jb c                                                      1h ago
+      tricky     life     -               ab c                                                          1h ago
       old        life     -               -                                                             1h ago"
     `);
     expect(api.requests).toEqual(['GET /v1/workspaces?state=proposed']);
