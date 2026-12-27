@@ -1,9 +1,9 @@
-import type {RealAndroidState} from '@sofa/contract';
+import type {MacStatus, RealAndroidState} from '@sofa/contract';
+import type {RealPhoneProblem} from './alerts.ts';
 import {ChangeWaiters} from './change-waiters.ts';
 import type {Database} from './database.ts';
 import {describeError, log} from './log.ts';
 import {
-  type MacStatus,
   type Phone,
   type PhoneDriver,
   PhoneError,
@@ -39,14 +39,10 @@ const PHONE_SLOTS = ['ios', 'android', 'android-real'] as const;
 type PhoneSlot = (typeof PHONE_SLOTS)[number];
 
 const PHONE_NAMES: Record<PhoneSlot, string> = {
-  ios: 'iPhone',
-  android: 'Android phone',
+  'ios': 'iPhone',
+  'android': 'Android phone',
   'android-real': 'real Android phone',
 };
-
-/** The states of the real Android phone that only the user can end. */
-const REAL_PHONE_PROBLEMS = ['unplugged', 'untrusted', 'quarantined'] as const;
-type RealPhoneProblem = (typeof REAL_PHONE_PROBLEMS)[number];
 
 function slotOf({platform, real}: PhoneChoice): PhoneSlot {
   return platform === 'android' && real ? 'android-real' : platform;
@@ -634,8 +630,8 @@ export class PhoneManager {
       return;
     }
     this.lastRealAndroidState = realAndroid;
-    const problem = REAL_PHONE_PROBLEMS.find(candidate => candidate === realAndroid);
-    if (problem === undefined) {
+    const problem = toRealPhoneProblem(realAndroid);
+    if (problem === null) {
       // It is most likely free again before the call stops waiting
       this.realPhoneProblem = null;
       return;
@@ -739,6 +735,21 @@ export class PhoneManager {
       }
       return host;
     };
+  }
+}
+
+/** Returns the problem that a state of the real phone is, or null if it needs nothing of the user. */
+function toRealPhoneProblem(state: RealAndroidState | undefined): RealPhoneProblem | null {
+  switch (state) {
+    case 'unplugged':
+    case 'untrusted':
+    case 'quarantined':
+      return state;
+    case 'ready':
+    case 'leased':
+    case 'reclaiming':
+    case undefined:
+      return null;
   }
 }
 

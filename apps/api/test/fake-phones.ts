@@ -1,6 +1,5 @@
-import type {MacCpu, MacState, RealAndroidState} from '@sofa/contract';
+import type {MacCpu, MacState, MacStatus, RealAndroidState} from '@sofa/contract';
 import {
-  type MacStatus,
   type Phone,
   type PhoneDriver,
   type PhoneLease,

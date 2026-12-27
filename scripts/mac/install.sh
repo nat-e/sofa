@@ -70,6 +70,9 @@ simlock --local config set capabilities '{"agent-device":{"enabled":true},"tunne
 # Only `simlock device add` registers a phone, or the apps of any phone that charges here could be deleted
 simlock --local config set devices.autoEnroll false
 simlock --local config set android.networkDevices false
+# Simlock forgets a phone after this many failed cleanups. These take about 8 hours, but the default only
+# 3.5 minutes, which is too short for the alert of Sofa
+simlock --local config set warmPool.quarantine.maxRetries 100
 # Real phones do not count
 simlock --local config set capacity \
   '{"strategy":"fixed","config":{"maxRunning":2,"ios":{"maxRunning":1},"android":{"maxRunning":1}}}'

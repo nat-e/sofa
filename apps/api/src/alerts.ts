@@ -1,9 +1,13 @@
+import type {RealAndroidState} from '@sofa/contract';
 import {describeError, log} from './log.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
 /** The most alerts to send at the same time. More are dropped. */
 const MAX_IN_FLIGHT = 32;
+
+/** The states of the real Android phone that only the user can end. */
+export type RealPhoneProblem = Extract<RealAndroidState, 'unplugged' | 'untrusted' | 'quarantined'>;
 
 /**
  * Something the user should know about on their phone. It only has names, as others can read what
@@ -24,7 +28,7 @@ export type Alert =
   // Has no item in the inbox: `sofa status` shows it
   | {kind: 'mac_away'}
   // Has no item in the inbox either, for the same reason
-  | {kind: 'real_phone_unavailable'; state: 'unplugged' | 'untrusted' | 'quarantined'}
+  | {kind: 'real_phone_unavailable'; state: RealPhoneProblem}
   | {kind: 'prepare_failed'; projectName: string}
   | {kind: 'schedule_paused'; scheduleName: string; projectName: string}
   | {kind: 'rule_paused'; ruleName: string; projectName: string};
@@ -56,11 +60,11 @@ const STYLES: Record<Alert['kind'], AlertStyle> = {
 };
 
 /** The problems of the real Android phone, in words. */
-const REAL_PHONE_PROBLEMS = {
+const REAL_PHONE_PROBLEM_LABELS: Record<RealPhoneProblem, string> = {
   unplugged: 'unplugged',
   untrusted: 'needs USB debugging approval',
   quarantined: 'quarantined after cleanup failed',
-} as const;
+};
 
 /** The `ntfy` topic that alerts go to. Whoever knows its URL can read them. */
 interface NtfyTopic {
@@ -206,7 +210,7 @@ function subjectOf(alert: Alert): string {
     case 'mac_away':
       return 'A workspace waits for a phone or a build';
     case 'real_phone_unavailable':
-      return `A workspace waits for the real Android phone (${REAL_PHONE_PROBLEMS[alert.state]})`;
+      return `A workspace waits for the real Android phone (${REAL_PHONE_PROBLEM_LABELS[alert.state]})`;
     case 'prepare_failed':
       return stripControls(alert.projectName);
     case 'schedule_paused':

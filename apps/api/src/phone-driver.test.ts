@@ -124,6 +124,9 @@ describe('the state of the Mac', () => {
 
   it.each([
     [{state: 'ready'}, 'ready'],
+    [{state: 'ready', presence: {present: true}}, 'ready'],
+    [{state: 'ready', presence: {present: false, reason: 'not-present'}}, 'unplugged'],
+    [{state: 'ready', presence: {present: false, reason: 'untrusted'}}, 'untrusted'],
     [{state: 'leased'}, 'leased'],
     [{state: 'reclaiming'}, 'reclaiming'],
     [{state: 'quarantined'}, 'quarantined'],

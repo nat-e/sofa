@@ -251,19 +251,21 @@ export const RealAndroidStateSchema = z.enum([
 /** The state of the real Android phone of the Mac. */
 export type RealAndroidState = z.infer<typeof RealAndroidStateSchema>;
 
+const MacStatusSchema = z.object({
+  state: MacStateSchema,
+  /** The state of the real Android phone. Missing if the Mac is not connected or has none. */
+  realAndroid: RealAndroidStateSchema.optional(),
+});
+/** The state of the Mac that lends phones, and of its real Android phone. */
+export type MacStatus = z.infer<typeof MacStatusSchema>;
+
 /** The body of `GET /v1/status`. */
 export const StatusResponseSchema = z.object({
   version: z.string(),
   minCliVersion: z.string(),
   database: z.literal('ok'),
   /** The Mac that lends phones. Missing if Sofa has no phones, or is older than them. */
-  mac: z
-    .object({
-      state: MacStateSchema,
-      /** The real Android phone. Missing if the Mac is not connected or has none. */
-      realAndroid: RealAndroidStateSchema.optional(),
-    })
-    .optional(),
+  mac: MacStatusSchema.optional(),
 });
 /** The control plane's version and database state. */
 export type StatusResponse = z.infer<typeof StatusResponseSchema>;

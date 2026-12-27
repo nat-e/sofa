@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {
   MacCpu,
-  MacState,
+  MacStatus,
   PhonePlatform,
   RealAndroidState,
   ScrollDirection,
@@ -215,13 +215,6 @@ export interface PhoneRequest {
   onStarting: () => void;
 }
 
-/** The state of the Mac that lends phones, and of its real Android phone. */
-export interface MacStatus {
-  state: MacState;
-  /** The state of the real Android phone. Missing if the Mac is not connected or has none. */
-  realAndroid?: RealAndroidState;
-}
-
 /** A phone that Simlock has lent to Sofa. */
 export interface PhoneLease {
   leaseId: string;
@@ -283,6 +276,8 @@ const DeviceSchema = z.object({
   state: z.string(),
   /** The reason that a real phone is `absent`. */
   absentReason: z.string().optional(),
+  /** Whether a real phone was there at the last look, which `state` follows up to a minute later. */
+  presence: z.object({present: z.boolean(), reason: z.string().optional()}).optional(),
   spec: z.object({platform: z.string()}),
 });
 type Device = z.infer<typeof DeviceSchema>;
@@ -431,18 +426,24 @@ function toStartError(error: unknown): unknown {
 }
 
 /** Returns the state of a real phone, or undefined if this version of Sofa does not know it. */
-function toRealAndroidState({state, absentReason}: Device): RealAndroidState | undefined {
+function toRealAndroidState({state, absentReason, presence}: Device): RealAndroidState | undefined {
   switch (state) {
     case 'ready':
+      return presence?.present === false ? toAbsentState(presence.reason) : 'ready';
     case 'leased':
     case 'reclaiming':
     case 'quarantined':
       return state;
     case 'absent':
-      return absentReason === 'untrusted' ? 'untrusted' : 'unplugged';
+      return toAbsentState(absentReason);
     default:
       return undefined;
   }
+}
+
+/** Returns the state of a real phone that is absent for this reason. */
+function toAbsentState(reason: string | undefined): RealAndroidState {
+  return reason === 'untrusted' ? 'untrusted' : 'unplugged';
 }
 
 /** Returns the path of a lease, whose ID comes from Simlock. */
