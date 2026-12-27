@@ -1,6 +1,6 @@
 # Sofa
 
-Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tailscale. `docs/spec.md` describes the product, `docs/specs` each change.
+Runs coding agents in workspaces on klabs, and lets the Mac reach them over Tailscale. The specs are in Linear, in the workspace Kotor: the document "Sofa: design" of the project Sofa describes the product, and a document "Spec: <title>" on each ticket its change.
 
 - `packages/contract`: what the API, the CLI and workspaces' pods share, as Zod schemas and constants, the YAML formats of projects, schedules and event rules, and the definitions of the private tools in `workspace-tools.ts` and `phone-tools.ts`. Imports nothing from Node, HTTP or Prisma. `oauth.ts` has the OAuth clients of the model subscriptions
 - `apps/api`: the control plane. Its public, private and internal listeners each serve their own routes: only the private one serves `/v1/*`, and the public one is also the proxy of previews
@@ -77,6 +77,7 @@ Outside a cluster, the API runs but workspaces fail to start.
 
 ## Rules
 
+- Never add a spec to this repo, nor the address of a server: write specs as documents on their Linear tickets
 - Load the `software-design` and `typescript` skills before writing code
 - Node runs the API's TypeScript as is: import files with their `.ts` extension, and only use syntax Node can strip, so no enums or parameter properties
 - To change the database, edit `apps/api/src/prisma/contract.prisma`, then in `apps/api` run `pnpm contract` and `pnpm prisma migration plan --from <last migration> --name <change>`. Review the SQL it prints, and commit everything it writes
