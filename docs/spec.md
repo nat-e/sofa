@@ -256,6 +256,7 @@ erDiagram
 - `direct` access lets a desk commit to the default branch: a life project's notes.
 - The Metorial tokens are not in the project's secret, which its pods can read: they are in `Secret/sofa-metorial`, in the namespace `sofa`, which only `sofa-api` gets.
 - **Editing:** `sofa project edit` opens the project as YAML in my editor, checks it, then saves it to these tables in one transaction. A change applies when a workspace next starts.
+- **Deleting:** `sofa project rm` deletes a project once all its workspaces are removed, with the history of these: their names, prompts and messages.
 - **No history of changes.** The nightly database backup covers mistakes, and `sofa project export` gives a file to keep in Git.
 
 **Workspaces** (phase 1, then the phases shown)
@@ -361,7 +362,7 @@ A workspace's token is created when its pod starts and stops working when it sle
 
 ### CLI
 
-`sofa projects`, `project {new,edit,export}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `proposals [workspace]`, `approve`, `dismiss`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause <project>`, `resume <project>`, `providers`, `login <provider>`, `logout <provider>`. Picking uses `fzf`.
+`sofa projects`, `project {new,edit,export,rm}`, `new <project> [brief]`, `desk <project>`, `ls [--tsv]`, `attach`, `sleep`, `wake`, `rm`, `sync`, `inbox`, `proposals [workspace]`, `approve`, `dismiss`, `schedules`, `rules`, `prepare <project>`, `urls`, `status`, `pause <project>`, `resume <project>`, `providers`, `login <provider>`, `logout <provider>`. Picking uses `fzf`.
 
 ## Model subscriptions
 

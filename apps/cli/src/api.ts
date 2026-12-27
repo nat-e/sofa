@@ -45,7 +45,7 @@ import {
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
-import type {z} from 'zod';
+import {z} from 'zod';
 import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -121,6 +121,15 @@ export function replaceProject(
   config: ProjectConfig,
 ): Promise<Project> {
   return request(ProjectSchema, 'PUT', resourceUrl(apiUrl, 'projects', name), {body: config});
+}
+
+/**
+ * Deletes the project called `name`, with the history of its removed workspaces.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export async function deleteProject(apiUrl: string, name: string): Promise<void> {
+  await request(z.null(), 'DELETE', resourceUrl(apiUrl, 'projects', name));
 }
 
 /**
@@ -546,7 +555,7 @@ async function request<Schema extends z.ZodType>(
   return result.data;
 }
 
-/** Sends a request and reads its answer, which is undefined unless it is JSON. */
+/** Sends a request and reads its answer: null for 204 No Content, or undefined if it is not JSON. */
 async function send(
   url: string,
   init: RequestInit,
@@ -560,6 +569,9 @@ async function send(
     throw new CliError(`Cannot reach ${url}. Check that Tailscale is connected`, {cause: error});
   }
 
+  if (response.status === 204) {
+    return {response, answer: null};
+  }
   try {
     return {response, answer: JSON.parse(text)};
   } catch {
