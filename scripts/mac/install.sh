@@ -67,6 +67,10 @@ npm install --global --ignore-scripts \
   "simlock@$(version_of simlock)" "agent-device@$(version_of agent-device)"
 simlock --local config set update.check false
 simlock --local config set capabilities '{"agent-device":{"enabled":true},"tunnel":{"enabled":true}}'
+# Only `simlock device add` registers a phone, or the apps of any phone that charges here could be deleted
+simlock --local config set devices.autoEnroll false
+simlock --local config set android.networkDevices false
+# Real phones do not count
 simlock --local config set capacity \
   '{"strategy":"fixed","config":{"maxRunning":2,"ios":{"maxRunning":1},"android":{"maxRunning":1}}}'
 has_token() {

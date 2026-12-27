@@ -1,6 +1,6 @@
 {
   "http": { "host": "0.0.0.0", "port": 4700 },
-  "lease": { "maxPerRequester": { "ios": 1, "android": 1 } },
+  "lease": { "maxPerRequester": { "ios": 1, "android": 2 } },
   "gateway": { "leaseRequestTimeoutMs": 900000 },
   "capabilities": {
     "agent-device": { "enabled": true },
