@@ -4,7 +4,13 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {type AddressInfo, connect, createServer, type LookupFunction, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {MacCpu, MacState, PhonePlatform, ScrollDirection} from '@sofa/contract';
+import type {
+  MacCpu,
+  MacState,
+  PhonePlatform,
+  RealAndroidState,
+  ScrollDirection,
+} from '@sofa/contract';
 import {
   type AgentDeviceClient,
   createAgentDeviceClient,
@@ -21,6 +27,8 @@ const IPHONE_MODEL = 'iPhone 17';
 const LEASE_TTL_MS = 15 * 60_000;
 /** The time that Simlock has to answer, besides the time that a request asks it to wait. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** The longest time for a command on the Mac, which a signal mostly ends earlier. */
+const COMMAND_TIMEOUT_MS = 60_000;
 /** The seconds that a request waits for a phone that starts. */
 const START_POLL_SECONDS = 20;
 
@@ -34,6 +42,11 @@ const WAIT_SLICE_MS = 5_000;
 const MAX_ANR_ANSWERS = 3;
 /** The size of a picture of an Android phone, whose pixels are smaller than those of an iPhone's. */
 const ANDROID_PICTURE_SCALE = 0.4;
+/** The processors of real Android phones, by the name that Android has for them. */
+const CPU_OF_ABI = new Map<string, MacCpu>([
+  ['arm64-v8a', 'arm64'],
+  ['x86_64', 'x86_64'],
+]);
 /** The part of a list, on each side of its middle, that a finger moves over to scroll it. */
 const SCROLL_REACH = 0.3;
 
@@ -75,9 +88,21 @@ export class PhoneUnavailableError extends Error {
   override readonly name = 'PhoneUnavailableError';
 }
 
+interface PhoneStartErrorOptions extends ErrorOptions {
+  /** Whether another try can succeed, as it can by default. */
+  retryable?: boolean;
+}
+
 /** An error thrown when the Mac could not start a phone. */
 export class PhoneStartError extends Error {
   override readonly name = 'PhoneStartError';
+  /** Whether another try can succeed. */
+  readonly retryable: boolean;
+
+  constructor(message: string, {retryable = true, ...options}: PhoneStartErrorOptions = {}) {
+    super(message, options);
+    this.retryable = retryable;
+  }
 }
 
 /** The reasons why a phone did not do what it was asked. */
@@ -153,7 +178,7 @@ export interface Phone {
   /** Simlock's ID for the loan. */
   readonly leaseId: string;
   readonly cpu: MacCpu;
-  /** The model and the version of its system, such as `iPhone 17, iOS 26.2`. */
+  /** The model and the version of its system, such as `iPhone 17, iOS 26.2`, and whether it is real. */
   readonly description: string;
   /** Makes `localhost` on the phone reach these ports of the workspace, and no others. */
   setPorts(ports: readonly number[], signal?: AbortSignal): Promise<void>;
@@ -180,12 +205,21 @@ export interface Phone {
 export interface PhoneRequest {
   loanId: string;
   platform: PhonePlatform;
+  /** Whether to lend the real phone of the Mac, and not start a simulator or an emulator. */
+  real: boolean;
   /** Whether an iPhone has every service of iOS. */
   full: boolean;
   /** Returns the address of the workspace's pod, or null while it has none. */
   findHost: () => Promise<string | null>;
   /** The callback invoked once a Mac has taken the request. */
   onStarting: () => void;
+}
+
+/** The state of the Mac that lends phones, and of its real Android phone. */
+export interface MacStatus {
+  state: MacState;
+  /** The state of the real Android phone. Missing if the Mac is not connected or has none. */
+  realAndroid?: RealAndroidState;
 }
 
 /** A phone that Simlock has lent to Sofa. */
@@ -197,8 +231,8 @@ export interface PhoneLease {
 
 /** The way to the phones of a Mac. Its methods throw a `PhoneUnavailableError` if it cannot be reached. */
 export interface PhoneDriver {
-  /** Returns whether a Mac is connected. Never rejects. */
-  getMacState(): Promise<MacState>;
+  /** Returns whether a Mac is connected, and how its real Android phone is. Never rejects. */
+  getMacStatus(): Promise<MacStatus>;
   /**
    * Starts a clean phone for a loan, or takes over the one that an earlier call started for it. Aborting
    * it does not always stop the phone, which `listLeases` then has once it is ready.
@@ -211,7 +245,7 @@ export interface PhoneDriver {
   listLeases(): Promise<PhoneLease[]>;
   /** Makes a loan last longer. Returns false if Simlock has ended it. */
   renewLease(leaseId: string): Promise<boolean>;
-  /** Gives a phone back, which deletes all that is on it. Does nothing if that was done before. */
+  /** Gives a phone back, which deletes it, or the apps installed on a real one. Does nothing if that was done before. */
   returnPhone(leaseId: string): Promise<void>;
   /** Closes all connections, but returns no phone. */
   close(): Promise<void>;
@@ -243,12 +277,25 @@ const LeaseRequestSchema = z.object({
   }),
 });
 
+const DeviceSchema = z.object({
+  /** Whether it is a real phone. */
+  physical: z.boolean(),
+  state: z.string(),
+  /** The reason that a real phone is `absent`. */
+  absentReason: z.string().optional(),
+  spec: z.object({platform: z.string()}),
+});
+type Device = z.infer<typeof DeviceSchema>;
+
 const StatusSchema = z.object({
   workers: z.array(
     z.object({
       id: z.string(),
       connection: z.string(),
+      /** Whether it takes no new requests. */
+      drained: z.boolean().optional(),
       host: z.object({arch: z.string()}).optional(),
+      devices: z.array(DeviceSchema).optional(),
     }),
   ),
 });
@@ -294,6 +341,21 @@ class SimlockApi {
   ): Promise<z.infer<Schema>> {
     const text = await this.sendForText(method, path, request);
     return schema.parse(JSON.parse(text));
+  }
+
+  /** Runs `simctl` or `adb` for the phone of a lease on the Mac. Throws the errors of `send`. */
+  async execute(
+    leaseId: string,
+    tool: 'simctl' | 'adb',
+    args: readonly string[],
+    signal: AbortSignal,
+  ): Promise<CommandResult> {
+    const text = await this.sendForText('POST', `${leasePath(leaseId)}/exec`, {
+      body: {tool, args},
+      signal,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    });
+    return parseCommandEvents(text);
   }
 
   /** Sends a request like `send`, and returns the text of the answer. */
@@ -366,6 +428,21 @@ function toStartError(error: unknown): unknown {
     return new PhoneStartError(driverError.message, {cause: error});
   }
   return driverError;
+}
+
+/** Returns the state of a real phone, or undefined if this version of Sofa does not know it. */
+function toRealAndroidState({state, absentReason}: Device): RealAndroidState | undefined {
+  switch (state) {
+    case 'ready':
+    case 'leased':
+    case 'reclaiming':
+    case 'quarantined':
+      return state;
+    case 'absent':
+      return absentReason === 'untrusted' ? 'untrusted' : 'unplugged';
+    default:
+      return undefined;
+  }
 }
 
 /** Returns the path of a lease, whose ID comes from Simlock. */
@@ -760,6 +837,7 @@ interface SimlockPhoneOptions {
   lease: Lease;
   loanId: string;
   platform: PhonePlatform;
+  real: boolean;
   cpu: MacCpu;
   /** The key that only works for this phone. */
   secret: string;
@@ -789,12 +867,13 @@ class SimlockPhone implements Phone {
   private viewport?: {width: number; height: number};
 
   private constructor(options: SimlockPhoneOptions, client: AgentDeviceClient) {
-    const {lease, cpu, platform} = options;
+    const {lease, cpu, platform, real} = options;
+    const system = platform === 'ios' ? 'iOS' : 'Android API';
     this.options = options;
     this.client = client;
     this.leaseId = lease.id;
     this.cpu = cpu;
-    this.description = `${lease.device}, ${platform === 'ios' ? 'iOS' : 'Android API'} ${lease.os}`;
+    this.description = `${lease.device}, ${system} ${lease.os}${real ? ', real phone' : ''}`;
   }
 
   /** Returns a phone that agent-device can use. */
@@ -817,8 +896,11 @@ class SimlockPhone implements Phone {
   }
 
   async install(path: string, signal: AbortSignal): Promise<void> {
-    // -r replaces the app, and -t takes builds that are only for tests
-    const args = this.isIphone ? ['install', path] : ['install', '-r', '-t', path];
+    // -r replaces the app, and -t takes builds that are only for tests. Simlock only uninstalls the apps of
+    // the current user, so a real phone must not get them in its other profiles, such as Secure Folder
+    const args = this.isIphone
+      ? ['install', path]
+      : ['install', '-r', '-t', ...(this.options.real ? ['--user', 'current'] : []), path];
     const {exitCode, stdout, stderr} = await this.execute(args, signal);
     if (exitCode === 0) {
       return;
@@ -826,6 +908,12 @@ class SimlockPhone implements Phone {
     const output = `${stdout}\n${stderr}`;
     if (output.includes('No such file or directory')) {
       throw new PhoneError('BUILD_NOT_FOUND', 'The Mac does not have this build');
+    }
+    if (output.includes('INSTALL_FAILED_NO_MATCHING_ABIS')) {
+      throw new PhoneError(
+        'PHONE_FAILED',
+        `This APK has no ${this.cpu} native code for this phone.`,
+      );
     }
     throw new PhoneError('PHONE_FAILED', `The app was not installed:\n${output.trim()}`);
   }
@@ -984,18 +1072,12 @@ class SimlockPhone implements Phone {
 
   /** Runs `simctl` or `adb` for this phone on the Mac, with the key that borrows phones. */
   private async execute(args: string[], signal: AbortSignal): Promise<CommandResult> {
-    let text: string;
+    const tool = this.isIphone ? 'simctl' : 'adb';
     try {
-      text = await this.options.api.sendForText('POST', `${leasePath(this.leaseId)}/exec`, {
-        body: {tool: this.isIphone ? 'simctl' : 'adb', args},
-        signal,
-        // The signal ends it
-        timeoutMs: 60_000,
-      });
+      return await this.options.api.execute(this.leaseId, tool, args, signal);
     } catch (error) {
       throw toPhoneError(error, signal);
     }
-    return parseCommandEvents(text);
   }
 
   /** Waits for a text on the screen. Returns whether it showed in time. */
@@ -1505,25 +1587,39 @@ class SimlockDriver implements PhoneDriver {
     this.proxy = new LoopbackProxy(url);
   }
 
-  async getMacState(): Promise<MacState> {
+  async getMacStatus(): Promise<MacStatus> {
+    let status: z.infer<typeof StatusSchema>;
     try {
-      const {workers} = await this.api.send(StatusSchema, 'GET', '/v1/status', {timeoutMs: 3_000});
-      const isConnected = workers.some(({connection}) => connection === 'connected');
-      return isConnected ? 'connected' : 'disconnected';
+      status = await this.api.send(StatusSchema, 'GET', '/v1/status', {timeoutMs: 3_000});
     } catch (error) {
       log.warn('Simlock has no status', {...describeError(error)});
-      return 'unknown';
+      return {state: 'unknown'};
     }
+    const macs = status.workers.filter(({connection}) => connection === 'connected');
+    if (macs.length === 0) {
+      return {state: 'disconnected'};
+    }
+    const phone = macs
+      .flatMap(({drained, devices = []}) => (drained ? [] : devices))
+      // Simlock keeps the record of a phone that is no longer registered for a while
+      .find(
+        ({physical, state, spec}) => physical && spec.platform === 'android' && state !== 'deleted',
+      );
+    const realAndroid = phone && toRealAndroidState(phone);
+    return {state: 'connected', ...(realAndroid === undefined ? {} : {realAndroid})};
   }
 
   async startPhone(request: PhoneRequest, signal: AbortSignal): Promise<Phone> {
-    const {loanId, platform, findHost} = request;
+    const {loanId, platform, real, findHost} = request;
     let leaseId: string | undefined;
     let folder: string | undefined;
     try {
       // Sofa may have restarted while it waited for this phone
       const started = (await this.listLeases()).find(lease => lease.loanId === loanId);
       leaseId = started?.leaseId ?? (await this.requestLease(request, signal));
+      if (real) {
+        await this.wakeScreen(leaseId, signal);
+      }
       const [{lease}, {secret}] = await Promise.all([
         this.api.send(z.object({lease: LeaseSchema}), 'GET', leasePath(leaseId), {signal}),
         this.api.send(z.object({secret: z.string()}), 'POST', `${leasePath(leaseId)}/handovers`, {
@@ -1538,7 +1634,8 @@ class SimlockDriver implements PhoneDriver {
           lease,
           loanId,
           platform,
-          cpu: await this.findCpu(lease),
+          real,
+          cpu: real ? await this.readPhoneCpu(leaseId, signal) : await this.findMacCpu(lease),
           secret,
           folder,
           findHost,
@@ -1555,7 +1652,8 @@ class SimlockDriver implements PhoneDriver {
         });
       }
       signal.throwIfAborted();
-      throw toStartError(error);
+      const isUnregistered = error instanceof SimlockError && error.code === 'UNKNOWN_MODEL';
+      throw real && isUnregistered ? await this.explainUnregistered(error) : toStartError(error);
     }
   }
 
@@ -1596,7 +1694,7 @@ class SimlockDriver implements PhoneDriver {
 
   /** Asks Simlock for a clean phone, and returns the ID of its lease once it has started. */
   private async requestLease(
-    {loanId, platform, full, onStarting}: PhoneRequest,
+    {loanId, platform, real, full, onStarting}: PhoneRequest,
     signal: AbortSignal,
   ): Promise<string> {
     let {request} = await this.api.send(LeaseRequestSchema, 'POST', '/v1/lease-requests', {
@@ -1606,6 +1704,9 @@ class SimlockDriver implements PhoneDriver {
         runId: loanId,
         ttlMs: LEASE_TTL_MS,
         ...(platform === 'ios' ? {device: IPHONE_MODEL, mode: full ? 'full' : 'slim'} : {}),
+        // Simlock allows one request in line for each platform, so one for a phone that is unplugged would
+        // keep all workspaces from the emulator
+        ...(real ? {physical: true, noWait: true} : {}),
       },
       signal,
     });
@@ -1634,8 +1735,52 @@ class SimlockDriver implements PhoneDriver {
     return request.lease.id;
   }
 
-  /** Returns the processor of the Mac that lends a phone. */
-  private async findCpu({workerId}: Lease): Promise<MacCpu> {
+  /**
+   * Returns the error for a Mac that knows no real Android phone. Another try only makes sense if the Mac is
+   * away, as Simlock may then not know its phones.
+   */
+  private async explainUnregistered(cause: SimlockError): Promise<Error> {
+    const {state} = await this.getMacStatus();
+    return state === 'connected'
+      ? new PhoneStartError('No real Android phone is registered on the Mac.', {
+          cause,
+          retryable: false,
+        })
+      : new PhoneUnavailableError('The Mac with the real Android phone is away', {cause});
+  }
+
+  /** Turns the screen of a real phone on, as a dark one has no elements. It is lent even if that fails. */
+  private async wakeScreen(leaseId: string, signal: AbortSignal): Promise<void> {
+    try {
+      const args = ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'];
+      await this.api.execute(leaseId, 'adb', args, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      log.warn('Screen of a real phone not turned on', {leaseId, ...describeError(error)});
+    }
+  }
+
+  /**
+   * Returns the processor of a real Android phone, which is not that of its Mac.
+   *
+   * @throws {PhoneStartError} If the phone does not say, or no build can be for it.
+   */
+  private async readPhoneCpu(leaseId: string, signal: AbortSignal): Promise<MacCpu> {
+    const args = ['shell', 'getprop', 'ro.product.cpu.abi'];
+    const {exitCode, stdout} = await this.api.execute(leaseId, 'adb', args, signal);
+    if (exitCode !== 0) {
+      throw new PhoneStartError('The real Android phone does not tell its processor');
+    }
+    const abi = stdout.trim();
+    const cpu = CPU_OF_ABI.get(abi);
+    if (cpu === undefined) {
+      throw new PhoneStartError(`No build can be for the processor of the phone, ${abi}`);
+    }
+    return cpu;
+  }
+
+  /** Returns the processor of the Mac that lends a phone, which its simulators and emulators share. */
+  private async findMacCpu({workerId}: Lease): Promise<MacCpu> {
     const {workers} = await this.api.send(StatusSchema, 'GET', '/v1/status');
     const arch = workers.find(({id}) => id === workerId)?.host?.arch;
     // Simlock uses the names of Node

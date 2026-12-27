@@ -86,7 +86,7 @@ export function createPrivateApp({
       version,
       minCliVersion: MIN_CLI_VERSION,
       database: 'ok',
-      ...(phones ? {mac: {state: await phones.getMacState()}} : {}),
+      ...(phones ? {mac: await phones.getMacStatus()} : {}),
     };
     return c.json(status);
   });

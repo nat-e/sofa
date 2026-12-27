@@ -3,7 +3,7 @@ import {
   isAutonomousKind,
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
-  type PhonePlatform,
+  type RealAndroidState,
   type ToolDefinition,
   type WorkspaceKind,
 } from '@sofa/contract';
@@ -11,7 +11,8 @@ import type {z} from 'zod';
 import type {BuildManager, BuildStatus} from './build-manager.ts';
 import {isOpenBuild} from './build-store.ts';
 import {type Phone, PhoneError} from './phone-driver.ts';
-import type {BorrowResult, PhoneManager} from './phone-manager.ts';
+import type {BorrowResult, PhoneManager, PlaceInLine} from './phone-manager.ts';
+import type {PhoneChoice} from './phone-store.ts';
 import type {PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {type Answer, answerCall} from './tool-answers.ts';
@@ -58,14 +59,12 @@ export function registerPhoneTools(
   }
 
   /** Registers a tool that uses a phone which the workspace has borrowed. */
-  function registerUse<Input extends z.ZodType<{platform: PhonePlatform}>>(
+  function registerUse<Input extends z.ZodType<PhoneChoice>>(
     definition: ToolDefinition<Input>,
     use: (phone: Phone, value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
   ): void {
     register(definition, (value, caller) =>
-      requirePhones().usePhone(caller.workspaceId, value.platform, phone =>
-        use(phone, value, caller),
-      ),
+      requirePhones().usePhone(caller.workspaceId, value, phone => use(phone, value, caller)),
     );
   }
 
@@ -74,13 +73,13 @@ export function registerPhoneTools(
     return {text: formatBorrowed(result, kind)};
   });
 
-  register(PHONE_TOOLS.phoneReturn, async ({platform}, {workspaceId}) => {
-    const wasOpen = await requirePhones().giveBack(workspaceId, platform);
+  register(PHONE_TOOLS.phoneReturn, async (choice, {workspaceId}) => {
+    const wasOpen = await requirePhones().giveBack(workspaceId, choice);
     return {text: wasOpen ? 'Returned the phone.' : 'There was no phone to return.'};
   });
 
-  registerUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, build}, caller) => {
-    const path = await builds.findApp(caller, build, {platform, cpu: phone.cpu});
+  registerUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, real, build}, caller) => {
+    const path = await builds.findApp(caller, build, {platform, real, cpu: phone.cpu});
     try {
       await phone.install(path, caller.signal);
     } catch (error) {
@@ -140,6 +139,31 @@ function refusalCode(error: unknown): string | null {
   return error instanceof PhoneError || error instanceof WorkspaceRefusalError ? error.code : null;
 }
 
+/** The states of the real Android phone that explain a wait. In the others, another workspace has it. */
+const REAL_ANDROID_WAITS = new Map<RealAndroidState, string>([
+  ['unplugged', 'The real Android phone is not plugged in.'],
+  ['untrusted', 'The real Android phone needs USB debugging approval on its screen.'],
+  ['reclaiming', 'The real Android phone is cleaning up after the last workspace.'],
+  [
+    'quarantined',
+    'The real Android phone could not finish cleaning up and needs attention on the Mac.',
+  ],
+]);
+
+/** Returns why a workspace still waits for a phone. */
+function explainWait({isStarting, isMacAway, realAndroidState}: PlaceInLine): string {
+  if (isMacAway) {
+    return 'No Mac is connected to lend a phone.';
+  }
+  const realAndroidWait = realAndroidState && REAL_ANDROID_WAITS.get(realAndroidState);
+  if (realAndroidWait !== undefined) {
+    return realAndroidWait;
+  }
+  return isStarting
+    ? 'The phone is starting, which can take a few minutes.'
+    : 'Other workspaces have the phones.';
+}
+
 /** Returns the answer to a workspace of this kind that asked for a phone. */
 function formatBorrowed(result: BorrowResult, kind: WorkspaceKind): string {
   if (result.state === 'ready') {
@@ -159,14 +183,9 @@ function formatBorrowed(result: BorrowResult, kind: WorkspaceKind): string {
     ].join('\n');
   }
 
-  const {position, isStarting, isMacAway} = result;
-  const status = isMacAway
-    ? 'No Mac is connected to lend a phone.'
-    : isStarting
-      ? 'The phone is starting, which can take a few minutes.'
-      : 'Other workspaces have the phones.';
+  const {position} = result;
   return [
-    `${status} You are number ${position} in line, and keep that place.`,
+    `${explainWait(result)} You are number ${position} in line, and keep that place.`,
     isAutonomousKind(kind)
       ? 'Ask again to go on waiting.'
       : 'You get a message once the phone is ready, so you can do something else or end your turn.',

@@ -57,6 +57,7 @@ async function start(
     {
       loanId: LOAN_ID,
       platform: 'ios',
+      real: false,
       full: false,
       findHost: async () => '127.0.0.1',
       onStarting: () => undefined,
@@ -68,6 +69,18 @@ async function start(
     phone.close();
   });
   return phone;
+}
+
+/** Returns the real Android phone as the status of Simlock has it. */
+function realAndroid(fields: object = {}): Record<string, unknown> {
+  return {physical: true, state: 'ready', spec: {physical: true, platform: 'android'}, ...fields};
+}
+
+/** Lends the real Android phone from now on, whose processor has this name. */
+function lendRealAndroid(abi = 'arm64-v8a'): void {
+  simlock.model = {device: 'SM-S901B', os: '35'};
+  simlock.devices = [realAndroid()];
+  simlock.execute = args => (args.includes('ro.product.cpu.abi') ? {stdout: `${abi}\r\n`} : {});
 }
 
 /** Returns the requests of a kind that Simlock got, such as `POST /v1/lease-requests`. */
@@ -98,14 +111,34 @@ it('uses the same agent-device as the Mac', () => {
 
 describe('the state of the Mac', () => {
   it('is that of the connection of a worker', async () => {
-    expect(await driver.getMacState()).toBe('connected');
+    expect(await driver.getMacStatus()).toEqual({state: 'connected'});
     simlock.isMacConnected = false;
-    expect(await driver.getMacState()).toBe('disconnected');
+    simlock.devices = [realAndroid()];
+    expect(await driver.getMacStatus()).toEqual({state: 'disconnected'});
   });
 
   it('is unknown while Simlock does not answer', async () => {
     simlock.close();
-    expect(await driver.getMacState()).toBe('unknown');
+    expect(await driver.getMacStatus()).toEqual({state: 'unknown'});
+  });
+
+  it.each([
+    [{state: 'ready'}, 'ready'],
+    [{state: 'leased'}, 'leased'],
+    [{state: 'reclaiming'}, 'reclaiming'],
+    [{state: 'quarantined'}, 'quarantined'],
+    [{state: 'absent', absentReason: 'untrusted'}, 'untrusted'],
+    [{state: 'absent', absentReason: 'not-present'}, 'unplugged'],
+    [{state: 'absent'}, 'unplugged'],
+    [{state: 'deleted'}, undefined],
+    [{state: 'added-later'}, undefined],
+    [{physical: false}, undefined],
+    [{spec: {platform: 'ios'}}, undefined],
+  ])('has the real Android phone, %j, as %s', async (fields, expected) => {
+    simlock.devices = [realAndroid({state: 'deleted'}), realAndroid(fields)];
+
+    expect(await driver.getMacStatus()).toEqual({state: 'connected', realAndroid: expected});
+    expect(requestsOf('GET /v1/status')).toHaveLength(1);
   });
 });
 
@@ -148,6 +181,58 @@ describe('startPhone', () => {
     const [iphone, android] = requestsOf('POST /v1/lease-requests');
     expect(iphone?.body).toMatchObject({mode: 'full'});
     expect(android?.body).toEqual({platform: 'android', runId: LOAN_ID, ttlMs: 900_000});
+  });
+
+  it('asks for the real Android phone without a place in line, and wakes it', async () => {
+    lendRealAndroid();
+
+    const phone = await start({platform: 'android', real: true});
+
+    expect(phone).toMatchObject({
+      cpu: 'arm64',
+      description: 'SM-S901B, Android API 35, real phone',
+    });
+    expect(requestsOf('POST /v1/lease-requests')[0]?.body).toEqual({
+      ...{platform: 'android', physical: true, noWait: true},
+      ...{runId: LOAN_ID, ttlMs: 900_000},
+    });
+    expect(simlock.executed).toEqual([
+      {tool: 'adb', args: ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP']},
+      {tool: 'adb', args: ['shell', 'getprop', 'ro.product.cpu.abi']},
+    ]);
+    expect(simlock.commands).toMatchObject([{flags: {backend: 'android-instance'}}]);
+  });
+
+  it('lends a real phone whose screen does not turn on', async () => {
+    lendRealAndroid('x86_64');
+    const {execute} = simlock;
+    simlock.execute = args => (args.includes('KEYCODE_WAKEUP') ? {exitCode: 1} : execute(args));
+
+    expect(await start({platform: 'android', real: true})).toMatchObject({cpu: 'x86_64'});
+  });
+
+  it.each([
+    {why: 'fails to tell its processor', result: {exitCode: 1, stdout: 'arm64-v8a'}},
+    {why: 'has a processor that no build is for', result: {stdout: 'armeabi-v7a'}},
+  ])('returns a real phone that $why', async ({result}) => {
+    simlock.execute = () => result;
+
+    await expect(start({platform: 'android', real: true})).rejects.toThrow(PhoneStartError);
+    expect(simlock.leases.size).toBe(0);
+  });
+
+  it('does not try again for a Mac without a real phone, but does if the Mac is away', async () => {
+    simlock.refusals.set('POST /v1/lease-requests', {status: 422, code: 'UNKNOWN_MODEL'});
+
+    await expect(start({platform: 'android', real: true})).rejects.toMatchObject({
+      name: 'PhoneStartError',
+      message: 'No real Android phone is registered on the Mac.',
+      retryable: false,
+    });
+    await expect(start({platform: 'android'})).rejects.toMatchObject({retryable: true});
+
+    simlock.isMacConnected = false;
+    await expect(start({platform: 'android', real: true})).rejects.toThrow(PhoneUnavailableError);
   });
 
   it('takes over a phone that an earlier process started for the loan', async () => {
@@ -467,6 +552,25 @@ describe('a phone', () => {
       tool: 'adb',
       args: ['install', '-r', '-t', '/builds/a.apk'],
     });
+  });
+
+  it('installs a build on a real phone for its current user only', async () => {
+    lendRealAndroid();
+    const phone = await start({platform: 'android', real: true});
+
+    await phone.install('/builds/a.apk', NEVER);
+
+    expect(simlock.executed.at(-1)).toEqual({
+      tool: 'adb',
+      args: ['install', '-r', '-t', '--user', 'current', '/builds/a.apk'],
+    });
+    simlock.execute = () => ({
+      exitCode: 1,
+      stderr: 'adb: failed to install a.apk: Failure [INSTALL_FAILED_NO_MATCHING_ABIS: res=-113]',
+    });
+    await expect(phone.install('/builds/a.apk', NEVER)).rejects.toThrow(
+      new PhoneError('PHONE_FAILED', 'This APK has no arm64 native code for this phone.'),
+    );
   });
 
   it('forgets what agent-device kept of it', async () => {

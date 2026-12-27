@@ -1136,6 +1136,13 @@
                   "plane": "domain"
                 }
               },
+              "real": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "state": {
                 "nullable": false,
                 "type": {
@@ -1225,6 +1232,9 @@
                 },
                 "platform": {
                   "column": "platform"
+                },
+                "real": {
+                  "column": "real"
                 },
                 "state": {
                   "column": "state"
@@ -3843,6 +3853,11 @@
                   "expression": "state <> 'held' OR (\"leaseId\" IS NOT NULL AND cpu IS NOT NULL AND \"heldAt\" IS NOT NULL)",
                   "name": "phone_loan_held_complete_10e8720a",
                   "prefix": "phone_loan_held_complete"
+                },
+                {
+                  "expression": "NOT \"real\" OR (platform = 'android' AND NOT \"full\")",
+                  "name": "phone_loan_real_android_only_c6ffb7e2",
+                  "prefix": "phone_loan_real_android_only"
                 }
               ],
               "columns": {
@@ -3908,6 +3923,15 @@
                     "plane": "storage"
                   }
                 },
+                "real": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "state": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -3964,10 +3988,11 @@
                   "columns": [
                     "state",
                     "platform",
+                    "real",
                     "createdAt"
                   ],
-                  "name": "PhoneLoan_state_platform_createdAt_idx_7a57bd0b",
-                  "prefix": "PhoneLoan_state_platform_createdAt_idx",
+                  "name": "PhoneLoan_state_platform_real_createdAt_idx_9e0ac936",
+                  "prefix": "PhoneLoan_state_platform_real_createdAt_idx",
                   "unique": false
                 },
                 {
@@ -3982,18 +4007,20 @@
                   "columns": [
                     "workspaceId",
                     "platform",
+                    "real",
                     "createdAt"
                   ],
-                  "name": "PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7",
-                  "prefix": "PhoneLoan_workspaceId_platform_createdAt_idx",
+                  "name": "PhoneLoan_workspaceId_platform_real_createdAt_idx_017966df",
+                  "prefix": "PhoneLoan_workspaceId_platform_real_createdAt_idx",
                   "unique": false
                 },
                 {
                   "columns": [
                     "workspaceId",
-                    "platform"
+                    "platform",
+                    "real"
                   ],
-                  "name": "phone_loan_open_25015c50",
+                  "name": "phone_loan_open_72469f99",
                   "prefix": "phone_loan_open",
                   "unique": true,
                   "where": "state <> 'ended'"
@@ -5624,7 +5651,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "e7637e5ceea7741015dce26663cf5ad36df509b409a94ca94c823560f5fedba5"
+    "storageHash": "1b15f61e601ec6a0875309119f136b10831ffb8463a5c123c211a89263a06e4a"
   },
   "execution": {
     "executionHash": "87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e",

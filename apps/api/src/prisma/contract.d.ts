@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'e7637e5ceea7741015dce26663cf5ad36df509b409a94ca94c823560f5fedba5'>;
+  StorageHashBase<'1b15f61e601ec6a0875309119f136b10831ffb8463a5c123c211a89263a06e4a'>;
 export type ExecutionHash =
   ExecutionHashBase<'87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e'>;
 export type ProfileHash =
@@ -595,6 +595,7 @@ export namespace Models {
     id: FieldOutputTypes['public']['PhoneLoan']['id'];
     leaseId: FieldOutputTypes['public']['PhoneLoan']['leaseId'];
     platform: FieldOutputTypes['public']['PhoneLoan']['platform'];
+    real: FieldOutputTypes['public']['PhoneLoan']['real'];
     state: FieldOutputTypes['public']['PhoneLoan']['state'];
     updatedAt: FieldOutputTypes['public']['PhoneLoan']['updatedAt'];
     workspaceId: FieldOutputTypes['public']['PhoneLoan']['workspaceId'];
@@ -1444,6 +1445,16 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly real: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly state: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1472,9 +1483,9 @@ type ContractBase = Omit<
               uniques: readonly [];
               indexes: readonly [
                 {
-                  readonly name: 'PhoneLoan_state_platform_createdAt_idx_7a57bd0b';
-                  readonly prefix: 'PhoneLoan_state_platform_createdAt_idx';
-                  readonly columns: readonly ['state', 'platform', 'createdAt'];
+                  readonly name: 'PhoneLoan_state_platform_real_createdAt_idx_9e0ac936';
+                  readonly prefix: 'PhoneLoan_state_platform_real_createdAt_idx';
+                  readonly columns: readonly ['state', 'platform', 'real', 'createdAt'];
                   readonly unique: false;
                 },
                 {
@@ -1484,15 +1495,15 @@ type ContractBase = Omit<
                   readonly unique: false;
                 },
                 {
-                  readonly name: 'PhoneLoan_workspaceId_platform_createdAt_idx_96c039e7';
-                  readonly prefix: 'PhoneLoan_workspaceId_platform_createdAt_idx';
-                  readonly columns: readonly ['workspaceId', 'platform', 'createdAt'];
+                  readonly name: 'PhoneLoan_workspaceId_platform_real_createdAt_idx_017966df';
+                  readonly prefix: 'PhoneLoan_workspaceId_platform_real_createdAt_idx';
+                  readonly columns: readonly ['workspaceId', 'platform', 'real', 'createdAt'];
                   readonly unique: false;
                 },
                 {
-                  readonly name: 'phone_loan_open_25015c50';
+                  readonly name: 'phone_loan_open_72469f99';
                   readonly prefix: 'phone_loan_open';
-                  readonly columns: readonly ['workspaceId', 'platform'];
+                  readonly columns: readonly ['workspaceId', 'platform', 'real'];
                   readonly where: "state <> 'ended'";
                   readonly unique: true;
                 },
@@ -3298,6 +3309,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly real: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly state: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3352,6 +3367,7 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly leaseId: { readonly column: 'leaseId' };
                 readonly platform: { readonly column: 'platform' };
+                readonly real: { readonly column: 'real' };
                 readonly state: { readonly column: 'state' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly workspaceId: { readonly column: 'workspaceId' };

@@ -3,11 +3,17 @@ import type {Database, Transaction} from './database.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {lockWorkspaceTx, type MessageDelivery, sendEventMessageTx} from './workspace-store.ts';
 
+/** The choice between the phones that a workspace can have at the same time, one of each. */
+export interface PhoneChoice {
+  platform: PhonePlatform;
+  /** Whether it is the real phone, and not a simulator or an emulator. Only Android has one. */
+  real: boolean;
+}
+
 /** A phone that a workspace has, or waits for. */
-export interface PhoneLoan {
+export interface PhoneLoan extends PhoneChoice {
   id: string;
   workspaceId: string;
-  platform: PhonePlatform;
   state: 'waiting' | 'held';
   /** Whether an iPhone has every service of iOS. */
   full: boolean;
@@ -22,9 +28,8 @@ export interface PhoneLoan {
 }
 
 /** The phone that a workspace asks for. */
-export interface PhoneWish {
+export interface PhoneWish extends PhoneChoice {
   workspaceId: string;
-  platform: PhonePlatform;
   /** Whether an iPhone must have every service of iOS. Without it, that of an open loan stays. */
   full?: boolean;
   /** The ports of the workspace that the phone reaches. Without them, those of an open loan stay. */
@@ -36,7 +41,7 @@ type Orm = Transaction['orm'];
 /** Returns the query of all loans that have not ended, with their ports. */
 function selectOpenLoans(orm: Orm) {
   return orm.public.PhoneLoan.where(({state}) => state.neq('ended'))
-    .select('id', 'workspaceId', 'platform', 'state', 'full', 'leaseId', 'heldAt')
+    .select('id', 'workspaceId', 'platform', 'real', 'state', 'full', 'leaseId', 'heldAt')
     .include('ports', ports => ports.select('port').orderBy(({port}) => port.asc()))
     .include('workspace', workspace => workspace.select('state', 'wakeRequested'));
 }
@@ -55,7 +60,7 @@ function toLoan({state: storedState, ports, workspace, ...loan}: OpenLoanRow): P
 }
 
 /**
- * Returns the open loan of a workspace for a platform, after it puts the workspace in line if there is
+ * Returns the open loan of a workspace for such a phone, after it puts the workspace in line if there is
  * none. An open loan keeps its place, and gets the ports of the wish.
  *
  * @throws {WorkspaceRefusalError} If the workspace does not run, or borrows another kind of iPhone.
@@ -63,7 +68,7 @@ function toLoan({state: storedState, ports, workspace, ...loan}: OpenLoanRow): P
  */
 export function openPhoneLoan(
   database: Database,
-  {workspaceId, platform, full, ports}: PhoneWish,
+  {workspaceId, platform, real, full, ports}: PhoneWish,
 ): Promise<PhoneLoan> {
   return database.run(client =>
     client.transaction(async tx => {
@@ -75,7 +80,7 @@ export function openPhoneLoan(
           'Only a workspace that runs can borrow a phone',
         );
       }
-      const open = await tx.orm.public.PhoneLoan.where({workspaceId, platform})
+      const open = await tx.orm.public.PhoneLoan.where({workspaceId, platform, real})
         .where(({state}) => state.neq('ended'))
         .select('id', 'full')
         .forUpdate()
@@ -91,6 +96,7 @@ export function openPhoneLoan(
         (await tx.orm.public.PhoneLoan.select('id').create({
           workspaceId,
           platform,
+          real,
           full: full ?? false,
         }));
       if (ports) {
@@ -121,17 +127,22 @@ export function listOpenPhoneLoans(database: Database): Promise<PhoneLoan[]> {
 }
 
 /**
- * Returns why the last loan of a workspace for a platform ended, or null if there was none.
+ * Returns why the last loan of a workspace for such a phone ended, or null if there was none.
  *
  * @throws {DatabaseUnavailableError}
  */
 export function findLastEndReason(
   database: Database,
   workspaceId: string,
-  platform: PhonePlatform,
+  {platform, real}: PhoneChoice,
 ): Promise<string | null> {
   return database.run(async client => {
-    const last = await client.orm.public.PhoneLoan.where({workspaceId, platform, state: 'ended'})
+    const last = await client.orm.public.PhoneLoan.where({
+      workspaceId,
+      platform,
+      real,
+      state: 'ended',
+    })
       .select('endReason')
       .orderBy([loan => loan.createdAt.desc(), loan => loan.id.desc()])
       .first();

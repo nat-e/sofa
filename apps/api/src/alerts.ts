@@ -23,6 +23,8 @@ export type Alert =
     }
   // Has no item in the inbox: `sofa status` shows it
   | {kind: 'mac_away'}
+  // Has no item in the inbox either, for the same reason
+  | {kind: 'real_phone_unavailable'; state: 'unplugged' | 'untrusted' | 'quarantined'}
   | {kind: 'prepare_failed'; projectName: string}
   | {kind: 'schedule_paused'; scheduleName: string; projectName: string}
   | {kind: 'rule_paused'; ruleName: string; projectName: string};
@@ -43,10 +45,22 @@ const STYLES: Record<Alert['kind'], AlertStyle> = {
   workspace_proposed: {title: 'Workspace proposed', priority: 'default', tag: 'bulb'},
   workspace_wake_limit: {title: 'Workspace stays asleep', priority: 'default', tag: 'zzz'},
   mac_away: {title: 'Mac for phones is away', priority: 'default', tag: 'iphone'},
+  real_phone_unavailable: {
+    title: 'Real Android phone unavailable',
+    priority: 'default',
+    tag: 'iphone',
+  },
   prepare_failed: {title: 'Prepared copy failed', priority: 'default', tag: 'warning'},
   schedule_paused: {title: 'Schedule paused', priority: 'default', tag: 'pause_button'},
   rule_paused: {title: 'Event rule paused', priority: 'default', tag: 'pause_button'},
 };
+
+/** The problems of the real Android phone, in words. */
+const REAL_PHONE_PROBLEMS = {
+  unplugged: 'unplugged',
+  untrusted: 'needs USB debugging approval',
+  quarantined: 'quarantined after cleanup failed',
+} as const;
 
 /** The `ntfy` topic that alerts go to. Whoever knows its URL can read them. */
 interface NtfyTopic {
@@ -191,6 +205,8 @@ function subjectOf(alert: Alert): string {
       return stripControls(`${alert.workspaceName} (${alert.projectName})`);
     case 'mac_away':
       return 'A workspace waits for a phone or a build';
+    case 'real_phone_unavailable':
+      return `A workspace waits for the real Android phone (${REAL_PHONE_PROBLEMS[alert.state]})`;
     case 'prepare_failed':
       return stripControls(alert.projectName);
     case 'schedule_paused':
