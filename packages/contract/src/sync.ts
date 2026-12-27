@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {BuildIdSchema} from './build.ts';
+import {RepoNameSchema} from './project.ts';
 import {WorkspaceIdSchema, WorkspaceNameSchema} from './workspace.ts';
 
 /** The most characters of an error in a `PodCommandResult`. */
@@ -37,18 +39,28 @@ export type WorkspaceSyncResponse = z.infer<typeof WorkspaceSyncResponseSchema>;
 /** The body of `GET /internal/commands`, when there is a command for the workspace's pod. */
 export const PodCommandSchema = z.discriminatedUnion('type', [
   z.object({id: z.uuid(), type: z.literal('sync')}),
+  /** Sends the files of a repo to `POST /internal/builds/:id/source`. */
+  z.object({
+    id: z.uuid(),
+    type: z.literal('send-source'),
+    buildId: BuildIdSchema,
+    repo: RepoNameSchema,
+  }),
 ]);
 /** The work that the control plane asks of a workspace's pod. */
 export type PodCommand = z.infer<typeof PodCommandSchema>;
 
 /** The body of `POST /internal/commands/:id/result`, which a workspace's pod sends. */
-export const PodCommandResultSchema = z.discriminatedUnion('ok', [
+export const PodCommandResultSchema = z.union([
+  /** The result of a `sync`. */
   z.strictObject({
     ...SyncOutcomeSchema.shape,
     ok: z.literal(true),
     tmuxError: z.string().trim().max(MAX_COMMAND_ERROR_LENGTH).nullable(),
     piTabs: z.strictObject(TabReloadsSchema.shape),
   }),
+  /** The result of a `send-source`. */
+  z.strictObject({ok: z.literal(true), source: z.literal('sent')}),
   z.strictObject({
     ok: z.literal(false),
     error: z.string().trim().min(1).max(MAX_COMMAND_ERROR_LENGTH),

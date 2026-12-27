@@ -15,9 +15,9 @@ import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {
   createWorkspace,
   fillSlots,
@@ -54,7 +54,7 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster, {onSleepActivity});
   app = createPrivateApp({
     database,
-    syncs: new WorkspaceSyncCoordinator(),
+    syncs: new PodCommandCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -206,7 +206,7 @@ describe('opening the desk of a project', () => {
     const internal = createInternalApp({
       database,
       workspaces: manager,
-      syncs: new WorkspaceSyncCoordinator(),
+      syncs: new PodCommandCoordinator(),
       github: null,
     });
     expect((await app.request(path, {method: 'POST'})).status).toBe(426);

@@ -26,7 +26,7 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {TriageManager} from './triage-manager.ts';
 import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
@@ -166,7 +166,7 @@ const publicServer = createPublicServer({
   webhookHost,
   fallbackApp: publicApp,
 });
-const syncs = new WorkspaceSyncCoordinator();
+const syncs = new PodCommandCoordinator();
 const providerTokens =
   encryptionKey &&
   new ProviderTokenManager({

@@ -22,10 +22,10 @@ import {
 } from './event-router.ts';
 import {createEventRule, setEventRulePaused} from './event-rule-store.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import type {EventActor} from './self-actor.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {
   archiveWorkspace,
   createWorkspace,
@@ -661,7 +661,7 @@ describe('POST /v1/events', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new WorkspaceSyncCoordinator(),
+      syncs: new PodCommandCoordinator(),
       version: 'dev',
     });
     return app.request('/v1/events', {
@@ -728,7 +728,7 @@ describe('POST /v1/events', () => {
       database,
       workspaces: manager,
       github: null,
-      syncs: new WorkspaceSyncCoordinator(),
+      syncs: new PodCommandCoordinator(),
     });
     for (const app of [createApp('public'), internalApp]) {
       for (const path of ['/v1/events', '/v1/event-rules']) {

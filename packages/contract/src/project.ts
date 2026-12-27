@@ -45,7 +45,7 @@ function isRepoUrl(value: string): boolean {
 }
 
 /** Returns whether a path without a leading slash stays inside the folder it starts from. */
-function isInnerPath(path: string): boolean {
+export function isInnerPath(path: string): boolean {
   return (
     !/[\p{Cc}\\]/u.test(path) &&
     path.split('/').every(segment => !['', '.', '..'].includes(segment))
@@ -106,13 +106,16 @@ export const ProjectNameSchema = z
     'Must be 1 to 63 lowercase letters, digits, - or _, and start and end with a letter or digit',
   );
 
+/** The name of a repo in its project, which is that of its folder in a workspace. */
+export const RepoNameSchema = z
+  .string()
+  .regex(
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/,
+    'Must be a folder name of 1 to 63 letters, digits, ., - or _, and start with a letter or digit',
+  );
+
 const RepoConfigSchema = z.strictObject({
-  name: z
-    .string()
-    .regex(
-      /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/,
-      'Must be a folder name of 1 to 63 letters, digits, ., - or _, and start with a letter or digit',
-    ),
+  name: RepoNameSchema,
   url: z
     .string()
     .refine(isRepoUrl, "Must be a repo's https:// URL, without credentials or #fragment"),

@@ -69,7 +69,7 @@ async function reloadTmux(configPath: string): Promise<TmuxReload> {
 }
 
 /** Returns the message of an error on one line, short enough for the control plane. */
-function toErrorText({message}: Error): string {
+export function toErrorText({message}: Error): string {
   const text = message
     .replaceAll(/[\p{Cc}\s]+/gu, ' ')
     .trim()

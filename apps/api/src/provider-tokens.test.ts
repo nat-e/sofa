@@ -15,12 +15,12 @@ import {projectConfig} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {decryptCredential} from './provider-crypto.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {hashToken} from './token.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
@@ -61,7 +61,7 @@ function createManager(options: ManagerTimings = {}): ProviderTokenManager {
 /** Makes the apps use this manager. */
 function serve(providerTokens: ProviderTokenManager | null): void {
   const workspaces = createTestManager(database, new FakeCluster());
-  const syncs = new WorkspaceSyncCoordinator();
+  const syncs = new PodCommandCoordinator();
   privateApp = createPrivateApp({
     database,
     workspaces,

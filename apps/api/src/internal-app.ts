@@ -22,7 +22,7 @@ import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.
 import {authenticatePrepare} from './prepare-store.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import type {WorkspaceSyncCoordinator} from './sync.ts';
+import type {PodCommandCoordinator} from './pod-commands.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   type AuthenticatedWorkspace,
@@ -60,7 +60,7 @@ interface InternalAppOptions {
   outpost?: Outpost | null;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
-  syncs: WorkspaceSyncCoordinator;
+  syncs: PodCommandCoordinator;
   /** The manager that ends the scheduled jobs and triages. */
   workspaces: WorkspaceManager;
   /** Does nothing by default. */

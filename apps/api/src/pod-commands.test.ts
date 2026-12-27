@@ -20,9 +20,9 @@ import {NO_LISTENERS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {
   createWorkspace,
   fillSlots,
@@ -41,7 +41,7 @@ const RESULT = {
 
 let database: Database;
 let sql: Client;
-let syncs: WorkspaceSyncCoordinator;
+let syncs: PodCommandCoordinator;
 let manager: TestManager;
 let app: Hono;
 let internalApp: Hono;
@@ -65,8 +65,8 @@ afterEach(async () => {
 });
 
 /** Replaces the apps by ones that wait this long. */
-function useTimeouts(timeouts: ConstructorParameters<typeof WorkspaceSyncCoordinator>[0]): void {
-  syncs = new WorkspaceSyncCoordinator(timeouts);
+function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinator>[0]): void {
+  syncs = new PodCommandCoordinator(timeouts);
   manager = createTestManager(database, new FakeCluster(), {
     onWorkspaceRevoked(workspaceId) {
       syncs.revokeWorkspace(workspaceId);
@@ -246,6 +246,48 @@ describe('a sync', () => {
       'NOT_FOUND',
       'Workspace missing not found',
     ]);
+  });
+});
+
+describe('the files of a build', () => {
+  const SOURCE = {buildId: '0197f3a0-0000-7000-8000-000000000003', repo: 'app'};
+
+  it('are asked of the pod, which says when it has sent them', async () => {
+    const answer = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    const {id, ...command} = await takeCommand();
+    expect(command).toEqual({type: 'send-source', ...SOURCE});
+
+    expect((await sendResult(id, {ok: true, source: 'sent'})).status).toBe(200);
+    await answer;
+  });
+
+  it('are not sent for a reason of the pod, or in time, or once it stops', async () => {
+    const failed = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    await sendResult((await takeCommand()).id, {ok: false, error: 'No such repo'});
+    await expect(failed).rejects.toThrow('No such repo');
+
+    const revoked = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    syncs.revokeWorkspace(workspace.id);
+    await expect(revoked).rejects.toThrow('stopped');
+
+    useTimeouts({sourceMs: 50});
+    await expect(syncs.requestSource(workspace.id, 'taxes', SOURCE)).rejects.toThrow('in time');
+  });
+
+  it('come before a later sync, which waits for its turn', async () => {
+    const source = syncs.requestSource(workspace.id, 'taxes', SOURCE);
+    const {id: sourceId} = await takeCommand();
+    const answer = sync();
+    // More than the time that a pod has to ask for a sync
+    await sleep(300);
+    expect(await isOpen(answer)).toBe(true);
+
+    await sendResult(sourceId, {ok: true, source: 'sent'});
+    await source;
+    const command = await takeCommand();
+    expect(command.type).toBe('sync');
+    await sendResult(command.id);
+    expect((await answer).status).toBe(200);
   });
 });
 

@@ -49,18 +49,29 @@ describe('PodCommandSchema', () => {
     expect(PodCommandSchema.parse({id: ID, type: 'sync'})).toEqual({id: ID, type: 'sync'});
   });
 
-  it.each([{}, {id: ID}, {id: '1', type: 'sync'}, {id: ID, type: 'exec'}])(
-    'rejects %j',
-    command => {
-      expect(PodCommandSchema.safeParse(command).success).toBe(false);
-    },
-  );
+  it('accepts a request for the files of a build', () => {
+    const command = {id: ID, type: 'send-source', buildId: ID, repo: 'app'};
+    expect(PodCommandSchema.parse(command)).toEqual(command);
+  });
+
+  it.each([
+    {},
+    {id: ID},
+    {id: '1', type: 'sync'},
+    {id: ID, type: 'exec'},
+    {id: ID, type: 'send-source', buildId: ID},
+    {id: ID, type: 'send-source', buildId: ID, repo: '../other'},
+    {id: ID, type: 'send-source', buildId: '../other', repo: 'app'},
+  ])('rejects %j', command => {
+    expect(PodCommandSchema.safeParse(command).success).toBe(false);
+  });
 });
 
 describe('PodCommandResultSchema', () => {
   it.each<PodCommandResult>([
     RESULT,
     {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH)},
+    {ok: true, source: 'sent'},
     {ok: false, error: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH)},
   ])('accepts %j', result => {
     expect(PodCommandResultSchema.parse(result)).toEqual(result);
@@ -70,6 +81,7 @@ describe('PodCommandResultSchema', () => {
     {...RESULT, ok: undefined},
     {...RESULT, tmux: 'error', tmuxError: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH + 1)},
     {...RESULT, piTabs: undefined},
+    {ok: true},
     {ok: false},
     {ok: false, error: ' '},
     {ok: false, error: 'a'.repeat(MAX_COMMAND_ERROR_LENGTH + 1)},

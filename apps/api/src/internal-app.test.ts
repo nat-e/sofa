@@ -8,10 +8,10 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createOutpost, type Outpost} from './outpost.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {hashToken} from './token.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
@@ -50,7 +50,7 @@ function createTestApp(appOutpost: Outpost | null): Hono {
   return createInternalApp({
     database,
     workspaces: createTestManager(database, new FakeCluster()),
-    syncs: new WorkspaceSyncCoordinator(),
+    syncs: new PodCommandCoordinator(),
     github: null,
     outpost: appOutpost,
   });

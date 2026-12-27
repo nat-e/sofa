@@ -2,6 +2,24 @@ import {z} from 'zod';
 
 export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
+  BuildIdSchema,
+  type BuildLogAnswer,
+  BuildLogAnswerSchema,
+  type BuildLogPart,
+  BuildLogPartSchema,
+  type BuildResult,
+  BuildResultSchema,
+  type KeptOnMac,
+  KeptOnMacSchema,
+  MAX_BUILD_LOG_PART_LENGTH,
+  MAX_BUILD_SOURCE_BYTES,
+  type MacBuild,
+  MacBuildSchema,
+  type MacCpu,
+  MacCpuSchema,
+  type PhonePlatform,
+} from './build.ts';
+export {
   type ErrorEnvelope,
   ErrorEnvelopeSchema,
   type ValidationDetail,
@@ -57,10 +75,8 @@ export {
 } from './inbox.ts';
 export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
-  type MacCpu,
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
-  type PhonePlatform,
   type ScrollDirection,
 } from './phone-tools.ts';
 export {
@@ -89,6 +105,7 @@ export {
   parseProjectConfig,
   type RepoAccess,
   RepoAccessSchema,
+  RepoNameSchema,
   WORKSPACE_SSH_PORT,
 } from './project.ts';
 export {

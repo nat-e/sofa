@@ -94,7 +94,7 @@ it('says why tmux refuses its config, and still reloads Pi', async () => {
   const result = await sync();
 
   expect(result).toMatchObject({ok: true, tmux: 'error', piTabs: TABS});
-  const text = result.ok ? result.tmuxError : null;
+  const text = 'tmuxError' in result ? result.tmuxError : null;
   expect(text).toContain('line 1: [31munknown0');
   expect(text).toHaveLength(MAX_COMMAND_ERROR_LENGTH);
 });

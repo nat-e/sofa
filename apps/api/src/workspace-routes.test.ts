@@ -31,9 +31,9 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {type ClusterPod, ClusterRefusedError} from './k8s.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject, setProjectPaused} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
   fillSlots,
@@ -65,7 +65,7 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster);
   app = createPrivateApp({
     database,
-    syncs: new WorkspaceSyncCoordinator(),
+    syncs: new PodCommandCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -74,7 +74,7 @@ beforeEach(async () => {
   internalApp = createInternalApp({
     database,
     workspaces: manager,
-    syncs: new WorkspaceSyncCoordinator(),
+    syncs: new PodCommandCoordinator(),
     github: null,
   });
   await createProject(database, WATCH_CLUB);
@@ -405,7 +405,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    syncs: new WorkspaceSyncCoordinator(),
+    syncs: new PodCommandCoordinator(),
     version: 'dev',
   });
 
@@ -875,7 +875,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new WorkspaceSyncCoordinator(),
+      syncs: new PodCommandCoordinator(),
       previewDomain: 'preview.example',
       version: 'dev',
     });
@@ -917,7 +917,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      syncs: new WorkspaceSyncCoordinator(),
+      syncs: new PodCommandCoordinator(),
       version: 'dev',
     });
 

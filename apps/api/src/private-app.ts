@@ -18,7 +18,7 @@ import {createProviderRoutes} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
-import type {WorkspaceSyncCoordinator} from './sync.ts';
+import type {PodCommandCoordinator} from './pod-commands.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
 
@@ -27,7 +27,7 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
-  syncs: WorkspaceSyncCoordinator;
+  syncs: PodCommandCoordinator;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   /** The phones that a Mac lends, or null, the default, without any. */
