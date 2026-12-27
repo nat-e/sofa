@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {BuildIdSchema} from './build.ts';
+import {RepoNameSchema} from './project.ts';
 import {WorkspaceIdSchema, WorkspaceNameSchema} from './workspace.ts';
 
 /** The most characters of an error in a `PodCommandResult`. */
@@ -37,22 +39,47 @@ export type WorkspaceSyncResponse = z.infer<typeof WorkspaceSyncResponseSchema>;
 /** The body of `GET /internal/commands`, when there is a command for the workspace's pod. */
 export const PodCommandSchema = z.discriminatedUnion('type', [
   z.object({id: z.uuid(), type: z.literal('sync')}),
+  // Sends the files of a repo to `POST /internal/builds/:id/source`.
+  z.object({
+    id: z.uuid(),
+    type: z.literal('send-source'),
+    buildId: BuildIdSchema,
+    repo: RepoNameSchema,
+  }),
 ]);
 /** The work that the control plane asks of a workspace's pod. */
 export type PodCommand = z.infer<typeof PodCommandSchema>;
 
-/** The body of `POST /internal/commands/:id/result`, which a workspace's pod sends. */
-export const PodCommandResultSchema = z.discriminatedUnion('ok', [
+const FailedCommandSchema = z.strictObject({
+  ok: z.literal(false),
+  error: z.string().trim().min(1).max(MAX_COMMAND_ERROR_LENGTH),
+});
+
+/** The result of a `sync`, which a workspace's pod sends. */
+export const SyncCommandResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({
     ...SyncOutcomeSchema.shape,
     ok: z.literal(true),
     tmuxError: z.string().trim().max(MAX_COMMAND_ERROR_LENGTH).nullable(),
     piTabs: z.strictObject(TabReloadsSchema.shape),
   }),
-  z.strictObject({
-    ok: z.literal(false),
-    error: z.string().trim().min(1).max(MAX_COMMAND_ERROR_LENGTH),
-  }),
+  FailedCommandSchema,
+]);
+/** The outcome of a `sync`, or the reason it failed. */
+export type SyncCommandResult = z.infer<typeof SyncCommandResultSchema>;
+
+/** The result of a `send-source`, which a workspace's pod sends. */
+export const SendSourceCommandResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ok: z.literal(true), source: z.literal('sent')}),
+  FailedCommandSchema,
+]);
+/** The outcome of a `send-source`, or the reason it failed. */
+export type SendSourceCommandResult = z.infer<typeof SendSourceCommandResultSchema>;
+
+/** The body of `POST /internal/commands/:id/result`, which a workspace's pod sends. */
+export const PodCommandResultSchema = z.union([
+  SyncCommandResultSchema,
+  SendSourceCommandResultSchema,
 ]);
 /** The outcome of a `PodCommand`, or the reason it failed. */
 export type PodCommandResult = z.infer<typeof PodCommandResultSchema>;

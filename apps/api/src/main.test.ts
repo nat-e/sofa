@@ -548,6 +548,21 @@ describe('with Postgres', () => {
     expect(performance.now() - startedAt).toBeLessThan(15_000);
   });
 
+  it('exits at once although the Mac, which has no version of the CLI, waits for a build', async () => {
+    api = await startApi();
+    const waiting = api.get('private', '/mac/next?cpu=arm64&wait=25', /* cliVersion= */ null);
+    expect(await Promise.race([waiting, sleep(500)])).toBeUndefined();
+
+    const startedAt = performance.now();
+    api.process.kill('SIGTERM');
+
+    const response = await waiting;
+    expect(response.status).toBe(204);
+    expect(response.headers.get('connection')).toBe('close');
+    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    expect(performance.now() - startedAt).toBeLessThan(15_000);
+  });
+
   it('exits at once although a pod waits for provider tokens', async () => {
     api = await startApi({SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY});
     const token = await createStartingWorkspace();

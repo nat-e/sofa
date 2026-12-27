@@ -6,19 +6,21 @@ import {
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {createApp} from './app.ts';
+import type {BuildManager} from './build-manager.ts';
 import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import type {EventRouter} from './event-router.ts';
 import {createEventRoutes, createEventRuleRoutes} from './event-routes.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
+import {createMacRoutes} from './mac-routes.ts';
 import type {PhoneManager} from './phone-manager.ts';
+import type {PodCommandCoordinator} from './pod-commands.ts';
 import {createProjectRoutes} from './project-routes.ts';
 import {createProviderRoutes} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
-import type {WorkspaceSyncCoordinator} from './sync.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
 
@@ -27,30 +29,35 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
-  syncs: WorkspaceSyncCoordinator;
+  podCommands: PodCommandCoordinator;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   /** The phones that a Mac lends, or null, the default, without any. */
   phones?: PhoneManager | null;
+  /** The manager of the builds that a Mac runs, or null, the default, without any. */
+  builds?: BuildManager | null;
   /** The domain that previews are under. Without it, workspaces have no preview URLs. */
   previewDomain?: string;
   /** The control plane's own version. */
   version: string;
 }
 
-/** Returns the app only the tailnet gateway and Kubernetes probes reach: the CLI's API. */
+/** Returns the app only the tailnet gateway and Kubernetes probes reach: the API of the CLI and the Mac. */
 export function createPrivateApp({
   database,
   workspaces,
   schedules,
   events,
-  syncs,
+  podCommands,
   providerTokens = null,
   phones = null,
+  builds = null,
   previewDomain,
   version,
 }: PrivateAppOptions): Hono {
-  const app = createApp('private', {quietPaths: ['/healthz', '/readyz']});
+  const app = createApp('private', {
+    quietPaths: ['/healthz', '/readyz', '/mac/next', /^\/mac\/builds\/[^/]+\/log$/],
+  });
 
   app.get('/healthz', c => c.json({ok: true} satisfies HealthResponse));
   app.get('/readyz', async c => {
@@ -66,6 +73,10 @@ export function createPrivateApp({
     }
     return c.json({ok: true, database: 'ok'} satisfies HealthResponse);
   });
+
+  if (builds) {
+    app.route('/mac', createMacRoutes(builds));
+  }
 
   app.use('/v1/*', requireSupportedCli);
 
@@ -87,7 +98,10 @@ export function createPrivateApp({
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));
-  app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, syncs, previewDomain));
+  app.route(
+    '/v1/workspaces',
+    createWorkspaceRoutes(database, workspaces, podCommands, previewDomain),
+  );
 
   return app;
 }

@@ -168,7 +168,7 @@ The setup command also runs in each workspace, on its branch, so it must be safe
 
 ### Sleeping
 
-A workspace sleeps after 30 minutes without a key press and with every tab `idle` or `done`. An open connection doesn't count, as mosh stays connected for days with the laptop closed. Neither does the dev stack.
+A workspace sleeps after 30 minutes without a key press and with every tab `idle` or `done`. An open connection doesn't count, as mosh stays connected for days with the laptop closed. Neither does the dev stack. A build of its own that runs on the Mac keeps it awake.
 
 The pod is deleted and its volume stays until the workspace is archived, so waking restores files, uncommitted changes, chats and the services' data. Running processes and extra tabs are lost.
 

@@ -1,3 +1,6 @@
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {PHONE_TOOLS, type WorkspaceKind} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -5,11 +8,13 @@ import {z} from 'zod';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakePhoneDriver} from '../test/fake-phones.ts';
 import {projectConfig} from '../test/fixtures.ts';
+import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {PhoneError} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
 import {registerPhoneTools} from './phone-tools.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {type MetorialLink, PrivateToolRegistry, type ToolSession} from './private-tools.ts';
 import {createProject} from './project-store.ts';
 import {createWorkspace} from './workspace-store.ts';
@@ -19,7 +24,6 @@ const PREFIX = 'sofa_phones_';
 const TOOL_NAMES = Object.values(PHONE_TOOLS).map(({name}) => name);
 /** The arguments of a valid call of each tool that uses a phone. */
 const USES = [
-  {tool: 'phone_install', args: {build: 'b-7'}, call: 'install "/builds/b-7.app"'},
   {
     tool: 'phone_open',
     args: {app: 'com.example.app'},
@@ -52,7 +56,10 @@ let workspaces: TestManager;
 let driver: FakePhoneDriver;
 let phones: PhoneManager;
 let registry: PrivateToolRegistry;
+let builds: BuildManager;
+let sourcesFolder: string;
 let workspaceId: string;
+let projectId: string;
 let kind: WorkspaceKind;
 let logs: string[];
 /** The messages that Metorial got. */
@@ -67,7 +74,11 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  await createProject(database, projectConfig({name: 'life'}));
+  const project = await createProject(
+    database,
+    projectConfig({name: 'life', repos: [{name: 'app', url: 'https://github.com/nat-e/app.git'}]}),
+  );
+  projectId = project.id;
   const workspace = await createWorkspace(database, {project: 'life', name: 'a'});
   workspaceId = workspace?.id ?? '';
   kind = 'task';
@@ -82,13 +93,25 @@ beforeEach(async () => {
     timings: {passIntervalMs: 20, borrowWaitMs: 200},
   });
   await phones.start();
+  sourcesFolder = await mkdtemp(join(tmpdir(), 'sofa-sources-'));
+  builds = new BuildManager({
+    database,
+    workspaces,
+    commands: new PodCommandCoordinator(),
+    sourcesFolder,
+    onMacAway: () => undefined,
+    timings: {statusWaitMs: 200},
+  });
+  await builds.start();
   registry = new PrivateToolRegistry();
-  registerPhoneTools(registry, {phones, buildsFolder: '/builds'});
+  registerPhoneTools(registry, {phones, builds});
   forwarded = [];
 });
 
 afterEach(async () => {
   await phones.stop();
+  await builds.stop();
+  await rm(sourcesFolder, {recursive: true});
   await workspaces.stop();
   await database.close();
   await sql.end();
@@ -109,13 +132,14 @@ async function callTool(name: string, args: object) {
   };
   const session: ToolSession = {
     caller: {
-      ...{workspaceId, workspaceName: 'a', projectId: 'p', projectName: 'life', kind},
+      ...{workspaceId, workspaceName: 'a', projectId, projectName: 'life', kind},
       signal: new AbortController().signal,
     },
     endpointUrl: 'https://api.metorial.com/connect/magic/life',
     sessionId: 's',
   };
-  const params = {name: `${PREFIX}${name}`, arguments: {platform: 'ios', ...args}};
+  const platform = name === 'app_build_status' ? {} : {platform: 'ios'};
+  const params = {name: `${PREFIX}${name}`, arguments: {...platform, ...args}};
   const reply = await registry.handleMessage(
     {jsonrpc: '2.0', id: 1, method: 'tools/call', params},
     link,
@@ -143,10 +167,10 @@ it('answers all the tools itself', async () => {
 
 it('refuses all calls without phones, and forwards none', async () => {
   registry = new PrivateToolRegistry();
-  registerPhoneTools(registry, {phones: null, buildsFolder: null});
+  registerPhoneTools(registry, {phones: null, builds});
 
-  for (const name of TOOL_NAMES) {
-    expect(await call(name)).toBe('!PHONES_NOT_CONFIGURED: Sofa has no phones to lend');
+  for (const {tool, args} of [{tool: 'phone_borrow', args: {}}, ...USES]) {
+    expect(await call(tool, args)).toBe('!PHONES_NOT_CONFIGURED: Sofa has no phones to lend');
   }
   expect(forwarded).toEqual([]);
 });
@@ -243,12 +267,88 @@ it('adds a picture to the elements of the screen', async () => {
   });
 });
 
-it('cannot install a build if it does not know where they are', async () => {
-  registry = new PrivateToolRegistry();
-  registerPhoneTools(registry, {phones, buildsFolder: null});
-  await call('phone_borrow');
+describe('builds', () => {
+  const WISH = {command: 'make', output: 'build/*.app'};
 
-  expect(await call('phone_install', {build: 'b-7'})).toMatch(/^!BUILD_NOT_FOUND/);
+  /** Stores a build of the workspace, and returns its ID. */
+  async function addBuild(fields: {state?: string; platform?: string; cpu?: string} = {}) {
+    const {state = 'succeeded', platform = 'ios', cpu = 'x86_64'} = fields;
+    const {rows} = await sql.query(
+      `INSERT INTO "Build" (id, "projectId", "workspaceId", platform, cpu, repo, command, "outputGlob",
+         state, "outputPath", "logTail", "lastUsedAt", "createdAt", "updatedAt")
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, 'app', 'make', '*.app',
+         $5, '/builds/7/app.app', $6, now(), now(), now())
+       RETURNING id`,
+      [projectId, workspaceId, platform, cpu, state, '\u001b[31msecret-log\u001b[0m'],
+    );
+    return rows[0].id;
+  }
+
+  it('installs a finished one', async () => {
+    const build = await addBuild();
+    expect(await call('phone_install', {build})).toMatch(/^!NO_PHONE/);
+    await call('phone_borrow');
+
+    expect(await call('phone_install', {build})).toContain(`Installed the build ${build}`);
+    expect(driver.phones[0]?.calls).toEqual(['install "/builds/7/app.app"']);
+  });
+
+  it.each([
+    [{state: 'running'}, 'BUILD_NOT_FINISHED'],
+    [{state: 'failed'}, 'BUILD_NOT_FOUND'],
+    [{platform: 'android'}, 'BUILD_NOT_FOUND'],
+    [{cpu: 'arm64'}, 'BUILD_NOT_FOUND'],
+  ])('does not install one with %j', async (fields, code) => {
+    const build = await addBuild(fields);
+    await call('phone_borrow');
+
+    expect(await call('phone_install', {build})).toMatch(new RegExp(`^!${code}`));
+    expect(driver.phones[0]?.calls).toEqual([]);
+  });
+
+  it("does not see another project's", async () => {
+    const build = await addBuild();
+    await call('phone_borrow');
+    projectId = '0197f3a0-0000-7000-8000-000000000009';
+
+    expect(await call('phone_install', {build})).toMatch(/^!BUILD_NOT_FOUND/);
+    expect(await call('app_build_status', {build})).toMatch(/^!BUILD_NOT_FOUND/);
+  });
+
+  it('forgets one that the Mac no longer has', async () => {
+    const build = await addBuild();
+    driver.prepare = phone => {
+      phone.before = method => {
+        if (method === 'install') {
+          throw new PhoneError('BUILD_NOT_FOUND', 'The Mac does not have this build');
+        }
+      };
+    };
+    await call('phone_borrow');
+
+    expect(await call('phone_install', {build})).toContain('Build it again with app_build');
+    expect(await call('app_build_status', {build})).toContain('is expired');
+  });
+
+  it('says where a new one is, and promises a message, except to a job', async () => {
+    expect(await call('app_build', WISH)).toMatch(/^!NO_MAC/);
+    await builds.nextBuild('x86_64', 0, new AbortController().signal);
+
+    const text = await call('app_build', WISH);
+    expect(text).toContain('is number 1 in line, and its files are on the way');
+    expect(text).toContain('You get a message once it ends');
+
+    kind = 'job';
+    expect(await call('app_build', WISH)).toContain('Ask app_build_status to go on waiting');
+  });
+
+  it('returns the end of the log without colors, but does not log it', async () => {
+    const build = await addBuild({state: 'failed'});
+
+    expect(await call('app_build_status', {build})).toMatch(/The end of its log:\nsecret-log$/);
+    expect(logs.join('')).toContain(build);
+    expect(logs.join('')).not.toContain('secret-log');
+  });
 });
 
 it('tells the agent why a phone failed, but not the log', async () => {

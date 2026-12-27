@@ -1,12 +1,7 @@
 import type {MacCpu, PhonePlatform, WorkspaceState} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {
-  createMessageTx,
-  isMessageable,
-  lockWorkspaceTx,
-  type MessageDelivery,
-} from './workspace-store.ts';
+import {lockWorkspaceTx, type MessageDelivery, sendEventMessageTx} from './workspace-store.ts';
 
 /** A phone that a workspace has, or waits for. */
 export interface PhoneLoan {
@@ -242,7 +237,7 @@ async function settleWaitingLoan(
         // A call that waits cannot keep its workspace awake
         const needsMessage = !isAwaited || workspace?.state !== 'running';
         const delivery =
-          workspace && needsMessage ? await tellWorkspaceTx(tx, workspace, text) : null;
+          workspace && needsMessage ? await sendEventMessageTx(tx, workspace, text) : null;
         if (!workspace || (await settle(tx, workspace, delivery)) === 0) {
           throw new LoanChangedError('The loan no longer waits');
         }
@@ -252,26 +247,6 @@ async function settleWaitingLoan(
   } catch (error) {
     if (error instanceof LoanChangedError) {
       return {settled: false};
-    }
-    throw error;
-  }
-}
-
-/** Stores a message to a locked workspace, or returns null if it can get none, as a job cannot. */
-async function tellWorkspaceTx(
-  tx: Transaction,
-  workspace: LockedWorkspace,
-  message: string,
-): Promise<MessageDelivery | null> {
-  if (!isMessageable(workspace)) {
-    return null;
-  }
-  try {
-    return await createMessageTx(tx, workspace, message, 'event');
-  } catch (error) {
-    // It sleeps, and its project is paused
-    if (error instanceof WorkspaceRefusalError) {
-      return null;
     }
     throw error;
   }

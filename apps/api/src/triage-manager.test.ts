@@ -19,9 +19,9 @@ import {createEventRule} from './event-rule-store.ts';
 import type {MatchedRule} from './event-store.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createOutpost} from './outpost.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {type PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
-import {WorkspaceSyncCoordinator} from './sync.ts';
 import {formatTriagePrompt, TriageManager, type WorkspaceProposedEvent} from './triage-manager.ts';
 import {buildPod} from './workspace-manifests.ts';
 import {
@@ -655,7 +655,7 @@ describe('workspace_propose', () => {
       const app = createInternalApp({
         database,
         workspaces: manager,
-        syncs: new WorkspaceSyncCoordinator(),
+        podCommands: new PodCommandCoordinator(),
         github: null,
         outpost,
       });

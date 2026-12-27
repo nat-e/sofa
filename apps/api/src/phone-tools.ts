@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import {
   isAutonomousKind,
   PHONE_TOOLS,
@@ -7,115 +8,131 @@ import {
   type WorkspaceKind,
 } from '@sofa/contract';
 import type {z} from 'zod';
+import type {BuildManager, BuildStatus} from './build-manager.ts';
+import {isOpenBuild} from './build-store.ts';
 import {type Phone, PhoneError} from './phone-driver.ts';
 import type {BorrowResult, PhoneManager} from './phone-manager.ts';
 import type {PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {type Answer, answerCall, refuse} from './tool-answers.ts';
+import {type Answer, answerCall} from './tool-answers.ts';
 
 /** The time that a call can take. The Outpost stops one after 30 seconds, without an answer of ours. */
 const CALL_TIMEOUT_MS = 25_000;
 /** The time that `phone_look` waits for a text. */
 const LOOK_WAIT_MS = 20_000;
 
-const FILE_EXTENSIONS = {ios: 'app', android: 'apk'} as const;
-
 interface PhoneToolsOptions {
   /** The phones, or null if Sofa has none. */
   phones: PhoneManager | null;
-  /** The folder on the Mac with the finished builds, without a slash at the end. Null if unknown. */
-  buildsFolder: string | null;
+  builds: BuildManager;
 }
 
 /**
- * Makes a registry answer `PHONE_TOOLS`. A workspace only reaches its own phones. Without phones, the
- * tools refuse all calls, so that none goes to Metorial.
+ * Makes a registry answer `PHONE_TOOLS`. A workspace only reaches its own phones, and the builds of its
+ * project. Without phones, their tools refuse all calls, so that none goes to Metorial.
  */
 export function registerPhoneTools(
   registry: PrivateToolRegistry,
-  {phones, buildsFolder}: PhoneToolsOptions,
+  {phones, builds}: PhoneToolsOptions,
 ): void {
   function register<Input extends z.ZodType>(
     {name, input}: ToolDefinition<Input>,
-    answer: (
-      value: z.infer<Input>,
-      caller: PrivateToolContext,
-      manager: PhoneManager,
-    ) => Promise<Answer>,
+    answer: (value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
   ): void {
     registry.register({
       name,
       providerSlug: PHONE_TOOLS_PROVIDER,
       async execute(args, caller) {
-        if (!phones) {
-          return refuse('PHONES_NOT_CONFIGURED', 'Sofa has no phones to lend');
-        }
         const signal = AbortSignal.any([caller.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
-        return answerCall(
-          input,
-          args,
-          value => answer(value, {...caller, signal}, phones),
-          refusalCode,
-        );
+        return answerCall(input, args, value => answer(value, {...caller, signal}), refusalCode);
       },
     });
+  }
+
+  /** Returns the manager of the phones, or refuses the call without any. */
+  function requirePhones(): PhoneManager {
+    if (!phones) {
+      throw new WorkspaceRefusalError('PHONES_NOT_CONFIGURED', 'Sofa has no phones to lend');
+    }
+    return phones;
   }
 
   /** Registers a tool that uses a phone which the workspace has borrowed. */
   function registerUse<Input extends z.ZodType<{platform: PhonePlatform}>>(
     definition: ToolDefinition<Input>,
-    use: (phone: Phone, value: z.infer<Input>, signal: AbortSignal) => Promise<Answer>,
+    use: (phone: Phone, value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
   ): void {
-    register(definition, (value, {workspaceId, signal}, manager) =>
-      manager.usePhone(workspaceId, value.platform, phone => use(phone, value, signal)),
+    register(definition, (value, caller) =>
+      requirePhones().usePhone(caller.workspaceId, value.platform, phone =>
+        use(phone, value, caller),
+      ),
     );
   }
 
-  register(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, kind, signal}, manager) => {
-    const result = await manager.borrow({workspaceId, ...wish}, signal);
+  register(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, kind, signal}) => {
+    const result = await requirePhones().borrow({workspaceId, ...wish}, signal);
     return {text: formatBorrowed(result, kind)};
   });
 
-  register(PHONE_TOOLS.phoneReturn, async ({platform}, {workspaceId}, manager) => {
-    const wasOpen = await manager.giveBack(workspaceId, platform);
+  register(PHONE_TOOLS.phoneReturn, async ({platform}, {workspaceId}) => {
+    const wasOpen = await requirePhones().giveBack(workspaceId, platform);
     return {text: wasOpen ? 'Returned the phone.' : 'There was no phone to return.'};
   });
 
-  registerUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, build}, signal) => {
-    if (buildsFolder === null) {
-      throw new PhoneError('BUILD_NOT_FOUND', 'Sofa does not know where the Mac keeps its builds');
+  registerUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, build}, caller) => {
+    const path = await builds.findApp(caller, build, {platform, cpu: phone.cpu});
+    try {
+      await phone.install(path, caller.signal);
+    } catch (error) {
+      if (error instanceof PhoneError && error.code === 'BUILD_NOT_FOUND') {
+        await builds.forgetApp(build);
+        throw new PhoneError(error.code, `${error.message}. Build it again with app_build`, {
+          cause: error,
+        });
+      }
+      throw error;
     }
-    await phone.install(`${buildsFolder}/${build}.${FILE_EXTENSIONS[platform]}`, signal);
-    return {text: `Installed the build ${build}. Open the app next.`};
+    return {text: `Installed the build ${build}. Open the app next.`, logFields: {buildId: build}};
   });
 
-  registerUse(PHONE_TOOLS.phoneOpen, (phone, {app, url, restart}, signal) =>
+  registerUse(PHONE_TOOLS.phoneOpen, (phone, {app, url, restart}, {signal}) =>
     phone.open({app, url, restart}, signal),
   );
 
-  registerUse(PHONE_TOOLS.phoneLook, (phone, {waitFor, picture}, signal) =>
+  registerUse(PHONE_TOOLS.phoneLook, (phone, {waitFor, picture}, {signal}) =>
     phone.look({waitFor, waitMs: LOOK_WAIT_MS, picture}, signal),
   );
 
-  registerUse(PHONE_TOOLS.phoneTap, async (phone, {element}, signal) => ({
+  registerUse(PHONE_TOOLS.phoneTap, async (phone, {element}, {signal}) => ({
     text: await phone.tap(element, signal),
   }));
 
-  registerUse(PHONE_TOOLS.phoneType, async (phone, {text, element, clear, submit}, signal) => ({
+  registerUse(PHONE_TOOLS.phoneType, async (phone, {text, element, clear, submit}, {signal}) => ({
     text: await phone.type({text, element, clear, submit}, signal),
   }));
 
-  registerUse(PHONE_TOOLS.phoneScroll, async (phone, {direction, element}, signal) => ({
+  registerUse(PHONE_TOOLS.phoneScroll, async (phone, {direction, element}, {signal}) => ({
     text: await phone.scroll(direction, element, signal),
   }));
 
-  registerUse(PHONE_TOOLS.phoneBack, async (phone, _input, signal) => ({
+  registerUse(PHONE_TOOLS.phoneBack, async (phone, _input, {signal}) => ({
     text: await phone.back(signal),
   }));
 
-  registerUse(PHONE_TOOLS.phoneLogs, async (phone, _input, signal) => ({
+  registerUse(PHONE_TOOLS.phoneLogs, async (phone, _input, {signal}) => ({
     text: await phone.readLogs(signal),
   }));
+
+  register(PHONE_TOOLS.appBuild, async (wish, caller) => {
+    const status = await builds.request(caller, wish);
+    return {text: formatBuild(status, caller.kind), logFields: {buildId: status.build.id}};
+  });
+
+  register(PHONE_TOOLS.appBuildStatus, async ({build}, caller) => {
+    const status = await builds.waitForChange(caller, build, caller.signal);
+    const lines = [formatBuild(status, caller.kind), formatLog(status.build.logTail)];
+    return {text: lines.join('\n\n'), logFields: {buildId: build}};
+  });
 }
 
 /** Returns the code of an error that the agent can act on, or null for a failure of the API. */
@@ -154,4 +171,30 @@ function formatBorrowed(result: BorrowResult, kind: WorkspaceKind): string {
       ? 'Ask again to go on waiting.'
       : 'You get a message once the phone is ready, so you can do something else or end your turn.',
   ].join('\n');
+}
+
+/** Returns the answer to a workspace of this kind that asked for a build. */
+function formatBuild({build, position, isMacAway}: BuildStatus, kind: WorkspaceKind): string {
+  const {id, platform, state, error} = build;
+  const name = `Build ${id} for ${platform}`;
+  if (!isOpenBuild(build)) {
+    return state === 'succeeded'
+      ? `${name} has succeeded. Install it with phone_install.`
+      : `${name} is ${state}, so there is no app: ${error ?? 'the reason is unknown'}.`;
+  }
+  return [
+    state === 'running'
+      ? `${name} is running on the Mac.`
+      : `${name} is number ${position} in line${state === 'uploading' ? ', and its files are on the way' : ''}.`,
+    ...(isMacAway ? ['No Mac is connected to build it. It keeps its place in line.'] : []),
+    isAutonomousKind(kind)
+      ? 'Ask app_build_status to go on waiting.'
+      : 'You get a message once it ends, so you can do something else or end your turn.',
+  ].join('\n');
+}
+
+/** Returns the end of the log of a build, without what only a terminal understands. */
+function formatLog(logTail: string): string {
+  const log = stripVTControlCharacters(logTail).trim();
+  return log === '' ? 'It has not logged anything.' : `The end of its log:\n${log}`;
 }

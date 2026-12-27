@@ -1,11 +1,13 @@
 import {writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {Agent, createControlPlaneClient} from '../agent.ts';
+import {POD_PATHS} from '../boot.ts';
 import {followCommands} from '../commands.ts';
 import {startMcpProxy} from '../mcp-proxy.ts';
 import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {ProviderTokenFollower} from '../provider-tokens.ts';
 import {requiredVariable} from '../required-variable.ts';
+import {sendSource} from '../send-source.ts';
 import {syncWorkspace} from '../sync.ts';
 
 const apiUrl = requiredVariable('SOFA_API_INTERNAL_URL');
@@ -35,13 +37,19 @@ const agent = new Agent({
     void followCommands(
       apiUrl,
       token,
-      ({id}) =>
-        syncWorkspace({
-          home: homedir(),
-          chezmoiRepo,
-          mcpUrl: mcpProxy?.url,
-          reloadTabs: () => agent.reloadTabs(id),
-        }),
+      command => {
+        switch (command.type) {
+          case 'sync':
+            return syncWorkspace({
+              home: homedir(),
+              chezmoiRepo,
+              mcpUrl: mcpProxy?.url,
+              reloadTabs: () => agent.reloadTabs(command.id),
+            });
+          case 'send-source':
+            return sendSource(command, {apiUrl, token, reposFolder: POD_PATHS.repos});
+        }
+      },
       {signal: shutdown.signal},
     );
   },

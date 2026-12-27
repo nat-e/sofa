@@ -145,7 +145,7 @@ erDiagram
     datetime lastUsedAt }
 ```
 
-One open `PhoneLoan` per workspace and platform, and one `Build` per project, label, platform and CPU that's `uploading`, `queued`, `running` or `succeeded`, as partial unique indexes. A table that comes with builds keeps the CPU of the Mac that was last connected, for builds asked while it's off. Transactions lock a project, its schedule, the workspace, then a loan or build.
+One open `PhoneLoan` per workspace and platform, and one `Build` per project, label, platform and CPU that's `uploading`, `queued`, `running` or `succeeded`, as partial unique indexes. A table, `LastMac`, keeps the CPU of the Mac that was last connected, for builds asked while it's off. Another, `BuildWaiter`, has the workspaces that get a message once a build ends, as several can wait for one with a label. A build also keeps the end of its log. Transactions lock a project, its schedule, the workspace, then a loan or build.
 
 ### 3. Routes
 
@@ -170,16 +170,19 @@ The Mac's routes are outside `/v1`, which checks the CLI's version. `PodCommand`
 - **When `sofa-api` starts, it returns all phones that were borrowed.** The line stays.
 - **`onWorkspaceRevoked` returns phones fast, and a pass of `phone-manager.ts` every 5 seconds makes sure.** It doesn't wait for Kubernetes, as `Reconciler` does. Simlock's requests carry the loan's ID, so that it finds leases whose loan has ended, or was never saved. Simlock can't cancel a phone that's starting: the next workspace's turn comes once that phone is ready and returned.
 - **A phone that fails to start is tried once more**, then the loan ends with Simlock's reason.
-- **Until Sofa makes builds itself,** the ID of a build is the name of an app that I put in `SOFA_MAC_BUILDS_DIR` on the Mac, without `.app` or `.apk`.
 - **Logs** leave out what the libraries of iOS and Android's debug lines say. A crash on an iPhone is one line with its signal, as its report stays on the Mac.
 - **Android's "isn't responding" message:** on this Mac, it can cover an app that loads for the first time. `phone-driver.ts` answers "Wait" when it's about the system, not about the app, and looks again.
 
 ### 5. Builds
 
 - **Source:** the files that Git tracks or would add in the workspace's repo, uncommitted work included, with their modification times. 200 MB at most, compressed.
-- **Partial rebuilds:** the Mac keeps a folder per workspace and repo. `sofa-mac` only writes files whose content changed and deletes those that are gone. Files that Git ignores, such as `Pods` and `DerivedData`, stay. Paths and links that lead out of the folder are refused.
+- **Partial rebuilds:** the Mac keeps a folder per workspace and repo. `sofa-mac` only writes files whose content changed, with the current time, and deletes those that are gone. With their own time, a file that the agent changed during a build would look older than what that build made. Files that Git ignores, such as `Pods` and `DerivedData`, stay. Paths and links that lead out of the folder are refused.
 - **The command** runs with `bash` in `folder`, in a Git repo without commits, as build scripts ask Git for its root. It gets `SOFA_BUILD_CPU` and `SOFA_BUILD_PLATFORM`.
+- **A workspace waits for 4 builds of its own at most,** as `sofa-api` keeps the source of each until the Mac has it.
+- **A workspace whose own build was cancelled as it stopped** only gets the message once it runs again, or it could never sleep.
+- **A Mac that doesn't come back** within 15 minutes has lost the build that it ran.
 - **Low priority** (`taskpolicy -b`), so that phones stay usable. At normal priority, an Android phone failed to start next to a build.
+- **A workspace stays awake while the Mac runs its build,** although its agent is idle, or a build of more than 30 minutes would cancel itself. The limit of 60 minutes also limits this. One in line doesn't keep it awake.
 - **It ends** after 60 minutes, or when its workspace stops, unless it has a label. However it ends, `sofa-mac` kills every process with the build's ID in its environment, which finds Gradle's daemon too.
 - **The output** is the newest match of the glob, moved to a folder of the build's own. A labelled build expires after 30 days without use, another with its workspace. One that's missing from the disk expires when an install fails to find it.
 

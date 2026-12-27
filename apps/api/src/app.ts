@@ -49,7 +49,7 @@ export function errorEnvelope(
 
 interface AppOptions {
   /** The paths, such as frequent probes, whose requests are only logged when they fail. */
-  quietPaths?: readonly string[];
+  quietPaths?: ReadonlyArray<string | RegExp>;
 }
 
 /**
@@ -62,7 +62,11 @@ export function createApp(listener: string, {quietPaths = []}: AppOptions = {}):
   app.use(async (c, next) => {
     const startedAt = performance.now();
     await next();
-    if (c.res.status < 400 && quietPaths.includes(c.req.path)) {
+    const {path} = c.req;
+    const isQuiet = quietPaths.some(quiet =>
+      typeof quiet === 'string' ? quiet === path : quiet.test(path),
+    );
+    if (c.res.status < 400 && isQuiet) {
       return;
     }
     log.info('Request', {

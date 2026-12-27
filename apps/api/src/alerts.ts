@@ -190,7 +190,7 @@ function subjectOf(alert: Alert): string {
     case 'workspace_wake_limit':
       return stripControls(`${alert.workspaceName} (${alert.projectName})`);
     case 'mac_away':
-      return 'A workspace waits for a phone';
+      return 'A workspace waits for a phone or a build';
     case 'prepare_failed':
       return stripControls(alert.projectName);
     case 'schedule_paused':
