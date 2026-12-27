@@ -25,7 +25,6 @@ const MIXED = projectConfig({
     {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
     {name: 'twice', url: 'https://github.com/nat-e/Twice.git', access: 'direct'},
     {name: 'twice-read', url: 'https://github.com/nat-e/twice', access: 'read'},
-    {name: 'infra', url: 'https://github.com/nat-e/klabs.git', access: 'direct'},
     {name: 'other', url: 'https://github.com/someone/other.git', access: 'direct'},
   ],
 });
@@ -253,10 +252,8 @@ describe('the scope', () => {
   );
 
   it.each([
-    ['github.com', 'nat-e/klabs', 403],
-    ['github.com', 'nat-e/KLABS.git', 403],
-    ['github.com', 'nat-e/klabs.git/info/lfs', 403],
     ['github.com', 'nat-e/unlisted', 403],
+    ['github.com', 'nat-e/unlisted.git/info/lfs', 403],
     ['github.com', 'someone/other', 403],
     ['github.com', 'someone/watch_club', 403],
     ['gitlab.com', 'nat-e/watch_club', 403],

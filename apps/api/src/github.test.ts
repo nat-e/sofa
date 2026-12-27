@@ -93,9 +93,8 @@ function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHub
 }
 
 describe('createGitHubApp', () => {
-  it('returns null without variables, even with denied repos', () => {
+  it('returns null without variables, even with dotfiles', () => {
     expect(createGitHubApp({})).toBeNull();
-    expect(createGitHubApp({SOFA_GITHUB_DENIED_REPOS: 'secret'})).toBeNull();
     expect(createGitHubApp({SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles'})).toBeNull();
   });
 
@@ -112,7 +111,6 @@ describe('createGitHubApp', () => {
     ['SOFA_GITHUB_OWNER', '-nat'],
     ['SOFA_GITHUB_OWNER', 'nat/e'],
     ['SOFA_GITHUB_OWNER', 'a'.repeat(40)],
-    ['SOFA_GITHUB_DENIED_REPOS', 'secret,nat-e/other'],
   ])('refuses %s=%j', (name, value) => {
     expect(() => createApp({[name]: value})).toThrow(`Invalid ${name}`);
   });
@@ -198,16 +196,6 @@ describe('the dotfiles repo', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
-
-  it.each([
-    ['https://github.com/nat-e/klabs.git', undefined],
-    ['https://github.com/NAT-E/KLABS', undefined],
-    ['https://github.com/nat-e/dotfiles', 'other, Dotfiles'],
-  ])('cannot be %s when %s is denied', (repo, denied) => {
-    expect(() => createApp({SOFA_CHEZMOI_REPO: repo, SOFA_GITHUB_DENIED_REPOS: denied})).toThrow(
-      'Invalid SOFA_CHEZMOI_REPO',
-    );
-  });
 
   it.each([
     '',
@@ -469,32 +457,15 @@ describe('the scope of a token', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'nat-e/klabs',
-    'nat-e/KLabs.git',
-    'nat-e/klabs/info/lfs',
-    'nat-e/klabs.git/info/lfs/objects/batch',
-    'nat-e/secret',
-    'nat-e/unlisted',
-    'someone/watch_club',
-  ])('refuses %s', async path => {
-    app = createApp({SOFA_GITHUB_DENIED_REPOS: ' Secret , ,other'});
-    const workspace = withRepos([
-      ['klabs', 'direct'],
-      ['KLABS.git', 'branches'],
-      ['secret', 'read'],
-      ['watch_club', 'branches'],
-    ]);
-
-    await expect(getToken(path, workspace)).rejects.toThrow(RepoForbiddenError);
-    expect(fetchMock).not.toHaveBeenCalled();
-    await getToken(undefined, workspace);
-    expect(requestedScope()).toEqual(scope(['watch_club'], 'write'));
-  });
+  it.each(['nat-e/unlisted', 'nat-e/unlisted.git/info/lfs/objects/batch', 'someone/watch_club'])(
+    'refuses %s, which the project does not list',
+    async path => {
+      await expect(getToken(path)).rejects.toThrow(RepoForbiddenError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
-    'https://github.com/nat-e/klabs',
-    'https://github.com/nat-e/Klabs.git',
     'https://github.com/nat-e/klabs.git.git',
     'https://github.com/nat-e/app/../klabs',
     'https://github.com/nat-e/%6blabs',

@@ -36,7 +36,6 @@ const UNKNOWN_RUN_ID = '0197f3a0-0000-7000-8000-00000000000b';
 
 const REPOS = [
   {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'direct'},
-  {name: 'infra', url: 'https://github.com/nat-e/klabs.git', access: 'direct'},
   {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
 ] as const;
 const WATCH_CLUB = projectConfig({
@@ -711,13 +710,10 @@ describe('the token of a prepare', () => {
     }
   });
 
-  it.each(['nat-e/klabs', 'nat-e/dotfiles', 'nat-e/other', 'someone/watch_club'])(
-    'cannot read %s',
-    async path => {
-      expect(await requestAsPrepare(token, path)).toBe(403);
-      expect(fetchMock).not.toHaveBeenCalled();
-    },
-  );
+  it.each(['nat-e/dotfiles', 'nat-e/other', 'someone/watch_club'])('cannot read %s', async path => {
+    expect(await requestAsPrepare(token, path)).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['POST', 'report', {ready: true, agentState: 'idle'}],
