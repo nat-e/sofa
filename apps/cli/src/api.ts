@@ -45,7 +45,7 @@ import {
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
-import {z} from 'zod';
+import type {z} from 'zod';
 import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -128,8 +128,8 @@ export function replaceProject(
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
-export async function deleteProject(apiUrl: string, name: string): Promise<void> {
-  await request(z.null(), 'DELETE', resourceUrl(apiUrl, 'projects', name));
+export function deleteProject(apiUrl: string, name: string): Promise<void> {
+  return requestNoContent('DELETE', resourceUrl(apiUrl, 'projects', name));
 }
 
 /**
@@ -525,17 +525,49 @@ async function request<Schema extends z.ZodType>(
   schema: Schema,
   method: string,
   url: string,
-  {body, timeoutMs = REQUEST_TIMEOUT_MS}: ApiRequestOptions = {},
+  options?: ApiRequestOptions,
 ): Promise<z.infer<Schema>> {
+  const {answer} = await requestAnswer(method, url, options);
+  const result = schema.safeParse(answer);
+  if (!result.success) {
+    throw notSofaError(url);
+  }
+  return result.data;
+}
+
+/**
+ * Sends a request that the API answers with 204 No Content.
+ *
+ * @throws {ApiError} If the API answers with an error.
+ * @throws {CliError} If it is unreachable or answers something else.
+ */
+async function requestNoContent(method: string, url: string): Promise<void> {
+  const {response} = await requestAnswer(method, url);
+  if (response.status !== 204) {
+    throw notSofaError(url);
+  }
+}
+
+/**
+ * Sends a request, with `body` as JSON, and returns the response with its answer, as `send` reads it.
+ *
+ * @throws {ApiError} If the API answers with an error.
+ * @throws {CliError} If it is unreachable.
+ */
+async function requestAnswer(
+  method: string,
+  url: string,
+  {body, timeoutMs = REQUEST_TIMEOUT_MS}: ApiRequestOptions = {},
+): Promise<{response: Response; answer: unknown}> {
   const {response, answer} = await send(url, {
     method,
     headers: {[API_VERSION_HEADER]: SOFA_CLI_VERSION, 'content-type': 'application/json'},
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const {origin} = new URL(url);
 
   if (!response.ok) {
+    const {origin} = new URL(url);
     const envelope = ErrorEnvelopeSchema.safeParse(answer);
     if (!envelope.success) {
       throw new ApiError(`${origin} refused the request: HTTP ${response.status}`, response.status);
@@ -548,14 +580,15 @@ async function request<Schema extends z.ZodType>(
     );
   }
 
-  const result = schema.safeParse(answer);
-  if (!result.success) {
-    throw new CliError(`${origin} did not answer like a Sofa API. Check its URL`);
-  }
-  return result.data;
+  return {response, answer};
 }
 
-/** Sends a request and reads its answer: null for 204 No Content, or undefined if it is not JSON. */
+/** Returns the error for an answer that Sofa's API never gives. */
+function notSofaError(url: string): CliError {
+  return new CliError(`${new URL(url).origin} did not answer like a Sofa API. Check its URL`);
+}
+
+/** Sends a request and reads its answer, which is undefined unless it is JSON. */
 async function send(
   url: string,
   init: RequestInit,
@@ -569,9 +602,6 @@ async function send(
     throw new CliError(`Cannot reach ${url}. Check that Tailscale is connected`, {cause: error});
   }
 
-  if (response.status === 204) {
-    return {response, answer: null};
-  }
   try {
     return {response, answer: JSON.parse(text)};
   } catch {

@@ -294,6 +294,31 @@ describe('an event about a linked workspace', () => {
   });
 });
 
+it.each<[string, () => NormalizedEvent, WorkspaceLinkInput[]]>([
+  ['goes to a workspace', () => event(), [PULL_REQUEST]],
+  ['links a workspace', () => pullRequest({actor: {login: 'reviewer'}}), []],
+  ['closes a link', () => event({closesLink: PULL_REQUEST}), [PULL_REQUEST]],
+])('an event that %s locks its project first', async (_name, createEvent, links) => {
+  const id = await addWorkspace('fix', {links});
+  await sql.query('BEGIN');
+  await sql.query('SELECT FROM "Project" FOR UPDATE');
+  const handled = manager.events.handle(createEvent());
+  await expect
+    .poll(async () => {
+      const {rowCount} = await sql.query(
+        `SELECT FROM pg_locks JOIN pg_stat_activity USING (pid)
+         WHERE NOT granted AND datname = current_database()`,
+      );
+      return rowCount;
+    })
+    .toBe(1);
+
+  await sql.query('SELECT FROM "Workspace" WHERE id = $1 FOR UPDATE NOWAIT', [id]);
+  await sql.query('COMMIT');
+
+  expect((await handled).workspaceId).toBe(id);
+});
+
 describe('a repeated event', () => {
   it('counts once, even at the same time', async () => {
     const id = await addWorkspace('fix', {links: [PULL_REQUEST]});

@@ -401,8 +401,8 @@ describe('sofa project rm', () => {
     await expect(runCli(['project', 'rm', 'life'])).rejects.toThrow(message);
   });
 
-  it('fails when something else than the API answers', async () => {
-    answers = [{status: 200, body: 'Welcome'}];
+  it.each(['Welcome', null])('fails when a server that is not Sofa answers %j', async body => {
+    answers = [{status: 200, body}];
 
     await expect(runCli(['project', 'rm', 'life'])).rejects.toThrow(
       'did not answer like a Sofa API',

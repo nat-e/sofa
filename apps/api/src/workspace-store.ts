@@ -1406,8 +1406,12 @@ async function changeWorkspace<Result>(
   );
 }
 
-/** Locks the workspace with this ID, a UUID, and returns it, or null if there is none. */
-export function lockWorkspaceTx(tx: Transaction, id: string): Promise<LockedWorkspace | null> {
+/** Locks the workspace with this ID, a UUID, after its project. Returns it, or null if there is none. */
+export async function lockWorkspaceTx(
+  tx: Transaction,
+  id: string,
+): Promise<LockedWorkspace | null> {
+  await lockProjectOfWorkspaceTx(tx, {id});
   return lockFirst(tx.orm.public.Workspace.where({id}));
 }
 
