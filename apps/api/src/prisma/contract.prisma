@@ -370,6 +370,7 @@ model Message {
   @@index([workspaceId, deliveredAt, createdAt])
 }
 
+/// The kind of a phone.
 enum PhonePlatform {
   @@type("pg/text@1")
   ios
