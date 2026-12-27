@@ -1,5 +1,6 @@
 import {z} from 'zod';
-import {isAllowedPreviewPort, TextSchema, WORKSPACE_SSH_PORT} from './project.ts';
+import {BuildCommandSchema, BuildIdSchema, PhonePlatformSchema, RepoPathSchema} from './build.ts';
+import {isAllowedPreviewPort, RepoNameSchema, TextSchema, WORKSPACE_SSH_PORT} from './project.ts';
 import type {ToolDefinition} from './workspace-tools.ts';
 
 /** The slug of the custom provider in Metorial that has `PHONE_TOOLS`. */
@@ -7,13 +8,6 @@ export const PHONE_TOOLS_PROVIDER = 'sofa-phones';
 
 /** The most ports of a workspace that a phone reaches. Simlock allows no more. */
 const MAX_PHONE_PORTS = 8;
-
-const PhonePlatformSchema = z.enum(['ios', 'android']);
-/** The kind of a phone. A workspace borrows at most one of each. */
-export type PhonePlatform = z.infer<typeof PhonePlatformSchema>;
-
-/** The kind of processor of a Mac, which the builds of an app must match. */
-export type MacCpu = 'x86_64' | 'arm64';
 
 const ScrollDirectionSchema = z.enum(['up', 'down', 'left', 'right']);
 /** A direction to scroll in: `down` shows what is below. */
@@ -35,11 +29,6 @@ const PortSchema = z
     `Must be a port from 1024 to 65535, except for ${WORKSPACE_SSH_PORT}, which SSH uses`,
   );
 
-/** The name of a build, which becomes a part of a path on the Mac. */
-const BuildRefSchema = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'Must be the ID of a build, not a path');
-
 const AppSchema = z
   .string()
   // Never an option of the commands that start it
@@ -51,8 +40,8 @@ const LinkSchema = z
   .regex(/^(?!file:)[a-z][a-z0-9+.-]*:[^\s\p{Cc}]+$/iu, 'Must be a link, such as myapp://settings');
 
 /**
- * The tools that test mobile apps on phones that a Mac lends. A workspace only ever sees its own phones,
- * and never learns which Mac has them.
+ * The tools that build mobile apps and test them on phones that a Mac lends. A workspace only ever sees
+ * its own phones and the builds of its project, and never learns which Mac has them.
  */
 export const PHONE_TOOLS = {
   phoneBorrow: {
@@ -96,10 +85,10 @@ export const PHONE_TOOLS = {
   },
   phoneInstall: {
     name: 'phone_install',
-    description: 'Install a finished build of an app on a borrowed phone.',
+    description: 'Install a build that `app_build` has finished on a borrowed phone.',
     input: z.strictObject({
       ...PhoneInputSchema.shape,
-      build: BuildRefSchema.describe('The ID of the build'),
+      build: BuildIdSchema.describe('The ID of the build'),
     }),
   },
   phoneOpen: {
@@ -185,5 +174,47 @@ export const PHONE_TOOLS = {
     description:
       'Return what the app on a borrowed phone logged since the last call, and its crashes.',
     input: PhoneInputSchema,
+  },
+  appBuild: {
+    name: 'app_build',
+    description:
+      'Build an app on a Mac from the files of a repo of this workspace, uncommitted changes included, ' +
+      'but not what Git ignores. Returns the ID of the build. It can take many minutes: a message then ' +
+      'tells you when it ends, so do not keep asking. The Mac keeps what Git ignores between the builds ' +
+      'of this workspace, so that the next one only compiles what changed. Without a label, the build ' +
+      'stops when this workspace does.',
+    input: z.strictObject({
+      platform: PhonePlatformSchema,
+      command: BuildCommandSchema.describe(
+        'The bash command that builds the app, dependencies included. It must build for a simulator or ' +
+          'an emulator with the processor SOFA_BUILD_CPU, which is x86_64 or arm64',
+      ),
+      output: RepoPathSchema.describe(
+        'Where the command leaves the app, from `folder`: a path or a pattern such as ' +
+          '`build/**/*.app`. The newest match is kept, a .app for `ios` and a .apk for `android`',
+      ),
+      repo: RepoNameSchema.optional().describe(
+        "The name of the repo's folder in this workspace. The first repo by default",
+      ),
+      folder: RepoPathSchema.optional().describe(
+        'The folder in the repo to run the command in. The repo itself by default',
+      ),
+      label: TextSchema.trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          'A name for what goes into the app, such as the fingerprint of an Expo project. If this ' +
+            'project already has a build with this label, that one is returned. Leave it out to always ' +
+            'build',
+        ),
+    }),
+  },
+  appBuildStatus: {
+    name: 'app_build_status',
+    description:
+      'Return the state of a build, its place in line, and the end of its log. Waits for up to 20 ' +
+      'seconds for it to go on.',
+    input: z.strictObject({build: BuildIdSchema.describe('The ID of the build')}),
   },
 } as const satisfies Record<string, ToolDefinition>;

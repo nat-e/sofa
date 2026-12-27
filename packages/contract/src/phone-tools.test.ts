@@ -14,6 +14,8 @@ const INPUTS: Array<[keyof typeof PHONE_TOOLS, object]> = [
   ['phoneScroll', {platform: 'ios', direction: 'down'}],
   ['phoneBack', {platform: 'android'}],
   ['phoneLogs', {platform: 'ios'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: 'build/**/*.app'}],
+  ['appBuildStatus', {build: '0197f3a0-0000-7000-8000-000000000000'}],
 ];
 
 it('has the tools of the spec, each once', () => {
@@ -29,6 +31,8 @@ it('has the tools of the spec, each once', () => {
     'phone_scroll',
     'phone_back',
     'phone_logs',
+    'app_build',
+    'app_build_status',
   ]);
 });
 
@@ -50,7 +54,7 @@ describe.each(INPUTS)('the input of %s', (key, input) => {
     expect(z.toJSONSchema(schema, {io: 'input'})).toMatchObject({
       type: 'object',
       additionalProperties: false,
-      properties: {platform: {enum: ['ios', 'android']}},
+      properties: 'platform' in input ? {platform: {enum: ['ios', 'android']}} : {build: {}},
     });
   });
 });
@@ -64,6 +68,14 @@ it.each([
   ['phoneInstall', {platform: 'ios', build: '../../etc/passwd'}],
   ['phoneInstall', {platform: 'ios', build: '-r'}],
   ['phoneInstall', {platform: 'ios', build: 'a/b'}],
+  ['phoneInstall', {platform: 'ios', build: 'my-app'}],
+  ['appBuild', {platform: 'ios', command: ' ', output: 'a.app'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: '/Applications/Mail.app'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: '../*.app'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: 'a.app', folder: '../other'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: 'a.app', folder: '/tmp'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: 'a.app', repo: '../other'}],
+  ['appBuild', {platform: 'ios', command: 'make', output: 'a.app', label: ' '}],
   ['phoneOpen', {platform: 'ios'}],
   ['phoneOpen', {platform: 'ios', app: '--udid'}],
   ['phoneOpen', {platform: 'ios', app: 'a; reboot'}],
@@ -84,6 +96,13 @@ it.each([
   ['phoneOpen', {platform: 'ios', url: 'exp+watch-club://expo-development-client/?url=http%3A'}],
   ['phoneOpen', {platform: 'android', app: 'com.example.app', url: 'https://example.com/a?b=c'}],
   ['phoneType', {platform: 'ios', element: '@e2', text: 'a', clear: true, submit: true}],
+  [
+    'appBuild',
+    {
+      ...{platform: 'android', command: './gradlew assemble', output: 'app/build/*.apk'},
+      ...{repo: 'app', folder: 'apps/android', label: 'fingerprint 1f3a'},
+    },
+  ],
 ] satisfies Array<[keyof typeof PHONE_TOOLS, object]>)('takes %s with %j', (key, input) => {
   expect(PHONE_TOOLS[key].input.safeParse(input).success).toBe(true);
 });

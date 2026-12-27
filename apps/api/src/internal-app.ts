@@ -1,4 +1,5 @@
 import {
+  BuildIdSchema,
   GitCredentialRequestSchema,
   isAutonomousKind,
   PodCommandResultSchema,
@@ -8,6 +9,7 @@ import {
 import {type Context, Hono} from 'hono';
 import {defineMiddleware} from 'hono/handler';
 import {createApp, errorEnvelope} from './app.ts';
+import type {BuildManager} from './build-manager.ts';
 import type {Database} from './database.ts';
 import {
   GitHubApiError,
@@ -19,10 +21,10 @@ import {
 } from './github.ts';
 import {log} from './log.ts';
 import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
+import type {PodCommandCoordinator} from './pod-commands.ts';
 import {authenticatePrepare} from './prepare-store.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import type {PodCommandCoordinator} from './pod-commands.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   type AuthenticatedWorkspace,
@@ -54,6 +56,8 @@ const TOOLS_REFUSAL_STATUS = {
 
 interface InternalAppOptions {
   database: Database;
+  /** The manager that takes the source of builds. Without it, the default, there are none. */
+  builds?: BuildManager | null;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
   /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
@@ -70,6 +74,7 @@ interface InternalAppOptions {
 /** Returns the app that only the pods of workspaces and prepares reach, each with its own token. */
 export function createInternalApp({
   database,
+  builds = null,
   github,
   outpost = null,
   providerTokens = null,
@@ -184,6 +189,27 @@ export function createInternalApp({
     return isSettled
       ? c.json({ok: true})
       : c.json(errorEnvelope('NOT_FOUND', 'No such command waits for a result'), 404);
+  });
+
+  routes.post('/builds/:id/source', async c => {
+    const buildId = BuildIdSchema.safeParse(c.req.param('id')).data;
+    const {body} = c.req.raw;
+    if (!body) {
+      const details = [{path: '', message: 'Must have the files'}];
+      return invalidBody(c, 'Invalid source', details);
+    }
+    const outcome =
+      builds && buildId !== undefined
+        ? await builds.receiveSource(c.get('workspace').id, buildId, body)
+        : 'refused';
+    switch (outcome) {
+      case 'received':
+        return c.json({ok: true});
+      case 'too-large':
+        return c.json(errorEnvelope('PAYLOAD_TOO_LARGE', 'The files are too large'), 413);
+      case 'refused':
+        return c.json(errorEnvelope('NOT_FOUND', 'No such build waits for its files'), 404);
+    }
   });
 
   routes.get('/provider-tokens', async c => {
