@@ -368,11 +368,33 @@ describe('DELETE /v1/projects/:name', () => {
        VALUES (gen_random_uuid(), $1, 'sentry', '12', now(), now(), now())`,
       [task],
     );
+    await sql.query(
+      `WITH loan AS (
+         INSERT INTO "PhoneLoan" (id, "workspaceId", platform, "createdAt", "updatedAt")
+         VALUES (gen_random_uuid(), $1, 'ios', now(), now())
+         RETURNING id
+       )
+       INSERT INTO "PhoneLoanPort" (id, "loanId", port) SELECT gen_random_uuid(), id, 8081 FROM loan`,
+      [task],
+    );
+    await sql.query(
+      `WITH build AS (
+         INSERT INTO "Build"
+           (id, "projectId", "workspaceId", platform, cpu, repo, command, "outputGlob", "lastUsedAt",
+            "createdAt", "updatedAt")
+         VALUES (gen_random_uuid(), $1, $2, 'ios', 'arm64', 'docs', 'make', '*.app', now(), now(), now())
+         RETURNING id
+       )
+       INSERT INTO "BuildWaiter" (id, "buildId", "workspaceId", "createdAt")
+       SELECT gen_random_uuid(), id, $3, now() FROM build`,
+      [project.id, task, triage],
+    );
 
     expect((await request('DELETE', '/v1/projects/watch_club')).status).toBe(204);
 
     expect((await sql.query('SELECT name FROM "Workspace"')).rows).toEqual([{name: 'taxes'}]);
-    for (const table of ['Message', 'WorkspaceBranch', 'WorkspaceLink']) {
+    const tables = ['Message', 'WorkspaceBranch', 'WorkspaceLink', 'PhoneLoanPort', 'BuildWaiter'];
+    for (const table of [...tables, 'PhoneLoan', 'Build']) {
       expect((await sql.query(`SELECT FROM "${table}"`)).rowCount).toBe(0);
     }
   });

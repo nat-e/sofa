@@ -16,7 +16,7 @@ import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
-import {createProject} from './project-store.ts';
+import {createProject, deleteProject} from './project-store.ts';
 import {hashToken} from './token.ts';
 import {createWorkspace, findWorkspace, listPendingMessages} from './workspace-store.ts';
 
@@ -751,6 +751,31 @@ describe('the Mac', () => {
 
     expect(kept.workspaces.toSorted()).toEqual([a.workspaceId, b.workspaceId].toSorted());
     expect(kept.builds.toSorted()).toEqual([done, running].toSorted());
+  });
+
+  it('is told to stop the build of a deleted project, and to keep none of its files', async () => {
+    const a = await add('a');
+    await queue(a);
+    await succeed(await run());
+    // Goes on after its workspace, unlike one without a label
+    const running = await queue(a, {label: 'abc'});
+    await run();
+    await queue(a, {label: 'def'});
+    await workspaces.remove('a');
+    await pass();
+    expect(await stateOf(running)).toMatchObject({state: 'running'});
+    expect(await readdir(sourcesFolder)).toHaveLength(1);
+
+    await deleteProject(database, 'life');
+
+    expect(await (await mac(`builds/${running}/log`, {offset: 0, text: ''})).json()).toEqual({
+      cancelled: true,
+    });
+    const result = {ok: false, error: 'The build was cancelled'};
+    expect((await mac(`builds/${running}/result`, result)).status).toBe(200);
+    expect(await (await mac('keep')).json()).toEqual({workspaces: [], builds: []});
+    expect((await mac('next?cpu=x86_64')).status).toBe(204);
+    await expect.poll(() => readdir(sourcesFolder)).toEqual([]);
   });
 
   it('is missed once, if a build waits for it', async () => {
