@@ -5,9 +5,9 @@
 # settings of its user work in Git, zsh, tmux and Pi, with and without a network, that Pi
 # gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
 # that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
-# tools and the Metorial skills of the project, with their agents, knows that it is at a desk and reports
-# what it said, and that it stops cleanly and starts again with its files, its chat and new settings. Also checks that a scheduled job runs once with these skills, reports its result and leaves
-# its log.
+# tools and the skills of the project, also in a subagent, knows that it is at a desk and reports what it
+# said, and that it stops cleanly and starts again with its files, its chat and new settings. Also checks
+# that a scheduled job runs once with these skills, reports its result and leaves its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -55,13 +55,11 @@ reported() {
 pane_contains() {
   [[ $(in_workspace tmux capture-pane -p -t "main:$1") == *"$2"* ]]
 }
-# Whether the model got a request with this text that also has the Metorial skill, its tool and its agent
+# Whether the model got a request with this text that also lists the skill of the project
 model_got_skill() {
   local requests
   requests=$(docker logs "$name-api" | grep '/chat/completions' | grep --fixed-strings -- "$1")
-  [[ $requests == *'<metorial_skills>'*'<id>acme/smoke-skill</id>'* &&
-    $requests == *'"name":"read_metorial_skill"'* &&
-    $requests == *'- smoke-agent: An agent'* ]]
+  [[ $requests == *'<name>sofa-smoke-skill</name>'* ]]
 }
 # Prints the output of a command that is typed in a new tab, in a folder of the container
 type_in_tab() {
@@ -94,13 +92,8 @@ gateway_key=$(docker run --rm --volume "$name-client:/client" --entrypoint cut "
 docker run --detach --name "$name-api" --network "$name" --entrypoint node "$image" --eval '
   const {createHash} = require("node:crypto");
   const {createServer} = require("node:http");
-  const skillFile = (path, text) => ({
-    uri: `skill://acme/smoke-skill/${path}`,
-    digest: `sha256:${createHash("sha256").update(text).digest("hex")}`,
-    size: text.length,
-  });
-  const agent = "---\ndescription: An agent\n---\nBe quick.";
-  const agentFile = skillFile("agents/smoke-agent.md", agent);
+  const skillUri = "skill://acme/smoke-skill/SKILL.md";
+  const skill = "---\nname: smoke-skill\ndescription: A skill\n---\nAsk a subagent.";
   // Waits from the start, when Pi also has a prompt to begin with
   let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
@@ -165,12 +158,16 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
         "resources/templates/list": {resourceTemplates: []},
         "skills/list": {
           skills: [{
-            uri: "skill://acme/smoke-skill/SKILL.md",
+            uri: skillUri,
             frontmatter: {name: "smoke-skill", description: "A skill"},
-            resources: [skillFile("SKILL.md", ""), agentFile],
+            resources: [{
+              uri: skillUri,
+              digest: `sha256:${createHash("sha256").update(skill).digest("hex")}`,
+              size: skill.length,
+            }],
           }],
         },
-        "resources/read": {contents: [{uri: agentFile.uri, text: agent}]},
+        "resources/read": {contents: [{uri: skillUri, text: skill}]},
       };
       const result = results[method] ?? {};
       response.writeHead(200, {"content-type": "application/json"});
@@ -185,6 +182,16 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       `data: ${JSON.stringify({id: "1", object: "chat.completion.chunk", created: 1, model: "fake",
         choices: [{index: 0, delta, finish_reason}]})}\n\n`;
     response.writeHead(200, {"content-type": "text/event-stream"});
+    // Does what the skill says
+    const lastMessage = JSON.parse(body.join("")).messages.at(-1);
+    if (lastMessage.role === "user" && JSON.stringify(lastMessage).includes("Ask a subagent.")) {
+      const input = {subagent_type: "general-purpose", description: "Help", prompt: "Help the skill"};
+      const call = {name: "subagent", arguments: JSON.stringify(input)};
+      const toolCall = {index: 0, id: "call", type: "function", function: call};
+      response.write(chunk({role: "assistant", tool_calls: [toolCall]}, null));
+      response.end(`${chunk({}, "tool_calls")}data: [DONE]\n\n`);
+      return;
+    }
     response.write(chunk({role: "assistant", content: "Hello from the model"}, null));
     response.end(`${chunk({}, "stop")}data: [DONE]\n\n`);
   }).listen(8082);' >/dev/null
@@ -359,8 +366,8 @@ if in_workspace bash -lc 'command -v fzf'; then
   exit 1
 fi
 
-# Pi has the packages of the image, next to the settings of the user and the default ones. All of them load: each has a command or
-# a skill, and Pi says which extensions fail
+# Pi has the packages of the image, next to the settings of the user and the default ones. All of them
+# load: each has a command or a skill, and Pi says which extensions fail
 in_workspace node --eval '
   const {deepEqual} = require("node:assert/strict");
   const {packages} = require("/opt/pi/packages.json");
@@ -385,8 +392,10 @@ in_workspace node --eval '
   const {deepEqual} = require("node:assert/strict");
   const {packages} = require("/opt/pi/packages.json");
   const {data} = JSON.parse(require("node:fs").readFileSync("/tmp/pi-commands", "utf8"));
-  const loaded = new Set(data.commands.map(({sourceInfo}) => sourceInfo.source));
-  deepEqual(packages.filter(source => !loaded.has(source)), []);'
+  // Of a skill that an extension finds, such as those of MCP servers, Pi only tells the folder of that
+  const isLoaded = name => data.commands.some(({sourceInfo: {source, baseDir = ""}}) =>
+    source === name || baseDir.startsWith(`${name}/`));
+  deepEqual(packages.filter(name => !isLoaded(name)), []);'
 
 # Pi has the tools of the project, through sofa-agent, which keeps the token
 mcp_config() {
@@ -396,9 +405,11 @@ mcp_config() {
 mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
 [[ $mcp_servers == *sofa* && $mcp_servers == *smoke_tool* ]]
 reported 'POST /internal/mcp Bearer secret-token {"'
-# Its extension has the skills and their agents, from the same server
+# Pi lists the skill of the same server and can read it. The skill asks for a subagent, which lists it too
 eventually model_got_skill 'Say \"hi\"'
-[[ $(in_workspace tail -n 1 /workspace/home/.pi/agent/agents/smoke-agent.md) == 'Be quick.' ]]
+in_workspace pi --print --no-session /skill:sofa-smoke-skill >/dev/null
+reported 'Ask a subagent.'
+model_got_skill 'Help the skill'
 
 # Pi has the tokens of the subscriptions from before it started, and gets new ones while it runs
 auth=/workspace/home/.pi/agent/auth.json
