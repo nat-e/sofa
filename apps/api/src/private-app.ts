@@ -11,6 +11,8 @@ import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import type {EventRouter} from './event-router.ts';
 import {createEventRoutes, createEventRuleRoutes} from './event-routes.ts';
+import {createGitHubLoginRoutes} from './github-login-routes.ts';
+import type {GitHubLogins} from './github-logins.ts';
 import {requestIdentity} from './identity.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
@@ -30,6 +32,8 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
+  /** The logins to GitHub, or null, the default, without a GitHub App or a key to encrypt them. */
+  githubLogins?: GitHubLogins | null;
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   /** The phones that a Mac lends, or null, the default, without any. */
@@ -48,6 +52,7 @@ export function createPrivateApp({
   workspaces,
   schedules,
   events,
+  githubLogins = null,
   providerTokens = null,
   phones = null,
   builds = null,
@@ -94,6 +99,7 @@ export function createPrivateApp({
   );
   app.route('/v1/events', createEventRoutes(events));
   app.route('/v1/event-rules', createEventRuleRoutes(database));
+  app.route('/v1/github-login', createGitHubLoginRoutes(githubLogins));
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));

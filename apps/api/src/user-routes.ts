@@ -1,8 +1,7 @@
 import {ReplaceUserSettingsRequestSchema, type UserSettingsResponse} from '@sofa/contract';
-import {type Context, Hono} from 'hono';
-import {errorEnvelope} from './app.ts';
+import {Hono} from 'hono';
 import type {Database} from './database.ts';
-import type {IdentityEnv} from './identity.ts';
+import {type IdentityEnv, userRequired} from './identity.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {findSettings, replaceSettings} from './user-store.ts';
 
@@ -35,9 +34,4 @@ export function createSettingsRoutes(database: Database): Hono<IdentityEnv> {
   });
 
   return app;
-}
-
-function userRequired(c: Context) {
-  const message = 'Tailscale did not say who you are. Settings belong to a user';
-  return c.json(errorEnvelope('USER_REQUIRED', message), 403);
 }

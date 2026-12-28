@@ -10,7 +10,8 @@ import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {EventRouter} from './event-router.ts';
-import {createGitHubApp} from './github.ts';
+import {GitHubApp, parseGitHubConfig} from './github.ts';
+import {GitHubLogins} from './github-logins.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
@@ -124,10 +125,10 @@ function closeServer(server: Server): Promise<void> {
 const previewDomain = parsePreviewDomain(SOFA_PREVIEW_DOMAIN);
 const webhookHost = parseWebhookHost(SOFA_WEBHOOK_HOST, previewDomain);
 const webhookSecret = parseWebhookSecret(process.env);
-const github = createGitHubApp(process.env);
+const githubConfig = parseGitHubConfig(process.env);
 const selfIdentity = parseSelfIdentity(process.env);
 // Without the name of its bot, Sofa would react to its own events
-if (webhookSecret !== null && github !== null && selfIdentity.githubAppSlug === null) {
+if (webhookSecret !== null && githubConfig !== null && selfIdentity.githubAppSlug === null) {
   throw new Error('SOFA_METORIAL_WEBHOOK_SECRET and the GitHub App need SOFA_GITHUB_APP_SLUG');
 }
 const alerter = createAlerter(process.env);
@@ -167,6 +168,18 @@ const providerTokens =
       alerter.notify({kind: 'provider_login', provider});
     },
   });
+const githubLogins =
+  githubConfig && encryptionKey
+    ? new GitHubLogins({
+        database,
+        encryptionKey,
+        client: githubConfig.client,
+        onLoginNeeded() {
+          alerter.notify({kind: 'provider_login', provider: 'github'});
+        },
+      })
+    : null;
+const github = githubConfig && new GitHubApp(githubConfig.app, githubLogins);
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
@@ -305,6 +318,7 @@ const privateServer = createAppServer(
     workspaces,
     schedules,
     events,
+    githubLogins,
     providerTokens,
     phones,
     builds,
@@ -337,8 +351,8 @@ outpost?.start();
 let isShuttingDown = false;
 
 /**
- * Lets running requests, then the reconciler and running jobs, then refreshes of provider logins, then
- * alerts finish, and closes the database. Node then exits by itself. Does nothing when a shutdown is
+ * Lets running requests, then the reconciler and running jobs, then refreshes of logins, then alerts
+ * finish, and closes the database. Node then exits by itself. Does nothing when a shutdown is
  * already running, as when both signals arrive.
  */
 async function shutDown(signal: NodeJS.Signals): Promise<void> {
@@ -365,8 +379,9 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await phones?.stop();
     await builds.stop();
     await stopJobQueue(boss);
-    // Only the answer of a provider has the new refresh token
+    // Only the answer of a provider or GitHub has the new refresh token
     await providerTokens?.drain(PROVIDER_REFRESH_STOP_MS);
+    await githubLogins?.drain();
     // Comes after all that can send alerts
     await alerter.drain();
     await database.close();

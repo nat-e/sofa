@@ -5,11 +5,11 @@ import type {AddressInfo} from 'node:net';
 import type {GitCredentialRequest, RepoAccess} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {
-  createGitHubApp,
   GitHubApiError,
-  type GitHubApp,
+  GitHubApp,
   type GitHubUser,
   InvalidRepoPathError,
+  parseGitHubConfig,
   RepoForbiddenError,
 } from './github.ts';
 
@@ -26,11 +26,14 @@ const ENV = {
   SOFA_GITHUB_INSTALLATION_ID: '456',
   SOFA_GITHUB_OWNER: 'nat-e',
   SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
+  SOFA_GITHUB_CLIENT_ID: 'client-id',
+  SOFA_GITHUB_CLIENT_SECRET: 'client-secret',
 };
 
 const WORKSPACE: GitHubUser = {
   id: 'w1',
   kind: 'task',
+  userId: null,
   repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'write'}],
 };
 
@@ -55,11 +58,11 @@ afterEach(() => {
 });
 
 function createApp(env: NodeJS.ProcessEnv = {}): GitHubApp {
-  const created = createGitHubApp({...ENV, ...env});
-  if (!created) {
+  const config = parseGitHubConfig({...ENV, ...env});
+  if (!config) {
     throw new Error('The GitHub App is not configured');
   }
-  return created;
+  return new GitHubApp(config.app);
 }
 
 function tokenResponse(token: string): Response {
@@ -97,13 +100,14 @@ function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHub
   return {
     id: 'w1',
     kind,
+    userId: null,
     repos: repos.map(([name, access]) => ({url: `https://github.com/nat-e/${name}`, access})),
   };
 }
 
-describe('createGitHubApp', () => {
+describe('parseGitHubConfig', () => {
   it('returns null without variables', () => {
-    expect(createGitHubApp({})).toBeNull();
+    expect(parseGitHubConfig({})).toBeNull();
   });
 
   it.each(Object.keys(ENV))('refuses to work without %s', name => {

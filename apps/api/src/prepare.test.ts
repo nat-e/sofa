@@ -12,7 +12,7 @@ import {createTestManager, FakeCluster, type TestManager} from '../test/fake-clu
 import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createGitHubApp, type GitHubApp, prepareUser} from './github.ts';
+import {GitHubApp, prepareUser} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
@@ -47,16 +47,14 @@ const WATCH_CLUB = projectConfig({
 /** A project with nothing to prepare. */
 const LIFE = projectConfig({name: 'life'});
 
-const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
-  .privateKey.export({type: 'pkcs8', format: 'pem'})
-  .toString();
+const PRIVATE_KEY = generateKeyPairSync('rsa', {modulusLength: 2048}).privateKey;
 
 let database: Database;
 let sql: Client;
 let cluster: FakeCluster;
 let manager: TestManager;
 let reconciler: Reconciler;
-let github: GitHubApp | null;
+let github: GitHubApp;
 let revoked: string[];
 let onPrepareFailed: ReturnType<typeof vi.fn<OnPrepareFailed>>;
 let onSlotsFreed: ReturnType<typeof vi.fn<() => Promise<void>>>;
@@ -67,11 +65,11 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   cluster = new FakeCluster();
-  github = createGitHubApp({
-    SOFA_GITHUB_APP_ID: '1',
-    SOFA_GITHUB_INSTALLATION_ID: '2',
-    SOFA_GITHUB_OWNER: 'nat-e',
-    SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
+  github = new GitHubApp({
+    appId: '1',
+    installationId: '2',
+    owner: 'nat-e',
+    privateKey: PRIVATE_KEY,
   });
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 60 * MINUTE).toISOString();
@@ -82,7 +80,7 @@ beforeEach(async () => {
   revoked = [];
   const onPrepareRevoked = (runId: string) => {
     revoked.push(runId);
-    github?.clearPrepareCredentials(runId);
+    github.clearPrepareCredentials(runId);
   };
   onPrepareFailed = vi.fn<OnPrepareFailed>();
   manager = createTestManager(database, cluster, {onPrepareRevoked, onPrepareFailed});
@@ -747,7 +745,7 @@ describe('the token of a prepare', () => {
       expect(revoked).toEqual([prepare.runId]);
       expect(await issuePrepareToken(database, prepare)).toBeNull();
       // As it asks GitHub again
-      await github?.getCredential(prepareUser(prepare.runId, REPOS), {
+      await github.getCredential(prepareUser(prepare.runId, REPOS), {
         host: 'github.com',
         path: 'nat-e/watch_club',
       });

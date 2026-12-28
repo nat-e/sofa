@@ -1,6 +1,7 @@
 import type {User} from '@sofa/contract';
-import type {MiddlewareHandler} from 'hono';
+import type {Context, MiddlewareHandler} from 'hono';
 import {defineMiddleware} from 'hono/handler';
+import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {identifyUser, type StoredUser} from './user-store.ts';
 
@@ -29,6 +30,12 @@ export function requestIdentity(database: Database): MiddlewareHandler<IdentityE
     c.set('user', user && (await identifyUser(database, user)));
     return next();
   });
+}
+
+/** Answers a request of nobody for something that belongs to a user. */
+export function userRequired(c: Context) {
+  const message = 'Tailscale did not say who you are, and this belongs to a user';
+  return c.json(errorEnvelope('USER_REQUIRED', message), 403);
 }
 
 /** Returns the user that Tailscale's headers describe, or null without a valid login. */
