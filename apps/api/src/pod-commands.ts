@@ -1,30 +1,9 @@
 import {randomUUID} from 'node:crypto';
-import {
-  type PodCommand,
-  type PodCommandResult,
-  SendSourceCommandResultSchema,
-  SyncCommandResultSchema,
-  type WorkspaceSyncResponse,
-} from '@sofa/contract';
+import type {PodCommand, PodCommandResult} from '@sofa/contract';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {toSingleLine} from './single-line.ts';
 import {WorkspaceUnreachableError} from './workspace-manager.ts';
 
-/** An error thrown when a pod takes a sync, but does not say in time how it went. */
-export class WorkspaceSyncTimeoutError extends Error {
-  override readonly name = 'WorkspaceSyncTimeoutError';
-}
-
-/** An error thrown when a pod could not apply the dotfiles. */
-export class WorkspaceSyncFailedError extends Error {
-  override readonly name = 'WorkspaceSyncFailedError';
-}
-
 interface CommandTimeouts {
-  /** The time a pod that does not wait for commands has to ask for a sync. */
-  connectMs?: number;
-  /** The time a sync can take: more than the 25 seconds a pod gives itself, less than the CLI waits. */
-  resultMs?: number;
   /** The time a pod has to send the source of a build, once it is asked for. */
   sourceMs?: number;
   /** The time a pod's request for a command stays open. */
@@ -36,18 +15,7 @@ interface PendingCommand {
   workspaceName: string;
   command: PodCommand;
   outcome: PromiseWithResolvers<PodCommandResult>;
-  /** The timer for the pod to ask for it, if it must do so soon. */
-  connectTimer?: NodeJS.Timeout;
   resultTimer: NodeJS.Timeout;
-}
-
-/** The errors of a command that gets no result in time. */
-interface CommandDeadline {
-  resultMs: number;
-  /** Returns the error when there is no result after `resultMs`. */
-  onTimeout: () => Error;
-  /** The time that a pod which has nothing else to do has to ask for it. No limit by default. */
-  connectMs?: number;
 }
 
 /**
@@ -63,54 +31,13 @@ export class PodCommandCoordinator {
   private readonly waiters = new Map<string, (command: PodCommand | null) => void>();
   private hasClosed = false;
 
-  constructor({
-    connectMs = 3_000,
-    resultMs = 30_000,
-    sourceMs = 120_000,
-    holdMs = 25_000,
-  }: CommandTimeouts = {}) {
-    this.timeouts = {connectMs, resultMs, sourceMs, holdMs};
+  constructor({sourceMs = 120_000, holdMs = 25_000}: CommandTimeouts = {}) {
+    this.timeouts = {sourceMs, holdMs};
   }
 
   /** Whether `close` was called, after which pods should connect to another API. */
   get isClosed(): boolean {
     return this.hasClosed;
-  }
-
-  /**
-   * Makes a workspace's pod apply the latest dotfiles, and returns how it went. Joins the sync that
-   * already runs, if there is one.
-   *
-   * @throws {WorkspaceUnreachableError} If the pod does not ask for commands, or the API stops.
-   * @throws {WorkspaceSyncTimeoutError}
-   * @throws {WorkspaceSyncFailedError}
-   * @throws {WorkspaceRefusalError} If the workspace stops meanwhile.
-   */
-  async requestSync(workspaceId: string, name: string): Promise<WorkspaceSyncResponse> {
-    const running = this.pending.get(workspaceId)?.find(({command}) => command.type === 'sync');
-    const {connectMs, resultMs} = this.timeouts;
-    const answer = await (running?.outcome.promise ??
-      this.request(
-        workspaceId,
-        name,
-        {id: randomUUID(), type: 'sync'},
-        {
-          connectMs,
-          resultMs,
-          onTimeout: () => new WorkspaceSyncTimeoutError(`Workspace ${name} did not sync in time`),
-        },
-      ));
-    const result = SyncCommandResultSchema.safeParse(answer).data;
-    if (!result) {
-      throw new WorkspaceSyncFailedError(`Workspace ${name} did not say how it synced`);
-    }
-    if (!result.ok) {
-      throw new WorkspaceSyncFailedError(
-        `Workspace ${name} could not sync: ${toSingleLine(result.error)}`,
-      );
-    }
-    const {chezmoi, tmux, tmuxError, piTabs} = result;
-    return {workspaceId, name, chezmoi, tmux, tmuxError, piTabs};
   }
 
   /**
@@ -123,58 +50,28 @@ export class PodCommandCoordinator {
     workspaceName: string,
     source: {buildId: string; repo: string},
   ): Promise<void> {
-    const command: PodCommand = {id: randomUUID(), type: 'send-source', ...source};
-    const answer = await this.request(workspaceId, workspaceName, command, {
-      resultMs: this.timeouts.sourceMs,
-      onTimeout: () => new Error('The workspace did not send its files in time'),
-    });
-    const result = SendSourceCommandResultSchema.safeParse(answer).data;
-    if (!result) {
-      throw new Error('The workspace did not say whether it sent its files');
-    }
-    if (!result.ok) {
-      throw new Error(result.error);
-    }
-  }
-
-  /** Gives a command to a pod after those that it already has, and returns the result. */
-  private request(
-    workspaceId: string,
-    workspaceName: string,
-    command: PodCommand,
-    {connectMs, resultMs, onTimeout}: CommandDeadline,
-  ): Promise<PodCommandResult> {
     if (this.hasClosed) {
       throw new WorkspaceUnreachableError('Sofa is restarting. Try again');
     }
+    const command: PodCommand = {id: randomUUID(), type: 'send-source', ...source};
     const queue = this.pending.get(workspaceId) ?? [];
     const pending: PendingCommand = {
       workspaceName,
       command,
       outcome: Promise.withResolvers(),
       resultTimer: setTimeout(() => {
-        this.fail(workspaceId, pending, onTimeout());
-      }, resultMs),
+        const error = new Error('The workspace did not send its files in time');
+        this.fail(workspaceId, pending, error);
+      }, this.timeouts.sourceMs),
     };
     this.pending.set(workspaceId, [...queue, pending]);
-    if (queue.length > 0) {
-      // The pod asks for it once it has done the others
-      return pending.outcome.promise;
-    }
+    // A pod that waits has done all the others
+    this.waiters.get(workspaceId)?.(command);
 
-    const answerPod = this.waiters.get(workspaceId);
-    if (answerPod) {
-      answerPod(command);
-    } else if (connectMs !== undefined) {
-      pending.connectTimer = setTimeout(() => {
-        this.fail(
-          workspaceId,
-          pending,
-          new WorkspaceUnreachableError(`Workspace ${workspaceName} does not answer now`),
-        );
-      }, connectMs);
+    const result = await pending.outcome.promise;
+    if (!result.ok) {
+      throw new Error(result.error);
     }
-    return pending.outcome.promise;
   }
 
   /**
@@ -189,7 +86,6 @@ export class PodCommandCoordinator {
     }
     const [next] = this.pending.get(workspaceId) ?? [];
     if (next) {
-      clearTimeout(next.connectTimer);
       return next.command;
     }
 
@@ -261,7 +157,6 @@ export class PodCommandCoordinator {
   }
 
   private forget(workspaceId: string, pending: PendingCommand): void {
-    clearTimeout(pending.connectTimer);
     clearTimeout(pending.resultTimer);
     const others = (this.pending.get(workspaceId) ?? []).filter(other => other !== pending);
     if (others.length > 0) {

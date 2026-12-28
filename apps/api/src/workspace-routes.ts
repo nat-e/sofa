@@ -1,7 +1,6 @@
 import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
-  isAutonomousKind,
   ProjectNameSchema,
   validationDetails,
   WorkspaceLinkInputSchema,
@@ -14,13 +13,8 @@ import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {z} from 'zod';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
-import {
-  type PodCommandCoordinator,
-  WorkspaceSyncFailedError,
-  WorkspaceSyncTimeoutError,
-} from './pod-commands.ts';
 import {buildPreviewUrls} from './preview-url.ts';
-import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
 import {
@@ -39,13 +33,12 @@ const WorkspaceQuerySchema = z.object({
 });
 
 /**
- * Returns the routes that read workspaces, change their state, sync them, send them messages, link them
- * to what they are about, and return the URLs of their previews under `previewDomain`.
+ * Returns the routes that read workspaces, change their state, send them messages, link them to what they
+ * are about, and return the URLs of their previews under `previewDomain`.
  */
 export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
-  podCommands: PodCommandCoordinator,
   previewDomain?: string,
 ): Hono {
   const app = new Hono();
@@ -160,26 +153,6 @@ export function createWorkspaceRoutes(
       : c.json(errorEnvelope('NOT_FOUND', `Link ${linkId} of ${idOrName} not found`), 404);
   });
 
-  app.post('/:idOrName/sync', async c => {
-    const idOrName = c.req.param('idOrName');
-    const workspace = await findWorkspace(database, idOrName);
-    if (!workspace) {
-      return workspaceNotFound(c, idOrName);
-    }
-    const {id, name, kind, state} = workspace;
-    // It has no tmux or Pi tab to reload
-    if (isAutonomousKind(kind)) {
-      throw new WorkspaceRefusalError(
-        'WORKSPACE_NOT_SYNCABLE',
-        `Workspace ${name} is ${describeAutonomousKind(kind)}, which cannot sync`,
-      );
-    }
-    if (state !== 'running') {
-      throw new WorkspaceRefusalError('WORKSPACE_NOT_RUNNING', `Workspace ${name} is ${state}`);
-    }
-    return c.json(await podCommands.requestSync(id, name));
-  });
-
   app.post('/:idOrName/approve', async c => {
     const idOrName = c.req.param('idOrName');
     const workspace = await manager.approve(idOrName);
@@ -212,14 +185,8 @@ function findRefusal(error: Error): [ContentfulStatusCode, ApiErrorCode] | null 
   if (error instanceof WorkspaceRefusalError) {
     return [409, error.code];
   }
-  if (error instanceof WorkspaceSyncFailedError) {
-    return [502, 'WORKSPACE_SYNC_FAILED'];
-  }
   if (error instanceof WorkspaceUnreachableError) {
     return [503, 'WORKSPACE_UNREACHABLE'];
-  }
-  if (error instanceof WorkspaceSyncTimeoutError) {
-    return [504, 'WORKSPACE_SYNC_TIMEOUT'];
   }
   return null;
 }

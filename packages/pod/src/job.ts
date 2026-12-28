@@ -31,8 +31,6 @@ const TRIAGE_PROMPT_FILE = 'sofa-triage-system.md';
 type OutputListener = (chunk: Buffer) => void;
 
 interface JobOptions {
-  /** The dotfiles repo to apply. */
-  chezmoiRepo?: string;
   /** The URL of the MCP server with the project's tools, if it has any. */
   mcpUrl?: string | null;
   /** The name of the project, which a triage is told. */
@@ -49,7 +47,6 @@ interface JobOptions {
 export class Job {
   private readonly config: BootConfig;
   private readonly options: {
-    chezmoiRepo?: string;
     mcpUrl: string | null;
     projectName?: string;
     paths: WorkspacePaths;
@@ -59,16 +56,10 @@ export class Job {
 
   constructor(
     config: BootConfig,
-    {
-      chezmoiRepo,
-      mcpUrl = null,
-      projectName,
-      paths = POD_PATHS,
-      socketPath = SOCKET_PATH,
-    }: JobOptions = {},
+    {mcpUrl = null, projectName, paths = POD_PATHS, socketPath = SOCKET_PATH}: JobOptions = {},
   ) {
     this.config = config;
-    this.options = {chezmoiRepo, mcpUrl, projectName, paths, socketPath};
+    this.options = {mcpUrl, projectName, paths, socketPath};
     this.commands = new JobCommands(chunk => {
       this.log(chunk);
     });
@@ -100,14 +91,14 @@ export class Job {
   }
 
   private async execute(): Promise<JobResult> {
-    const {chezmoiRepo, mcpUrl, paths, socketPath} = this.options;
+    const {mcpUrl, paths, socketPath} = this.options;
     const {setupCommand, prompt} = this.config;
     try {
       // First, for the errors of all that follows
       mkdirSync(dirname(this.logPath), {recursive: true});
       this.log(`--- Job started at ${new Date().toISOString()} ---\n`);
 
-      await writeWorkspace(this.config, this.commands, {chezmoiRepo, mcpUrl, paths, socketPath});
+      await writeWorkspace(this.config, this.commands, {mcpUrl, paths, socketPath});
       await sendReady(socketPath);
 
       const cwd = startFolder(this.config, paths);

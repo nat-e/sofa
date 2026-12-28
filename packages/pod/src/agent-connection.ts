@@ -6,12 +6,11 @@ import type {GitCredentialRequest, GitCredentialResponse, JobResult} from '@sofa
 import {
   type AgentError,
   type AgentMessage,
+  type DeliveryRequest,
   encodeMessage,
   type GitCredentialReply,
   parseJson,
   type Readiness,
-  type ReloadAck,
-  type TabDirective,
   type TabOutput,
   type TabState,
 } from './protocol.ts';
@@ -28,13 +27,10 @@ interface AgentConnectionOptions {
    * it, messages have no answer.
    */
   onMessage?: (id: string, text: string) => boolean;
-  /** The listener for `sofa-agent` asking the tab to reload, which `acknowledgeReload` answers. */
-  onReloadRequest?: (syncId: string) => void;
 }
 
 /**
- * A Pi tab's connection to `sofa-agent`, which carries the tab's state, messages for Pi and the requests
- * to reload it. Connects again by itself, and never keeps Pi from exiting.
+ * A Pi tab's connection to `sofa-agent`, which carries the tab's state and messages for Pi. Connects again by itself, and never keeps Pi from exiting.
  */
 export class AgentConnection {
   private readonly socketPath: string;
@@ -72,15 +68,6 @@ export class AgentConnection {
     this.write(encodeMessage({type: 'output', ...output}));
   }
 
-  /** Answers a request to reload, and calls `onSent` once the answer has left this process. */
-  acknowledgeReload(ack: ReloadAck, onSent: () => void): void {
-    this.socket?.write(encodeMessage({type: 'reload-ack', ...ack}), error => {
-      if (!error) {
-        onSent();
-      }
-    });
-  }
-
   /** Disconnects for good once all is sent, which makes `sofa-agent` forget the tab. */
   close(): void {
     if (this.isClosed) {
@@ -95,12 +82,9 @@ export class AgentConnection {
     }
   }
 
-  private receive(directive: TabDirective): void {
-    const {onMessage, onReloadRequest} = this.options;
-    if (directive.type === 'reload') {
-      onReloadRequest?.(directive.syncId);
-    } else if (onMessage) {
-      const {id, text} = directive;
+  private receive({id, text}: DeliveryRequest): void {
+    const {onMessage} = this.options;
+    if (onMessage) {
       // Lost if the connection has just ended: `sofa-agent` then asks again
       this.write(encodeMessage({type: 'message-ack', id, ok: onMessage(id, text)}));
     }
@@ -119,9 +103,9 @@ export class AgentConnection {
     // Without reading, the end of the connection would go unnoticed too
     const lines = createInterface({input: socket});
     lines.on('line', line => {
-      const directive = parseJson(line);
-      if (!this.isClosed && isTabDirective(directive)) {
-        this.receive(directive);
+      const request = parseJson(line);
+      if (!this.isClosed && isDeliveryRequest(request)) {
+        this.receive(request);
       }
     });
     // It repeats the errors of the socket, which would end Pi if nothing handled them
@@ -247,15 +231,13 @@ async function exchange(
 
 // The functions below check values without Zod, which would end up in the Pi extension
 
-function isTabDirective(value: unknown): value is TabDirective {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return value.type === 'reload'
-    ? typeof value.syncId === 'string'
-    : value.type === 'deliver-message' &&
-        typeof value.id === 'string' &&
-        typeof value.text === 'string';
+function isDeliveryRequest(value: unknown): value is DeliveryRequest {
+  return (
+    isRecord(value) &&
+    value.type === 'deliver-message' &&
+    typeof value.id === 'string' &&
+    typeof value.text === 'string'
+  );
 }
 
 function isAgentError(value: unknown): value is AgentError {

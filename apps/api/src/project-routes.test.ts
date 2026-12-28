@@ -13,7 +13,6 @@ import {projectConfig, RESOURCES} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject, replaceProject} from './project-store.ts';
 
@@ -68,7 +67,6 @@ beforeEach(async () => {
   await sql.connect();
   const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
-    podCommands: new PodCommandCoordinator(),
     database,
     workspaces: manager,
     schedules: manager.schedules,

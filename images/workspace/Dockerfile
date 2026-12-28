@@ -51,9 +51,6 @@ RUN dpkg --install /tmp/gh.deb && rm /tmp/gh.deb
 ADD --checksum=sha256:a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564183438 --chmod=755 \
   https://github.com/jdx/mise/releases/download/v2026.12.18/mise-v2026.12.18-linux-x64 \
   /usr/local/bin/mise
-ADD --checksum=sha256:939c4014ba174d7cc8af9080d6f140746454775605fab551badf2877fc09e98a --chmod=755 \
-  https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi-linux-amd64 \
-  /usr/local/bin/chezmoi
 COPY --from=tmux /usr/local/bin/tmux /usr/local/bin/tmux
 COPY --from=node /usr/local/bin /usr/local/bin
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -71,7 +68,7 @@ COPY --from=pod /app/packages/pod/dist /opt/sofa
 RUN ln -s /usr/local/bin/node /usr/bin/node \
   && ln -s /opt/sofa/sofa-gh.mjs /usr/local/bin/gh
 
-# Not in the home, where the dotfiles replace .gitconfig. Its user is for those without dotfiles
+# Not in the home, whose .gitconfig is the user's
 COPY <<EOF /etc/gitconfig
 [user]
 	name = Sofa

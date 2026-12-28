@@ -232,13 +232,6 @@ describe('buildPod', () => {
     });
   });
 
-  it('passes the dotfiles repo when there is one', () => {
-    const runtime = {...RUNTIME, chezmoiRepo: 'https://github.com/nat-e/dotfiles.git'};
-    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
-
-    expect(workspaceEnv(spec).SOFA_CHEZMOI_REPO).toBe('https://github.com/nat-e/dotfiles.git');
-  });
-
   it('opens the port of SSH, and passes the key of the gateway when there is one', () => {
     const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
     const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);

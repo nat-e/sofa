@@ -27,8 +27,6 @@ export type ApiErrorCode =
   | 'UNAUTHORIZED'
   | 'VALIDATION_ERROR'
   | 'WEBHOOK_NOT_CONFIGURED'
-  | 'WORKSPACE_SYNC_FAILED'
-  | 'WORKSPACE_SYNC_TIMEOUT'
   | 'WORKSPACE_UNREACHABLE';
 
 interface ErrorFields {

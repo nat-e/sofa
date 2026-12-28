@@ -26,7 +26,6 @@ let paths: WorkspacePaths;
 let origin: string;
 let bin: string;
 let tmuxCalls: () => string[][];
-let chezmoiCalls: () => string[][];
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-boot-'));
@@ -55,7 +54,6 @@ beforeEach(() => {
   mkdirSync(bin);
   vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
   tmuxCalls = fakeCommand(bin, 'tmux');
-  chezmoiCalls = fakeCommand(bin, 'chezmoi');
 });
 
 afterEach(() => {
@@ -80,7 +78,7 @@ function tmuxArguments(): string[] {
   return tmuxCalls().at(-1) ?? [];
 }
 
-async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Promise<void> {
+async function setUp(fields: Partial<BootConfig> = {}): Promise<void> {
   const config: BootConfig = {
     kind: 'task',
     repos: [],
@@ -90,7 +88,7 @@ async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Pr
     prompt: null,
     ...fields,
   };
-  await setUpWorkspace(config, {paths, chezmoiRepo});
+  await setUpWorkspace(config, {paths});
 }
 
 function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
@@ -458,7 +456,7 @@ describe('the scripts', () => {
 });
 
 describe('Pi', () => {
-  it('gets the packages of the image, whatever the dotfiles say', async () => {
+  it('gets the packages of the image', async () => {
     const agent = join(paths.home, '.pi/agent');
     const packages = ['npm:pi-tidy@1.0.0', '/opt/pi/pi-extensions/packages/pi-usage'];
     mkdirSync(paths.bakedPi);
@@ -466,10 +464,8 @@ describe('Pi', () => {
       join(paths.bakedPi, 'packages.json'),
       JSON.stringify({packages, uiOnlyPackages: []}),
     );
-    mkdirSync(agent, {recursive: true});
-    fakeCommand(bin, 'chezmoi', `echo '{"packages": ["npm:other"]}' > '${agent}/settings.json'`);
 
-    await setUp({}, 'https://github.com/nat-e/dotfiles.git');
+    await setUp();
 
     expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({packages});
     expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
@@ -488,19 +484,5 @@ describe('Pi', () => {
     await setUp();
 
     expect(existsSync(paths.instructions)).toBe(false);
-  });
-});
-
-describe('dotfiles', () => {
-  it('are optional', async () => {
-    await setUp();
-    expect(chezmoiCalls()).toEqual([]);
-
-    fakeCommand(bin, 'chezmoi', 'exit 1');
-    await setUp({}, 'https://github.com/nat-e/dotfiles.git');
-    expect(chezmoiCalls()).toEqual([
-      expect.arrayContaining(['https://github.com/nat-e/dotfiles.git']),
-    ]);
-    expect(tmuxArguments()).toContain('new-session');
   });
 });

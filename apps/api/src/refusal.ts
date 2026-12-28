@@ -26,7 +26,6 @@ export type WorkspaceRefusalCode =
   | 'WORKSPACE_NOT_PROPOSED'
   | 'WORKSPACE_NOT_RUNNING'
   | 'WORKSPACE_NOT_SLEEPABLE'
-  | 'WORKSPACE_NOT_SYNCABLE'
   | 'WORKSPACE_NOT_WAKEABLE';
 
 /** An error thrown when the state of a workspace, schedule, rule, project, phone or build does not allow a request. */

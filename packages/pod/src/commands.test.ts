@@ -8,7 +8,12 @@ import {followCommands} from './commands.ts';
 
 type Answer = [status: number, body?: unknown];
 
-const COMMAND: PodCommand = {id: '0197f3a0-0000-7000-8000-000000000001', type: 'sync'};
+const COMMAND: PodCommand = {
+  id: '0197f3a0-0000-7000-8000-000000000001',
+  type: 'send-source',
+  buildId: '0197f3a0-0000-7000-8000-000000000003',
+  repo: 'app',
+};
 const NEXT: PodCommand = {...COMMAND, id: '0197f3a0-0000-7000-8000-000000000002'};
 const RESULT: PodCommandResult = {ok: false, error: 'No access'};
 const RETRIES = {minRetryMs: 20, maxRetryMs: 50};

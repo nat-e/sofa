@@ -94,7 +94,7 @@ async function startBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {
   await builds.start();
   const {schedules, events} = workspaces;
   privateApp = createPrivateApp({
-    ...{database, workspaces, schedules, events, podCommands: commands, builds},
+    ...{database, workspaces, schedules, events, builds},
     version: 'dev',
   });
   internalApp = createInternalApp({

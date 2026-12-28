@@ -95,7 +95,6 @@ async function post(path: string, body?: unknown): Promise<Response> {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands,
     version: 'dev',
   });
   return app.request(`/v1/workspaces/${path}`, {
@@ -665,7 +664,6 @@ it('refuses to use a triage like a workspace of the user', async () => {
   const answers = [
     await post('taxes/sleep'),
     await post('taxes/messages', {text: 'Do it'}),
-    await post('taxes/sync'),
     await post('taxes/retry'),
   ];
   await expect(manager.connect(id)).rejects.toMatchObject({
@@ -676,7 +674,7 @@ it('refuses to use a triage like a workspace of the user', async () => {
   await setState('failed');
   answers.push(await post('taxes/retry'));
 
-  expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409, 409]);
+  expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409]);
   const errors = await Promise.all(answers.map(async answer => (await answer.json()).error));
   expect(errors).toEqual([
     {
@@ -687,7 +685,6 @@ it('refuses to use a triage like a workspace of the user', async () => {
       code: 'WORKSPACE_NOT_MESSAGEABLE',
       message: 'Workspace taxes is a triage, which cannot get messages',
     },
-    {code: 'WORKSPACE_NOT_SYNCABLE', message: 'Workspace taxes is a triage, which cannot sync'},
     {
       code: 'WORKSPACE_NOT_FAILED',
       message: 'Workspace taxes is a triage, which cannot be retried',

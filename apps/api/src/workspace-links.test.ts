@@ -14,7 +14,6 @@ import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {archiveFailedJob, completeAutonomousWorkspace} from './workspace-store.ts';
@@ -37,7 +36,6 @@ beforeEach(async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   await createProject(database, projectConfig({name: 'life'}));

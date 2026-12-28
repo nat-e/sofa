@@ -72,7 +72,6 @@ beforeEach(async () => {
     SOFA_GITHUB_INSTALLATION_ID: '2',
     SOFA_GITHUB_OWNER: 'nat-e',
     SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
-    SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles.git',
   });
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 60 * MINUTE).toISOString();
@@ -120,7 +119,6 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   return app.request(`/v1/projects/${path}`, {
@@ -710,7 +708,7 @@ describe('the token of a prepare', () => {
     }
   });
 
-  it.each(['nat-e/dotfiles', 'nat-e/other', 'someone/watch_club'])('cannot read %s', async path => {
+  it.each(['nat-e/other', 'someone/watch_club'])('cannot read %s', async path => {
     expect(await requestAsPrepare(token, path)).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });

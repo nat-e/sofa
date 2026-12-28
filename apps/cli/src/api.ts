@@ -40,8 +40,6 @@ import {
   WorkspaceListResponseSchema,
   WorkspaceSchema,
   type WorkspaceState,
-  type WorkspaceSyncResponse,
-  WorkspaceSyncResponseSchema,
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
@@ -50,8 +48,6 @@ import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const CONNECTION_TIMEOUT_MS = 3_000;
-/** The time a sync can take: more than the 30 seconds after which the API gives up. */
-const SYNC_TIMEOUT_MS = 40_000;
 
 /** An error thrown when the API answers a request with an error. */
 export class ApiError extends CliError {
@@ -308,17 +304,6 @@ export async function sleepWorkspace(apiUrl: string, name: string): Promise<Work
     }
     throw new CliError('Sleep is not supported by this Sofa server yet', {cause: error});
   }
-}
-
-/**
- * Applies the latest dotfiles to the running workspace with this name or ID.
- *
- * @throws {ApiError} If the workspace is missing or not running, or its pod could not sync.
- * @throws {CliError} If the API is unreachable or answers something else.
- */
-export function syncWorkspace(apiUrl: string, name: string): Promise<WorkspaceSyncResponse> {
-  const url = `${resourceUrl(apiUrl, 'workspaces', name)}/sync`;
-  return request(WorkspaceSyncResponseSchema, 'POST', url, {timeoutMs: SYNC_TIMEOUT_MS});
 }
 
 /**

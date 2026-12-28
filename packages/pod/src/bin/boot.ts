@@ -86,7 +86,6 @@ if (isAutonomousKind(config.kind)) {
 /** Runs a scheduled job or a triage, and then ends this process: with an error if its result is not known. */
 async function runJob(jobConfig: BootConfig): Promise<void> {
   const job = new Job(jobConfig, {
-    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
     mcpUrl,
     projectName: env.SOFA_PROJECT_NAME,
   });
@@ -106,7 +105,6 @@ async function runJob(jobConfig: BootConfig): Promise<void> {
 async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   let sshServer: SshServer | undefined;
   await setUpWorkspace(workspaceConfig, {
-    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
     mcpUrl,
     socketPath: SOCKET_PATH,
   });

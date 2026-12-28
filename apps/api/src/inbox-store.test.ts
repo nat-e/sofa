@@ -37,7 +37,6 @@ beforeEach(async () => {
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   await createProject(database, projectConfig({name: 'life'}));

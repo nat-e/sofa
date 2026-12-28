@@ -76,8 +76,6 @@ export interface WorkspaceRuntime {
   priorityClass: string;
   /** The URL at which pods reach the internal listener. */
   internalApiUrl: string;
-  /** The dotfiles repo to apply, for chezmoi. */
-  chezmoiRepo?: string;
   /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
   gatewaySshPublicKey?: string;
   /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
@@ -278,7 +276,6 @@ export function buildPod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
-      ...(runtime.chezmoiRepo ? {SOFA_CHEZMOI_REPO: runtime.chezmoiRepo} : {}),
       ...(runtime.gatewaySshPublicKey && !isAutonomous
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),

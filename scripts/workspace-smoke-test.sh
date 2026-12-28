@@ -5,8 +5,7 @@
 # gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
 # that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
 # tools and the Metorial skills of the project, knows that it is at a desk and reports what it said,
-# that a sync applies new dotfiles, and that it stops cleanly and starts again with its files and
-# chat. Also checks that a scheduled job runs once with these skills, reports its result and leaves
+# and that it stops cleanly and starts again with its files and chat. Also checks that a scheduled job runs once with these skills, reports its result and leaves
 # its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
@@ -81,7 +80,6 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
   let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
   const {setTimeout: sleep} = require("node:timers/promises");
-  let command;
   let etag = "first";
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
@@ -113,16 +111,9 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     if (request.url === "/internal/messages/first/ack") {
       messages = [];
     }
-    // Makes the workspace sync, like the CLI
-    if (request.url === "/sync") {
-      command = {id: crypto.randomUUID(), type: "sync"};
-    }
     if (request.url === "/internal/commands") {
-      for (let wait = 0; !command && wait < 20; wait++) {
-        await sleep(100);
-      }
-      response.writeHead(command ? 200 : 204).end(command && JSON.stringify(command));
-      command = undefined;
+      await sleep(2000);
+      response.writeHead(204).end();
       return;
     }
     // The MCP server with the tools and the skills of the project
@@ -189,11 +180,7 @@ run_like_pod --volume "$name-copy:/workspace" --entrypoint node "$image" \
 docker run --rm --volume "$name-copy:/workspace" --entrypoint bash "$image" -c '
   mkdir -p /workspace/home/.pi/agent && cd /workspace/home/.pi/agent
   echo "$1" >models.json
-  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json
-  git init --quiet --initial-branch=main /workspace/dotfiles && cd /workspace/dotfiles
-  echo "set-option -g @dotfiles first" >dot_tmux.conf
-  echo "exit 1" >run_once_script.sh
-  git add . && git commit --quiet --message=first' \
+  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json' \
   bash "$models"
 
 # Prepares a copy with a file that Git does not know, and a folder that nobody can write to
@@ -233,7 +220,7 @@ boot_config='{
 docker run --detach --name "$name" --network "$name" \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
-  --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles --env SOFA_MCP_ENABLED=1 \
+  --env SOFA_MCP_ENABLED=1 \
   --env SOFA_WORKSPACE_NAME=smoke-test --env SOFA_WORKSPACE_KIND=desk \
   --env SOFA_PROJECT_NAME=smoke-project --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
   --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
@@ -326,28 +313,6 @@ auth_has first
 docker exec "$name-api" node --eval 'fetch("http://localhost:8082/login")'
 eventually auth_has second
 
-# A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
-tmux_option_is() {
-  [[ $(in_workspace tmux show-options -gv @dotfiles) == "$1" ]]
-}
-pi_settings() {
-  in_workspace sha256sum /workspace/home/.pi/agent/settings.json /workspace/home/.pi/agent/subagents.json
-}
-tmux_option_is first
-settings=$(pi_settings)
-in_workspace bash -c 'cd /workspace/dotfiles && echo "set-option -g @dotfiles second" >dot_tmux.conf &&
-  echo "[{{ env \"SOFA_WORKSPACE_TOKEN\" }}{{ env \"SOFA_BOOT_CONFIG\" }}]" >dot_secrets.tmpl &&
-  git add . && git commit --quiet --message=second'
-docker exec "$name-api" node --eval 'fetch("http://localhost:8082/sync")'
-eventually reported '/result Bearer secret-token {"ok":true,"chezmoi":"applied","tmux":"reloaded","tmuxError":null,"piTabs":{"reloaded":1,"deferred":0,"timedOut":0}}'
-tmux_option_is second
-# The dotfiles cannot read the token of sofa-agent
-[[ $(in_workspace cat /workspace/home/.secrets) == '[]' ]]
-eventually pane_contains pi "Reloaded"
-[[ $(pi_settings) == "$settings" && $(mcp_config) == "$tools" ]]
-[[ $(in_workspace readlink /workspace/home/.pi/agent/npm) == /opt/pi/npm ]]
-[[ $(in_workspace readlink /workspace/home/.pi/agent/extensions/sofa-bridge.js) == /opt/sofa/pi-bridge/index.js ]]
-
 # Connects like the gateway does, with a key and the host key that the pod reported
 connect() {
   local key=$1
@@ -381,7 +346,7 @@ if in_workspace bash -c 'ls /etc/ssh/ssh_host_*' 2>/dev/null; then
   exit 1
 fi
 
-for command in chezmoi curl fd gh git mise node npm pi psql python3 rg ssh tmux zsh; do
+for command in curl fd gh git mise node npm pi psql python3 rg ssh tmux zsh; do
   in_workspace bash -lc "command -v $command" >/dev/null
 done
 

@@ -675,7 +675,6 @@ describe('POST /v1/events', () => {
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
-      podCommands: new PodCommandCoordinator(),
       version: 'dev',
     });
     return app.request('/v1/events', {

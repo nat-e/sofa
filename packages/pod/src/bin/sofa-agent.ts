@@ -8,15 +8,12 @@ import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {ProviderTokenFollower} from '../provider-tokens.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {sendSource} from '../send-source.ts';
-import {syncWorkspace} from '../sync.ts';
 
 const apiUrl = requiredVariable('SOFA_API_INTERNAL_URL');
 const token = requiredVariable('SOFA_WORKSPACE_TOKEN');
 const {env} = process;
-const {SOFA_CHEZMOI_REPO: chezmoiRepo} = env;
-// What a sync runs, such as the dotfiles' own scripts, must not inherit them
+// What this process runs, such as Git, must not inherit it
 delete env.SOFA_WORKSPACE_TOKEN;
-delete env.SOFA_BOOT_CONFIG;
 
 const mcpProxy = env.SOFA_MCP_ENABLED === '1' ? await startMcpProxy(apiUrl, token) : null;
 const shutdown = new AbortController();
@@ -32,24 +29,12 @@ const agent = new Agent({
   socketPath: SOCKET_PATH,
   controlPlane: createControlPlaneClient(apiUrl, token),
   syncTokens: () => providerTokens.sync(),
-  // Not before, as the setup applies the dotfiles too
+  // Not before, as the setup still changes the repos
   onReady() {
     void followCommands(
       apiUrl,
       token,
-      command => {
-        switch (command.type) {
-          case 'sync':
-            return syncWorkspace({
-              home: homedir(),
-              chezmoiRepo,
-              mcpUrl: mcpProxy?.url,
-              reloadTabs: () => agent.reloadTabs(command.id),
-            });
-          case 'send-source':
-            return sendSource(command, {apiUrl, token, reposFolder: POD_PATHS.repos});
-        }
-      },
+      command => sendSource(command, {apiUrl, token, reposFolder: POD_PATHS.repos}),
       {signal: shutdown.signal},
     );
   },
@@ -60,7 +45,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     shutdown.abort();
     agent.close();
     void Promise.resolve(mcpProxy?.close()).then(() => {
-      // A report or a sync can still run, which nobody waits for anymore
+      // A report or a command can still run, which nobody waits for anymore
       process.exit();
     });
   });

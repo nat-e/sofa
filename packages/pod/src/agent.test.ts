@@ -22,7 +22,7 @@ import {
   sendJobResult,
   sendReady,
 } from './agent-connection.ts';
-import {type DeliveryRequest, encodeMessage, type ReloadAck, type TabState} from './protocol.ts';
+import {type DeliveryRequest, encodeMessage, type TabState} from './protocol.ts';
 
 const CREDENTIAL: GitCredentialResponse = {
   username: 'x-access-token',
@@ -94,27 +94,14 @@ function createAgent({heartbeatMs = 60_000, pollMs = 60_000} = {}): Agent {
     pollMs,
     ackTimeoutMs: 100,
     debounceMs: 30,
-    reloadTimeoutMs: 200,
     retryMs: 50,
     heartbeatMs,
   });
 }
 
-/** Opens a Pi tab with this state, which gives a request to reload to `onReloadRequest`. */
-function openTab(
-  state: TabState['state'],
-  waitingFor?: string,
-  onReloadRequest: (syncId: string, tab: AgentConnection) => void = () => undefined,
-): AgentConnection {
-  const connection = new AgentConnection(
-    socketPath,
-    {state, waitingFor},
-    {
-      onReloadRequest(syncId) {
-        onReloadRequest(syncId, connection);
-      },
-    },
-  );
+/** Opens a Pi tab with this state. */
+function openTab(state: TabState['state'], waitingFor?: string): AgentConnection {
+  const connection = new AgentConnection(socketPath, {state, waitingFor});
   connections.push(connection);
   return connection;
 }
@@ -547,79 +534,6 @@ describe('messages', () => {
 
     await sleep(150);
     expect(acknowledged).toEqual([]);
-  });
-});
-
-describe('reloadTabs', () => {
-  const noTabs = {reloaded: 0, deferred: 0, timedOut: 0};
-
-  /** Opens a tab that answers a request to reload with this status. */
-  function openAnsweringTab(status: ReloadAck['status']): void {
-    openTab('idle', undefined, (syncId, tab) => {
-      tab.acknowledgeReload({syncId, status}, () => undefined);
-    });
-  }
-
-  /** Waits until the agent knows all tabs, of which one works. */
-  async function waitForTabs(): Promise<void> {
-    await sleep(50);
-    openTab('working', undefined, (syncId, tab) => {
-      tab.acknowledgeReload({syncId, status: 'deferred'}, () => undefined);
-    });
-    await sendReady(socketPath);
-    await expect.poll(() => lastReport()?.agentState).toBe('working');
-  }
-
-  it('does not wait without tabs, and asks no other process', async () => {
-    const other = await connectRaw();
-    const received: unknown[] = [];
-    other.on('data', chunk => {
-      received.push(chunk);
-    });
-    const startedAt = performance.now();
-
-    expect(await agent.reloadTabs('a')).toEqual(noTabs);
-
-    expect(performance.now() - startedAt).toBeLessThan(100);
-    await sleep(50);
-    expect(received).toEqual([]);
-  });
-
-  it('counts the answers, and does not wait once it has them all', async () => {
-    openAnsweringTab('reloading');
-    openAnsweringTab('reloading');
-    openAnsweringTab('deferred');
-    await waitForTabs();
-    const startedAt = performance.now();
-
-    expect(await agent.reloadTabs('a')).toEqual({reloaded: 2, deferred: 2, timedOut: 0});
-    expect(performance.now() - startedAt).toBeLessThan(150);
-  });
-
-  it('counts the tabs that do not answer in time, even if they answered another sync', async () => {
-    openTab('idle');
-    openTab('idle', undefined, (_syncId, tab) => {
-      tab.acknowledgeReload({syncId: 'earlier', status: 'reloading'}, () => undefined);
-    });
-    await waitForTabs();
-
-    expect(await agent.reloadTabs('a')).toEqual({reloaded: 0, deferred: 1, timedOut: 2});
-  });
-
-  it('leaves out the tabs that close, but not their answer', async () => {
-    openTab('idle', undefined, (_syncId, tab) => {
-      tab.close();
-    });
-    openTab('idle', undefined, (syncId, tab) => {
-      tab.acknowledgeReload({syncId, status: 'reloading'}, () => {
-        tab.close();
-      });
-    });
-    await waitForTabs();
-    const startedAt = performance.now();
-
-    expect(await agent.reloadTabs('a')).toEqual({reloaded: 1, deferred: 1, timedOut: 0});
-    expect(performance.now() - startedAt).toBeLessThan(150);
   });
 });
 
