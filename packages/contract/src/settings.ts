@@ -38,7 +38,7 @@ const PiSettingsSchema = z
 
 /** The settings of a user, for the workspaces that they start. */
 export const UserSettingsSchema = z.strictObject({
-  /** The author of the commits. By default, the name and login of the user. */
+  /** The author of the commits. By default, the user, with their account on GitHub if they signed in to it. */
   git: z.strictObject({name: LineSchema.optional(), email: LineSchema.optional()}).optional(),
   /** The tools to install for the terminals, as `mise use` takes them. */
   devTools: z.array(DevToolSchema).max(50).optional(),
@@ -94,7 +94,7 @@ export function renderSettingsTemplate(): string {
 # to use an example. Workspaces get a change when they next start.
 # Never write a secret here: all that runs in your workspaces can read these settings
 
-# The author of your commits. By default, your name and login in Tailscale
+# The author of your commits. By default, your name in Tailscale, and your address on GitHub or in Tailscale
 # git:
 #   name: Ada Lovelace
 #   email: ada@example.com

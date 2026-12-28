@@ -20,6 +20,10 @@
       "model": "EventRule",
       "namespace": "public"
     },
+    "GitHubLogin": {
+      "model": "GitHubLogin",
+      "namespace": "public"
+    },
     "LastMac": {
       "model": "LastMac",
       "namespace": "public"
@@ -924,6 +928,110 @@
               },
               "namespaceId": "public",
               "table": "EventRule"
+            }
+          },
+          "GitHubLogin": {
+            "fields": {
+              "encryptedTokens": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "expiresAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "githubId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "login": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "needsLogin": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "userId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "encryptedTokens": {
+                  "column": "encryptedTokens"
+                },
+                "expiresAt": {
+                  "column": "expiresAt"
+                },
+                "githubId": {
+                  "column": "githubId"
+                },
+                "login": {
+                  "column": "login"
+                },
+                "needsLogin": {
+                  "column": "needsLogin"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "userId": {
+                  "column": "userId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "GitHubLogin"
             }
           },
           "LastMac": {
@@ -2485,6 +2593,22 @@
               }
             },
             "relations": {
+              "githubLogin": {
+                "cardinality": "1:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "GitHubLogin",
+                  "namespace": "public"
+                }
+              },
               "workspaces": {
                 "cardinality": "1:N",
                 "on": {
@@ -3812,6 +3936,84 @@
               "primaryKey": {
                 "columns": [
                   "id"
+                ]
+              },
+              "uniques": []
+            },
+            "GitHubLogin": {
+              "columns": {
+                "encryptedTokens": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "expiresAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "githubId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "login": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "needsLogin": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "userId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "primaryKey": true
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "GitHubLogin"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
+                }
+              ],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "userId"
                 ]
               },
               "uniques": []
@@ -5860,10 +6062,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "28f564507c9ead810618cbac6a37b6cc03c6756f5a3b0eda0b29efc0778b5280"
+    "storageHash": "ed48497587bc28652d41dcb9ea9356ad1743d70b77358bea6f121d2a9b777528"
   },
   "execution": {
-    "executionHash": "df3f14bad4c63b64a55e362b9e317bb96c857069f4f8d9e478e27d1fb25b361b",
+    "executionHash": "9be8b3f9cfe268531baffd14a76ec4c2b6f09a55655bb141fa435c5de7e93985",
     "mutations": {
       "defaults": [
         {
@@ -6025,6 +6227,27 @@
           },
           "ref": {
             "entry": "EventRule",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "GitHubLogin",
             "field": "updatedAt",
             "namespace": "public"
           }

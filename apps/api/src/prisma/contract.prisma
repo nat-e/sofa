@@ -242,6 +242,23 @@ model User {
   updatedAt      temporal.UpdatedAt
 
   workspaces     Workspace[]
+  githubLogin    GitHubLogin?
+}
+
+/// The login of a user to GitHub, with Sofa's GitHub App. Only the control plane has its tokens.
+model GitHubLogin {
+  userId          Uuid               @id
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The name and ID of their account on GitHub.
+  login           String
+  githubId        String
+  /// The access and the refresh token as JSON, encrypted by `provider-crypto.ts`.
+  encryptedTokens String
+  /// When the access token expires, a minute early in case the clocks differ.
+  expiresAt       DateTime
+  /// Whether GitHub refused it, until the next `sofa login github`.
+  needsLogin      Boolean            @default(false)
+  updatedAt       temporal.UpdatedAt
 }
 
 /// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.

@@ -19,7 +19,7 @@ import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
 import {TriageManager} from './triage-manager.ts';
-import {identifyUser} from './user-store.ts';
+import {findWorkspaceSettings, identifyUser} from './user-store.ts';
 import {findWorkspace} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
 
@@ -308,6 +308,21 @@ describe('the pods', () => {
     await request(ADA, 'POST', 'workspaces', {project: 'life'});
 
     expect(settingsOf(await startPod())).toEqual({git: {name: ADA.name, email: ADA.login}});
+  });
+
+  it('get the address of the account on GitHub for commits, unless the settings have one', async () => {
+    const {id} = await identifyUser(database, ADA);
+    await sql.query(
+      `INSERT INTO "GitHubLogin"
+         ("userId", login, "githubId", "encryptedTokens", "expiresAt", "updatedAt")
+       VALUES ($1, 'ada-l', '42', '', now(), now())`,
+      [id],
+    );
+    const email = '42+ada-l@users.noreply.github.com';
+    expect(await findWorkspaceSettings(database, id)).toEqual({git: {name: ADA.name, email}});
+
+    await request(ADA, 'PUT', 'settings', {git: {email: 'ada@work.example'}});
+    expect((await findWorkspaceSettings(database, id)).git?.email).toBe('ada@work.example');
   });
 
   it('get the largest settings', async () => {
