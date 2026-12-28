@@ -40,7 +40,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function createStore(path: string | undefined): SkillStore {
+function createStore(path?: string): SkillStore {
   return new SkillStore({
     mcpUrlPath,
     agentsPath: path,
@@ -70,7 +70,7 @@ async function read(params: object, signal?: AbortSignal): Promise<string> {
 }
 
 function listedIds(): string[] {
-  const section = store.renderPromptSection() ?? '';
+  const section = store.renderSkillsSection() ?? '';
   return [...section.matchAll(/<id>(.*)<\/id>/g)].map(([, id = '']) => id);
 }
 
@@ -139,7 +139,7 @@ describe('the connection', () => {
 
     await store.discover();
 
-    expect(store.renderPromptSection()).toContain('Déployer');
+    expect(store.renderSkillsSection()).toContain('Déployer');
     // Though the server never ends it
     await expect.poll(() => stream?.destroyed).toBe(true);
   });
@@ -184,7 +184,7 @@ describe('the connection', () => {
     expect(warnings).toEqual([
       'Metorial skills are not available: the URL of the MCP server is invalid',
     ]);
-    expect(store.renderPromptSection()).toBeUndefined();
+    expect(store.renderSkillsSection()).toBeUndefined();
   });
 
   it.each(['localhost', '[::1]'])('accepts the host %s', async host => {
@@ -281,7 +281,7 @@ describe('a discovery', () => {
     await discover();
 
     expect(server.methods().slice(2)).toEqual(['skills/list', 'DELETE']);
-    expect(store.renderPromptSection()).toBeUndefined();
+    expect(store.renderSkillsSection()).toBeUndefined();
     expect([foundCount, warnings]).toEqual([0, []]);
   });
 
@@ -370,7 +370,7 @@ describe('a discovery', () => {
     });
     vi.advanceTimersByTime(5_000);
     await wait;
-    expect(store.renderPromptSection()).toBeUndefined();
+    expect(store.renderSkillsSection()).toBeUndefined();
 
     answer?.();
     await store.discover();
@@ -397,7 +397,7 @@ describe('a discovery', () => {
     await discovery;
     await store.discover();
 
-    expect([foundCount, warnings, store.renderPromptSection()]).toEqual([0, [], undefined]);
+    expect([foundCount, warnings, store.renderSkillsSection()]).toEqual([0, [], undefined]);
   });
 });
 
@@ -431,7 +431,7 @@ describe('without skills/list', () => {
     await store.discover();
 
     expect(listedIds()).toEqual(['acme/refunds']);
-    expect(store.renderPromptSection()).toContain('<name>refunds</name>');
+    expect(store.renderSkillsSection()).toContain('<name>refunds</name>');
     expect(await read({skill: 'refunds', path: '.'})).toBe('SKILL.md\na.md (1 bytes)\ndocs/');
     expect(await read({skill: 'refunds', path: 'docs/b.md'})).toBe('B');
     expect(await read({skill: 'refunds'})).toContain('# refunds');
@@ -449,7 +449,7 @@ describe('without skills/list', () => {
     await store.discover();
 
     expect(await read({skill: 'deploy'})).toMatch(/^ERROR: .*disabled$/);
-    expect(store.renderPromptSection()).toBeUndefined();
+    expect(store.renderSkillsSection()).toBeUndefined();
   });
 
   it('has no skills if there are no resources either', async () => {
@@ -528,8 +528,8 @@ describe('the list of skills', () => {
 
     await store.discover();
 
-    expect(store.renderPromptSection()).toContain('First');
-    expect(store.renderPromptSection()).not.toContain('Second');
+    expect(store.renderSkillsSection()).toContain('First');
+    expect(store.renderSkillsSection()).not.toContain('Second');
   });
 
   it('leaves out disabled skills without a warning, and refuses to read them', async () => {
@@ -553,7 +553,7 @@ describe('the list of skills', () => {
       ),
     );
 
-    expect(store.renderPromptSection()).toBe(`\
+    expect(store.renderSkillsSection()).toBe(`\
 The following skills are served by this workspace's Metorial endpoint.
 Use the read_metorial_skill tool to load a skill when the task matches its description.
 Pass the skill's id (or name when unique) and an optional relative path to read supporting files.
@@ -575,7 +575,7 @@ Pass the skill's id (or name when unique) and an optional relative path to read 
   it('cuts a long description between two characters', async () => {
     await discover(fakeSkill('deploy', {}, `${'a'.repeat(1_023)}😀`));
 
-    expect(store.renderPromptSection()).toContain(
+    expect(store.renderSkillsSection()).toContain(
       `<description>${'a'.repeat(1_023)}</description>`,
     );
   });
@@ -586,7 +586,7 @@ Pass the skill's id (or name when unique) and an optional relative path to read 
     );
     await discover(...skills);
 
-    const section = store.renderPromptSection() ?? '';
+    const section = store.renderSkillsSection() ?? '';
     expect(section.length).toBeLessThanOrEqual(16_384);
     const omittedCount = 100 - listedIds().length;
     expect(omittedCount).toBeGreaterThan(0);
@@ -700,7 +700,7 @@ Pass the name of one as subagent_type to the subagent tool to start it.
   });
 
   it('are left alone without a folder', async () => {
-    store = createStore(undefined);
+    store = createStore();
 
     await discover(fakeSkill('deploy', {'agents/builder.md': builder}));
 
@@ -879,7 +879,7 @@ describe('the tool', () => {
       expect(await read({skill: 'deploy'})).toContain('New description');
 
       expect(server.count('skills/get')).toBe(1);
-      expect(store.renderPromptSection()).toContain('New description');
+      expect(store.renderSkillsSection()).toContain('New description');
     });
 
     it('reads the file again if the new version has another one', async () => {
@@ -905,7 +905,7 @@ describe('the tool', () => {
       server.handlers.set('resources/read', ({uri}) => ({contents: [{uri, text: 'secret'}]}));
 
       expect(await read({skill: 'deploy', path: 'a.md'})).toMatch(/^ERROR: .*no longer available$/);
-      expect(store.renderPromptSection()).toBeUndefined();
+      expect(store.renderSkillsSection()).toBeUndefined();
       expect(await read({skill: 'deploy'})).toMatch(/^ERROR: .*no such skill/);
     });
 
@@ -981,7 +981,7 @@ describe('the tool', () => {
     await discover(skill);
 
     expect(await read({skill: 'deploy'})).toContain('# deploy');
-    expect(store.renderPromptSection()).toContain('<description>One Two</description>');
+    expect(store.renderSkillsSection()).toContain('<description>One Two</description>');
   });
 
   it.each<[string, (uri: unknown) => unknown, string]>([

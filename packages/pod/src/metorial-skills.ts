@@ -341,8 +341,8 @@ class McpClient {
 interface SkillStoreOptions {
   /** The file with the URL of the MCP server, which only exists when the project has one. */
   mcpUrlPath: string;
-  /** The folder that Pi reads agents from, or undefined to leave those of the skills alone. */
-  agentsPath: string | undefined;
+  /** The folder that Pi reads agents from. Those of the skills are left alone without it. */
+  agentsPath?: string;
   /** Called when the first skills are there. */
   onSkills: () => void;
   /** Called with a message for the user when skills are missing. */
@@ -407,7 +407,7 @@ export class SkillStore {
   }
 
   /** Returns the section of the prompt that lists the skills, or undefined if there are none. */
-  renderPromptSection(): string | undefined {
+  renderSkillsSection(): string | undefined {
     return this.skills.size > 0 ? renderSkills([...this.skills.values()]) : undefined;
   }
 
