@@ -1,8 +1,10 @@
 import {readFileSync} from 'node:fs';
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  NormalizedBuildSystemPromptOptions,
+import {join} from 'node:path';
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  getAgentDir,
+  type NormalizedBuildSystemPromptOptions,
 } from '@earendil-works/pi-coding-agent';
 import type {AgentState} from '@sofa/contract';
 import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
@@ -19,9 +21,8 @@ import {
   type TabState,
 } from './protocol.ts';
 
-/** The file with the project's instructions, which only exists when there are some. */
-export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
-
+/** The tool of `pi-subagents`, which reads the folder of agents at each call. Subagents never have it. */
+const SUBAGENT_TOOL = 'subagent';
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
 const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subagents:resumed'];
 
@@ -47,9 +48,10 @@ interface SkillSession {
 }
 
 /**
- * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, and adds the project's instructions to its prompt, and that this is the project's desk if it is. Also
- * gives Pi the project's Metorial skills, which is all it does in a Pi that is not a tab, such as that of
- * a job or a subagent.
+ * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, and adds the project's instructions
+ * to its prompt, and that this is the project's desk if it is. Also gives Pi the project's Metorial skills
+ * and their agents, which is all it does in a Pi that is not a tab, such as that of a job. A subagent only
+ * gets the skills.
  */
 export function bridgePi(
   pi: ExtensionAPI,
@@ -129,8 +131,10 @@ export function bridgePi(
   /** Starts to look for the Metorial skills, without waiting for them. */
   function startSkills(ctx: ExtensionContext): void {
     void skillSession?.store.close();
+    const initialTools = pi.getActiveTools();
     const store = new SkillStore({
       mcpUrlPath,
+      agentsPath: initialTools.includes(SUBAGENT_TOOL) ? join(getAgentDir(), 'agents') : undefined,
       onSkills() {
         if (skillSession !== session) {
           return;
@@ -149,12 +153,12 @@ export function bridgePi(
         }
       },
     });
-    const session: SkillSession = {store, initialTools: pi.getActiveTools()};
+    const session: SkillSession = {store, initialTools};
     skillSession = session;
     void store.discover();
   }
 
-  /** Lists the Metorial skills in the prompt of the run that starts, if Pi has them in time. */
+  /** Lists the Metorial skills and agents in the prompt of the run that starts, if Pi has them in time. */
   async function addSkills(
     session: SkillSession,
     options: NormalizedBuildSystemPromptOptions,
@@ -165,30 +169,34 @@ export function bridgePi(
     if (skillSession !== session) {
       return;
     }
-    const section = store.renderPromptSection();
-    if (section === undefined || !canReadSkills(options, initialTools)) {
-      return;
+    const skills = store.renderPromptSection();
+    if (skills !== undefined && hasTool(READ_METORIAL_SKILL_TOOL, options, initialTools)) {
+      // Missing if Pi got the tool after it had made these options
+      options.toolSnippets[READ_METORIAL_SKILL_TOOL] ??= READ_METORIAL_SKILL_SNIPPET;
+      options.sections.metorial_skills = skills;
     }
-    // Missing if Pi got the tool after it had made these options
-    options.toolSnippets[READ_METORIAL_SKILL_TOOL] ??= READ_METORIAL_SKILL_SNIPPET;
-    options.sections.metorial_skills = section;
+    const agents = store.renderAgentsSection();
+    if (agents !== undefined && hasTool(SUBAGENT_TOOL, options, initialTools)) {
+      options.sections.metorial_agents = agents;
+    }
   }
 
-  /** Returns whether the run that starts has the tool that reads skills. */
-  function canReadSkills(
+  /** Returns whether the run that starts has a tool, which Pi may have got since it made these options. */
+  function hasTool(
+    tool: string,
     {selectedTools, toolSnippets}: NormalizedBuildSystemPromptOptions,
     initialTools: string[],
   ): boolean {
     const activeTools = pi.getActiveTools();
-    if (!activeTools.includes(READ_METORIAL_SKILL_TOOL)) {
+    if (!activeTools.includes(tool)) {
       return false;
     }
-    if (selectedTools.includes(READ_METORIAL_SKILL_TOOL)) {
+    if (selectedTools.includes(tool)) {
       return true;
     }
     // Pi made the list before it got the tool, and then uses the active tools instead, unless an
     // extension changed the list. Never add the tool here, as this would be such a change
-    const wasRegistered = toolSnippets[READ_METORIAL_SKILL_TOOL] !== undefined;
+    const wasRegistered = toolSnippets[tool] !== undefined;
     const isNarrowed = initialTools.some(
       name => activeTools.includes(name) && !selectedTools.includes(name),
     );

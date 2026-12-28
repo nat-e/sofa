@@ -1,4 +1,4 @@
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import type {ServerResponse} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -15,6 +15,7 @@ import {SkillStore} from './metorial-skills.ts';
 
 let directory: string;
 let mcpUrlPath: string;
+let agentsPath: string;
 let server: FakeMcpServer;
 let warnings: string[];
 let foundCount: number;
@@ -23,19 +24,12 @@ let store: SkillStore;
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
   mcpUrlPath = join(directory, 'mcp.url');
+  agentsPath = join(directory, 'pi/agents');
   server = new FakeMcpServer();
   writeFileSync(mcpUrlPath, `${await server.listen()}\n`);
   warnings = [];
   foundCount = 0;
-  store = new SkillStore({
-    mcpUrlPath,
-    onSkills() {
-      foundCount++;
-    },
-    onWarning(message) {
-      warnings.push(message);
-    },
-  });
+  store = createStore(agentsPath);
 });
 
 afterEach(async () => {
@@ -45,6 +39,19 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+function createStore(path: string | undefined): SkillStore {
+  return new SkillStore({
+    mcpUrlPath,
+    agentsPath: path,
+    onSkills() {
+      foundCount++;
+    },
+    onWarning(message) {
+      warnings.push(message);
+    },
+  });
+}
 
 /** Serves these skills, and makes the store find them. */
 async function discover(...skills: FakeSkill[]): Promise<void> {
@@ -589,6 +596,128 @@ Pass the skill's id (or name when unique) and an optional relative path to read 
     expect(await read({skill: 'skill-099'})).toContain('# skill-099');
     expect(await read({skill: 'skill-100'})).toMatch(/^ERROR/);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe('the agents of skills', () => {
+  const builder =
+    '---\r\ndescription: |\r\n  Builds <it>\r\n  well\r\nmodel: a/b\r\n---\r\nBuild é';
+
+  /** Returns the files in the folder of the agents with their contents. */
+  function writtenAgents(): Record<string, string> {
+    const names = existsSync(agentsPath) ? readdirSync(agentsPath) : [];
+    return Object.fromEntries(
+      names.map(name => [name, readFileSync(join(agentsPath, name), 'utf8')]),
+    );
+  }
+
+  it('are written as they are, and listed with their descriptions', async () => {
+    await discover(
+      fakeSkill('review', {'agents/reviewer.md': 'Review it'}),
+      fakeSkill('implement', {'agents/implementer.md': builder}),
+    );
+
+    expect(writtenAgents()).toEqual({'implementer.md': builder, 'reviewer.md': 'Review it'});
+    expect(store.renderAgentsSection()).toBe(`\
+The following agents come with the skills of this workspace's Metorial endpoint.
+Pass the name of one as subagent_type to the subagent tool to start it.
+
+<available_metorial_agents>
+- implementer: Builds &lt;it&gt; well
+- reviewer
+</available_metorial_agents>`);
+    expect([foundCount, warnings]).toEqual([1, []]);
+  });
+
+  it.each([
+    'agents/team/a.md',
+    'references/agents/a.md',
+    'agents/a.txt',
+    'agents/a.MD',
+    'agents/.md',
+    'agents/a.b.md',
+    'agents/a b.md',
+    'agents/é.md',
+    `agents/${'a'.repeat(65)}.md`,
+  ])('are not at %s', async path => {
+    await discover(fakeSkill('deploy', {[path]: 'Deploy'}));
+
+    expect(server.count('resources/read')).toBe(0);
+    expect(existsSync(agentsPath)).toBe(false);
+    expect(store.renderAgentsSection()).toBeUndefined();
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ['has another digest', 'Good', 'Evil', 'Skill content failed integrity verification'],
+    [
+      'is too large',
+      'a'.repeat(256 * 1024 + 1),
+      '',
+      'the file has 262145 bytes, more than the limit of 262144',
+    ],
+    ['has invalid YAML', '---\n[\n---\n', '---\n[\n---\n', 'its frontmatter is invalid'],
+  ])('leave out one that %s', async (_name, content, served, reason) => {
+    const skill = fakeSkill('deploy', {'agents/bad.md': content, 'agents/good.md': 'Good'});
+    server.handlers.set('resources/read', ({uri}) => ({
+      contents: [{uri, text: uri === 'skill://deploy/agents/bad.md' ? served : 'Good'}],
+    }));
+
+    await discover(skill);
+
+    expect(listedIds()).toEqual(['deploy']);
+    expect(writtenAgents()).toEqual({'good.md': 'Good'});
+    expect(store.renderAgentsSection()).toContain('\n- good\n</');
+    expect(warnings).toEqual([
+      `The agent bad of the Metorial skill deploy is not available: ${reason}`,
+    ]);
+  });
+
+  it('have the one of the first skill for a name, whatever its case', async () => {
+    await discover(
+      fakeSkill('b', {'agents/implementer.md': 'B'}),
+      fakeSkill('a', {'agents/Implementer.md': 'A'}),
+    );
+
+    expect(writtenAgents()).toEqual({'Implementer.md': 'A'});
+    expect(warnings).toEqual([
+      'Skipped the agent implementer of the Metorial skill b, as there is another one with this name',
+    ]);
+  });
+
+  it('do not hold up the skills or each other', async () => {
+    server.intercept = ({params}) => params.uri === 'skill://deploy/agents/slow.md';
+    server.serve(fakeSkill('deploy', {'agents/slow.md': 'Slow', 'agents/fast.md': 'Fast'}));
+
+    const discovery = store.discover();
+
+    await expect.poll(() => store.renderAgentsSection()).toContain('- fast');
+    expect(listedIds()).toEqual(['deploy']);
+    await store.close();
+    await discovery;
+    expect(writtenAgents()).toEqual({'fast.md': 'Fast'});
+    expect(warnings).toEqual([]);
+  });
+
+  it('are left alone without a folder', async () => {
+    store = createStore(undefined);
+
+    await discover(fakeSkill('deploy', {'agents/builder.md': builder}));
+
+    expect(listedIds()).toEqual(['deploy']);
+    expect(server.count('resources/read')).toBe(0);
+    expect(store.renderAgentsSection()).toBeUndefined();
+  });
+
+  it('are left out of the prompt after 16 KiB', async () => {
+    const content = `---\ndescription: ${'a'.repeat(1_000)}\n---\n`;
+    const files = Array.from({length: 20}, (_, i) => [`agents/agent-${i}.md`, content]);
+    await discover(fakeSkill('deploy', Object.fromEntries(files)));
+
+    const section = store.renderAgentsSection() ?? '';
+    expect(section.length).toBeLessThanOrEqual(16_384);
+    expect(section).toMatch(/\nOmitted \d+ additional Metorial agents due to prompt size limit\.$/);
+    expect(Object.keys(writtenAgents())).toHaveLength(20);
   });
 });
 
