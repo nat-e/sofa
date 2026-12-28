@@ -87,6 +87,12 @@ EOF
 COPY images/workspace/tmux.conf /etc/tmux.conf
 RUN --mount=type=bind,source=images/workspace/zshrc,target=/tmp/zshrc \
   cat /tmp/zshrc >>/etc/zsh/zshrc
+# mise would also put its shims in the PATH of zsh: those of all installed tools, which the prepared copy
+# has for all users
+COPY <<EOF /etc/mise/config.toml
+[settings]
+activate_shims = false
+EOF
 
 # tmux needs it to draw more than ASCII
 ENV LANG=C.UTF-8

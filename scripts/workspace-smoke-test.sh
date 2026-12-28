@@ -478,8 +478,8 @@ eventually is_ready "$name"
 [[ $(in_workspace ls /workspace/home/.config/sofa) == tmux.conf ]]
 [[ $(in_workspace git config user.email) == sofa@k-labs.io ]]
 eventually dev_tools_are npm:semver
-output=$(type_in_tab "$name" /workspace/home 'echo "[$ADA]"; semver 1.2.3; command -v fzf || echo gone')
-[[ $output == '[]'*'1.2.3'*gone ]]
+output=$(type_in_tab "$name" /workspace/home 'echo "[$ADA]"; semver 1.2.3; command -v fzf || echo "gone, $PATH"')
+[[ $output == '[]'*'1.2.3'*'gone, '* && $output != *shims* ]]
 in_workspace test -e /workspace/repos/hello/uncommitted
 # Pi continues its last session
 eventually pane_contains pi "Hello from the model"
