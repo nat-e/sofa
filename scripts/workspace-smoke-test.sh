@@ -29,6 +29,8 @@ cleanup() {
   docker network rm "$name" >/dev/null || true
 }
 trap cleanup EXIT
+# Most checks say nothing when they fail
+trap 'echo "Line $LINENO failed. Last output: ${output:-}" >&2' ERR
 
 # Fails unless the command succeeds within 60 seconds
 eventually() {
