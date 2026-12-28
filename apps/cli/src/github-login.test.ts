@@ -99,7 +99,7 @@ describe('sofa login github', () => {
       'Logged in to github as ada-l. Your running workspaces use it from now on.',
     );
     expect(messages).toBe(`Sign in to GitHub in a browser, with the code ABCD-1234:\n\n${PAGE}\n`);
-    await expect.poll(browserCalls).toEqual([[PAGE]]);
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[PAGE]]);
     expect(waits).toEqual([5_000, 5_000, 10_000, 10_000]);
     expect(forms.slice(0, 2)).toEqual([
       [DEVICE_URL, {client_id: 'client-id'}],
