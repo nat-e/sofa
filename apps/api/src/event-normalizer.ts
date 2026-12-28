@@ -42,6 +42,8 @@ export interface NormalizedEvent {
   actor: EventActor | null;
   /** Whether it counts even if Sofa caused it. */
   allowSelfActor: boolean;
+  /** Whether only the workspace that it is about gets it, and never an event rule. */
+  skipsRules: boolean;
   title: string;
   body: string | null;
   url: string | null;
@@ -62,6 +64,7 @@ interface EventContent {
   labels?: readonly string[];
   actor?: EventActor | null;
   allowSelfActor?: boolean;
+  skipsRules?: boolean;
   title: string;
   body?: string | null;
   url?: string | null;
@@ -200,6 +203,7 @@ function toEvent(content: EventContent, origin: EventOrigin): NormalizedEvent {
     labels: (content.labels ?? []).map(label => label.toLowerCase()),
     actor: content.actor ?? null,
     allowSelfActor: content.allowSelfActor ?? false,
+    skipsRules: content.skipsRules ?? false,
     title: content.title,
     body: content.body ?? null,
     url: content.url ?? null,
@@ -292,8 +296,9 @@ const WorkflowRunSchema = z.object({
 
 const GITHUB_ISSUE_ACTIONS: readonly string[] = ['opened', 'reopened', 'labeled', 'closed'];
 
-/** The results of a run of CI that need someone. */
-const ACTIONABLE_CONCLUSIONS: readonly string[] = [
+/** The results of a run of CI that a workspace gets. The others say nothing about its code. */
+const REPORTED_CONCLUSIONS: readonly string[] = [
+  'success',
   'failure',
   'timed_out',
   'action_required',
@@ -315,8 +320,10 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
       links,
       // GitHub does not always know the pull request of a run
       fallbackToBranch: links.length === 0,
-      // A workspace that pushes starts the CI as Sofa, and must know if it fails
+      // A workspace that pushes starts the CI as Sofa, and must know how it ends
       allowSelfActor: true,
+      // Or each run that passes would start a triage
+      skipsRules: run.conclusion === 'success',
     };
   };
   const actionOf = () => ActionSchema.parse(payload).action;
@@ -422,7 +429,7 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
     }
     case 'check_suite': {
       const {check_suite: suite} = CheckSuiteSchema.parse(payload);
-      requireActionableRun(actionOf(), suite);
+      requireReportedRun(actionOf(), suite);
       const {head_branch: headBranch, head_sha: sha} = suite;
       return {
         eventType: 'check_suite.completed',
@@ -438,7 +445,7 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
     }
     case 'workflow_run': {
       const {workflow_run: run} = WorkflowRunSchema.parse(payload);
-      requireActionableRun(actionOf(), run);
+      requireReportedRun(actionOf(), run);
       return {
         eventType: 'workflow_run.completed',
         repoFullName: repo,
@@ -467,13 +474,13 @@ function headOf({head, base}: z.infer<typeof PullRequestSchema>) {
   };
 }
 
-/** Throws an `IgnoredEventError` unless a run of CI has ended with a result that needs someone. */
-function requireActionableRun(action: string, run: z.infer<typeof CiRunSchema>): void {
+/** Throws an `IgnoredEventError` unless a run of CI has ended with a result to report. */
+function requireReportedRun(action: string, run: z.infer<typeof CiRunSchema>): void {
   if (action !== 'completed' || run.status !== 'completed') {
     throw new IgnoredEventError('ci_in_progress');
   }
-  if (!ACTIONABLE_CONCLUSIONS.includes(run.conclusion ?? '')) {
-    throw new IgnoredEventError('ci_non_actionable');
+  if (!REPORTED_CONCLUSIONS.includes(run.conclusion ?? '')) {
+    throw new IgnoredEventError('ci_without_result');
   }
 }
 
