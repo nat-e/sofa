@@ -39,10 +39,15 @@ export function checkExit(command: string, code: unknown, signal: unknown): void
  */
 export class CommandRunner implements CommandLauncher {
   private child?: ChildProcess;
-  private stopSignal?: NodeJS.Signals;
+  private readonly stopping = new AbortController();
+
+  /** The signal that aborts once this is stopped, with a `CommandError`. */
+  get stopped(): AbortSignal {
+    return this.stopping.signal;
+  }
 
   async run(command: string, args: readonly string[], {cwd}: {cwd: string}): Promise<void> {
-    this.throwIfStopped();
+    this.stopped.throwIfAborted();
     this.child = spawn(command, args, {cwd, stdio: ['ignore', 'inherit', 'inherit']});
     let code: unknown;
     let signal: unknown;
@@ -54,18 +59,12 @@ export class CommandRunner implements CommandLauncher {
 
     checkExit(command, code, signal);
     // A command can end as if all went well when it is told to stop
-    this.throwIfStopped();
+    this.stopped.throwIfAborted();
   }
 
   /** Passes a signal on to the command that runs, and lets no other one start. */
   stop(signal: NodeJS.Signals): void {
-    this.stopSignal = signal;
+    this.stopping.abort(new CommandError(`Stopped by ${signal}`, null));
     this.child?.kill(signal);
-  }
-
-  private throwIfStopped(): void {
-    if (this.stopSignal) {
-      throw new CommandError(`Stopped by ${this.stopSignal}`, null);
-    }
   }
 }

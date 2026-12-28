@@ -12,7 +12,7 @@ import {
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {BootConfig} from '@sofa/contract';
+import type {BootConfig, UserSettings} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {fakeCommand} from '../test/fake-command.ts';
 import {Agent, createControlPlaneClient} from './agent.ts';
@@ -78,7 +78,7 @@ function tmuxArguments(): string[] {
   return tmuxCalls().at(-1) ?? [];
 }
 
-async function setUp(fields: Partial<BootConfig> = {}): Promise<void> {
+async function setUp(fields: Partial<BootConfig> = {}, settings?: UserSettings): Promise<void> {
   const config: BootConfig = {
     kind: 'task',
     repos: [],
@@ -88,7 +88,7 @@ async function setUp(fields: Partial<BootConfig> = {}): Promise<void> {
     prompt: null,
     ...fields,
   };
-  await setUpWorkspace(config, {paths});
+  await setUpWorkspace(config, {paths, settings});
 }
 
 function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
@@ -334,15 +334,11 @@ describe('tmux', () => {
     return words.slice(start + 1, end === -1 ? undefined : end);
   }
 
-  it('starts Pi in the first repo, and keeps the windows of commands that end', async () => {
+  it('starts Pi in the first repo', async () => {
     await setUp({repos: [repo(), {...repo(), name: 'docs'}]});
 
     const app = join(paths.repos, 'app');
     expect(tmuxArguments()).toEqual([
-      'start-server',
-      ';',
-      ...['set-option', '-g', 'remain-on-exit', 'on'],
-      ';',
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', app],
       ...['env', 'SOFA_PRIMARY_TAB=1'],
       ...['bash', '-lc', expect.stringContaining('exec pi'), 'pi', ''],
@@ -411,6 +407,15 @@ describe('tmux', () => {
   });
 });
 
+it("writes the user's settings before tmux starts", async () => {
+  const path = join(paths.home, '.config/sofa/tmux.conf');
+  tmuxCalls = fakeCommand(bin, 'tmux', `cp '${path}' '${directory}/seen'`);
+
+  await setUp({}, {tmux: TRICKY});
+
+  expect(readFileSync(join(directory, 'seen'), 'utf8')).toBe(TRICKY);
+});
+
 describe('the scripts', () => {
   // Runs the script of a window like tmux does, with a fake Pi
   function run(window: 'pi' | 'dev'): {output: string; status: number} {
@@ -456,7 +461,7 @@ describe('the scripts', () => {
 });
 
 describe('Pi', () => {
-  it('gets the packages of the image', async () => {
+  it('gets the packages of the image, and the settings of the user', async () => {
     const agent = join(paths.home, '.pi/agent');
     const packages = ['npm:pi-tidy@1.0.0', '/opt/pi/pi-extensions/packages/pi-usage'];
     mkdirSync(paths.bakedPi);
@@ -465,9 +470,13 @@ describe('Pi', () => {
       JSON.stringify({packages, uiOnlyPackages: []}),
     );
 
-    await setUp();
+    await setUp({}, {agents: {pi: {settings: {defaultModel: 'opus'}}}});
 
-    expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({packages});
+    expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({
+      defaultThinkingLevel: 'high',
+      defaultModel: 'opus',
+      packages,
+    });
     expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
       '/opt/sofa/pi-bridge/index.js',
     );

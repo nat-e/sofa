@@ -15,6 +15,9 @@ const BakedPackagesSchema = z.object({
   uiOnlyPackages: z.array(z.string()),
 });
 
+/** The settings of a Pi whose user has not chosen others. */
+const DEFAULT_SETTINGS = {defaultThinkingLevel: 'high'};
+
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 interface PiSetupOptions {
@@ -23,13 +26,18 @@ interface PiSetupOptions {
   bakedPiPath: string;
   /** The URL of the MCP server to give Pi, or null for none, which is the default. */
   mcpUrl?: string | null;
+  /** The settings of the user for Pi. None by default. */
+  settings?: Record<string, unknown>;
 }
 
-/** Makes Pi load `pi-bridge`, the packages of the image and the tools at `mcpUrl`. */
-export function setUpPi({home, bakedPiPath, mcpUrl = null}: PiSetupOptions): void {
+/**
+ * Makes Pi load `pi-bridge`, the packages of the image and the tools at `mcpUrl`, and replaces its
+ * settings by those of the user, over Sofa's own.
+ */
+export function setUpPi({home, bakedPiPath, mcpUrl = null, settings = {}}: PiSetupOptions): void {
   linkPiBridge(home);
   wireMcpConfig(home, mcpUrl);
-  wireBakedPiRuntime(home, bakedPiPath);
+  wireBakedPiRuntime(home, bakedPiPath, settings);
 }
 
 /** Makes Pi load `pi-bridge`. */
@@ -59,9 +67,14 @@ function wireMcpConfig(home: string, mcpUrl: string | null): void {
 }
 
 /**
- * Makes Pi use the packages of the image, in place of those of an earlier image. Only logs an error, as Pi works without.
+ * Makes Pi use the packages of the image, in place of those of an earlier image, and the user's settings.
+ * Only logs an error, as Pi works without.
  */
-function wireBakedPiRuntime(home: string, bakedPath: string): void {
+function wireBakedPiRuntime(
+  home: string,
+  bakedPath: string,
+  userSettings: Record<string, unknown>,
+): void {
   const agentPath = join(home, '.pi/agent');
   try {
     const {packages, uiOnlyPackages} = BakedPackagesSchema.parse(
@@ -71,7 +84,7 @@ function wireBakedPiRuntime(home: string, bakedPath: string): void {
       uiOnlyPackages.some(name => source === name || source.startsWith(`${name}@`));
     replaceWithLink(join(agentPath, 'npm'), join(bakedPath, 'npm'));
 
-    updateJson(join(agentPath, 'settings.json'), settings => ({...settings, packages}));
+    writeJson(join(agentPath, 'settings.json'), {...DEFAULT_SETTINGS, ...userSettings, packages});
     updateJson(join(agentPath, 'subagents.json'), settings => {
       const excluded = z.array(z.string()).catch([]).parse(settings.excludedExtensionPackages);
       return {
@@ -107,9 +120,13 @@ function updateJson(
   }
   const changed = change(value);
   if (changed !== value) {
-    mkdirSync(dirname(path), {recursive: true});
-    writeFileSync(path, `${JSON.stringify(changed, null, 2)}\n`);
+    writeJson(path, changed);
   }
+}
+
+function writeJson(path: string, value: Record<string, unknown>): void {
+  mkdirSync(dirname(path), {recursive: true});
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** Creates a link, in place of what is at its path. */

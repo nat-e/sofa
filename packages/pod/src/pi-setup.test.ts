@@ -123,18 +123,23 @@ describe('the packages of Pi', () => {
     setUpPi({home, bakedPiPath});
 
     expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPiPath, 'npm'));
-    expect(read('settings.json')).toEqual({packages: PACKAGES});
+    expect(read('settings.json')).toEqual({defaultThinkingLevel: 'high', packages: PACKAGES});
     expect(read('subagents.json')).toEqual({
       excludedExtensionPackages: ['npm:pi-tidy@0.13.1', 'npm:@plannotator/pi-extension@0.29.27'],
     });
   });
 
-  it('replaces the packages of an earlier image, and keeps other settings', () => {
+  it('replaces the settings by those of the user, except for the packages', () => {
+    writeFileSync(join(agent, 'settings.json'), '{"theme": "light"}');
+    const settings = {defaultThinkingLevel: 'low', enabledModels: ['a/b'], packages: ['npm:other']};
+
+    setUpPi({home, bakedPiPath, settings});
+
+    expect(read('settings.json')).toEqual({...settings, packages: PACKAGES});
+  });
+
+  it('replaces the packages of an earlier image, and keeps the other settings of subagents', () => {
     mkdirSync(join(agent, 'npm/node_modules'), {recursive: true});
-    writeFileSync(
-      join(agent, 'settings.json'),
-      '{"defaultThinkingLevel": "high", "packages": ["npm:pi-tidy@0.1.0", "~/dev/pi-usage"]}',
-    );
     writeFileSync(
       join(agent, 'subagents.json'),
       '{"other": 1, "excludedExtensionPackages": ["npm:pi-tidy", "npm:pi-tidy@0.1.0", "npm:pi-tidy-2"]}',
@@ -146,7 +151,6 @@ describe('the packages of Pi', () => {
     expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPiPath, 'npm'));
     // The link was replaced, and not what it leads to
     expect(existsSync(join(bakedPiPath, 'npm/package.json'))).toBe(true);
-    expect(read('settings.json')).toEqual({defaultThinkingLevel: 'high', packages: PACKAGES});
     expect(read('subagents.json')).toEqual({
       other: 1,
       excludedExtensionPackages: [
@@ -166,12 +170,12 @@ describe('the packages of Pi', () => {
     expect(existsSync(join(agent, 'settings.json'))).toBe(false);
   });
 
-  it('keeps settings that are not valid JSON', () => {
-    writeFileSync(join(agent, 'settings.json'), '{"a": ');
+  it('keeps settings of subagents that are not valid JSON', () => {
+    writeFileSync(join(agent, 'subagents.json'), '{"a": ');
 
     setUpPi({home, bakedPiPath});
 
-    expect(readFileSync(join(agent, 'settings.json'), 'utf8')).toBe('{"a": ');
+    expect(readFileSync(join(agent, 'subagents.json'), 'utf8')).toBe('{"a": ');
     expect(console.error).toHaveBeenCalledOnce();
   });
 });

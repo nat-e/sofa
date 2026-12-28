@@ -8,6 +8,7 @@ import {
   type JobResult,
   UNTRUSTED_EVENT_END,
   UNTRUSTED_EVENT_START,
+  type UserSettings,
 } from '@sofa/contract';
 import {MAX_JOB_FAILURE_REASON_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection, sendJobResult, sendReady} from './agent-connection.ts';
@@ -31,6 +32,8 @@ const TRIAGE_PROMPT_FILE = 'sofa-triage-system.md';
 type OutputListener = (chunk: Buffer) => void;
 
 interface JobOptions {
+  /** The settings of the workspace's user. None by default. */
+  settings?: UserSettings;
   /** The URL of the MCP server with the project's tools, if it has any. */
   mcpUrl?: string | null;
   /** The name of the project, which a triage is told. */
@@ -47,6 +50,7 @@ interface JobOptions {
 export class Job {
   private readonly config: BootConfig;
   private readonly options: {
+    settings: UserSettings;
     mcpUrl: string | null;
     projectName?: string;
     paths: WorkspacePaths;
@@ -56,10 +60,16 @@ export class Job {
 
   constructor(
     config: BootConfig,
-    {mcpUrl = null, projectName, paths = POD_PATHS, socketPath = SOCKET_PATH}: JobOptions = {},
+    {
+      settings = {},
+      mcpUrl = null,
+      projectName,
+      paths = POD_PATHS,
+      socketPath = SOCKET_PATH,
+    }: JobOptions = {},
   ) {
     this.config = config;
-    this.options = {mcpUrl, projectName, paths, socketPath};
+    this.options = {settings, mcpUrl, projectName, paths, socketPath};
     this.commands = new JobCommands(chunk => {
       this.log(chunk);
     });
@@ -91,14 +101,14 @@ export class Job {
   }
 
   private async execute(): Promise<JobResult> {
-    const {mcpUrl, paths, socketPath} = this.options;
+    const {settings, mcpUrl, paths, socketPath} = this.options;
     const {setupCommand, prompt} = this.config;
     try {
       // First, for the errors of all that follows
       mkdirSync(dirname(this.logPath), {recursive: true});
       this.log(`--- Job started at ${new Date().toISOString()} ---\n`);
 
-      await writeWorkspace(this.config, this.commands, {mcpUrl, paths, socketPath});
+      await writeWorkspace(this.config, this.commands, {settings, mcpUrl, paths, socketPath});
       await sendReady(socketPath);
 
       const cwd = startFolder(this.config, paths);

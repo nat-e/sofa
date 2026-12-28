@@ -9,6 +9,10 @@ import {removeTree} from './remove-tree.ts';
 import {checkOutLatest} from './repos.ts';
 import {requiredVariable} from './required-variable.ts';
 import {CommandError, type CommandRunner} from './run-command.ts';
+import {forgetDevTools, installDevTools} from './user-settings.ts';
+
+/** The time to install the dev tools of all users, after which the copy goes without the others. */
+const DEV_TOOLS_TIMEOUT_MS = 5 * 60_000;
 
 /** The paths that a prepare works with. */
 export interface PreparePaths {
@@ -22,8 +26,8 @@ export interface PreparePaths {
 
 /**
  * Prepares a project's copy, as the variables of this process describe it: puts its repos on their
- * default branch and runs its setup command, which gets Git credentials meanwhile. Returns the exit
- * code for this process, and prints why it failed.
+ * default branch and runs its setup command, which gets Git credentials meanwhile, and installs the
+ * dev tools of the users. Returns the exit code for this process, and prints why it failed.
  */
 export async function runPrepare(paths: PreparePaths, runner: CommandRunner): Promise<number> {
   const config = PrepareConfigSchema.parse(JSON.parse(requiredVariable('SOFA_PREPARE_CONFIG')));
@@ -49,11 +53,12 @@ export async function runPrepare(paths: PreparePaths, runner: CommandRunner): Pr
 }
 
 async function prepareCopy(
-  {repos, setupCommand}: PrepareConfig,
+  {repos, setupCommand, devTools}: PrepareConfig,
   {volume, tmp}: PreparePaths,
   runner: CommandRunner,
 ): Promise<void> {
   const reposPath = join(volume, 'repos');
+  const home = join(volume, 'home');
   await removeOtherRepos(
     reposPath,
     repos.map(({name}) => name),
@@ -65,12 +70,20 @@ async function prepareCopy(
 
   if (setupCommand !== null) {
     const [startRepo] = repos;
-    const folder = startRepo ? join(reposPath, startRepo.name) : join(volume, 'home');
+    const folder = startRepo ? join(reposPath, startRepo.name) : home;
     const scriptPath = join(tmp, 'sofa-setup.sh');
     await writeFile(scriptPath, setupCommand);
     // With a login shell, like in a workspace
     await runner.run('bash', ['-lc', 'exec bash "$1"', 'setup', scriptPath], {cwd: folder});
   }
+
+  await installDevTools(devTools, {
+    home,
+    signal: AbortSignal.any([runner.stopped, AbortSignal.timeout(DEV_TOOLS_TIMEOUT_MS)]),
+  });
+  runner.stopped.throwIfAborted();
+  // Each workspace has those of its own user
+  await forgetDevTools(home);
 
   // A workspace that finds it would not give its prompt to Pi
   await rm(join(volume, STARTED_MARKER), {force: true});
