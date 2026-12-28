@@ -1,0 +1,19 @@
+
+# Sofa's defaults for interactive shells, after those of Debian
+HISTFILE=~/.zsh_history
+HISTSIZE=50000
+SAVEHIST=50000
+setopt share_history hist_ignore_dups hist_ignore_space
+bindkey -e
+autoload -Uz compinit && compinit
+PROMPT='%F{blue}%~%f %# '
+
+# The user's dev tools, and those of the repos whose mise.toml they trust
+eval "$(mise activate zsh)"
+# Sofa's own has the login to GitHub, whichever one mise puts first in the PATH
+alias gh=/usr/local/bin/gh
+
+# The user's settings in Sofa, then zsh loads ~/.zshrc
+if [[ -r ~/.config/sofa/zshrc ]]; then
+  source ~/.config/sofa/zshrc
+fi

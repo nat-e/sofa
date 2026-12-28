@@ -26,7 +26,7 @@ ADD https://github.com/tmux/tmux.git#ce276a1d26271725d8164967cccba4ed11fe2bec /t
 WORKDIR /tmux
 # Without libpng, configure would leave out images without failing
 RUN sh autogen.sh \
-  && ./configure --prefix=/usr/local --enable-images --enable-utf8proc --disable-debug \
+  && ./configure --prefix=/usr/local --sysconfdir=/etc --enable-images --enable-utf8proc --disable-debug \
   && grep -q -- '-DHAVE_LIBPNG=1' Makefile \
   && make -j"$(nproc)" install
 
@@ -68,11 +68,13 @@ COPY --from=pod /app/packages/pod/dist /opt/sofa
 RUN ln -s /usr/local/bin/node /usr/bin/node \
   && ln -s /opt/sofa/sofa-gh.mjs /usr/local/bin/gh
 
-# Not in the home, whose .gitconfig is the user's
+# Not in the home, whose files are the user's. The author is for workspaces without a user
 COPY <<EOF /etc/gitconfig
 [user]
 	name = Sofa
 	email = sofa@k-labs.io
+[include]
+	path = ~/.config/sofa/gitconfig
 [credential "https://github.com"]
 	helper =
 	helper = /opt/sofa/sofa-git-credential.mjs
@@ -81,6 +83,10 @@ COPY <<EOF /etc/gitconfig
 	insteadOf = git@github.com:
 	insteadOf = ssh://git@github.com/
 EOF
+
+COPY images/workspace/tmux.conf /etc/tmux.conf
+RUN --mount=type=bind,source=images/workspace/zshrc,target=/tmp/zshrc \
+  cat /tmp/zshrc >>/etc/zsh/zshrc
 
 # tmux needs it to draw more than ASCII
 ENV LANG=C.UTF-8
