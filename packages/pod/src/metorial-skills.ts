@@ -1,11 +1,12 @@
 /**
- * @fileoverview The skills that Metorial serves on the project's MCP endpoint, which Pi does not read
- * itself: https://github.com/modelcontextprotocol/ext-skills. What the endpoint sends is not trusted.
- * Never log a session's ID, a tool's arguments or the content of a skill.
+ * @fileoverview The skills that Metorial serves on the project's MCP endpoint, with their agents, which
+ * Pi does not read itself: https://github.com/modelcontextprotocol/ext-skills. What the endpoint sends is
+ * not trusted. Never log a session's ID, a tool's arguments or the content of a skill.
  */
 
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {
   type AgentToolResult,
   parseFrontmatter,
@@ -55,6 +56,8 @@ const UNKNOWN_SKILL_CODES = [-32602, -32002];
 const SKILL_SCHEME = 'skill://';
 const SKILL_FILE = 'SKILL.md';
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The path of an agent in its skill. Its name becomes that of a file, and the type of the subagent. */
+const AGENT_PATH_PATTERN = /^agents\/([A-Za-z0-9_-]{1,64})\.md$/;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 /** The characters and escapes that could lead a path elsewhere, or show it as another one. */
 const UNSAFE_PATH_PATTERN = /[\\?#\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]|%2e|%2f|%5c/iu;
@@ -338,6 +341,8 @@ class McpClient {
 interface SkillStoreOptions {
   /** The file with the URL of the MCP server, which only exists when the project has one. */
   mcpUrlPath: string;
+  /** The folder that Pi reads agents from, or undefined to leave those of the skills alone. */
+  agentsPath: string | undefined;
   /** Called when the first skills are there. */
   onSkills: () => void;
   /** Called with a message for the user when skills are missing. */
@@ -352,6 +357,8 @@ export class SkillStore {
   private client: McpClient | undefined;
   /** The skills by their URI, in the order of the prompt. */
   private skills = new Map<string, MetorialSkill>();
+  /** The descriptions of the agents in `agentsPath`, if they have one, by their name. */
+  private readonly agents = new Map<string, string | undefined>();
   private canReadDirectories = false;
   /** The discovery that runs or that succeeded. */
   private discovery: Promise<void> | undefined;
@@ -362,7 +369,10 @@ export class SkillStore {
     this.options = options;
   }
 
-  /** Looks for the skills, unless this was done or has just failed. Never rejects. */
+  /**
+   * Looks for the skills, and then loads their agents, unless this was done or has just failed. Never
+   * rejects.
+   */
   discover(): Promise<void> {
     if (!this.discovery && Date.now() >= this.retryTime) {
       this.discovery = this.loadSkills().catch((error: unknown) => {
@@ -401,6 +411,11 @@ export class SkillStore {
     return this.skills.size > 0 ? renderSkills([...this.skills.values()]) : undefined;
   }
 
+  /** Returns the section of the prompt that lists the agents of the skills, or undefined without any. */
+  renderAgentsSection(): string | undefined {
+    return this.agents.size > 0 ? renderAgents(this.agents) : undefined;
+  }
+
   /** Returns the tool that reads the skills. It never throws. */
   createReadTool(): ToolDefinition {
     return {
@@ -434,7 +449,7 @@ export class SkillStore {
   }
 
   private async loadSkills(): Promise<void> {
-    const {mcpUrlPath, onSkills, onWarning} = this.options;
+    const {mcpUrlPath, agentsPath, onSkills, onWarning} = this.options;
     const {signal} = this.abort;
     signal.throwIfAborted();
     const address = readOptionalFile(mcpUrlPath);
@@ -468,6 +483,67 @@ export class SkillStore {
     skills.sort((a, b) => (a.uri < b.uri ? -1 : 1));
     this.skills = new Map(skills.map(skill => [skill.uri, skill]));
     onSkills();
+    if (agentsPath !== undefined) {
+      await this.loadAgents(agentsPath);
+    }
+  }
+
+  /** Writes the agents of all skills to a folder, each name once. Never rejects. */
+  private async loadAgents(agentsPath: string): Promise<void> {
+    const loads: Array<Promise<void>> = [];
+    // In lower case, as `pi-subagents` ignores the case of a name
+    const seenNames = new Set<string>();
+    for (const skill of this.skills.values()) {
+      const paths = skill.files === 'dynamic' ? [] : skill.files.keys();
+      for (const relativePath of paths) {
+        const [, name] = AGENT_PATH_PATTERN.exec(relativePath) ?? [];
+        if (name === undefined) {
+          continue;
+        }
+        if (seenNames.has(name.toLowerCase())) {
+          this.options.onWarning(
+            `Skipped the agent ${name} of the Metorial skill ${skill.skillPath}, as there is another one with this name`,
+          );
+          continue;
+        }
+        seenNames.add(name.toLowerCase());
+        loads.push(this.loadAgent(skill, relativePath, name, agentsPath));
+      }
+    }
+    await Promise.all(loads);
+  }
+
+  /** Writes an agent as it is, or leaves it out with a warning. Never rejects. */
+  private async loadAgent(
+    skill: MetorialSkill,
+    relativePath: string,
+    name: string,
+    agentsPath: string,
+  ): Promise<void> {
+    const {signal} = this.abort;
+    try {
+      const {text} = await this.readFile(skill, relativePath, signal);
+      const frontmatter = readFrontmatter(text);
+      if (!frontmatter) {
+        // It would make each call of the tool `subagent` fail
+        throw new SkillError('its frontmatter is invalid');
+      }
+      signal.throwIfAborted();
+
+      mkdirSync(agentsPath, {recursive: true});
+      const path = join(agentsPath, `${name}.md`);
+      // Other Pis read this folder, and may write the same file
+      const temporaryPath = `${path}.${process.pid}`;
+      writeFileSync(temporaryPath, text);
+      renameSync(temporaryPath, path);
+      this.agents.set(name, parseDescription(frontmatter.description)?.description);
+    } catch (error) {
+      if (!signal.aborted) {
+        this.options.onWarning(
+          `The agent ${name} of the Metorial skill ${skill.skillPath} is not available: ${describeError(error)}`,
+        );
+      }
+    }
   }
 
   private async fetchSkills(client: McpClient, hasResources: boolean): Promise<Catalog> {
@@ -1200,38 +1276,57 @@ function formatDirectory(prefix: string, entries: DirectoryEntry[]): string {
   return lines.size > 0 ? [...lines].sort().join('\n') : '(empty directory)';
 }
 
-/** Returns the list of the skills for the prompt, without the last ones if it would be too long. */
+/** Returns the list of the skills for the prompt. */
 function renderSkills(skills: MetorialSkill[]): string {
-  const start = [
+  const introduction = [
     "The following skills are served by this workspace's Metorial endpoint.",
     `Use the ${READ_METORIAL_SKILL_TOOL} tool to load a skill when the task matches its description.`,
     "Pass the skill's id (or name when unique) and an optional relative path to read supporting files.",
-    '',
-    '<available_metorial_skills>',
   ].join('\n');
-  const end = '\n</available_metorial_skills>';
-  const omission = (count: number) =>
-    `\nOmitted ${count} additional Metorial skills due to prompt size limit.`;
-  const maxLength = MAX_PROMPT_SECTION_CHARS - end.length - omission(skills.length).length;
-
-  let text = start;
-  let count = 0;
-  for (const {skillPath, name, description} of skills) {
-    const lines = [
+  const items = skills.map(({skillPath, name, description}) =>
+    [
       '  <skill>',
       `    <id>${escapeXml(skillPath)}</id>`,
       `    <name>${escapeXml(name)}</name>`,
       `    <description>${escapeXml(description)}</description>`,
       '  </skill>',
-    ];
-    const longer = `${text}\n${lines.join('\n')}`;
+    ].join('\n'),
+  );
+  return renderList(introduction, 'skills', items);
+}
+
+/** Returns the list of the agents for the prompt, from their descriptions by their name. */
+function renderAgents(agents: ReadonlyMap<string, string | undefined>): string {
+  const introduction = [
+    "The following agents come with the skills of this workspace's Metorial endpoint.",
+    'Pass the name of one as subagent_type to the subagent tool to start it.',
+  ].join('\n');
+  // They load in any order
+  const items = [...agents.keys()].sort().map(name => {
+    const description = agents.get(name);
+    return description === undefined ? `- ${name}` : `- ${name}: ${escapeXml(description)}`;
+  });
+  return renderList(introduction, 'agents', items);
+}
+
+/** Returns a section of the prompt with these items, without the last ones if it would be too long. */
+function renderList(introduction: string, kind: 'skills' | 'agents', items: string[]): string {
+  const end = `\n</available_metorial_${kind}>`;
+  const omission = (count: number) =>
+    `\nOmitted ${count} additional Metorial ${kind} due to prompt size limit.`;
+  const maxLength = MAX_PROMPT_SECTION_CHARS - end.length - omission(items.length).length;
+
+  let text = `${introduction}\n\n<available_metorial_${kind}>`;
+  let count = 0;
+  for (const item of items) {
+    const longer = `${text}\n${item}`;
     if (longer.length > maxLength) {
       break;
     }
     text = longer;
     count++;
   }
-  const omittedCount = skills.length - count;
+  const omittedCount = items.length - count;
   return `${text}${end}${omittedCount > 0 ? omission(omittedCount) : ''}`;
 }
 

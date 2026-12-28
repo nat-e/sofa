@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {EventEmitter, once} from 'node:events';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer, type Server, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -823,6 +823,59 @@ describe('Metorial skills', () => {
     expect(pi.notifications).toEqual([
       'Sofa: Metorial skills are not available: The endpoint answered with the HTTP status 503',
     ]);
+  });
+});
+
+describe('the agents of Metorial skills', () => {
+  let mcp: FakeMcpServer;
+  let agentPath: string;
+
+  beforeEach(async () => {
+    mcp = new FakeMcpServer();
+    mcp.serve(fakeSkill('implement', {'agents/implementer.md': 'Build it'}));
+    writeFileSync(mcpUrlPath, await mcp.listen());
+    vi.stubEnv('PI_CODING_AGENT_DIR', join(directory, 'agent'));
+    agentPath = join(directory, 'agent/agents/implementer.md');
+    // As in a job
+    pi.mode = 'print';
+  });
+
+  afterEach(() => {
+    mcp.close();
+  });
+
+  /** Starts a run with these tools, and returns the names of the sections that it gets. */
+  async function startRunWithTools(selectedTools: string[]): Promise<string[]> {
+    const systemPromptOptions = {
+      sections: {},
+      toolSnippets: {subagent: 'A tool', [READ_METORIAL_SKILL_TOOL]: 'A tool'},
+      selectedTools,
+    };
+    await pi.emit('before_agent_start', {systemPromptOptions});
+    return Object.keys(systemPromptOptions.sections);
+  }
+
+  it('are in the folder of Pi, and in the prompt of the runs that can start them', async () => {
+    pi.activeTools.push('subagent');
+    pi.emit('session_start');
+
+    expect(await startRunWithTools(['read', 'subagent', READ_METORIAL_SKILL_TOOL])).toEqual([
+      'metorial_skills',
+      'metorial_agents',
+    ]);
+    expect(readFileSync(agentPath, 'utf8')).toBe('Build it');
+    expect(await startRunWithTools(['read', READ_METORIAL_SKILL_TOOL])).toEqual([
+      'metorial_skills',
+    ]);
+  });
+
+  it('are left alone in a Pi that cannot start them, such as that of a subagent', async () => {
+    pi.emit('session_start');
+
+    expect(await startRunWithTools(['read', READ_METORIAL_SKILL_TOOL])).toEqual([
+      'metorial_skills',
+    ]);
+    expect(existsSync(agentPath)).toBe(false);
   });
 });
 
