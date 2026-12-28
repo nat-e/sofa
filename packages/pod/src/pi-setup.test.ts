@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {setUpPi} from './pi-setup.ts';
 
@@ -61,19 +61,6 @@ it('makes Pi load the extension of Sofa', () => {
   expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
     '/opt/sofa/pi-bridge/index.js',
   );
-});
-
-it('removes the agents of the last start, but not those of a repo', () => {
-  const repoAgent = join(directory, 'repos/app/.pi/agents/reviewer.md');
-  for (const path of [join(agent, 'agents/implementer.md'), repoAgent]) {
-    mkdirSync(dirname(path), {recursive: true});
-    writeFileSync(path, 'Build it');
-  }
-
-  setUpPi({home, bakedPiPath});
-
-  expect(existsSync(join(agent, 'agents'))).toBe(false);
-  expect(existsSync(repoAgent)).toBe(true);
 });
 
 describe("the project's tools", () => {

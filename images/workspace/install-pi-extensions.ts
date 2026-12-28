@@ -12,12 +12,6 @@ const PI_PATH = '/opt/pi';
 const EXTENSIONS_PATH = join(PI_PATH, 'pi-extensions');
 /** The folders of the repository and its packages that Pi has no use for. */
 const UNUSED_FOLDERS = ['docs', 'evals', 'tests'];
-/**
- * The package that lists the skills of MCP servers in Pi. `metorial-skills.ts` already does that for those
- * of the project, so Pi would list each skill twice.
- */
-const EXCLUDED_PACKAGE = 'packages/pi-mcp-skills';
-
 const [, , sha = ''] = process.argv;
 if (!/^[0-9a-f]{40}$/.test(sha)) {
   throw new Error(
@@ -32,7 +26,6 @@ run('curl', ['-fsSL', '--retry', '3', '--output', archive, url]);
 mkdirSync(EXTENSIONS_PATH);
 run('tar', ['-xzf', archive, '--strip-components=1', '--directory', EXTENSIONS_PATH]);
 rmSync(archive);
-rmSync(join(EXTENSIONS_PATH, EXCLUDED_PACKAGE), {recursive: true, force: true});
 for (const folder of UNUSED_FOLDERS) {
   for (const path of [folder, ...globSync(`packages/*/${folder}`, {cwd: EXTENSIONS_PATH})]) {
     rmSync(join(EXTENSIONS_PATH, path), {recursive: true, force: true});
