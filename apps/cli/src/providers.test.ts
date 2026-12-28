@@ -7,7 +7,7 @@ import {delimiter, join} from 'node:path';
 import type {ProviderId, ProviderStatus} from '@sofa/contract';
 import {TOKEN_URLS} from '@sofa/contract/oauth';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
+import {type Answer, type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
 import {TERMINAL} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
@@ -495,8 +495,8 @@ describe('sofa login', () => {
 
 describe.each(['login', 'logout'])('sofa %s', command => {
   it.each([
-    [['mistral'], 'Unknown provider: mistral. Choose one of anthropic, openai, google'],
-    [[], 'Give the name of a provider. Choose one of anthropic, openai, google'],
+    [['mistral'], 'Unknown provider: mistral. Choose one of anthropic, openai, google, github'],
+    [[], 'Give the name of a provider. Choose one of anthropic, openai, google, github'],
     [['openai', 'google'], 'Too many arguments'],
     [['openai', '--all'], 'does not take --all'],
   ])('refuses %j', async (args, message) => {
@@ -554,25 +554,58 @@ describe('sofa providers', () => {
   });
 
   it('prints each login', async () => {
-    api.answer = () => [200, {providers}];
+    api.answer = request =>
+      request === 'GET /v1/providers'
+        ? [200, {providers}]
+        : [200, {clientId: 'id', login: {name: 'ada-l', needsLogin: false}}];
 
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
       "PROVIDER   STATUS       EXPIRES  DETAIL
       anthropic  ready        in 7h    -
       openai     needs_login  in 42m   Refresh refused: HTTP 400, invalid_grant
-      google     expiring     expired  Refresh failed: HTTP 503"
+      google     expiring     expired  Refresh failed: HTTP 503
+      github     ready        -        ada-l"
     `);
   });
 
-  it('prints providers without a login', async () => {
-    api.answer = () => [200, {providers: [NONE]}];
+  /** Answers with a provider without a login, and with this about GitHub. */
+  function answerAboutGitHub(answer: Answer): void {
+    api.answer = request => (request === 'GET /v1/providers' ? [200, {providers: [NONE]}] : answer);
+  }
 
-    expect(await runCli(['providers'])).toMatch(/\ngoogle {4}not_configured {2}- {8}-$/);
+  it('prints providers without a login', async () => {
+    answerAboutGitHub([200, {clientId: 'id', login: null}]);
+
+    expect(await runCli(['providers'])).toMatch(
+      /\ngoogle {4}not_configured {2}- {8}-\ngithub {4}not_configured {2}- {8}-$/,
+    );
+  });
+
+  it('says that GitHub needs a new login', async () => {
+    answerAboutGitHub([200, {clientId: 'id', login: {name: 'ada-l', needsLogin: true}}]);
+
+    expect(await runCli(['providers'])).toMatch(/\ngithub {4}needs_login {5}- {8}ada-l$/);
+  });
+
+  it.each([403, 503])('leaves out GitHub if the API answers HTTP %i', async status => {
+    answerAboutGitHub(refusal(status, 'No'));
+
+    expect(await runCli(['providers'])).not.toContain('github');
+    expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({providers: [NONE]});
+  });
+
+  it('fails if the API fails', async () => {
+    answerAboutGitHub(refusal(500, 'Internal error'));
+
+    await expect(runCli(['providers'])).rejects.toThrow('Internal error');
   });
 
   it('prints JSON with --json', async () => {
-    api.answer = () => [200, {providers}];
+    answerAboutGitHub([200, {clientId: 'id', login: null}]);
 
-    expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({providers});
+    expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({
+      providers: [NONE],
+      github: null,
+    });
   });
 });

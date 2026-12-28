@@ -1,4 +1,5 @@
 import {
+  type GitHubLoginResponse,
   type ProviderId,
   ProviderIdSchema,
   type ProviderListResponse,
@@ -13,18 +14,23 @@ import type {Terminal} from './terminal.ts';
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
+/** Something to sign in to: a model subscription, or GitHub, which each user has a login of their own to. */
+type LoginTarget = ProviderId | 'github';
+
+const LOGIN_TARGETS: readonly LoginTarget[] = [...ProviderIdSchema.options, 'github'];
+
 /**
- * Returns the provider that the user named.
+ * Returns what the user named to sign in to.
  *
  * @throws {CliError} If there is none with this name.
  */
-export function parseProvider(name?: string): ProviderId {
-  const provider = ProviderIdSchema.safeParse(name).data;
-  if (!provider) {
+export function parseLoginTarget(name?: string): LoginTarget {
+  const target = LOGIN_TARGETS.find(option => option === name);
+  if (!target) {
     const problem = name ? `Unknown provider: ${name}` : 'Give the name of a provider';
-    throw new CliError(`${problem}. Choose one of ${ProviderIdSchema.options.join(', ')}`);
+    throw new CliError(`${problem}. Choose one of ${LOGIN_TARGETS.join(', ')}`);
   }
-  return provider;
+  return target;
 }
 
 /**
@@ -48,8 +54,14 @@ export async function logInToProvider(
   return saveProviderLogin(apiUrl, provider, credentials);
 }
 
-/** Returns a table of the logins to the model subscriptions. */
-export function formatProviders({providers}: ProviderListResponse): string {
+/**
+ * Returns a table of the logins to the model subscriptions, and of the user's to GitHub, which is
+ * undefined if they cannot have one.
+ */
+export function formatProviders(
+  {providers}: ProviderListResponse,
+  github?: GitHubLoginResponse['login'],
+): string {
   return formatTable([
     ['PROVIDER', 'STATUS', 'EXPIRES', 'DETAIL'],
     ...providers.map(({provider, status, expiresAt, lastError}) => [
@@ -58,7 +70,15 @@ export function formatProviders({providers}: ProviderListResponse): string {
       formatExpiry(expiresAt),
       lastError ?? '-',
     ]),
+    ...(github === undefined ? [] : [gitHubRow(github)]),
   ]);
+}
+
+/** Returns the row of the table for the user's login to GitHub. */
+function gitHubRow(login: GitHubLoginResponse['login']): string[] {
+  return login
+    ? ['github', login.needsLogin ? 'needs_login' : 'ready', '-', login.name]
+    : ['github', 'not_configured', '-', '-'];
 }
 
 /** Returns the line that confirms a login. */
