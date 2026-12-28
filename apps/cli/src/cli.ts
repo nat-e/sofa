@@ -1,5 +1,5 @@
 import {parseArgs} from 'node:util';
-import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
+import {formatProjectYaml, formatSettingsYaml, type StatusResponse} from '@sofa/contract';
 import {
   approveWorkspace,
   changeEventRulePause,
@@ -17,6 +17,7 @@ import {
   fetchProjects,
   fetchProviders,
   fetchSchedules,
+  fetchSettings,
   fetchWorkspace,
   fetchWorkspaces,
   fetchWorkspaceUrls,
@@ -54,6 +55,7 @@ import {
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
+import {editSettings} from './settings.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
 import {
@@ -69,6 +71,8 @@ const HELP = `Usage: sofa <command>
 
 Commands:
   status [--live] [--json]             Show the control plane's status
+  settings [--json]                    Print your settings, for the workspaces that you start
+  settings edit [--file <path>]        Change your settings in your editor
   inbox [--json]                       List what needs you, most urgent first
   proposals [workspace]                List the workspaces that wait for your approval, or show all of one
       [--project <name>] [--json]
@@ -158,8 +162,8 @@ Options:
       --json            Print JSON
       --tsv             Print a line for each workspace with tabs between fields, most urgent first
       --live            Wait for the API, instead of printing its last known answer
-  -f, --file <path>     Read the project's YAML, the prompt or the body from a file, or from stdin
-                        with -
+  -f, --file <path>     Read the YAML of the project or the settings, the prompt or the body from a
+                        file, or from stdin with -
   -V, --version         Print the CLI's version
   -h, --help            Print this help
 
@@ -203,6 +207,20 @@ export async function runCli(
       }
       const status = await statusCache.fetch(apiUrl);
       return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
+    }
+    case 'settings': {
+      const [action, ...others] = rest;
+      rejectArguments(others);
+      if (action === 'edit') {
+        allowOptions(values, 'file');
+        return editSettings(await loadApiUrl(), values.file, terminal);
+      }
+      if (action !== undefined) {
+        throw unknownCommand(`settings ${action}`);
+      }
+      allowOptions(values, 'json');
+      const answer = await fetchSettings(await loadApiUrl());
+      return values.json ? JSON.stringify(answer, null, 2) : formatSettingsYaml(answer.settings);
     }
     case 'inbox': {
       allowOptions(values, 'json');

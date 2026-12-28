@@ -153,7 +153,7 @@ it.each(['--help', '-h'])('prints the help with %s', async option => {
 it.each([
   [[], /^Usage: sofa/],
   [['stop'], /^Unknown command: stop/],
-  [['settings'], /^Unknown command: settings/],
+  [['sync'], /^Unknown command: sync/],
   [['status', '--yaml'], /--yaml/],
 ])('rejects the arguments %j', async (args, message) => {
   const run = runCli(args);

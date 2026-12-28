@@ -33,6 +33,9 @@ import {
   type UpdateEventRuleRequest,
   type UpdateScheduleRequest,
   type UpsertProviderCredentialsRequest,
+  type UserSettings,
+  type UserSettingsResponse,
+  UserSettingsResponseSchema,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
@@ -77,6 +80,27 @@ export function fetchStatus(apiUrl: string): Promise<StatusResponse> {
  */
 export function fetchInbox(apiUrl: string): Promise<InboxResponse> {
   return request(InboxResponseSchema, 'GET', `${apiUrl}/v1/inbox`);
+}
+
+/**
+ * Returns the user, with their settings.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchSettings(apiUrl: string): Promise<UserSettingsResponse> {
+  return request(UserSettingsResponseSchema, 'GET', `${apiUrl}/v1/settings`);
+}
+
+/**
+ * Replaces all the settings of the user, and returns both.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function replaceSettings(
+  apiUrl: string,
+  settings: UserSettings,
+): Promise<UserSettingsResponse> {
+  return request(UserSettingsResponseSchema, 'PUT', `${apiUrl}/v1/settings`, {body: settings});
 }
 
 /**
