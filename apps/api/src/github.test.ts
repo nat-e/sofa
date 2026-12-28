@@ -80,7 +80,16 @@ function requestedScope(): unknown {
 function scope(repositories: string[], permission: 'read' | 'write') {
   return {
     repositories,
-    permissions: {contents: permission, pull_requests: permission, metadata: 'read'},
+    permissions: {
+      contents: permission,
+      issues: permission,
+      pull_requests: permission,
+      ...(permission === 'write' ? {workflows: 'write'} : {}),
+      actions: 'read',
+      checks: 'read',
+      statuses: 'read',
+      metadata: 'read',
+    },
   };
 }
 

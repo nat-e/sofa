@@ -88,13 +88,29 @@ interface TokenScope {
   permission: TokenPermission;
 }
 
-/** The rights of a token. `read-files` leaves out the pull requests, which `read` has. */
+/** The rights of a token. `read-files` leaves out the issues, pull requests and CI, which `read` has. */
 type TokenPermission = 'read' | 'write' | 'read-files';
 
-/** The rights that a token asks GitHub for. */
+/** The rights to see the results and the logs of CI. */
+const CI_PERMISSIONS = {actions: 'read', checks: 'read', statuses: 'read'} as const;
+
+/** The rights that a token asks GitHub for. It refuses those that the GitHub App does not have. */
 const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write'>> = {
-  'read': {contents: 'read', pull_requests: 'read', metadata: 'read'},
-  'write': {contents: 'write', pull_requests: 'write', metadata: 'read'},
+  'read': {
+    contents: 'read',
+    issues: 'read',
+    pull_requests: 'read',
+    ...CI_PERMISSIONS,
+    metadata: 'read',
+  },
+  'write': {
+    contents: 'write',
+    issues: 'write',
+    pull_requests: 'write',
+    workflows: 'write',
+    ...CI_PERMISSIONS,
+    metadata: 'read',
+  },
   'read-files': {contents: 'read', metadata: 'read'},
 };
 

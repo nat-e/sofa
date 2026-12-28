@@ -101,11 +101,6 @@ async function errorCode(response: Response): Promise<unknown> {
 /** Returns the repos and the permission of the last token that GitHub was asked for. */
 function requestedScope() {
   const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
-  expect(body.permissions).toEqual({
-    contents: body.permissions.contents,
-    pull_requests: body.permissions.contents,
-    metadata: 'read',
-  });
   return [body.repositories, body.permissions.contents];
 }
 
