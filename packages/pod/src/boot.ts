@@ -55,7 +55,8 @@ interface SetUpOptions {
 
 /**
  * Checks out the repos, writes the user's settings, sets up Pi, and starts it and the project's commands
- * in tmux. Keeps the changes of an earlier start. No text of the config or the settings is ever part of a shell script.
+ * in tmux. Keeps the changes of an earlier start. No text of the config or the settings is ever part of a
+ * shell script.
  *
  * @throws {Error} If a repo cannot be checked out, or tmux does not start.
  */
