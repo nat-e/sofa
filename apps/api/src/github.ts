@@ -43,7 +43,7 @@ export class GitHubApiError extends Error {
 }
 
 /** The part of a workspace or a prepare that decides which repos it can use, and how. */
-export interface GitHubUser {
+export interface GitHubCaller {
   /** The ID of the workspace, or of the prepare's run. */
   id: string;
   /** A `prepare` only reads the files of its project's repos. */
@@ -54,8 +54,8 @@ export interface GitHubUser {
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
 }
 
-/** Returns the user that stands for a prepare. */
-export function prepareUser(runId: string, repos: ReadonlyArray<{url: string}>): GitHubUser {
+/** Returns the caller that stands for a prepare. */
+export function prepareCaller(runId: string, repos: ReadonlyArray<{url: string}>): GitHubCaller {
   return {
     id: runId,
     kind: 'prepare',
@@ -65,7 +65,7 @@ export function prepareUser(runId: string, repos: ReadonlyArray<{url: string}>):
 }
 
 /** The parts of the app that `GitHubApp` needs. */
-export interface GitHubAppConfig {
+interface GitHubAppConfig {
   appId: string;
   installationId: string;
   /** The account whose repos the app is installed on. */
@@ -180,9 +180,9 @@ function parsePrivateKey(pem: string): KeyObject {
 }
 
 /**
- * What gives workspaces their GitHub credentials: tokens for the repos of their project, with no more
- * rights than they need. They are of the workspace's user if they have signed in, or else of the app,
- * whose tokens it reuses until they are about to expire.
+ * The source of the GitHub credentials of workspaces: tokens for the repos of their project, with no
+ * more rights than they need. They are of the workspace's user if they have signed in, or else of the
+ * app, whose tokens it reuses until they are about to expire.
  */
 export class GitHubApp {
   private readonly config: GitHubAppConfig;
@@ -206,14 +206,14 @@ export class GitHubApp {
    * @throws {GitHubApiError}
    */
   async getCredential(
-    user: GitHubUser,
+    caller: GitHubCaller,
     {host, path}: GitCredentialRequest,
   ): Promise<GitCredentialResponse> {
     if (host.toLowerCase() !== 'github.com') {
       throw new RepoForbiddenError('Sofa only has credentials for github.com');
     }
-    const scope = this.resolveScope(user, path);
-    const {userId} = user;
+    const scope = this.resolveScope(caller, path);
+    const {userId} = caller;
     const userCredential =
       userId === null
         ? null
@@ -222,17 +222,17 @@ export class GitHubApp {
             repos: scope.repos,
             permissions: GITHUB_PERMISSIONS[scope.permission],
           });
-    return userCredential ?? this.getAppCredential(user, scope);
+    return userCredential ?? this.getAppCredential(caller, scope);
   }
 
   /** Returns a credential of the app for a workspace or prepare. */
   private async getAppCredential(
-    user: GitHubUser,
+    caller: GitHubCaller,
     scope: TokenScope,
   ): Promise<GitCredentialResponse> {
     // Repos in the key, so that an edited project does not get the tokens of its old repos
     const repoKey = scope.repos.map(name => name.toLowerCase()).sort();
-    const prefix = cachePrefix(user.kind === 'prepare' ? 'prepare' : 'workspace', user.id);
+    const prefix = cachePrefix(caller.kind === 'prepare' ? 'prepare' : 'workspace', caller.id);
     const key = `${prefix}${scope.permission}:${repoKey.join(',')}`;
     const cached = this.cached.get(key);
     if (cached && isReusable(cached)) {
@@ -247,7 +247,7 @@ export class GitHubApp {
     this.pending.set(key, minting);
     try {
       const credential = await minting;
-      // Not after the user's credentials were cleared, which forgets the request
+      // Not after the caller's credentials were cleared, which forgets the request
       if (this.pending.get(key) === minting) {
         this.store(key, credential);
       }
@@ -279,9 +279,9 @@ export class GitHubApp {
     }
   }
 
-  private resolveScope(user: GitHubUser, path?: string): TokenScope {
-    const allowed = this.allowedRepos(user);
-    const readPermission = user.kind === 'prepare' ? 'read-files' : 'read';
+  private resolveScope(caller: GitHubCaller, path?: string): TokenScope {
+    const allowed = this.allowedRepos(caller);
+    const readPermission = caller.kind === 'prepare' ? 'read-files' : 'read';
 
     if (path !== undefined) {
       const requested = parseRequestPath(path);
@@ -308,8 +308,8 @@ export class GitHubApp {
       : {repos: repos.map(({name}) => name), permission: readPermission};
   }
 
-  /** Returns the repos a user can use, by lowercase name. */
-  private allowedRepos({kind, repos}: GitHubUser): Map<string, AllowedRepo> {
+  /** Returns the repos a caller can use, by lowercase name. */
+  private allowedRepos({kind, repos}: GitHubCaller): Map<string, AllowedRepo> {
     const canWrite = kind !== 'triage' && kind !== 'prepare';
     const allowed = new Map<string, AllowedRepo>();
     for (const {url, access} of repos) {
@@ -409,7 +409,7 @@ export class GitHubApp {
   }
 }
 
-/** Returns the start of the keys of a user's credentials, which no other user shares. */
+/** Returns the start of the keys of a caller's credentials, which no other caller shares. */
 function cachePrefix(owner: 'workspace' | 'prepare', id: string): string {
   return `${owner}:${id}:`;
 }

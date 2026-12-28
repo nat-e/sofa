@@ -465,6 +465,19 @@ describe('a refresh', () => {
     ]);
   });
 
+  it('forgets the tokens that were narrowed before', async () => {
+    await signIn(ADA);
+    const token = await startWorkspace(ADA);
+    expect(await requestToken(token)).toBe('secret-user-1');
+    await sql.query('UPDATE "GitHubLogin" SET "expiresAt" = now()');
+
+    expect(await requestToken(token, 'nat-e/app')).toBe('secret-user-2');
+
+    expect(await requestToken(token)).toBe('secret-user-3');
+    expect(await requestToken(token, 'nat-e/app')).toBe('secret-user-2');
+    expect(requestsOf(TOKENS)).toHaveLength(1);
+  });
+
   it('does not come while the access token lasts 10 more minutes', async () => {
     await signIn(ADA, 11);
 
@@ -600,7 +613,7 @@ describe('a login that GitHub refuses', () => {
     answers[NARROW] = () => new Response(null, {status: 404});
     await requestToken(token);
 
-    answers[NARROW] = narrow ?? Response.error;
+    answers[NARROW] = narrow ?? (() => Response.error());
     await signIn(ADA);
 
     expect((await call(ADA, 'GET')).body).toEqual(SIGNED_IN);
@@ -629,7 +642,7 @@ describe('a failure of GitHub', () => {
       answers[request] = answer;
       expect(await requestToken(token)).toBe(status);
       expect(await readRow()).toMatchObject({needsLogin: false, login: before.login});
-      answers[request] = works ?? Response.error;
+      answers[request] = works ?? (() => Response.error());
     }
 
     expect(alertCount).toBe(0);

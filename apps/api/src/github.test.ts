@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 import {
   GitHubApiError,
   GitHubApp,
-  type GitHubUser,
+  type GitHubCaller,
   InvalidRepoPathError,
   parseGitHubConfig,
   RepoForbiddenError,
@@ -30,7 +30,7 @@ const ENV = {
   SOFA_GITHUB_CLIENT_SECRET: 'client-secret',
 };
 
-const WORKSPACE: GitHubUser = {
+const WORKSPACE: GitHubCaller = {
   id: 'w1',
   kind: 'task',
   userId: null,
@@ -96,7 +96,7 @@ function scope(repositories: string[], permission: 'read' | 'write') {
   };
 }
 
-function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHubUser {
+function withRepos(repos: RepoSpec[], kind: GitHubCaller['kind'] = 'task'): GitHubCaller {
   return {
     id: 'w1',
     kind,
@@ -408,7 +408,7 @@ describe('the scope of a token', () => {
     'https://github.com/someone/app',
     'https://github.com/nat-e',
   ])('ignores the repo %s of a project', async url => {
-    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'write'}]};
+    const workspace: GitHubCaller = {...WORKSPACE, repos: [{url, access: 'write'}]};
 
     await expect(getToken(undefined, workspace)).rejects.toThrow(RepoForbiddenError);
     await expect(getToken('nat-e/app', workspace)).rejects.toThrow(RepoForbiddenError);

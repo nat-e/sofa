@@ -12,7 +12,7 @@ import {createTestManager, FakeCluster, type TestManager} from '../test/fake-clu
 import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {GitHubApp, prepareUser} from './github.ts';
+import {GitHubApp, prepareCaller} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
@@ -745,7 +745,7 @@ describe('the token of a prepare', () => {
       expect(revoked).toEqual([prepare.runId]);
       expect(await issuePrepareToken(database, prepare)).toBeNull();
       // As it asks GitHub again
-      await github.getCredential(prepareUser(prepare.runId, REPOS), {
+      await github.getCredential(prepareCaller(prepare.runId, REPOS), {
         host: 'github.com',
         path: 'nat-e/watch_club',
       });

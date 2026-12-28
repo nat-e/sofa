@@ -12,7 +12,7 @@ const DEVICE_CODE_URL = 'https://github.com/login/device/code';
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** The time that GitHub wants between two questions to grow by when it answers `slow_down`. */
-const SLOW_DOWN_SEC = 5;
+const SLOW_DOWN_SECONDS = 5;
 
 const DeviceCodeSchema = z.object({
   device_code: z.string().min(1),
@@ -62,9 +62,9 @@ async function signIn(
     openBrowser(device.verification_uri);
   }
 
-  let intervalSec = device.interval;
+  let intervalSeconds = device.interval;
   for (;;) {
-    await sleep(intervalSec * 1000);
+    await sleep(intervalSeconds * 1000);
     const answer = await askGitHub(TokenAnswerSchema, GITHUB_TOKEN_URL, {
       client_id: clientId,
       device_code: device.device_code,
@@ -81,7 +81,7 @@ async function signIn(
       case 'authorization_pending':
         break;
       case 'slow_down':
-        intervalSec += SLOW_DOWN_SEC;
+        intervalSeconds += SLOW_DOWN_SECONDS;
         break;
       case 'expired_token':
         throw new CliError('The code has expired. Try again');
@@ -104,7 +104,6 @@ async function askGitHub<Schema extends z.ZodType>(
   fields: Record<string, string>,
 ): Promise<z.infer<Schema>> {
   let response: Response;
-  let body: unknown;
   try {
     response = await fetch(url, {
       method: 'POST',
@@ -113,11 +112,10 @@ async function askGitHub<Schema extends z.ZodType>(
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    body = await response.json().catch(() => undefined);
   } catch (error) {
     throw new CliError('Cannot reach GitHub', {cause: error});
   }
-  const answer = schema.safeParse(body);
+  const answer = schema.safeParse(await response.json().catch(() => undefined));
   if (!answer.success) {
     throw new CliError(`GitHub did not answer as expected: HTTP ${response.status}`);
   }

@@ -3,12 +3,12 @@ import {type Context, Hono} from 'hono';
 import {errorEnvelope} from './app.ts';
 import {GitHubApiError} from './github.ts';
 import type {GitHubLogins} from './github-logins.ts';
-import {type IdentityEnv, userRequired} from './identity.ts';
+import {requireUser, type UserEnv} from './identity.ts';
 import {invalidBody, readBody} from './request-body.ts';
 
 /** Returns the routes that read, store and delete the login to GitHub of the user who asks. */
-export function createGitHubLoginRoutes(logins: GitHubLogins | null): Hono<IdentityEnv> {
-  const app = new Hono<IdentityEnv>();
+export function createGitHubLoginRoutes(logins: GitHubLogins | null): Hono<UserEnv> {
+  const app = new Hono<UserEnv>();
   if (!logins) {
     app.all('*', c => {
       const message = 'Sofa has no GitHub App, or no key for logins (SOFA_TOKEN_ENCRYPTION_KEY)';
@@ -20,22 +20,17 @@ export function createGitHubLoginRoutes(logins: GitHubLogins | null): Hono<Ident
   const answer = (c: Context, login: GitHubLoginResponse['login']) =>
     c.json({clientId: logins.clientId, login} satisfies GitHubLoginResponse);
 
-  app.get('/', async c => {
-    const user = c.get('user');
-    return user ? answer(c, await logins.find(user.id)) : userRequired(c);
-  });
+  app.use(requireUser);
+
+  app.get('/', async c => answer(c, await logins.find(c.get('user').id)));
 
   app.put('/', async c => {
-    const user = c.get('user');
-    if (!user) {
-      return userRequired(c);
-    }
     const body = await readBody(c, SaveGitHubLoginRequestSchema);
     if (!body.ok) {
       return invalidBody(c, 'Invalid login', body.errors);
     }
     try {
-      return answer(c, await logins.save(user.id, body.value));
+      return answer(c, await logins.save(c.get('user').id, body.value));
     } catch (error) {
       if (error instanceof GitHubApiError) {
         return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
@@ -45,11 +40,7 @@ export function createGitHubLoginRoutes(logins: GitHubLogins | null): Hono<Ident
   });
 
   app.delete('/', async c => {
-    const user = c.get('user');
-    if (!user) {
-      return userRequired(c);
-    }
-    await logins.remove(user.id);
+    await logins.remove(c.get('user').id);
     return answer(c, null);
   });
 

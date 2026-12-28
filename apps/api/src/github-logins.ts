@@ -50,7 +50,7 @@ export interface GitHubClient {
 }
 
 /** The repos of an account that a token is for, and its rights there. */
-export interface NarrowScope {
+interface NarrowScope {
   owner: string;
   repos: readonly string[];
   permissions: {[name: string]: 'read' | 'write'};
@@ -69,6 +69,7 @@ interface LoginRow {
   userId: string;
   encryptedTokens: string;
   expiresAt: Date;
+  needsLogin: boolean;
 }
 
 /**
@@ -173,8 +174,7 @@ export class GitHubLogins {
   getCredential(userId: string, scope: NarrowScope): Promise<GitCredentialResponse | null> {
     return this.enqueue(userId, async () => {
       const key = JSON.stringify(scope);
-      const known = this.narrowed.get(userId) ?? new Map<string, GitCredentialResponse>();
-      const cached = known.get(key);
+      const cached = this.narrowed.get(userId)?.get(key);
       if (cached && isReusable(cached)) {
         return cached;
       }
@@ -185,7 +185,9 @@ export class GitHubLogins {
       }
       try {
         const credential = await this.narrow(await this.freshAccessToken(row), scope);
-        this.narrowed.set(userId, known.set(key, credential));
+        // Read only now, as a refresh forgets the tokens
+        const narrowed = this.narrowed.get(userId) ?? new Map<string, GitCredentialResponse>();
+        this.narrowed.set(userId, narrowed.set(key, credential));
         return credential;
       } catch (error) {
         if (error instanceof CredentialDecryptionError) {
@@ -216,7 +218,7 @@ export class GitHubLogins {
     return result;
   }
 
-  private findRow(userId: string): Promise<(LoginRow & {needsLogin: boolean}) | null> {
+  private findRow(userId: string): Promise<LoginRow | null> {
     return this.database.run(client =>
       client.orm.public.GitHubLogin.where({userId})
         .select('userId', 'encryptedTokens', 'expiresAt', 'needsLogin')
@@ -268,6 +270,8 @@ export class GitHubLogins {
       throw new LoginRefusedError(`Refresh refused: ${refusal.error}`);
     }
     const tokens = parseAnswer(RefreshedTokensSchema, {status, body});
+    // They may have ended with the old access token
+    this.narrowed.delete(userId);
     const refreshed = {accessToken: tokens.access_token, refreshToken: tokens.refresh_token};
     await this.database.run(client =>
       client.orm.public.GitHubLogin.where({userId}).updateAndCount({
