@@ -32,12 +32,10 @@ interface PiSetupOptions {
 
 /**
  * Makes Pi load `pi-bridge`, the packages of the image and the tools at `mcpUrl`, and replaces its
- * settings by those of the user, over Sofa's own. Also removes the agents that `pi-bridge` wrote, as their
- * skills may be gone.
+ * settings by those of the user, over Sofa's own.
  */
 export function setUpPi({home, bakedPiPath, mcpUrl = null, settings = {}}: PiSetupOptions): void {
   linkPiBridge(home);
-  rmSync(join(home, '.pi/agent/agents'), {recursive: true, force: true});
   wireMcpConfig(home, mcpUrl);
   wireBakedPiRuntime(home, bakedPiPath, settings);
 }

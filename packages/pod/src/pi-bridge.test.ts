@@ -1,20 +1,15 @@
-import {execFile} from 'node:child_process';
 import {EventEmitter, once} from 'node:events';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer, type Server, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promises';
-import {promisify} from 'node:util';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
 import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {FakeMcpServer, fakeSkill} from '../test/fake-mcp-server.ts';
-import {FakeModel} from '../test/fake-model.ts';
 import {AgentMessageSchema} from './agent.ts';
-import {READ_METORIAL_SKILL_TOOL} from './metorial-skills.ts';
 import {bridgePi} from './pi-bridge.ts';
 import {encodeMessage, type MessageAck, type TabOutput} from './protocol.ts';
 
@@ -24,21 +19,11 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 class FakePi {
   readonly events = new EventEmitter();
   readonly handlers = new Map<string, Handler>();
-  /** The messages shown to the user. */
-  readonly notifications: string[] = [];
   mode = 'tui';
   isIdle = true;
   model: object | undefined = {id: 'fake'};
   /** The messages so far, with their options. */
   readonly sent: Array<[text: string, options: unknown]> = [];
-  /** The tools that the model can call. */
-  activeTools = ['read', 'bash'];
-  /** The names of the tools that the extension registered. */
-  readonly registeredTools: string[] = [];
-  /** Whether Pi leaves out the tools of extensions, as with `--tools`. */
-  excludesTools = false;
-  /** The number of times the extension asked for the active tools. */
-  activeToolsCount = 0;
   /** Runs before a message is sent, and makes it fail by throwing. */
   beforeSend: () => void = () => undefined;
 
@@ -56,16 +41,6 @@ class FakePi {
           };
         },
       },
-      registerTool: ({name}: {name: string}) => {
-        this.registeredTools.push(name);
-        if (!this.excludesTools && !this.activeTools.includes(name)) {
-          this.activeTools.push(name);
-        }
-      },
-      getActiveTools: () => {
-        this.activeToolsCount++;
-        return [...this.activeTools];
-      },
       sendUserMessage: (text: string, options?: object) => {
         this.beforeSend();
         this.sent.push([text, options]);
@@ -75,8 +50,7 @@ class FakePi {
     return api as unknown as ExtensionAPI;
   }
 
-  /** Emits an event, and returns what its handler does, which is a promise if it waits. */
-  emit(event: string, fields: Record<string, unknown> = {}): unknown {
+  emit(event: string, fields: Record<string, unknown> = {}): void {
     // A getter, as in Pi, where the model can change
     const {mode} = this;
     const getModel = () => this.model;
@@ -86,19 +60,8 @@ class FakePi {
       get model() {
         return getModel();
       },
-      ui: {
-        notify: (message: string) => {
-          this.notifications.push(message);
-        },
-      },
     };
-    return this.handlers.get(event)?.({type: event, ...fields}, ctx);
-  }
-
-  /** Ends the session and starts it again, like `/reload`. */
-  async reload(): Promise<void> {
-    await this.emit('session_shutdown', {reason: 'reload'});
-    this.emit('session_start', {reason: 'reload'});
+    this.handlers.get(event)?.({type: event, ...fields}, ctx);
   }
 
   subagent(event: string, id?: string): void {
@@ -108,7 +71,6 @@ class FakePi {
 
 let directory: string;
 let instructionsPath: string;
-let mcpUrlPath: string;
 let server: Server;
 let connectionCount: number;
 /** The states received so far, with the question of `waiting` ones. */
@@ -133,7 +95,6 @@ beforeEach(async () => {
   }
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
   instructionsPath = join(directory, 'instructions.md');
-  mcpUrlPath = join(directory, 'mcp.url');
   connectionCount = 0;
   // Not shared, as a connection of the last test may close during this one
   const received: string[] = [];
@@ -174,11 +135,11 @@ beforeEach(async () => {
   await once(server, 'listening');
 
   pi = new FakePi();
-  bridgePi(pi.asApi(), {socketPath, instructionsPath, mcpUrlPath});
+  bridgePi(pi.asApi(), {socketPath, instructionsPath});
 });
 
-afterEach(async () => {
-  await pi.emit('session_shutdown');
+afterEach(() => {
+  pi.emit('session_shutdown');
   server.close();
   rmSync(directory, {recursive: true});
   vi.unstubAllEnvs();
@@ -607,361 +568,4 @@ describe('a message', () => {
     expect(pi.sent).toEqual([['Do b', followUp]]);
     expect(acks).toHaveLength(1);
   });
-});
-
-describe('Metorial skills', () => {
-  let mcp: FakeMcpServer;
-
-  beforeEach(async () => {
-    mcp = new FakeMcpServer();
-    mcp.serve(fakeSkill('deploy'));
-    writeFileSync(mcpUrlPath, await mcp.listen());
-  });
-
-  afterEach(() => {
-    mcp.close();
-  });
-
-  /** Returns the options of a run that starts now, as Pi makes them. */
-  function runOptions() {
-    const toolSnippets: Record<string, string> = {};
-    for (const name of pi.registeredTools) {
-      toolSnippets[name] = 'A tool';
-    }
-    const sections: Record<string, string> = {skills: 'Local skills'};
-    return {sections, toolSnippets, selectedTools: [...pi.activeTools]};
-  }
-
-  /** Starts a run, and returns its options once the extension has changed them. */
-  async function startRunWithSkills(systemPromptOptions = runOptions()) {
-    await pi.emit('before_agent_start', {systemPromptOptions});
-    return systemPromptOptions;
-  }
-
-  /** Makes the endpoint wait before it lists the skills. Returns a function that ends this. */
-  function holdSkills(): () => void {
-    const held: Array<() => void> = [];
-    mcp.intercept = ({method}, response, id) => {
-      if (method !== 'skills/list') {
-        return false;
-      }
-      held.push(() => {
-        response.writeHead(200, {'content-type': 'application/json'});
-        const result = mcp.handlers.get(method)?.({});
-        response.end(JSON.stringify({jsonrpc: '2.0', id, result}));
-      });
-      return true;
-    };
-    return () => {
-      mcp.intercept = () => false;
-      for (const answer of held) {
-        answer();
-      }
-    };
-  }
-
-  it('are in the prompt of a tab, next to the instructions and the local skills', async () => {
-    writeFileSync(instructionsPath, 'Be brief.');
-    await startSession();
-
-    const {sections} = await startRunWithSkills();
-
-    expect(sections).toEqual({
-      skills: 'Local skills',
-      project_instructions: 'Be brief.',
-      metorial_skills: expect.stringContaining('<id>deploy</id>'),
-    });
-    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
-    await expect.poll(() => states).toEqual(['working']);
-  });
-
-  it.each(['print', 'json', 'rpc', 'tui'])(
-    'are all that the extension adds in a Pi that is not a tab, in the mode %s',
-    async mode => {
-      writeFileSync(instructionsPath, 'Be brief.');
-      pi.mode = mode;
-      if (mode === 'tui') {
-        vi.stubEnv('PI_SESSION_ID', 'parent');
-      }
-
-      pi.emit('session_start');
-      const {sections} = await startRunWithSkills();
-      await pi.emit('session_shutdown');
-
-      expect(Object.keys(sections)).toEqual(['skills', 'metorial_skills']);
-      expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
-      expect(connectionCount).toBe(0);
-      expect(mcp.methods().at(-1)).toBe('DELETE');
-    },
-  );
-
-  it('are the same in each run, and the tool is registered once', async () => {
-    await startSession();
-
-    const first = await startRunWithSkills();
-    const second = await startRunWithSkills();
-
-    expect(second.sections).toEqual(first.sections);
-    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
-  });
-
-  it('leave the tools of a run that Pi began to prepare without them', async () => {
-    const answer = holdSkills();
-    await startSession();
-    const options = runOptions();
-    const run = startRunWithSkills(options);
-    // Such as codemode, which the MCP extension activates meanwhile
-    pi.activeTools.push('codemode');
-    await expect.poll(() => states).toEqual(['working']);
-    await expect.poll(() => mcp.count('skills/list')).toBe(1);
-
-    answer();
-    await run;
-
-    expect(options.selectedTools).toEqual(['read', 'bash']);
-    expect(options.toolSnippets).toEqual({[READ_METORIAL_SKILL_TOOL]: expect.any(String)});
-    expect(options.sections.metorial_skills).toBeDefined();
-  });
-
-  it.each<[string, () => ReturnType<typeof runOptions>]>([
-    [
-      'Pi leaves out the tool',
-      () => {
-        pi.activeTools = ['read'];
-        return {...runOptions(), selectedTools: [READ_METORIAL_SKILL_TOOL, 'read']};
-      },
-    ],
-    [
-      'another extension leaves out the tool',
-      () => ({...runOptions(), selectedTools: ['read', 'bash']}),
-    ],
-    [
-      'another extension left out tools before Pi had this one',
-      () => ({...runOptions(), toolSnippets: {}, selectedTools: ['read']}),
-    ],
-  ])('are not in the prompt when %s', async (_name, options) => {
-    await startSession();
-    await startRunWithSkills();
-
-    const {sections} = await startRunWithSkills(options());
-
-    expect(sections).toEqual({skills: 'Local skills'});
-  });
-
-  it('are not in the prompt when Pi refuses the tool', async () => {
-    pi.excludesTools = true;
-    await startSession();
-
-    const {sections} = await startRunWithSkills();
-
-    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
-    expect(sections).toEqual({skills: 'Local skills'});
-  });
-
-  it('change nothing after the end of the session', async () => {
-    holdSkills();
-    await startSession();
-    const options = runOptions();
-    const run = startRunWithSkills(options);
-    await expect.poll(() => mcp.count('skills/list')).toBe(1);
-    const {activeToolsCount} = pi;
-
-    const shutdown = pi.emit('session_shutdown');
-    // Does not wait for the end of the MCP session
-    await expect.poll(() => states).toEqual(['working', 'closed']);
-    await Promise.all([run, shutdown]);
-
-    expect(options.sections).toEqual({skills: 'Local skills'});
-    expect(pi.registeredTools).toEqual([]);
-    expect(pi.activeToolsCount).toBe(activeToolsCount);
-    expect(mcp.methods().at(-1)).toBe('DELETE');
-    expect(pi.notifications).toEqual([]);
-  });
-
-  it('come from one MCP session at a time, also if Pi starts a session before the last one ended', async () => {
-    const answer = holdSkills();
-    await startSession();
-    await expect.poll(() => mcp.count('skills/list')).toBe(1);
-
-    pi.emit('session_start');
-    await expect.poll(() => mcp.count('DELETE')).toBe(1);
-    await expect.poll(() => mcp.count('skills/list')).toBe(2);
-    answer();
-    const {sections} = await startRunWithSkills();
-
-    expect(sections.metorial_skills).toBeDefined();
-    expect(pi.registeredTools).toEqual([READ_METORIAL_SKILL_TOOL]);
-    expect(pi.notifications).toEqual([]);
-  });
-
-  it('are fetched again when Pi reloads', async () => {
-    await startSession();
-    await expect.poll(() => pi.registeredTools).toHaveLength(1);
-    mcp.serve(fakeSkill('review'));
-
-    await pi.reload();
-    await expect.poll(() => connectionCount).toBe(2);
-    const {sections} = await startRunWithSkills();
-
-    expect(sections.metorial_skills).toContain('<id>review</id>');
-    expect(sections.metorial_skills).not.toContain('deploy');
-    expect(mcp.count('DELETE')).toBe(1);
-    expect(mcp.count('initialize')).toBe(2);
-  });
-
-  it('do not keep Pi from working when the endpoint fails, of which the user learns', async () => {
-    mcp.intercept = (_request, response) => {
-      response.writeHead(503).end();
-      return true;
-    };
-    await startSession();
-
-    const {sections} = await startRunWithSkills();
-
-    expect(sections).toEqual({skills: 'Local skills'});
-    expect(pi.registeredTools).toEqual([]);
-    expect(pi.notifications).toEqual([
-      'Sofa: Metorial skills are not available: The endpoint answered with the HTTP status 503',
-    ]);
-  });
-});
-
-describe('the agents of Metorial skills', () => {
-  let mcp: FakeMcpServer;
-  let agentPath: string;
-
-  beforeEach(async () => {
-    mcp = new FakeMcpServer();
-    mcp.serve(fakeSkill('implement', {'agents/implementer.md': 'Build it'}));
-    writeFileSync(mcpUrlPath, await mcp.listen());
-    vi.stubEnv('PI_CODING_AGENT_DIR', join(directory, 'agent'));
-    agentPath = join(directory, 'agent/agents/implementer.md');
-    // As in a job
-    pi.mode = 'print';
-  });
-
-  afterEach(() => {
-    mcp.close();
-  });
-
-  /** Starts a run with these tools, and returns the names of the sections that it gets. */
-  async function startRunWithTools(selectedTools: string[]): Promise<string[]> {
-    const systemPromptOptions = {
-      sections: {},
-      toolSnippets: {'subagent': 'A tool', [READ_METORIAL_SKILL_TOOL]: 'A tool'},
-      selectedTools,
-    };
-    await pi.emit('before_agent_start', {systemPromptOptions});
-    return Object.keys(systemPromptOptions.sections);
-  }
-
-  it('are in the folder of Pi, and in the prompt of the runs that can start them', async () => {
-    pi.activeTools.push('subagent');
-    pi.emit('session_start');
-
-    expect(await startRunWithTools(['read', 'subagent', READ_METORIAL_SKILL_TOOL])).toEqual([
-      'metorial_skills',
-      'metorial_agents',
-    ]);
-    expect(readFileSync(agentPath, 'utf8')).toBe('Build it');
-    expect(await startRunWithTools(['read', READ_METORIAL_SKILL_TOOL])).toEqual([
-      'metorial_skills',
-    ]);
-  });
-
-  it('are left alone in a Pi that cannot start them, such as that of a subagent', async () => {
-    pi.emit('session_start');
-
-    expect(await startRunWithTools(['read', READ_METORIAL_SKILL_TOOL])).toEqual([
-      'metorial_skills',
-    ]);
-    expect(existsSync(agentPath)).toBe(false);
-  });
-});
-
-describe('the real Pi', () => {
-  it('lists local and Metorial skills, reads one with its files, and exits', async () => {
-    const agentDirectory = join(directory, 'agent');
-    const skillDirectory = join(agentDirectory, 'skills/local-skill');
-    const extensionDirectory = join(agentDirectory, 'extensions');
-    mkdirSync(skillDirectory, {recursive: true});
-    mkdirSync(extensionDirectory);
-    writeFileSync(
-      join(skillDirectory, 'SKILL.md'),
-      '---\nname: local-skill\ndescription: A local skill\n---\n',
-    );
-    const bridgePath = join(import.meta.dirname, 'pi-bridge.ts');
-    const options = {socketPath: join(directory, 'none.sock'), instructionsPath, mcpUrlPath};
-    writeFileSync(
-      join(extensionDirectory, 'bridge.ts'),
-      `import {bridgePi} from ${JSON.stringify(bridgePath)};
-        export default pi => bridgePi(pi, ${JSON.stringify(options)});`,
-    );
-
-    const mcp = new FakeMcpServer();
-    mcp.isStreaming = true;
-    mcp.serve(fakeSkill('deploy', {'references/guide.md': 'Press the button'}));
-    writeFileSync(mcpUrlPath, await mcp.listen());
-    const model = new FakeModel([
-      {skill: 'deploy'},
-      {skill: 'deploy', path: 'references/guide.md'},
-    ]);
-    const baseUrl = await model.listen();
-    onTestFinished(() => {
-      mcp.close();
-      model.close();
-    });
-    const provider = {
-      baseUrl,
-      api: 'openai-completions',
-      apiKey: 'none',
-      models: [{id: 'fake'}],
-    };
-    writeFileSync(
-      join(agentDirectory, 'models.json'),
-      JSON.stringify({providers: {fake: provider}}),
-    );
-    writeFileSync(
-      join(agentDirectory, 'settings.json'),
-      JSON.stringify({defaultProvider: 'fake', defaultModel: 'fake'}),
-    );
-
-    const piPath = join(import.meta.dirname, '../node_modules/.bin/pi');
-    const running = promisify(execFile)(piPath, ['--print', '--no-session', 'Deploy it'], {
-      cwd: directory,
-      env: {
-        PATH: process.env.PATH,
-        HOME: directory,
-        PI_CODING_AGENT_DIR: agentDirectory,
-        PI_OFFLINE: '1',
-      },
-      timeout: 50_000,
-    });
-    // Pi waits for the end of its input
-    running.child.stdin?.end();
-    const {stdout, stderr} = await running;
-
-    expect([stdout, stderr]).toEqual(['Deployed\n', '']);
-    const [first = '', second = '', third = ''] = model.requests;
-    expect(model.requests).toHaveLength(3);
-    expect(first).toMatch(/<skills>.*local-skill.*<\/skills>/s);
-    expect(first).toMatch(/<metorial_skills>.*<id>deploy<\/id>.*<\/metorial_skills>/s);
-    const {tools} = JSON.parse(first);
-    expect(tools).toContainEqual(
-      expect.objectContaining({
-        function: expect.objectContaining({name: 'read_metorial_skill'}),
-      }),
-    );
-    expect(second).toContain('# deploy');
-    expect(second).toContain('- references/guide.md');
-    expect(third).toContain('Press the button');
-    expect(mcp.methods()).toEqual([
-      'initialize',
-      'notifications/initialized',
-      'skills/list',
-      'resources/read',
-      'resources/read',
-      'DELETE',
-    ]);
-  }, /* timeout= */ 60_000); // Pi takes seconds to start on a busy machine
 });
