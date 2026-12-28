@@ -25,6 +25,7 @@ const URGENCY: Record<InboxItemKind, number> = {
  */
 const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
   listProviderLoginNeeded,
+  listGitHubLoginNeeded,
   listWaitingWorkspaces,
   listFailedWorkspaces,
   listProposedWorkspaces,
@@ -62,6 +63,22 @@ async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
     project: null,
     workspaceKind: null,
     detail: toDetail(lastError) ?? 'Login expired',
+    since: updatedAt.toISOString(),
+  }));
+}
+
+/** Returns the logins to GitHub that no longer work, of all users. */
+async function listGitHubLoginNeeded(client: Client): Promise<InboxItem[]> {
+  const rows = await client.orm.public.GitHubLogin.where({needsLogin: true})
+    .select('userId', 'login', 'updatedAt')
+    .all();
+  return rows.map(({userId, login, updatedAt}) => ({
+    kind: 'provider_login',
+    id: userId,
+    name: 'github',
+    project: null,
+    workspaceKind: null,
+    detail: `Login of ${login} ended`,
     since: updatedAt.toISOString(),
   }));
 }

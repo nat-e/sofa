@@ -88,6 +88,7 @@ describe('an event of GitHub', () => {
       labels: [],
       actor: {login: 'reviewer', githubAppId: '12345'},
       allowSelfActor: false,
+      skipsWorkspace: false,
       skipsRules: false,
       title: 'Comment on PR #42: Fix the login',
       body: 'Why?',
@@ -162,6 +163,7 @@ describe('an event of GitHub', () => {
         isSameRepoHead: true,
         links: [GITHUB_LINK],
         closesLink: action === 'closed' ? GITHUB_LINK : null,
+        skipsWorkspace: true,
         autoLinkBranch: ['opened', 'reopened'].includes(action) ? GITHUB_LINK : null,
         labels: ['bug'],
       });

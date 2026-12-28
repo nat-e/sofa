@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'28f564507c9ead810618cbac6a37b6cc03c6756f5a3b0eda0b29efc0778b5280'>;
+  StorageHashBase<'ed48497587bc28652d41dcb9ea9356ad1743d70b77358bea6f121d2a9b777528'>;
 export type ExecutionHash =
-  ExecutionHashBase<'df3f14bad4c63b64a55e362b9e317bb96c857069f4f8d9e478e27d1fb25b361b'>;
+  ExecutionHashBase<'9be8b3f9cfe268531baffd14a76ec4c2b6f09a55655bb141fa435c5de7e93985'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -565,6 +565,17 @@ export namespace Models {
     workspaces: public_Workspace[];
     readonly [RelationKeys]?: 'project' | 'workspaces';
   };
+  export type public_GitHubLogin = {
+    encryptedTokens: FieldOutputTypes['public']['GitHubLogin']['encryptedTokens'];
+    expiresAt: FieldOutputTypes['public']['GitHubLogin']['expiresAt'];
+    githubId: FieldOutputTypes['public']['GitHubLogin']['githubId'];
+    login: FieldOutputTypes['public']['GitHubLogin']['login'];
+    needsLogin: FieldOutputTypes['public']['GitHubLogin']['needsLogin'];
+    updatedAt: FieldOutputTypes['public']['GitHubLogin']['updatedAt'];
+    userId: FieldOutputTypes['public']['GitHubLogin']['userId'];
+    user: public_User;
+    readonly [RelationKeys]?: 'user';
+  };
   export type public_LastMac = {
     cpu: FieldOutputTypes['public']['LastMac']['cpu'];
     id: FieldOutputTypes['public']['LastMac']['id'];
@@ -734,8 +745,9 @@ export namespace Models {
     settings: FieldOutputTypes['public']['User']['settings'];
     tailscaleLogin: FieldOutputTypes['public']['User']['tailscaleLogin'];
     updatedAt: FieldOutputTypes['public']['User']['updatedAt'];
+    githubLogin: public_GitHubLogin | null;
     workspaces: public_Workspace[];
-    readonly [RelationKeys]?: 'workspaces';
+    readonly [RelationKeys]?: 'githubLogin' | 'workspaces';
   };
   export type public_Workspace = {
     agentState: FieldOutputTypes['public']['Workspace']['agentState'];
@@ -818,6 +830,7 @@ export declare const models: {
     BuildWaiter: Models.public_BuildWaiter;
     EventCooldown: Models.public_EventCooldown;
     EventRule: Models.public_EventRule;
+    GitHubLogin: Models.public_GitHubLogin;
     LastMac: Models.public_LastMac;
     Message: Models.public_Message;
     PhoneLoan: Models.public_PhoneLoan;
@@ -1295,6 +1308,75 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'Project';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly GitHubLogin: {
+              columns: {
+                readonly encryptedTokens: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly expiresAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly githubId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly login: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly needsLogin: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly userId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['userId'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'GitHubLogin';
+                    readonly columns: readonly ['userId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'User';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -2847,6 +2929,10 @@ type ContractBase = Omit<
       readonly model: 'EventCooldown';
     };
     readonly EventRule: { readonly namespace: 'public' & NamespaceId; readonly model: 'EventRule' };
+    readonly GitHubLogin: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'GitHubLogin';
+    };
     readonly LastMac: { readonly namespace: 'public' & NamespaceId; readonly model: 'LastMac' };
     readonly Message: { readonly namespace: 'public' & NamespaceId; readonly model: 'Message' };
     readonly PhoneLoan: { readonly namespace: 'public' & NamespaceId; readonly model: 'PhoneLoan' };
@@ -3260,6 +3346,70 @@ type ContractBase = Omit<
                 readonly prompt: { readonly column: 'prompt' };
                 readonly source: { readonly column: 'source' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly GitHubLogin: {
+            readonly fields: {
+              readonly encryptedTokens: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly githubId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly login: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly needsLogin: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly user: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'User' };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['userId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'GitHubLogin';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly encryptedTokens: { readonly column: 'encryptedTokens' };
+                readonly expiresAt: { readonly column: 'expiresAt' };
+                readonly githubId: { readonly column: 'githubId' };
+                readonly login: { readonly column: 'login' };
+                readonly needsLogin: { readonly column: 'needsLogin' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly userId: { readonly column: 'userId' };
               };
             };
           };
@@ -4223,6 +4373,18 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly githubLogin: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'GitHubLogin';
+                };
+                readonly cardinality: '1:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['userId'];
+                };
+              };
               readonly workspaces: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4983,6 +5145,23 @@ type ContractBase = Omit<
           };
           readonly ref: {
             readonly entry: 'EventRule';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'GitHubLogin';
             readonly field: 'updatedAt';
             readonly namespace: 'public';
           };

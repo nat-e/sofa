@@ -34,7 +34,7 @@ import {
 } from './prepare-store.ts';
 import {findProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
-import {findSettings, listDevTools} from './user-store.ts';
+import {findWorkspaceSettings, listDevTools} from './user-store.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -603,7 +603,8 @@ export class WorkspaceManager {
       return;
     }
     const {workspace, userId, previewToken, preparedRunId} = starting;
-    const settings = userId === null ? undefined : await findSettings(this.database, userId);
+    const settings =
+      userId === null ? undefined : await findWorkspaceSettings(this.database, userId);
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {

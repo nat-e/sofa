@@ -8,6 +8,8 @@ import {
   type EventRuleListResponse,
   EventRuleListResponseSchema,
   EventRuleSchema,
+  type GitHubLoginResponse,
+  GitHubLoginResponseSchema,
   type InboxResponse,
   InboxResponseSchema,
   type IngestEventRequest,
@@ -24,6 +26,7 @@ import {
   ProviderListResponseSchema,
   type ProviderStatus,
   ProviderStatusSchema,
+  type SaveGitHubLoginRequest,
   type Schedule,
   type ScheduleListResponse,
   ScheduleListResponseSchema,
@@ -51,6 +54,8 @@ import {CliError, formatDetails} from './cli-error.ts';
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const CONNECTION_TIMEOUT_MS = 3_000;
+/** Longer than the API can take, which asks GitHub up to 4 times, 15 seconds at most each. */
+const GITHUB_LOGIN_TIMEOUT_MS = 70_000;
 
 /** An error thrown when the API answers a request with an error. */
 export class ApiError extends CliError {
@@ -504,6 +509,42 @@ export function saveProviderLogin(
  */
 export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promise<ProviderStatus> {
   return request(ProviderStatusSchema, 'DELETE', resourceUrl(apiUrl, 'providers', provider));
+}
+
+/**
+ * Returns the login of the user to GitHub, and the app to sign in to.
+ *
+ * @throws {ApiError} If nobody knows who the user is, or Sofa has no GitHub App.
+ * @throws {CliError} If the API is unreachable or answers something else.
+ */
+export function fetchGitHubLogin(apiUrl: string): Promise<GitHubLoginResponse> {
+  return request(GitHubLoginResponseSchema, 'GET', `${apiUrl}/v1/github-login`);
+}
+
+/**
+ * Gives the control plane a new login of the user to GitHub, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function saveGitHubLogin(
+  apiUrl: string,
+  login: SaveGitHubLoginRequest,
+): Promise<GitHubLoginResponse> {
+  return request(GitHubLoginResponseSchema, 'PUT', `${apiUrl}/v1/github-login`, {
+    body: login,
+    timeoutMs: GITHUB_LOGIN_TIMEOUT_MS,
+  });
+}
+
+/**
+ * Makes the control plane end and forget the login of the user to GitHub, if there is one.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function deleteGitHubLogin(apiUrl: string): Promise<GitHubLoginResponse> {
+  return request(GitHubLoginResponseSchema, 'DELETE', `${apiUrl}/v1/github-login`, {
+    timeoutMs: GITHUB_LOGIN_TIMEOUT_MS,
+  });
 }
 
 function resourceUrl(

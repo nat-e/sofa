@@ -1,7 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {FakeOAuth, type TokenAnswer} from '../test/fake-oauth.ts';
-import type {StoredProviderCredential} from './provider-crypto.ts';
-import {refreshCredential} from './provider-refresh.ts';
+import {refreshCredential, type StoredProviderCredential} from './provider-refresh.ts';
 
 const NOW = Date.parse('2026-12-26T10:00:00Z');
 const LOGIN: StoredProviderCredential = {access: 'old-access', refresh: 'old-refresh'};

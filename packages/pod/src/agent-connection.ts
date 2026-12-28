@@ -17,7 +17,8 @@ import {
 
 const MIN_RETRY_MS = 250;
 const MAX_RETRY_MS = 10_000;
-const REPLY_TIMEOUT_MS = 15_000;
+/** The time to wait for a Git credential: more than the 40 seconds `sofa-agent` waits for the API. */
+const GIT_CREDENTIAL_TIMEOUT_MS = 45_000;
 /** The time to wait for the provider tokens: more than the 15 seconds `sofa-agent` tries to get them. */
 const SYNC_TOKENS_TIMEOUT_MS = 20_000;
 
@@ -147,7 +148,7 @@ interface ReplyOptions {
 export async function requestGitCredential(
   socketPath: string,
   request: GitCredentialRequest,
-  {timeoutMs = REPLY_TIMEOUT_MS}: ReplyOptions = {},
+  {timeoutMs = GIT_CREDENTIAL_TIMEOUT_MS}: ReplyOptions = {},
 ): Promise<GitCredentialResponse> {
   const message: AgentMessage = {type: 'git-credential', ...request};
   const reply = await exchange(socketPath, message, AbortSignal.timeout(timeoutMs));

@@ -1,6 +1,7 @@
 import type {User} from '@sofa/contract';
 import type {MiddlewareHandler} from 'hono';
 import {defineMiddleware} from 'hono/handler';
+import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import {identifyUser, type StoredUser} from './user-store.ts';
 
@@ -12,6 +13,14 @@ export interface IdentityEnv {
   Variables: {
     /** The user who sent the request, or null if nobody did, such as for the gateway. */
     user: StoredUser | null;
+  };
+}
+
+/** The variables of the requests that `requireUser` has let through. */
+export interface UserEnv {
+  Variables: {
+    /** The user who sent the request. */
+    user: StoredUser;
   };
 }
 
@@ -30,6 +39,15 @@ export function requestIdentity(database: Database): MiddlewareHandler<IdentityE
     return next();
   });
 }
+
+/** Rejects the requests of nobody, for what belongs to a user. */
+export const requireUser = defineMiddleware<IdentityEnv>(async (c, next) => {
+  if (!c.get('user')) {
+    const message = 'Tailscale did not say who you are, and this belongs to a user';
+    return c.json(errorEnvelope('USER_REQUIRED', message), 403);
+  }
+  return next();
+});
 
 /** Returns the user that Tailscale's headers describe, or null without a valid login. */
 function readUser(loginHeader?: string, nameHeader?: string): User | null {

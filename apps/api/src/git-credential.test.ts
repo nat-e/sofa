@@ -6,16 +6,14 @@ import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createGitHubApp} from './github.ts';
+import {GitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {createProject, replaceProject} from './project-store.ts';
 import {createWorkspace, fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
 
-const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
-  .privateKey.export({type: 'pkcs8', format: 'pem'})
-  .toString();
+const PRIVATE_KEY = generateKeyPairSync('rsa', {modulusLength: 2048}).privateKey;
 
 const MIXED = projectConfig({
   name: 'mixed',
@@ -41,11 +39,11 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  const github = createGitHubApp({
-    SOFA_GITHUB_APP_ID: '1',
-    SOFA_GITHUB_INSTALLATION_ID: '2',
-    SOFA_GITHUB_OWNER: 'Nat-E',
-    SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
+  const github = new GitHubApp({
+    appId: '1',
+    installationId: '2',
+    owner: 'Nat-E',
+    privateKey: PRIVATE_KEY,
   });
   internalApp = createInternalApp({
     database,
@@ -133,11 +131,12 @@ it('gives a workspace a credential, and never logs a secret', async () => {
   await requestCredential({host: 'github.com', path: 'nat-e/docs'});
   await requestCredential({host: 'github.com', path: 'nat-e/docs'});
 
+  const pem = PRIVATE_KEY.export({type: 'pkcs8', format: 'pem'}).toString();
   const log = lines.join('');
   const jwt = new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization') ?? '';
   expect(jwt).toMatch(/^Bearer ey/);
   expect(log).toContain('No token from GitHub');
-  for (const secret of ['ghs_secret', 'Bearer', jwt.split('.')[2], token, PEM.split('\n')[1]]) {
+  for (const secret of ['ghs_secret', 'Bearer', jwt.split('.')[2], token, pem.split('\n')[1]]) {
     expect(log).not.toContain(secret);
   }
 });

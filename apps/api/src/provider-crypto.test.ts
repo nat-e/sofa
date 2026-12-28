@@ -1,24 +1,20 @@
 import {randomBytes} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
+import {z} from 'zod';
 import {
   CredentialDecryptionError,
   decryptCredential,
   encryptCredential,
   parseTokenEncryptionKey,
-  type StoredProviderCredential,
 } from './provider-crypto.ts';
 
 const KEY = randomBytes(32);
-const CREDENTIAL: StoredProviderCredential = {
-  access: 'secret-access',
-  refresh: 'secret-refresh',
-  clientId: 'app_1',
-  scopes: ['openid'],
-};
+const CredentialSchema = z.object({access: z.string(), scopes: z.array(z.string())});
+const CREDENTIAL = {access: 'secret-access', scopes: ['openid']};
 
 /** Returns an encrypted credential, after a change to one of its four parts. */
 function encryptedWith(index: number, change: (part: string) => string): string {
-  const parts = encryptCredential(KEY, 'openai', CREDENTIAL).split(':');
+  const parts = encryptCredential(KEY, 'login:1', CREDENTIAL).split(':');
   return parts.map((part, position) => (position === index ? change(part) : part)).join(':');
 }
 
@@ -56,10 +52,10 @@ describe('parseTokenEncryptionKey', () => {
 
 describe('decryptCredential', () => {
   it('returns what was encrypted', () => {
-    const encrypted = encryptCredential(KEY, 'openai', CREDENTIAL);
+    const encrypted = encryptCredential(KEY, 'login:1', CREDENTIAL);
 
     expect(encrypted).toMatch(/^v1:[\w-]{16}:[\w-]{22}:[\w-]+$/);
-    expect(decryptCredential(KEY, 'openai', encrypted)).toEqual(CREDENTIAL);
+    expect(decryptCredential(KEY, 'login:1', encrypted, CredentialSchema)).toEqual(CREDENTIAL);
   });
 
   it.each<[string, string]>([
@@ -72,25 +68,37 @@ describe('decryptCredential', () => {
     ['another tag', encryptedWith(2, tamper)],
     ['another ciphertext', encryptedWith(3, tamper)],
     ['a missing part', encryptedWith(3, () => '').slice(0, -1)],
-    ['an additional part', `${encryptCredential(KEY, 'openai', CREDENTIAL)}:AAAA`],
+    ['an additional part', `${encryptCredential(KEY, 'login:1', CREDENTIAL)}:AAAA`],
     ['nothing', ''],
   ])('refuses %s', (_name, encrypted) => {
-    expect(() => decryptCredential(KEY, 'openai', encrypted)).toThrow(CredentialDecryptionError);
-  });
-
-  it('refuses another key, and the credential of another provider', () => {
-    const encrypted = encryptCredential(KEY, 'openai', CREDENTIAL);
-
-    expect(() => decryptCredential(randomBytes(32), 'openai', encrypted)).toThrow(
+    expect(() => decryptCredential(KEY, 'login:1', encrypted, CredentialSchema)).toThrow(
       CredentialDecryptionError,
     );
-    expect(() => decryptCredential(KEY, 'google', encrypted)).toThrow(CredentialDecryptionError);
   });
+
+  it('refuses another key, and another row', () => {
+    const encrypted = encryptCredential(KEY, 'login:1', CREDENTIAL);
+
+    expect(() =>
+      decryptCredential(randomBytes(32), 'login:1', encrypted, CredentialSchema),
+    ).toThrow(CredentialDecryptionError);
+    expect(() => decryptCredential(KEY, 'login:2', encrypted, CredentialSchema)).toThrow(
+      CredentialDecryptionError,
+    );
+  });
+});
+
+it('refuses a credential of another kind, without showing it', () => {
+  const encrypted = encryptCredential(KEY, 'login:1', {secret: 'secret'});
+
+  expect(() => decryptCredential(KEY, 'login:1', encrypted, CredentialSchema)).toThrow(
+    /^The stored credential cannot be decrypted$/,
+  );
 });
 
 it('never uses an IV twice', () => {
   const ivs = Array.from({length: 1_000}, () =>
-    encryptCredential(KEY, 'openai', CREDENTIAL).split(':').at(1),
+    encryptCredential(KEY, 'login:1', CREDENTIAL).split(':').at(1),
   );
 
   expect(new Set(ivs).size).toBe(1_000);

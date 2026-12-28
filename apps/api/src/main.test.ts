@@ -18,6 +18,7 @@ import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import {encryptCredential} from './provider-crypto.ts';
 import {createSchedule, spawnScheduledWorkspace} from './schedule-store.ts';
+import {identifyUser} from './user-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 /** A valid key for the provider logins. */
@@ -40,6 +41,8 @@ interface Api {
   pollProviderTokens(token: string, etag?: string): Promise<Response>;
   /** Sends a request to the project's tools, as the pod with this token. */
   requestTools(token: string, init?: RequestInit): Promise<Response>;
+  /** Asks for a Git credential, as the pod with this token. */
+  requestGitCredential(token: string): Promise<Response>;
   /** Reports a state of Pi, as the pod with this token. */
   report(token: string, report: WorkspaceReport): Promise<Response>;
   /** The lines logged since it listens. */
@@ -111,6 +114,13 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
     requestTools(token, init) {
       const url = `http://localhost:${ports.get('internal')}/internal/mcp`;
       return fetch(url, {...init, headers: {authorization: `Bearer ${token}`}});
+    },
+    requestGitCredential(token) {
+      return fetch(`http://localhost:${ports.get('internal')}/internal/git-credential`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`},
+        body: JSON.stringify({host: 'github.com'}),
+      });
     },
     report(token, report) {
       return fetch(`http://localhost:${ports.get('internal')}/internal/report`, {
@@ -216,10 +226,36 @@ async function createExpiredLogin(): Promise<void> {
     await sql.query(
       `INSERT INTO "ProviderToken" (provider, "encryptedBlob", "expiresAt", revision, "updatedAt")
        VALUES ('openai', $1, now(), gen_random_uuid(), now())`,
-      [encryptCredential(key, 'openai', credential)],
+      [encryptCredential(key, 'provider-token:v1:openai', credential)],
     );
   } finally {
     await sql.end();
+  }
+}
+
+/** Creates a workspace of a user whose login to GitHub has expired, and returns its token. */
+async function createWorkspaceOfSignedInUser(): Promise<string> {
+  const database = new Database(databaseUrl());
+  const sql = new Client({connectionString: databaseUrl()});
+  await sql.connect();
+  try {
+    const {id} = await identifyUser(database, {login: 'ada@example.com', name: 'Ada'});
+    const tokens = {accessToken: 'secret-access', refreshToken: 'secret-refresh'};
+    const key = Buffer.from(ENCRYPTION_KEY, 'hex');
+    await sql.query(
+      `INSERT INTO "GitHubLogin"
+         ("userId", login, "githubId", "encryptedTokens", "expiresAt", "updatedAt")
+       VALUES ($1, 'ada-l', '42', $2, now(), now())`,
+      [id, encryptCredential(key, `github-login:v1:${id}`, tokens)],
+    );
+    const repos = [{name: 'app', url: 'https://github.com/nat-e/app.git'}];
+    await createProject(database, projectConfig({name: 'life', repos}));
+    const workspace = await createWorkspace(database, {project: 'life'}, {userId: id});
+    await fillSlots(database, async () => undefined);
+    return (await issueToken(database, {id: workspace?.id ?? '', version: 2})) ?? '';
+  } finally {
+    await sql.end();
+    await database.close();
   }
 }
 
@@ -341,6 +377,7 @@ describe('with Postgres', () => {
         '/webhooks/metorial',
         '/v1/providers',
         '/v1/providers/openai',
+        '/v1/github-login',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
       ]) {
@@ -528,6 +565,20 @@ describe('with Postgres', () => {
     expect(api.logs.join('')).not.toContain('secret');
   });
 
+  it('alerts the user to a login that GitHub refuses, without its account or a token', async () => {
+    const token = await createWorkspaceOfSignedInUser();
+    api = await startApi({
+      ...gitHubAppEnv(),
+      SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY,
+      NODE_OPTIONS: `--import=${REFUSING_FETCH}`,
+    });
+
+    await api.requestGitCredential(token);
+
+    await expect.poll(loggedAlerts).toMatchObject([{kind: 'provider_login', subject: 'github'}]);
+    expect(api.logs.join('')).not.toMatch(/secret|ada-l/);
+  });
+
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {
     api = await startApi();
     await api.get('private', '/v1/status');
@@ -705,7 +756,9 @@ it('refuses to start with a GitHub App that is not complete', () => {
   });
 
   expect(status).toBe(1);
-  expect(stderr).toContain('SOFA_GITHUB_INSTALLATION_ID, SOFA_GITHUB_OWNER missing');
+  expect(stderr).toContain(
+    'SOFA_GITHUB_INSTALLATION_ID, SOFA_GITHUB_OWNER, SOFA_GITHUB_CLIENT_ID, SOFA_GITHUB_CLIENT_SECRET missing',
+  );
   expect(stderr).not.toContain('secret-key');
 });
 
@@ -773,6 +826,8 @@ function gitHubAppEnv(): NodeJS.ProcessEnv {
     SOFA_GITHUB_INSTALLATION_ID: '2',
     SOFA_GITHUB_OWNER: 'nat-e',
     SOFA_GITHUB_APP_PRIVATE_KEY: privateKey.export({type: 'pkcs8', format: 'pem'}).toString(),
+    SOFA_GITHUB_CLIENT_ID: 'client-id',
+    SOFA_GITHUB_CLIENT_SECRET: 'client-secret',
   };
 }
 

@@ -37,6 +37,11 @@ import {
 } from './protocol.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * The time to wait for a Git credential: more than the 35 seconds that the API can wait for GitHub, 15
+ * to refresh the user's login, 10 for a token of the user and 10 for one of the app.
+ */
+const GIT_CREDENTIAL_TIMEOUT_MS = 40_000;
 const TMUX_TIMEOUT_MS = 2_000;
 
 /** An error thrown when the control plane refuses a request, or gives an invalid answer. */
@@ -543,8 +548,14 @@ function readTmuxActivitySec(): number | null {
 /** Returns the control plane, as the workspace with `token` sees it. */
 export function createControlPlaneClient(apiUrl: string, token: string): ControlPlaneClient {
   /** Sends a request, and returns the JSON of the answer, or undefined if it is not JSON. */
-  async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
-    const response = await fetchAsWorkspace(`${apiUrl}/internal/${path}`, token, {method, body});
+  async function request(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    timeoutMs?: number,
+  ): Promise<unknown> {
+    const url = `${apiUrl}/internal/${path}`;
+    const response = await fetchAsWorkspace(url, token, {method, body, timeoutMs});
     const answer = parseJson(await response.text());
     if (!response.ok) {
       const error = ErrorEnvelopeSchema.safeParse(answer).data?.error;
@@ -576,7 +587,12 @@ export function createControlPlaneClient(apiUrl: string, token: string): Control
       await request('POST', `messages/${encodeURIComponent(id)}/ack`);
     },
     async getGitCredential(credentialRequest) {
-      const answer = await request('POST', 'git-credential', credentialRequest);
+      const answer = await request(
+        'POST',
+        'git-credential',
+        credentialRequest,
+        GIT_CREDENTIAL_TIMEOUT_MS,
+      );
       const credential = GitCredentialResponseSchema.safeParse(answer).data;
       if (!credential) {
         throw new ControlPlaneError(

@@ -5,7 +5,6 @@ import {
   type PrepareConfig,
   type Project,
   type Resources,
-  type User,
   type UserSettings,
   WORKSPACE_SSH_PORT,
   type Workspace,
@@ -282,7 +281,7 @@ export function buildPod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
-      ...(workspace.user ? {SOFA_USER_SETTINGS: buildUserSettings(workspace.user, settings)} : {}),
+      ...(settings ? {SOFA_USER_SETTINGS: toConfigJson(settings, "The user's settings")} : {}),
       ...(runtime.gatewaySshPublicKey && !isAutonomous
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
@@ -561,12 +560,6 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
   };
 
   return toConfigJson(config, "The prompt and the project's instructions, commands and repos");
-}
-
-/** Returns the settings of a user as JSON, with who they are as the default author of commits. */
-function buildUserSettings({login, name}: User, settings: UserSettings = {}): string {
-  const git = {name, email: login, ...settings.git};
-  return toConfigJson({...settings, git}, "The user's settings");
 }
 
 /** Returns what the pod of a prepare works from, as JSON. */

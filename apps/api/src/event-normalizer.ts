@@ -42,6 +42,8 @@ export interface NormalizedEvent {
   actor: EventActor | null;
   /** Whether it counts even if Sofa caused it. */
   allowSelfActor: boolean;
+  /** Whether it is never a message: a workspace that is about the same thing ignores it. */
+  skipsWorkspace: boolean;
   /** Whether only the workspace that it is about gets it, and never an event rule. */
   skipsRules: boolean;
   title: string;
@@ -64,6 +66,7 @@ interface EventContent {
   labels?: readonly string[];
   actor?: EventActor | null;
   allowSelfActor?: boolean;
+  skipsWorkspace?: boolean;
   skipsRules?: boolean;
   title: string;
   body?: string | null;
@@ -203,6 +206,7 @@ function toEvent(content: EventContent, origin: EventOrigin): NormalizedEvent {
     labels: (content.labels ?? []).map(label => label.toLowerCase()),
     actor: content.actor ?? null,
     allowSelfActor: content.allowSelfActor ?? false,
+    skipsWorkspace: content.skipsWorkspace ?? false,
     skipsRules: content.skipsRules ?? false,
     title: content.title,
     body: content.body ?? null,
@@ -320,7 +324,7 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
       links,
       // GitHub does not always know the pull request of a run
       fallbackToBranch: links.length === 0,
-      // A workspace that pushes starts the CI as Sofa, and must know how it ends
+      // A workspace that pushes starts the CI, also as Sofa, and must know how it ends
       allowSelfActor: true,
       // Or each run that passes would start a triage
       skipsRules: run.conclusion === 'success',
@@ -418,6 +422,8 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
         ...headOf(pullRequest),
         links,
         closesLink: action === 'closed' ? links[0] : undefined,
+        // An agent does this as its user, which GitHub does not tell apart: each push would wake it
+        skipsWorkspace: true,
         autoLinkBranch: action === 'opened' || action === 'reopened' ? links[0] : undefined,
         labels: namesOf(pullRequest.labels),
         // An app that opened it did not cause what happens to it later

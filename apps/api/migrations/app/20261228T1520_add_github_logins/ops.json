@@ -1,0 +1,103 @@
+[
+  {
+    "id": "table.GitHubLogin",
+    "label": "Create table \"GitHubLogin\"",
+    "summary": "Creates table \"GitHubLogin\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "GitHubLogin"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"GitHubLogin\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"GitHubLogin\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"GitHubLogin\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"GitHubLogin\"",
+        "sql": "CREATE TABLE \"public\".\"GitHubLogin\" (\n  \"encryptedTokens\" text NOT NULL,\n  \"expiresAt\" timestamptz(3) NOT NULL,\n  \"githubId\" text NOT NULL,\n  \"login\" text NOT NULL,\n  \"needsLogin\" bool DEFAULT false NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  \"userId\" uuid NOT NULL,\n  PRIMARY KEY (\"userId\")\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"GitHubLogin\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"GitHubLogin\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"GitHubLogin\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.GitHubLogin.GitHubLogin_userId_fkey",
+    "label": "Add foreign key \"GitHubLogin_userId_fkey\" on \"GitHubLogin\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "GitHubLogin_userId_fkey",
+        "table": "GitHubLogin"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"GitHubLogin_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "GitHubLogin_userId_fkey",
+          "public",
+          "\"public\".\"GitHubLogin\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"GitHubLogin_userId_fkey\" on \"GitHubLogin\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"GitHubLogin_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"GitHubLogin\"\nADD CONSTRAINT \"GitHubLogin_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"GitHubLogin_userId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "GitHubLogin_userId_fkey",
+          "public",
+          "\"public\".\"GitHubLogin\"",
+          "f",
+          "[\"userId\"]",
+          "\"public\".\"User\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  }
+]

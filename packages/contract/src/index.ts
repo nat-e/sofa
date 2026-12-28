@@ -68,6 +68,12 @@ export {
   GitCredentialResponseSchema,
 } from './git-credential.ts';
 export {
+  type GitHubLoginResponse,
+  GitHubLoginResponseSchema,
+  type SaveGitHubLoginRequest,
+  SaveGitHubLoginRequestSchema,
+} from './github-login.ts';
+export {
   type InboxItem,
   type InboxItemKind,
   InboxItemKindSchema,

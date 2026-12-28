@@ -7,6 +7,7 @@ import {
   changeSchedulePause,
   createWorkspace,
   deleteEventRule,
+  deleteGitHubLogin,
   deleteProject,
   deleteProviderLogin,
   deleteSchedule,
@@ -35,12 +36,13 @@ import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
 import {describeEventResult, readLinkOption} from './events.ts';
+import {findGitHubLogin, logInToGitHub} from './github-login.ts';
 import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
 import {formatProposal, formatProposals} from './proposals.ts';
-import {formatLogin, formatProviders, logInToProvider, parseProvider} from './providers.ts';
+import {formatLogin, formatProviders, logInToProvider, parseLoginTarget} from './providers.ts';
 import {
   createEventRuleWithPrompt,
   describeEventRule,
@@ -78,10 +80,11 @@ Commands:
       [--project <name>] [--json]
   approve <workspace> [--json]         Start a proposed workspace
   dismiss <workspace> [--json]         Refuse a proposed workspace, and ignore its events for 7 days
-  providers [--json]                   List the model subscriptions, and the state of their logins
-  login <provider> [--no-browser]      Sign in to a model subscription for all workspaces
-      [--json]
-  logout <provider> [--json]           Take a model subscription from all workspaces
+  providers [--json]                   List the model subscriptions and GitHub, and the state of their
+                                       logins
+  login <provider> [--no-browser]      Sign in to a model subscription for all workspaces, or to GitHub
+      [--json]                         for yours
+  logout <provider> [--json]           Take a model subscription from all workspaces, or GitHub from yours
   pause <project> [--json]             Keep a project from starting workspaces
   resume <project> [--json]            Let a project start workspaces again
   projects [--json]                    List the projects
@@ -132,7 +135,7 @@ Commands:
       [--project <name>] [--label <label>] [--body <text> | --file <path>]
       [--url <url>] [--author <name>] [--id <ID>] [--json]
 
-A <provider> is anthropic, openai or google.
+A <provider> is anthropic, openai, google or github.
 
 A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 
@@ -268,23 +271,41 @@ export async function runCli(
     case 'providers': {
       allowOptions(values, 'json');
       rejectArguments(rest);
-      const providers = await fetchProviders(await loadApiUrl());
-      return values.json ? JSON.stringify(providers, null, 2) : formatProviders(providers);
+      const apiUrl = await loadApiUrl();
+      const [providers, github] = await Promise.all([
+        fetchProviders(apiUrl),
+        findGitHubLogin(apiUrl),
+      ]);
+      return values.json
+        ? JSON.stringify({...providers, github}, null, 2)
+        : formatProviders(providers, github);
     }
     case 'login': {
       allowOptions(values, 'json', 'no-browser');
       const [name, ...others] = rest;
-      const provider = parseProvider(name);
+      const provider = parseLoginTarget(name);
       rejectArguments(others);
       const opensBrowser = !values['no-browser'];
+      if (provider === 'github') {
+        const answer = await logInToGitHub(await loadApiUrl(), {opensBrowser}, terminal);
+        return values.json
+          ? JSON.stringify(answer, null, 2)
+          : `Logged in to github as ${answer.login?.name}. Your running workspaces use it from now on.`;
+      }
       const status = await logInToProvider(await loadApiUrl(), provider, {opensBrowser}, terminal);
       return values.json ? JSON.stringify(status, null, 2) : formatLogin(status);
     }
     case 'logout': {
       allowOptions(values, 'json');
       const [name, ...others] = rest;
-      const provider = parseProvider(name);
+      const provider = parseLoginTarget(name);
       rejectArguments(others);
+      if (provider === 'github') {
+        const answer = await deleteGitHubLogin(await loadApiUrl());
+        return values.json
+          ? JSON.stringify(answer, null, 2)
+          : 'Logged out of github. Your workspaces act as the GitHub App of Sofa.';
+      }
       const status = await deleteProviderLogin(await loadApiUrl(), provider);
       return values.json
         ? JSON.stringify(status, null, 2)

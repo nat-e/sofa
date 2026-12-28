@@ -16,9 +16,13 @@ import {
   CredentialDecryptionError,
   decryptCredential,
   encryptCredential,
-  type StoredProviderCredential,
 } from './provider-crypto.ts';
-import {type RefreshOutcome, refreshCredential} from './provider-refresh.ts';
+import {
+  type RefreshOutcome,
+  refreshCredential,
+  type StoredProviderCredential,
+  StoredProviderCredentialSchema,
+} from './provider-refresh.ts';
 
 const MINUTE_MS = 60_000;
 
@@ -205,7 +209,7 @@ export class ProviderTokenManager {
   ): Promise<ProviderStatus> {
     const credential = toStoredCredential(provider, login);
     const fields = {
-      encryptedBlob: encryptCredential(this.encryptionKey, provider, credential),
+      encryptedBlob: encryptCredential(this.encryptionKey, rowName(provider), credential),
       expiresAt: new Date(login.expiresAt),
       needsLogin: false,
       lastError: null,
@@ -439,7 +443,11 @@ export class ProviderTokenManager {
     switch (outcome.status) {
       case 'refreshed':
         return {
-          encryptedBlob: encryptCredential(this.encryptionKey, provider, outcome.credential),
+          encryptedBlob: encryptCredential(
+            this.encryptionKey,
+            rowName(provider),
+            outcome.credential,
+          ),
           expiresAt: outcome.expiresAt,
           lastError: null,
           revision: randomUUID(),
@@ -503,7 +511,12 @@ export class ProviderTokenManager {
   /** Returns the credential of a row, or null if it cannot be decrypted, which is only logged. */
   private decrypt({provider, encryptedBlob}: EncryptedTokenRow): StoredProviderCredential | null {
     try {
-      return decryptCredential(this.encryptionKey, provider, encryptedBlob);
+      return decryptCredential(
+        this.encryptionKey,
+        rowName(provider),
+        encryptedBlob,
+        StoredProviderCredentialSchema,
+      );
     } catch (error) {
       if (!(error instanceof CredentialDecryptionError)) {
         throw error;
@@ -633,6 +646,11 @@ function toGoogleCredential(
   }
   // Without the second one, each pod would ask Google for it
   return {access, refresh: bareRefresh, projectSegments: `${projectId}|${managedProjectId}`};
+}
+
+/** Returns the name that ties the credential of a provider to its row. */
+function rowName(provider: ProviderId): string {
+  return `provider-token:v1:${provider}`;
 }
 
 /** Returns whether a token should be refreshed now. */

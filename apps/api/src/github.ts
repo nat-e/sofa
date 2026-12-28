@@ -6,10 +6,11 @@ import type {
   WorkspaceKind,
 } from '@sofa/contract';
 import {z} from 'zod';
+import type {GitHubClient, GitHubLogins} from './github-logins.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-/** The time a token must still be valid for to be reused. GitHub's last an hour. */
+/** The time a token must still be valid for to be reused. The app's last an hour, and a user's 8. */
 const EXPIRY_MARGIN_MS = 5 * 60_000;
 
 /** The most tokens to keep. */
@@ -19,8 +20,8 @@ const ID_PATTERN = /^[1-9]\d*$/;
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
-/** The part of GitHub's answer to a new installation token that Sofa uses. */
-const InstallationTokenSchema = z.object({
+/** The part of GitHub's answer with a new token, of the app or a user, that Sofa uses. */
+const TokenResponseSchema = z.object({
   // A line break would let a token add lines to what Git reads
   token: z.string().regex(/^[^\r\n\0]+$/),
   expires_at: z.iso.datetime(),
@@ -42,24 +43,28 @@ export class GitHubApiError extends Error {
 }
 
 /** The part of a workspace or a prepare that decides which repos it can use, and how. */
-export interface GitHubUser {
+export interface GitHubCaller {
   /** The ID of the workspace, or of the prepare's run. */
   id: string;
   /** A `prepare` only reads the files of its project's repos. */
   kind: WorkspaceKind | 'prepare';
+  /** The ID of the person whose workspace it is, or null if it has none. */
+  userId: string | null;
   /** The repos of its project. */
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
 }
 
-/** Returns the user that stands for a prepare. */
-export function prepareUser(runId: string, repos: ReadonlyArray<{url: string}>): GitHubUser {
+/** Returns the caller that stands for a prepare. */
+export function prepareCaller(runId: string, repos: ReadonlyArray<{url: string}>): GitHubCaller {
   return {
     id: runId,
     kind: 'prepare',
+    userId: null,
     repos: repos.map(({url}) => ({url, access: 'read'})),
   };
 }
 
+/** The parts of the app that `GitHubApp` needs. */
 interface GitHubAppConfig {
   appId: string;
   installationId: string;
@@ -112,17 +117,25 @@ const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write
   'read-files': {contents: 'read', metadata: 'read'},
 };
 
+/** Sofa's GitHub App, which acts as itself, and is also the client that users sign in to. */
+interface GitHubConfig {
+  app: GitHubAppConfig;
+  client: GitHubClient;
+}
+
 /**
  * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none.
  *
- * @throws {Error} If they are incomplete or not valid. The message never contains the private key.
+ * @throws {Error} If they are incomplete or not valid. The message never contains a secret.
  */
-export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
+export function parseGitHubConfig(env: NodeJS.ProcessEnv): GitHubConfig | null {
   const required = {
     SOFA_GITHUB_APP_ID: env.SOFA_GITHUB_APP_ID ?? '',
     SOFA_GITHUB_INSTALLATION_ID: env.SOFA_GITHUB_INSTALLATION_ID ?? '',
     SOFA_GITHUB_OWNER: env.SOFA_GITHUB_OWNER ?? '',
     SOFA_GITHUB_APP_PRIVATE_KEY: env.SOFA_GITHUB_APP_PRIVATE_KEY ?? '',
+    SOFA_GITHUB_CLIENT_ID: env.SOFA_GITHUB_CLIENT_ID ?? '',
+    SOFA_GITHUB_CLIENT_SECRET: env.SOFA_GITHUB_CLIENT_SECRET ?? '',
   };
   const missing = Object.entries(required).flatMap(([name, value]) => (value ? [] : [name]));
   if (missing.length === Object.keys(required).length) {
@@ -142,12 +155,15 @@ export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
     throw new Error('Invalid SOFA_GITHUB_OWNER: it must be the name of a GitHub account');
   }
 
-  return new GitHubApp({
-    appId: required.SOFA_GITHUB_APP_ID,
-    installationId: required.SOFA_GITHUB_INSTALLATION_ID,
-    owner,
-    privateKey: parsePrivateKey(required.SOFA_GITHUB_APP_PRIVATE_KEY),
-  });
+  return {
+    app: {
+      appId: required.SOFA_GITHUB_APP_ID,
+      installationId: required.SOFA_GITHUB_INSTALLATION_ID,
+      owner,
+      privateKey: parsePrivateKey(required.SOFA_GITHUB_APP_PRIVATE_KEY),
+    },
+    client: {id: required.SOFA_GITHUB_CLIENT_ID, secret: required.SOFA_GITHUB_CLIENT_SECRET},
+  };
 }
 
 function parsePrivateKey(pem: string): KeyObject {
@@ -164,18 +180,22 @@ function parsePrivateKey(pem: string): KeyObject {
 }
 
 /**
- * The GitHub App that gives workspaces their credentials: tokens for the repos of their project,
- * with no more rights than they need. Reuses a workspace's tokens until they are about to expire.
+ * The source of the GitHub credentials of workspaces: tokens for the repos of their project, with no
+ * more rights than they need. They are of the workspace's user if they have signed in, or else of the
+ * app, whose tokens it reuses until they are about to expire.
  */
 export class GitHubApp {
   private readonly config: GitHubAppConfig;
-  /** The credentials by workspace, permission and repos, oldest first. */
+  private readonly logins: GitHubLogins | null;
+  /** The credentials of the app by workspace, permission and repos, oldest first. */
   private readonly cached = new Map<string, GitCredentialResponse>();
   /** The requests to GitHub that run, by the same keys. */
   private readonly pending = new Map<string, Promise<GitCredentialResponse>>();
 
-  constructor(config: GitHubAppConfig) {
+  /** Without `logins`, all credentials are of the app. */
+  constructor(config: GitHubAppConfig, logins: GitHubLogins | null = null) {
     this.config = config;
+    this.logins = logins;
   }
 
   /**
@@ -186,17 +206,33 @@ export class GitHubApp {
    * @throws {GitHubApiError}
    */
   async getCredential(
-    user: GitHubUser,
+    caller: GitHubCaller,
     {host, path}: GitCredentialRequest,
   ): Promise<GitCredentialResponse> {
     if (host.toLowerCase() !== 'github.com') {
       throw new RepoForbiddenError('Sofa only has credentials for github.com');
     }
-    const scope = this.resolveScope(user, path);
+    const scope = this.resolveScope(caller, path);
+    const {userId} = caller;
+    const userCredential =
+      userId === null
+        ? null
+        : await this.logins?.getCredential(userId, {
+            owner: this.config.owner,
+            repos: scope.repos,
+            permissions: GITHUB_PERMISSIONS[scope.permission],
+          });
+    return userCredential ?? this.getAppCredential(caller, scope);
+  }
 
+  /** Returns a credential of the app for a workspace or prepare. */
+  private async getAppCredential(
+    caller: GitHubCaller,
+    scope: TokenScope,
+  ): Promise<GitCredentialResponse> {
     // Repos in the key, so that an edited project does not get the tokens of its old repos
     const repoKey = scope.repos.map(name => name.toLowerCase()).sort();
-    const prefix = cachePrefix(user.kind === 'prepare' ? 'prepare' : 'workspace', user.id);
+    const prefix = cachePrefix(caller.kind === 'prepare' ? 'prepare' : 'workspace', caller.id);
     const key = `${prefix}${scope.permission}:${repoKey.join(',')}`;
     const cached = this.cached.get(key);
     if (cached && isReusable(cached)) {
@@ -211,7 +247,7 @@ export class GitHubApp {
     this.pending.set(key, minting);
     try {
       const credential = await minting;
-      // Not after the user's credentials were cleared, which forgets the request
+      // Not after the caller's credentials were cleared, which forgets the request
       if (this.pending.get(key) === minting) {
         this.store(key, credential);
       }
@@ -243,9 +279,9 @@ export class GitHubApp {
     }
   }
 
-  private resolveScope(user: GitHubUser, path?: string): TokenScope {
-    const allowed = this.allowedRepos(user);
-    const readPermission = user.kind === 'prepare' ? 'read-files' : 'read';
+  private resolveScope(caller: GitHubCaller, path?: string): TokenScope {
+    const allowed = this.allowedRepos(caller);
+    const readPermission = caller.kind === 'prepare' ? 'read-files' : 'read';
 
     if (path !== undefined) {
       const requested = parseRequestPath(path);
@@ -272,8 +308,8 @@ export class GitHubApp {
       : {repos: repos.map(({name}) => name), permission: readPermission};
   }
 
-  /** Returns the repos a user can use, by lowercase name. */
-  private allowedRepos({kind, repos}: GitHubUser): Map<string, AllowedRepo> {
+  /** Returns the repos a caller can use, by lowercase name. */
+  private allowedRepos({kind, repos}: GitHubCaller): Map<string, AllowedRepo> {
     const canWrite = kind !== 'triage' && kind !== 'prepare';
     const allowed = new Map<string, AllowedRepo>();
     for (const {url, access} of repos) {
@@ -354,15 +390,7 @@ export class GitHubApp {
     if (response.status !== 201) {
       throw new GitHubApiError(`GitHub answered HTTP ${response.status}`);
     }
-    const result = InstallationTokenSchema.safeParse(body);
-    if (!result.success) {
-      throw new GitHubApiError('GitHub answered without a valid token');
-    }
-    return {
-      username: 'x-access-token',
-      password: result.data.token,
-      expiresAt: result.data.expires_at,
-    };
+    return toCredential(body);
   }
 
   /** Returns the JWT that proves to GitHub that this is the app. */
@@ -381,12 +409,30 @@ export class GitHubApp {
   }
 }
 
-/** Returns the start of the keys of a user's credentials, which no other user shares. */
+/** Returns the start of the keys of a caller's credentials, which no other caller shares. */
 function cachePrefix(owner: 'workspace' | 'prepare', id: string): string {
   return `${owner}:${id}:`;
 }
 
-function isReusable({expiresAt}: GitCredentialResponse): boolean {
+/**
+ * Returns the credential in GitHub's answer to a request for a token.
+ *
+ * @throws {GitHubApiError} If it has none. The error has nothing of the answer.
+ */
+export function toCredential(answer: unknown): GitCredentialResponse {
+  const result = TokenResponseSchema.safeParse(answer);
+  if (!result.success) {
+    throw new GitHubApiError('GitHub answered without a valid token');
+  }
+  return {
+    username: 'x-access-token',
+    password: result.data.token,
+    expiresAt: result.data.expires_at,
+  };
+}
+
+/** Returns whether a credential is valid for long enough to give it out again. */
+export function isReusable({expiresAt}: GitCredentialResponse): boolean {
   return Date.parse(expiresAt) - Date.now() > EXPIRY_MARGIN_MS;
 }
 

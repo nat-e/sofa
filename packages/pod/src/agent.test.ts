@@ -848,6 +848,21 @@ describe('getGitCredential of the control plane', () => {
     ]);
   });
 
+  it('waits for longer than the API waits for GitHub, and the process that asks for longer', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    onTestFinished(() => {
+      timeout.mockRestore();
+    });
+    const url = await startControlPlane([], () => ({
+      status: 200,
+      body: JSON.stringify(CREDENTIAL),
+    }));
+    await createControlPlaneClient(url, 'secret').getGitCredential({host: 'github.com'});
+    await requestGitCredential('/nonexistent', {host: 'github.com'}).catch(() => undefined);
+
+    expect(timeout.mock.calls).toEqual([[40_000], [45_000]]);
+  });
+
   it.each([
     [403, '{"error": {"code": "FORBIDDEN", "message": "No access"}}', 'FORBIDDEN', 'No access'],
     [502, 'Bad gateway', 'CONTROL_PLANE_ERROR', 'The control plane answered HTTP 502'],

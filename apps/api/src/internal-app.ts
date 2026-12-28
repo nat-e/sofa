@@ -14,9 +14,9 @@ import type {Database} from './database.ts';
 import {
   GitHubApiError,
   type GitHubApp,
-  type GitHubUser,
+  type GitHubCaller,
   InvalidRepoPathError,
-  prepareUser,
+  prepareCaller,
   RepoForbiddenError,
 } from './github.ts';
 import {log} from './log.ts';
@@ -87,8 +87,8 @@ export function createInternalApp({
   // Comes before the check of all other routes, which only workspaces pass
   routes.post('/git-credential', async c => {
     const token = bearerToken(c);
-    const user = token === null ? null : await findGitHubUser(database, token);
-    if (!user) {
+    const caller = token === null ? null : await findGitHubCaller(database, token);
+    if (!caller) {
       return unauthorized(c);
     }
     if (!github) {
@@ -100,7 +100,7 @@ export function createInternalApp({
     }
 
     try {
-      return c.json(await github.getCredential(user, body.value));
+      return c.json(await github.getCredential(caller, body.value));
     } catch (error) {
       if (error instanceof InvalidRepoPathError) {
         const details = [{path: 'path', message: error.message}];
@@ -110,7 +110,7 @@ export function createInternalApp({
         return c.json(errorEnvelope('FORBIDDEN', error.message), 403);
       }
       if (error instanceof GitHubApiError) {
-        log.error('No token from GitHub', {userKind: user.kind, userId: user.id, error});
+        log.error('No token from GitHub', {callerKind: caller.kind, callerId: caller.id, error});
         return c.json(errorEnvelope('GITHUB_API_ERROR', error.message), 502);
       }
       throw error;
@@ -266,13 +266,13 @@ function bearerToken(c: Context): string | null {
 }
 
 /** Returns the workspace or else the prepare that a token belongs to, or null for neither. */
-async function findGitHubUser(database: Database, token: string): Promise<GitHubUser | null> {
+async function findGitHubCaller(database: Database, token: string): Promise<GitHubCaller | null> {
   const workspace = await authenticateWorkspace(database, token);
   if (workspace) {
     return workspace;
   }
   const prepare = await authenticatePrepare(database, token);
-  return prepare && prepareUser(prepare.runId, prepare.repos);
+  return prepare && prepareCaller(prepare.runId, prepare.repos);
 }
 
 function unauthorized(c: Context) {

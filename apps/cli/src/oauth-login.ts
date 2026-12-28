@@ -407,7 +407,7 @@ function sendPage(response: ServerResponse, status: number, message: string): vo
 }
 
 /** Opens a page in the browser. Does nothing if that fails, as the user also has the address. */
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
   const browser = spawn(command, [url], {detached: true, stdio: 'ignore'});
   browser.on('error', () => undefined);
