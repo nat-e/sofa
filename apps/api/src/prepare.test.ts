@@ -72,7 +72,6 @@ beforeEach(async () => {
     SOFA_GITHUB_INSTALLATION_ID: '2',
     SOFA_GITHUB_OWNER: 'nat-e',
     SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
-    SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles.git',
   });
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 60 * MINUTE).toISOString();
@@ -120,7 +119,6 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   });
   return app.request(`/v1/projects/${path}`, {
@@ -183,7 +181,7 @@ async function startPrepare(fresh = false): Promise<StartingPrepare> {
 }
 
 function addPrepareResources(runId: string, preparedRunId: string | null = null): void {
-  const start = {runId, token: 'token', preparedRunId};
+  const start = {runId, token: 'token', preparedRunId, devTools: []};
   cluster.addPod(buildPreparePod(PROJECT, start, RUNTIME), {createdAt: ago(5 * MINUTE)});
   addCopy(runId);
 }
@@ -573,7 +571,7 @@ describe('starting a prepare', () => {
       if (method === 'createPvc' && ++attemptCount === 1) {
         // Kubernetes gets both requests, but the API crashes before it knows
         const {runId, token} = await fakeToken();
-        const start = {runId, token, preparedRunId: null};
+        const start = {runId, token, preparedRunId: null, devTools: []};
         cluster.addPod(buildPreparePod(PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
       }
@@ -609,7 +607,7 @@ describe('starting a prepare', () => {
       if (method === 'createPod' && !hasAppeared) {
         hasAppeared = true;
         const runId = String((await readRow()).preparingRunId);
-        const start = {runId, token: 'outdated', preparedRunId: null};
+        const start = {runId, token: 'outdated', preparedRunId: null, devTools: []};
         cluster.addPod(buildPreparePod(PROJECT, start, RUNTIME));
       }
     };
@@ -710,7 +708,7 @@ describe('the token of a prepare', () => {
     }
   });
 
-  it.each(['nat-e/dotfiles', 'nat-e/other', 'someone/watch_club'])('cannot read %s', async path => {
+  it.each(['nat-e/other', 'someone/watch_club'])('cannot read %s', async path => {
     expect(await requestAsPrepare(token, path)).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -999,7 +997,7 @@ describe('the copies that were replaced', () => {
   });
 
   it('of an unknown prepare stay for a minute after their creation, like its pod', async () => {
-    const start = {runId: UNKNOWN_RUN_ID, token: 'token', preparedRunId: null};
+    const start = {runId: UNKNOWN_RUN_ID, token: 'token', preparedRunId: null, devTools: []};
     const pod = buildPreparePod(PROJECT, start, RUNTIME);
     cluster.addPod(pod, {createdAt: ago(55 * SECOND)});
     addCopy(UNKNOWN_RUN_ID, ago(55 * SECOND));

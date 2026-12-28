@@ -17,6 +17,7 @@ import {delimiter, join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import type {PrepareConfig} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {fakeCommand, stubPath} from '../test/fake-command.ts';
 import {type PreparePaths, runPrepare} from './prepare.ts';
 import {removeTree} from './remove-tree.ts';
 import {CommandRunner} from './run-command.ts';
@@ -93,7 +94,7 @@ async function prepare(config: Partial<PrepareConfig> = {}): Promise<number> {
   vi.stubEnv('SOFA_PREPARE_TOKEN', 'prepare-token');
   vi.stubEnv(
     'SOFA_PREPARE_CONFIG',
-    JSON.stringify({repos: [repo()], setupCommand: null, ...config}),
+    JSON.stringify({repos: [repo()], setupCommand: null, devTools: [], ...config}),
   );
   return runPrepare(paths, runner);
 }
@@ -222,6 +223,41 @@ describe('the setup command', () => {
 
     expect(await prepare({setupCommand: 'touch out'})).toBe(1);
     expect(existsSync(join(paths.volume, 'repos/app/out'))).toBe(false);
+  });
+});
+
+describe('the dev tools', () => {
+  let miseCalls: () => string[][];
+
+  beforeEach(() => {
+    const bin = join(directory, 'bin');
+    mkdirSync(bin);
+    stubPath(bin);
+    // Adds each tool to the config, like the real one, except for the unknown one
+    const script = `[ "$5" != unknown ] || { echo "$5 not found"; exit 1; }
+      [ "$5" != slow ] || { touch '${directory}/started'; exec sleep 20; }
+      mkdir -p "$(dirname "$3")" && echo "$5" >>"$3"`;
+    miseCalls = fakeCommand(bin, 'mise', script);
+  });
+
+  it('are installed after the setup command, without the config of mise', async () => {
+    const setupCommand = 'command -v mise >out; [ ! -e ~/.config/mise ]';
+
+    expect(await prepare({setupCommand, devTools: ['fzf', 'unknown', 'bat']})).toBe(0);
+
+    expect(miseCalls().map(args => args.at(-1))).toEqual(['fzf', 'unknown', 'bat']);
+    expect(read('home/.config/mise/conf.d/10-sofa.toml')).toBeNull();
+    expect(read('home/.local/state/sofa/dev-tools.log')).toContain('unknown not found');
+  });
+
+  it('do not keep the prepare from stopping, which then fails', async () => {
+    const exitCode = prepare({devTools: ['slow', 'fzf']});
+    await expect.poll(() => existsSync(join(directory, 'started')), {timeout: 10_000}).toBe(true);
+
+    runner.stop('SIGTERM');
+
+    expect(await exitCode).toBe(1);
+    expect(miseCalls()).toHaveLength(1);
   });
 });
 

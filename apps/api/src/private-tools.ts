@@ -43,6 +43,8 @@ export interface PrivateToolResult extends CallToolResult {
 export interface PrivateToolContext {
   workspaceId: string;
   workspaceName: string;
+  /** The ID of the workspace's user, or null if it has none. */
+  userId: string | null;
   projectId: string;
   projectName: string;
   kind: WorkspaceKind;

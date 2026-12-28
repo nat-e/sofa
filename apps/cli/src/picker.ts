@@ -30,7 +30,7 @@ export async function pickAnyWorkspace(apiUrl: string, terminal: Terminal): Prom
  *
  * @throws {CliError} If they cannot pick one here.
  */
-export async function pickWorkspace(
+async function pickWorkspace(
   workspaces: readonly Workspace[],
   terminal: Terminal,
 ): Promise<string | null> {

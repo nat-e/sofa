@@ -3,14 +3,20 @@ import {once} from 'node:events';
 import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {type BootConfig, BootConfigSchema, isAutonomousKind} from '@sofa/contract';
+import {
+  type BootConfig,
+  BootConfigSchema,
+  isAutonomousKind,
+  UserSettingsSchema,
+} from '@sofa/contract';
 import {sendReady} from '../agent-connection.ts';
-import {setUpWorkspace} from '../boot.ts';
+import {POD_PATHS, setUpWorkspace} from '../boot.ts';
 import {Job} from '../job.ts';
 import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {stopTmux} from '../shutdown.ts';
 import {type SshServer, startSshServer} from '../ssh-server.ts';
+import {installDevTools} from '../user-settings.ts';
 
 const AGENT_START_TIMEOUT_MS = 10_000;
 
@@ -25,7 +31,12 @@ function exitAfter(name: string, reason: unknown): void {
   process.exit(1);
 }
 
+const {env} = process;
 const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
+const settings = UserSettingsSchema.parse(JSON.parse(env.SOFA_USER_SETTINGS ?? '{}'));
+// Before any process starts. Not for secrecy: it keeps long texts out of logs that print the environment
+delete env.SOFA_BOOT_CONFIG;
+delete env.SOFA_USER_SETTINGS;
 
 // Left by a container that stopped, if the folder outlives it
 rmSync(SOCKET_PATH, {force: true});
@@ -71,10 +82,8 @@ while (!existsSync(SOCKET_PATH)) {
   await sleep(20);
 }
 
-// Not for secrecy: it keeps the token and the long config out of logs that print the environment
-const {env} = process;
+// `sofa-agent` has it. Not for secrecy either
 delete env.SOFA_WORKSPACE_TOKEN;
-delete env.SOFA_BOOT_CONFIG;
 const mcpUrl = env.SOFA_MCP_ENABLED === '1' ? readFileSync(MCP_URL_PATH, 'utf8') : null;
 
 if (isAutonomousKind(config.kind)) {
@@ -86,7 +95,7 @@ if (isAutonomousKind(config.kind)) {
 /** Runs a scheduled job or a triage, and then ends this process: with an error if its result is not known. */
 async function runJob(jobConfig: BootConfig): Promise<void> {
   const job = new Job(jobConfig, {
-    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
+    settings,
     mcpUrl,
     projectName: env.SOFA_PROJECT_NAME,
   });
@@ -105,14 +114,17 @@ async function runJob(jobConfig: BootConfig): Promise<void> {
 /** Sets up a workspace for the user, which runs until Kubernetes stops the pod. */
 async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   let sshServer: SshServer | undefined;
+  let installation: Promise<void> | undefined;
+  const stopping = new AbortController();
   await setUpWorkspace(workspaceConfig, {
-    chezmoiRepo: env.SOFA_CHEZMOI_REPO,
+    settings,
     mcpUrl,
     socketPath: SOCKET_PATH,
   });
   // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
   shutDownOnSignal(async () => {
-    await stopTmux();
+    stopping.abort();
+    await Promise.all([stopTmux(), installation]);
     await sshServer?.stop();
   });
 
@@ -127,4 +139,10 @@ async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   }
   await sendReady(SOCKET_PATH, {sshHostPublicKey: sshServer?.hostPublicKey});
   console.info('Workspace ready');
+  // Last, as it can take minutes
+  installation = installDevTools(settings.devTools ?? [], {
+    home: POD_PATHS.home,
+    signal: stopping.signal,
+  });
+  await installation;
 }

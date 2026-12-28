@@ -34,6 +34,7 @@ import {
 } from './prepare-store.ts';
 import {findProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {describeAutonomousKind, WorkspaceRefusalError} from './refusal.ts';
+import {findSettings, listDevTools} from './user-store.ts';
 import {
   BootConfigTooLargeError,
   buildPod,
@@ -100,7 +101,7 @@ const START_OPTIONS = {
   expireInSeconds: 60,
 };
 
-/** An error thrown when the pod of a running workspace cannot be reached now, or Sofa is restarting. */
+/** An error thrown when the pod of a running workspace cannot be reached now. */
 export class WorkspaceUnreachableError extends Error {
   override readonly name = 'WorkspaceUnreachableError';
 }
@@ -260,15 +261,18 @@ export class WorkspaceManager {
   }
 
   /**
-   * Opens the desk of a project: creates it if there is none, or wakes it if it sleeps. Returns it and
-   * whether this call created it, or null if there is no project with this name. A desk that failed stays
-   * so, as only the user can tell whether to retry or remove it.
+   * Opens the desk of a project: creates it for this user if there is none, or wakes it if it sleeps.
+   * Returns it and whether this call created it, or null if there is no project with this name. A desk
+   * that failed stays so, as only the user can tell whether to retry or remove it.
    *
    * @throws {WorkspaceRefusalError} If the desk must start while the project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async openDesk(projectName: string): Promise<{workspace: Workspace; isCreated: boolean} | null> {
-    const desk = await openDesk(this.database, projectName);
+  async openDesk(
+    projectName: string,
+    userId: string | null,
+  ): Promise<{workspace: Workspace; isCreated: boolean} | null> {
+    const desk = await openDesk(this.database, projectName, userId);
     if (desk) {
       await this.continueWaking(desk.workspace.state);
     }
@@ -276,14 +280,14 @@ export class WorkspaceManager {
   }
 
   /**
-   * Approves a proposed workspace, which then starts when there is a slot for it. Returns it, or null if
-   * there is none with this ID or name.
+   * Approves a proposed workspace for this user, which then starts when there is a slot for it. Returns
+   * it, or null if there is none with this ID or name.
    *
    * @throws {WorkspaceRefusalError} If it is not proposed, or its project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async approve(idOrName: string): Promise<Workspace | null> {
-    const workspace = await approveWorkspace(this.database, idOrName);
+  async approve(idOrName: string, userId: string | null): Promise<Workspace | null> {
+    const workspace = await approveWorkspace(this.database, idOrName, userId);
     if (workspace) {
       await this.requestSchedule();
     }
@@ -598,13 +602,14 @@ export class WorkspaceManager {
     if (!project) {
       return;
     }
-    const {workspace, previewToken, preparedRunId} = starting;
+    const {workspace, userId, previewToken, preparedRunId} = starting;
+    const settings = userId === null ? undefined : await findSettings(this.database, userId);
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {
       return;
     }
-    const start = {version: version.version, token, previewToken, preparedRunId};
+    const start = {version: version.version, token, previewToken, preparedRunId, settings};
     const pod = buildPod(workspace, project, start, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, project, this.runtime));
     try {
@@ -671,7 +676,12 @@ export class WorkspaceManager {
     }
 
     const {project} = input;
-    const start = {runId, token, preparedRunId: fresh ? null : input.preparedRunId};
+    const start = {
+      runId,
+      token,
+      preparedRunId: fresh ? null : input.preparedRunId,
+      devTools: await listDevTools(this.database),
+    };
     const pod = buildPreparePod(project, start, this.runtime);
     await this.cluster.createPvc(buildPreparePvc(project, runId, this.runtime));
     try {

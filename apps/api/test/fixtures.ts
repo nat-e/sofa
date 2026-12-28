@@ -64,6 +64,7 @@ export const WORKSPACE: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000002',
   name: 'fix-login',
   project: 'watch_club',
+  user: null,
   kind: 'task',
   state: 'starting',
   agentState: 'idle',
@@ -92,7 +93,7 @@ export const PREVIEW_TOKEN = '0123456789abcdef'.repeat(2);
 export const PUBLIC_KEY =
   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINs1VFMmgvYgvUDb6osGiAqJiMd5BcVPuI6WHpHMDhW+';
 
-/** The settings of a cluster like klabs, without dotfiles. */
+/** The settings of a cluster like klabs. */
 export const RUNTIME: WorkspaceRuntime = {
   image: 'ghcr.io/nat-e/sofa-workspace:sha-1234567',
   storageClass: 'sofa-workspace',

@@ -82,6 +82,13 @@ export {
   type ScrollDirection,
 } from './phone-tools.ts';
 export {
+  MAX_COMMAND_ERROR_LENGTH,
+  type PodCommand,
+  type PodCommandResult,
+  PodCommandResultSchema,
+  PodCommandSchema,
+} from './pod-command.ts';
+export {
   type PrepareConfig,
   PrepareConfigSchema,
   type PrepareProjectRequest,
@@ -152,19 +159,16 @@ export {
   parseScheduleYaml,
 } from './schedule-yaml.ts';
 export {
-  MAX_COMMAND_ERROR_LENGTH,
-  type PodCommand,
-  type PodCommandResult,
-  PodCommandResultSchema,
-  PodCommandSchema,
-  type SendSourceCommandResult,
-  SendSourceCommandResultSchema,
-  type SyncCommandResult,
-  SyncCommandResultSchema,
-  type TabReloads,
-  type WorkspaceSyncResponse,
-  WorkspaceSyncResponseSchema,
-} from './sync.ts';
+  formatSettingsYaml,
+  parseSettingsYaml,
+  ReplaceUserSettingsRequestSchema,
+  renderSettingsTemplate,
+  type User,
+  type UserSettings,
+  type UserSettingsResponse,
+  UserSettingsResponseSchema,
+  UserSettingsSchema,
+} from './settings.ts';
 export {
   type AgentState,
   AgentStateSchema,
@@ -214,7 +218,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.5.0';
+export const MIN_CLI_VERSION = '0.6.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

@@ -465,7 +465,12 @@ describe('formatTriagePrompt', () => {
     const pod = buildPod(
       {...WORKSPACE, kind: 'triage', prompt},
       {...PROJECT, readToolsUrl: 'https://metorial.example/connect/magic/read'},
-      {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null},
+      {
+        version: 2,
+        token: 'token',
+        previewToken: PREVIEW_TOKEN,
+        preparedRunId: null,
+      },
       {...RUNTIME, outpostEnabled: true},
     );
     expect(pod.kind).toBe('Pod');
@@ -479,6 +484,7 @@ describe('workspace_propose', () => {
     return {
       workspaceId,
       workspaceName: 'proposer',
+      userId: null,
       projectId,
       projectName: 'life',
       kind,

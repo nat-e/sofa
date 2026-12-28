@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
-# workspace clones it and becomes ready, with a repo, Pi and the project's commands in tmux, that Pi
+# workspace clones it and becomes ready, with a repo, Pi and the project's commands in tmux, that the
+# settings of its user work in Git, zsh, tmux and Pi, with and without a network, that Pi
 # gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
 # that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
 # tools and the Metorial skills of the project, knows that it is at a desk and reports what it said,
-# that a sync applies new dotfiles, and that it stops cleanly and starts again with its files and
-# chat. Also checks that a scheduled job runs once with these skills, reports its result and leaves
+# and that it stops cleanly and starts again with its files, its chat and new settings. Also checks that a scheduled job runs once with these skills, reports its result and leaves
 # its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
@@ -21,12 +21,16 @@ cleanup() {
     docker exec "$name" tmux capture-pane -p -t main:pi || true
     docker logs "$name-api" || true
     docker logs "$name-job" || true
+    docker logs "$name-offline" || true
   fi
-  docker rm --force "$name" "$name-api" "$name-client" "$name-job" >/dev/null 2>&1 || true
-  docker volume rm "$name" "$name-client" "$name-copy" "$name-job" >/dev/null || true
+  docker rm --force "$name" "$name-api" "$name-client" "$name-job" "$name-offline" \
+    >/dev/null 2>&1 || true
+  docker volume rm "$name" "$name-client" "$name-copy" "$name-job" "$name-offline" >/dev/null || true
   docker network rm "$name" >/dev/null || true
 }
 trap cleanup EXIT
+# Most checks say nothing when they fail
+trap 'echo "Line $LINENO failed. Last output: ${output:-}" >&2' ERR
 
 # Fails unless the command succeeds within 60 seconds
 eventually() {
@@ -58,6 +62,17 @@ model_got_skill() {
   [[ $requests == *'<metorial_skills>'*'<id>acme/smoke-skill</id>'* &&
     $requests == *'"name":"read_metorial_skill"'* ]]
 }
+# Prints the output of a command that is typed in a new tab, in a folder of the container
+type_in_tab() {
+  local container=$1 folder=$2 command=$3
+  docker exec "$container" tmux new-window -d -t main: -n shell -c "$folder"
+  docker exec "$container" tmux send-keys -t main:shell \
+    "{ $command; } >/tmp/tab-output 2>&1; touch /tmp/tab-done" Enter
+  eventually docker exec "$container" test -e /tmp/tab-done
+  docker exec "$container" cat /tmp/tab-output
+  docker exec "$container" rm /tmp/tab-output /tmp/tab-done
+  docker exec "$container" tmux kill-window -t main:shell
+}
 pane_shell_is() {
   [[ $(in_workspace tmux display-message -p -t main:shell '#{pane_current_command}') == "$1" ]]
 }
@@ -81,7 +96,6 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
   let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
   const {setTimeout: sleep} = require("node:timers/promises");
-  let command;
   let etag = "first";
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
@@ -113,16 +127,9 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     if (request.url === "/internal/messages/first/ack") {
       messages = [];
     }
-    // Makes the workspace sync, like the CLI
-    if (request.url === "/sync") {
-      command = {id: crypto.randomUUID(), type: "sync"};
-    }
     if (request.url === "/internal/commands") {
-      for (let wait = 0; !command && wait < 20; wait++) {
-        await sleep(100);
-      }
-      response.writeHead(command ? 200 : 204).end(command && JSON.stringify(command));
-      command = undefined;
+      await sleep(2000);
+      response.writeHead(204).end();
       return;
     }
     // The MCP server with the tools and the skills of the project
@@ -188,12 +195,7 @@ run_like_pod --volume "$name-copy:/workspace" --entrypoint node "$image" \
   /opt/sofa/init-workspace.js --mode prepare "${init_folders[@]}"
 docker run --rm --volume "$name-copy:/workspace" --entrypoint bash "$image" -c '
   mkdir -p /workspace/home/.pi/agent && cd /workspace/home/.pi/agent
-  echo "$1" >models.json
-  echo "{\"defaultProvider\": \"fake\", \"defaultModel\": \"fake\"}" >settings.json
-  git init --quiet --initial-branch=main /workspace/dotfiles && cd /workspace/dotfiles
-  echo "set-option -g @dotfiles first" >dot_tmux.conf
-  echo "exit 1" >run_once_script.sh
-  git add . && git commit --quiet --message=first' \
+  echo "$1" >models.json' \
   bash "$models"
 
 # Prepares a copy with a file that Git does not know, and a folder that nobody can write to
@@ -203,6 +205,7 @@ prepare_config='{
     "url": "https://github.com/octocat/Hello-World.git",
     "defaultBranch": "master"
   }],
+  "devTools": ["sofa-unknown-tool", "fzf", "npm:semver"],
   "setupCommand": "set -e; mkdir -p built/mod; echo \"token: [$SOFA_PREPARE_TOKEN]\" >built/out; echo changed >README; touch built/mod/file; chmod 555 built/mod; printf \"url=https://github.com/octocat/private.git\\n\\n\" | git credential fill | grep --quiet ^password=ghs_fake$"
 }'
 run_like_pod --volume "$name-copy:/workspace" --env HOME=/workspace/home \
@@ -210,6 +213,12 @@ run_like_pod --volume "$name-copy:/workspace" --env HOME=/workspace/home \
   --env SOFA_PREPARE_TOKEN=prepare-token --env "SOFA_PREPARE_CONFIG=$prepare_config" \
   --entrypoint tini "$image" -- node /opt/sofa/prepare.js
 reported 'git-credential Bearer prepare-token {"host":"github.com","path":"octocat/private.git"}'
+# It has the dev tools, except for the one that does not exist, but no config with them
+run_like_pod --volume "$name-copy:/workspace" --entrypoint bash "$image" -ec '
+  cd /workspace/home
+  [[ -d .local/share/mise/installs/fzf && -d .local/share/mise/installs/npm-semver ]]
+  [[ ! -e .config/mise/conf.d/10-sofa.toml ]]
+  grep --quiet sofa-unknown-tool .local/state/sofa/dev-tools.log'
 
 # A second time changes nothing, as the workspace then has its files
 for _ in 1 2; do
@@ -230,14 +239,26 @@ boot_config='{
   "instructions": "Be brief.",
   "prompt": "Say \"hi\"; $(touch /tmp/pwned)"
 }'
-docker run --detach --name "$name" --network "$name" \
-  --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
-  --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
-  --env SOFA_CHEZMOI_REPO=file:///workspace/dotfiles --env SOFA_MCP_ENABLED=1 \
-  --env SOFA_WORKSPACE_NAME=smoke-test --env SOFA_WORKSPACE_KIND=desk \
-  --env SOFA_PROJECT_NAME=smoke-project --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
-  --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
-  --env "SOFA_BOOT_CONFIG=$boot_config" "$image" >/dev/null
+# Creates the container of the workspace, with these settings of its user, or without a user
+start_workspace() {
+  docker run --detach --name "$name" --network "$name" \
+    --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
+    --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
+    --env SOFA_MCP_ENABLED=1 \
+    --env SOFA_WORKSPACE_NAME=smoke-test --env SOFA_WORKSPACE_KIND=desk \
+    --env SOFA_PROJECT_NAME=smoke-project --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
+    --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
+    --env "SOFA_BOOT_CONFIG=$boot_config" ${1:+--env "SOFA_USER_SETTINGS=$1"} "$image" >/dev/null
+}
+pi_settings='{"defaultProvider": "fake", "defaultModel": "fake"}'
+settings='{
+  "git": {"name": "Ada \"$(touch /tmp/pwned)\" `id` $(SOFA_WORKSPACE_TOKEN)", "email": "ada@example.com"},
+  "devTools": ["sofa-unknown-tool", "fzf", "npm:semver"],
+  "shell": "\n# $(touch /tmp/pwned) `touch /tmp/pwned`\nexport ADA=\"it works\" \\\n  GRACE=1\n\n",
+  "tmux": "set -g @ada \"$(touch /tmp/pwned) `id`\"\nset -g history-limit 1234",
+  "agents": {"pi": {"settings": '"$pi_settings"'}}
+}'
+start_workspace "$settings"
 
 eventually reported 'POST /internal/report Bearer secret-token {"ready":true,"agentState":"idle"'
 # The host keys the control plane got, one for each start
@@ -273,17 +294,70 @@ model_got_message() {
 }
 eventually model_got_message
 if in_workspace test -e /tmp/pwned; then
-  echo "A shell ran the prompt" >&2
+  echo "A shell ran the prompt or the settings" >&2
   exit 1
 fi
 
-# Pi has the packages of the image, next to the settings it had. All of them load: each has a command or
+# The settings of the user are in files, exactly as they wrote them, and not in the environment
+in_workspace node --eval '
+  const {deepEqual} = require("node:assert/strict");
+  const {readFileSync} = require("node:fs");
+  const {shell, tmux} = JSON.parse(process.argv[1]);
+  const read = name => readFileSync(`/workspace/home/.config/sofa/${name}`, "utf8");
+  deepEqual([read("zshrc"), read("tmux.conf")], [shell, tmux]);' "$settings"
+[[ $(in_workspace git config user.name) == 'Ada "$(touch /tmp/pwned)" `id` $(SOFA_WORKSPACE_TOKEN)' ]]
+[[ $(in_workspace git config user.email) == ada@example.com ]]
+tmux_option_is() {
+  [[ $(in_workspace tmux show-options -gv "$1") == "$2" ]]
+}
+tmux_option_is @ada '$(touch /tmp/pwned) `id`'
+tmux_option_is history-limit 1234
+tmux_option_is mouse on
+tmux_option_is remain-on-exit on
+environments=$(in_workspace bash -ec '
+  agent=$(pgrep --full sofa-agent.js)
+  pi=$(tmux display-message -p -t main:pi "#{pane_pid}")
+  cat "/proc/$agent/environ" "/proc/$pi/environ" | tr "\0" "\n"')
+[[ $environments == *SOFA_PRIMARY_TAB=1* ]]
+[[ $environments != *SOFA_USER_SETTINGS* && $environments != *SOFA_BOOT_CONFIG* ]]
+
+# A new tab has the shell of the user and the dev tools that exist, also in a repo whose mise.toml
+# nobody trusts, which runs nothing
+dev_tools_are() {
+  [[ $(in_workspace sed -n 's/^"*\([a-z:]*\)"* = .*/\1/p' \
+    /workspace/home/.config/mise/conf.d/10-sofa.toml | xargs) == "$1" ]]
+}
+eventually dev_tools_are 'fzf npm:semver'
+in_workspace grep --quiet sofa-unknown-tool /workspace/home/.local/state/sofa/dev-tools.log
+in_workspace mkdir /tmp/stranger
+in_workspace bash -c 'printf "%s\n" "$1" >/tmp/stranger/mise.toml' bash '
+[env]
+STRANGER = "{{ exec(command=\"touch /tmp/pwned\") }}"
+[hooks]
+enter = "touch /tmp/pwned"
+[tools]
+gh = "2.0.0"'
+output=$(type_in_tab "$name" /tmp/stranger \
+  'echo "$ADA:$GRACE"; fzf --version; semver 1.2.3; gh --version; whence gh; echo "[$STRANGER]"')
+[[ $output == 'it works:1'*[0-9].[0-9]*'1.2.3'*'gh version '*/usr/local/bin/gh*'[]' ]]
+if in_workspace test -e /tmp/pwned; then
+  echo "A tab ran the mise.toml of a stranger" >&2
+  exit 1
+fi
+if in_workspace bash -lc 'command -v fzf'; then
+  echo "The commands of Pi must not have the dev tools" >&2
+  exit 1
+fi
+
+# Pi has the packages of the image, next to the settings of the user and the default ones. All of them load: each has a command or
 # a skill, and Pi says which extensions fail
 in_workspace node --eval '
   const {deepEqual} = require("node:assert/strict");
   const {packages} = require("/opt/pi/packages.json");
   const settings = require("/workspace/home/.pi/agent/settings.json");
-  deepEqual([settings.packages, settings.defaultProvider], [packages, "fake"]);'
+  const {defaultThinkingLevel, defaultProvider, defaultModel} = settings;
+  deepEqual([defaultThinkingLevel, defaultProvider, defaultModel], ["high", "fake", "fake"]);
+  deepEqual(settings.packages, packages);'
 [[ $(in_workspace pi --version) == $(in_workspace node --print 'require("/opt/pi/pi.json").piVersion') ]]
 in_workspace bash -c '
   coproc pi { exec pi --mode rpc --no-session 2>/tmp/pi-errors; }
@@ -312,7 +386,6 @@ mcp_config() {
 mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
 [[ $mcp_servers == *sofa* && $mcp_servers == *smoke_tool* ]]
 reported 'POST /internal/mcp Bearer secret-token {"'
-tools=$(mcp_config)
 # Its extension has the skills, from the same server
 eventually model_got_skill 'Say \"hi\"'
 
@@ -325,28 +398,6 @@ auth_has first
 [[ $(in_workspace stat -c %a "$auth") == 600 ]]
 docker exec "$name-api" node --eval 'fetch("http://localhost:8082/login")'
 eventually auth_has second
-
-# A sync applies the latest dotfiles, and makes tmux and Pi load them, but keeps the packages of Pi
-tmux_option_is() {
-  [[ $(in_workspace tmux show-options -gv @dotfiles) == "$1" ]]
-}
-pi_settings() {
-  in_workspace sha256sum /workspace/home/.pi/agent/settings.json /workspace/home/.pi/agent/subagents.json
-}
-tmux_option_is first
-settings=$(pi_settings)
-in_workspace bash -c 'cd /workspace/dotfiles && echo "set-option -g @dotfiles second" >dot_tmux.conf &&
-  echo "[{{ env \"SOFA_WORKSPACE_TOKEN\" }}{{ env \"SOFA_BOOT_CONFIG\" }}]" >dot_secrets.tmpl &&
-  git add . && git commit --quiet --message=second'
-docker exec "$name-api" node --eval 'fetch("http://localhost:8082/sync")'
-eventually reported '/result Bearer secret-token {"ok":true,"chezmoi":"applied","tmux":"reloaded","tmuxError":null,"piTabs":{"reloaded":1,"deferred":0,"timedOut":0}}'
-tmux_option_is second
-# The dotfiles cannot read the token of sofa-agent
-[[ $(in_workspace cat /workspace/home/.secrets) == '[]' ]]
-eventually pane_contains pi "Reloaded"
-[[ $(pi_settings) == "$settings" && $(mcp_config) == "$tools" ]]
-[[ $(in_workspace readlink /workspace/home/.pi/agent/npm) == /opt/pi/npm ]]
-[[ $(in_workspace readlink /workspace/home/.pi/agent/extensions/sofa-bridge.js) == /opt/sofa/pi-bridge/index.js ]]
 
 # Connects like the gateway does, with a key and the host key that the pod reported
 connect() {
@@ -381,7 +432,7 @@ if in_workspace bash -c 'ls /etc/ssh/ssh_host_*' 2>/dev/null; then
   exit 1
 fi
 
-for command in chezmoi curl fd gh git mise node npm pi psql python3 rg ssh tmux zsh; do
+for command in curl fd gh git mise node npm pi psql python3 rg ssh tmux zsh; do
   in_workspace bash -lc "command -v $command" >/dev/null
 done
 
@@ -412,11 +463,23 @@ in_workspace touch /workspace/repos/hello/uncommitted
 # Like Kubernetes when the workspace falls asleep: everything ends by itself, well before the limit
 docker stop --time 30 "$name" >/dev/null
 [[ $(docker inspect --format '{{.State.ExitCode}}' "$name") == 0 ]]
-docker start "$name" >/dev/null
-ready_count() {
-  [[ $(docker logs "$name" 2>&1 | grep --count '^Workspace ready$') == 2 ]]
+# It then starts with the new settings of the user, even if tmux cannot read them. What they took out is
+# gone
+docker rm "$name" >/dev/null
+start_workspace '{
+  "devTools": ["npm:semver"],
+  "tmux": "set -g @ada \"unclosed",
+  "agents": {"pi": {"settings": '"$pi_settings"'}}
+}'
+is_ready() {
+  docker logs "$1" 2>&1 | grep '^Workspace ready$'
 }
-eventually ready_count
+eventually is_ready "$name"
+[[ $(in_workspace ls /workspace/home/.config/sofa) == tmux.conf ]]
+[[ $(in_workspace git config user.email) == sofa@k-labs.io ]]
+eventually dev_tools_are npm:semver
+output=$(type_in_tab "$name" /workspace/home 'echo "[$ADA]"; semver 1.2.3; command -v fzf || echo "gone, $PATH"')
+[[ $output == '[]'*'1.2.3'*'gone, '* && $output != *shims* ]]
 in_workspace test -e /workspace/repos/hello/uncommitted
 # Pi continues its last session
 eventually pane_contains pi "Hello from the model"
@@ -435,7 +498,34 @@ eventually in_workspace pgrep --full sshd_config
 in_workspace pkill --full sshd_config
 [[ $(docker wait "$name") == 1 ]]
 
-# A scheduled job, on another clone of the copy, whose home has the settings of the fake model
+# Without a network, a workspace on another clone of the copy has the dev tools that this one has. Without
+# settings, it has Sofa's defaults, and zsh shows its prompt instead of questions
+docker volume create "$name-offline" >/dev/null
+run_like_pod --volume "$name-offline:/workspace" --volume "$name-copy:/prepared:ro" --entrypoint node \
+  "$image" /opt/sofa/init-workspace.js --mode workspace --prepared /prepared "${init_folders[@]}"
+start_offline() {
+  docker rm --force "$name-offline" >/dev/null 2>&1 || true
+  docker run --detach --name "$name-offline" --network none --user 1000:1000 --cap-drop ALL \
+    --security-opt no-new-privileges --volume "$name-offline:/workspace" --env HOME=/workspace/home \
+    --env SOFA_API_INTERNAL_URL=http://localhost:8082 --env SOFA_WORKSPACE_TOKEN=offline-token \
+    --env 'SOFA_BOOT_CONFIG={"repos": [], "setupCommand": null, "devCommand": null,
+      "instructions": null, "prompt": null}' "$@" "$image" >/dev/null
+  eventually is_ready "$name-offline"
+}
+start_offline
+docker exec "$name-offline" tmux new-window -d -t main: -n first -c /workspace/home
+shows_prompt() {
+  [[ $(docker exec "$name-offline" tmux capture-pane -p -t main:first | xargs) == '~ %' ]]
+}
+eventually shows_prompt
+[[ $(docker exec "$name-offline" git config user.name) == Sofa ]]
+[[ $(docker exec "$name-offline" tmux show-options -gv mouse) == on ]]
+[[ $(docker exec "$name-offline" ls -A /workspace/home/.config/sofa) == '' ]]
+start_offline --env 'SOFA_USER_SETTINGS={"devTools": ["fzf"]}'
+eventually docker exec "$name-offline" grep fzf /workspace/home/.config/mise/conf.d/10-sofa.toml
+[[ $(type_in_tab "$name-offline" /workspace/home 'fzf --version') =~ ^[0-9]+\.[0-9]+ ]]
+
+# A scheduled job, on another clone of the copy
 docker volume create "$name-job" >/dev/null
 run_like_pod --volume "$name-job:/workspace" --volume "$name-copy:/prepared:ro" --entrypoint node \
   "$image" /opt/sofa/init-workspace.js --mode workspace --prepared /prepared "${init_folders[@]}"
@@ -460,7 +550,8 @@ run_job() {
     --security-opt no-new-privileges --volume "$name-job:/workspace" --env HOME=/workspace/home \
     --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 --env SOFA_MCP_ENABLED=1 \
     --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=job-token \
-    --env "SOFA_BOOT_CONFIG=$config" "$@" "$image" 2>&1
+    --env "SOFA_BOOT_CONFIG=$config" \
+    --env 'SOFA_USER_SETTINGS={"agents": {"pi": {"settings": '"$pi_settings"'}}}' "$@" "$image" 2>&1
 }
 output=$(run_job 'echo \"set up in $PWD, token: [$SOFA_WORKSPACE_TOKEN]\"')
 [[ $output == *'set up in /workspace/repos/hello, token: []'* ]]

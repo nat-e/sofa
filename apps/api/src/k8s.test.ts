@@ -32,7 +32,12 @@ interface RecordedRequest {
 const POD = buildPod(
   WORKSPACE,
   PROJECT,
-  {version: 2, token: 'secret-token', previewToken: PREVIEW_TOKEN, preparedRunId: null},
+  {
+    version: 2,
+    token: 'secret-token',
+    previewToken: PREVIEW_TOKEN,
+    preparedRunId: null,
+  },
   RUNTIME,
 );
 const PVC = buildPvc(WORKSPACE, PROJECT, RUNTIME);
@@ -131,7 +136,7 @@ it('creates and deletes the volume and the pod in the namespace', async () => {
 it('creates and deletes the volume and the pod of a prepare', async () => {
   const cluster = await connect();
   const pvc = buildPreparePvc(PROJECT, RUN_ID, RUNTIME);
-  const start = {runId: RUN_ID, token: 'secret-token', preparedRunId: null};
+  const start = {runId: RUN_ID, token: 'secret-token', preparedRunId: null, devTools: []};
   const pod = buildPreparePod(PROJECT, start, RUNTIME);
 
   await cluster.createPvc(pvc);

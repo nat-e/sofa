@@ -46,7 +46,6 @@ beforeEach(async () => {
     SOFA_GITHUB_INSTALLATION_ID: '2',
     SOFA_GITHUB_OWNER: 'Nat-E',
     SOFA_GITHUB_APP_PRIVATE_KEY: PEM,
-    SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles.git',
   });
   internalApp = createInternalApp({
     database,
@@ -258,34 +257,6 @@ describe('the scope', () => {
   ])('refuses %s/%s with %i', async (host, path, status) => {
     expect((await requestCredential({host, path})).status).toBe(status);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('only reads the files of the dotfiles, even without repos', async () => {
-    const life = await startWorkspace('life');
-    const request = {host: 'github.com', path: 'nat-e/dotfiles.git'};
-
-    for (const bearer of [token, life]) {
-      expect((await requestCredential(request, internalApp, bearer)).status).toBe(200);
-      expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
-        repositories: ['dotfiles'],
-        permissions: {contents: 'read', metadata: 'read'},
-      });
-    }
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('gives a project that lists the dotfiles its own rights on them', async () => {
-    const dotfiles = {
-      name: 'dotfiles',
-      url: 'https://github.com/nat-e/dotfiles.git',
-      defaultBranch: 'main',
-      access: 'write',
-    } as const;
-    await replaceProject(database, {...MIXED, repos: [...MIXED.repos, dotfiles]});
-
-    await requestCredential({host: 'github.com', path: 'nat-e/dotfiles.git'});
-
-    expect(requestedScope()).toEqual([['dotfiles'], 'write']);
   });
 
   it('refuses a project without repos', async () => {

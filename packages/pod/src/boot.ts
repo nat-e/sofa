@@ -1,14 +1,15 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
-import type {BootConfig} from '@sofa/contract';
+import type {BootConfig, UserSettings} from '@sofa/contract';
 import {ensureProviderTokens} from './agent-connection.ts';
-import {bootDotfiles} from './dotfiles.ts';
 import {FROM_PREPARED_MARKER, STARTED_MARKER} from './markers.ts';
 import {INSTRUCTIONS_PATH} from './pi-bridge.ts';
+import {setUpPi} from './pi-setup.ts';
 import {INITIAL_PROMPT_VARIABLE, PRIMARY_TAB_VARIABLE} from './protocol.ts';
 import {checkOutLatest, isCheckedOut} from './repos.ts';
 import {type CommandLauncher, CommandRunner} from './run-command.ts';
+import {writeUserSettings} from './user-settings.ts';
 
 type BootRepo = BootConfig['repos'][number];
 
@@ -43,8 +44,8 @@ export const POD_PATHS: WorkspacePaths = {
 };
 
 interface SetUpOptions {
-  /** The dotfiles repo to apply. */
-  chezmoiRepo?: string;
+  /** The settings of the workspace's user. None by default. */
+  settings?: UserSettings;
   /** The URL of the MCP server with the project's tools, if it has any. */
   mcpUrl?: string | null;
   paths?: WorkspacePaths;
@@ -53,16 +54,17 @@ interface SetUpOptions {
 }
 
 /**
- * Checks out the repos, applies the dotfiles, and starts Pi and the project's commands in tmux. Keeps
- * the changes of an earlier start. No text of the config is ever part of a shell script.
+ * Checks out the repos, writes the user's settings, sets up Pi, and starts it and the project's commands
+ * in tmux. Keeps the changes of an earlier start. No text of the config or the settings is ever part of a
+ * shell script.
  *
  * @throws {Error} If a repo cannot be checked out, or tmux does not start.
  */
 export async function setUpWorkspace(
   config: BootConfig,
-  {chezmoiRepo, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
+  {settings, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
 ): Promise<void> {
-  await writeWorkspace(config, new CommandRunner(), {chezmoiRepo, mcpUrl, paths, socketPath});
+  await writeWorkspace(config, new CommandRunner(), {settings, mcpUrl, paths, socketPath});
 
   // Only exists after the first start. Pi then already has the prompt, in its last session
   const startedMarker = join(paths.volume, STARTED_MARKER);
@@ -72,22 +74,23 @@ export async function setUpWorkspace(
 }
 
 /**
- * Checks out the repos, applies the dotfiles, writes the project's instructions and waits for the
- * provider tokens: all that Pi needs before it starts.
+ * Checks out the repos, writes the user's settings, sets up Pi, writes the project's instructions and
+ * waits for the provider tokens: all that Pi needs before it starts.
  *
  * @throws {CommandError} If a repo cannot be checked out.
  */
 export async function writeWorkspace(
   {repos, instructions}: BootConfig,
   runner: CommandLauncher,
-  {chezmoiRepo, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
+  {settings = {}, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
 ): Promise<void> {
   await checkOutRepos(repos, paths, runner);
-  await bootDotfiles({
+  await writeUserSettings(settings, paths.home);
+  setUpPi({
     home: paths.home,
-    repoUrl: chezmoiRepo,
     bakedPiPath: paths.bakedPi,
     mcpUrl,
+    settings: settings.agents?.pi?.settings,
   });
   if (instructions !== null) {
     writeFileSync(paths.instructions, instructions);
@@ -156,8 +159,6 @@ function startTmux(config: BootConfig, paths: WorkspacePaths): void {
   const devPath = writeText('sofa-dev.sh', devCommand);
 
   const commands = [
-    ['start-server'],
-    ['set-option', '-g', 'remain-on-exit', 'on'],
     [
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', folder],
       ...['env', `${PRIMARY_TAB_VARIABLE}=1`],

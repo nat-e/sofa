@@ -54,7 +54,6 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster, {onSleepActivity});
   app = createPrivateApp({
     database,
-    podCommands: new PodCommandCoordinator(),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,

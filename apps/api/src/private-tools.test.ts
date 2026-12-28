@@ -63,6 +63,7 @@ function createSession(
     caller: {
       workspaceId,
       workspaceName: 'fix',
+      userId: null,
       projectId: 'p',
       projectName: 'life',
       kind: 'desk',
@@ -139,6 +140,7 @@ describe('a listed private tool', () => {
     const context = {
       workspaceId: 'a',
       workspaceName: 'fix',
+      userId: null,
       projectId: 'p',
       projectName: 'life',
       kind: 'desk',

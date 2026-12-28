@@ -15,7 +15,6 @@ import {
   type JobResult,
   JobResultSchema,
   SshEd25519PublicKeySchema,
-  type TabReloads,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
   type WorkspaceReport,
@@ -32,17 +31,13 @@ import {
   type MessageAck,
   parseJson,
   type Readiness,
-  type ReloadAck,
   type SyncTokensReply,
-  type TabDirective,
   type TabOutput,
   type TabState,
 } from './protocol.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const TMUX_TIMEOUT_MS = 2_000;
-/** The time a Pi tab has to answer a request to reload. */
-const RELOAD_TIMEOUT_MS = 2_000;
 
 /** An error thrown when the control plane refuses a request, or gives an invalid answer. */
 export class ControlPlaneError extends Error {
@@ -67,11 +62,6 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
     primary: z.boolean().optional(),
   }),
   z.object({type: z.literal('message-ack'), id: z.string(), ok: z.boolean()}),
-  z.object({
-    type: z.literal('reload-ack'),
-    syncId: z.string(),
-    status: z.enum(['reloading', 'deferred']),
-  }),
   z.object({
     type: z.literal('output'),
     // A report that the control plane refuses would hold back the states too
@@ -144,8 +134,6 @@ interface AgentOptions {
   heartbeatMs?: number;
   /** The time to wait before another try, when a report fails. */
   retryMs?: number;
-  /** The time a tab has to answer a request to reload. */
-  reloadTimeoutMs?: number;
 }
 
 /**
@@ -159,15 +147,13 @@ interface AgentOptions {
  *
  * Gives the control plane the result of a scheduled job, which is the last report.
  *
- * Also asks the tabs to reload their config, and gets Git credentials and the provider tokens for the
- * pod's other processes, which do not have the workspace's token.
+ * Also gets Git credentials and the provider tokens for the pod's other processes, which do not have the
+ * workspace's token.
  */
 export class Agent {
   /** All the connections, those of tabs included. */
   private readonly sockets = new Set<Socket>();
   private readonly tabs = new Map<Socket, TabState>();
-  /** The functions that take a tab's answer to a request to reload, or null if it disconnects. */
-  private readonly reloads = new Map<Socket, (ack: ReloadAck | null) => void>();
   private readonly server = createServer(socket => {
     this.accept(socket);
   });
@@ -202,7 +188,6 @@ export class Agent {
     debounceMs = 200,
     heartbeatMs = 60_000,
     retryMs = 5_000,
-    reloadTimeoutMs = RELOAD_TIMEOUT_MS,
   }: AgentOptions) {
     this.options = {
       socketPath,
@@ -215,7 +200,6 @@ export class Agent {
       debounceMs,
       heartbeatMs,
       retryMs,
-      reloadTimeoutMs,
     };
   }
 
@@ -230,43 +214,6 @@ export class Agent {
       this.checkInput();
       void this.deliverMessages();
     }, pollMs);
-  }
-
-  /** Asks every tab to reload its config, and returns their answers. Leaves out those that close. */
-  async reloadTabs(syncId: string): Promise<TabReloads> {
-    const answers = await Promise.all(
-      [...this.tabs.keys()].map(socket => this.reloadTab(socket, syncId)),
-    );
-    const count = (answer: (typeof answers)[number]) =>
-      answers.filter(other => other === answer).length;
-    return {
-      reloaded: count('reloading'),
-      deferred: count('deferred'),
-      timedOut: count('timedOut'),
-    };
-  }
-
-  private async reloadTab(
-    socket: Socket,
-    syncId: string,
-  ): Promise<ReloadAck['status'] | 'timedOut' | 'closed'> {
-    const {promise, resolve} = Promise.withResolvers<ReloadAck['status'] | 'timedOut' | 'closed'>();
-    const timer = setTimeout(() => {
-      resolve('timedOut');
-    }, this.options.reloadTimeoutMs);
-    this.reloads.set(socket, ack => {
-      // A late answer can be about an earlier sync
-      if (ack === null || ack.syncId === syncId) {
-        resolve(ack?.status ?? 'closed');
-      }
-    });
-    send(socket, {type: 'reload', syncId});
-    try {
-      return await promise;
-    } finally {
-      clearTimeout(timer);
-      this.reloads.delete(socket);
-    }
   }
 
   /** Disconnects every process, and stops reporting. */
@@ -290,7 +237,6 @@ export class Agent {
       if (this.awaitedAck?.tab === socket) {
         this.awaitedAck.resolve(false);
       }
-      this.reloads.get(socket)?.(null);
       if (this.tabs.delete(socket)) {
         this.onChange();
       }
@@ -318,8 +264,6 @@ export class Agent {
       }
     } else if (message.type === 'message-ack') {
       this.receiveAck(socket, message);
-    } else if (message.type === 'reload-ack') {
-      this.reloads.get(socket)?.(message);
     } else if (message.type === 'output') {
       this.receiveOutput(message);
     } else if (message.type === 'git-credential') {
@@ -564,7 +508,7 @@ export async function answerCredentialRequest(
 /** Sends a message to a process, unless it is gone. */
 function send(
   socket: Socket,
-  message: GitCredentialReply | SyncTokensReply | JobResultReply | TabDirective,
+  message: GitCredentialReply | SyncTokensReply | JobResultReply | DeliveryRequest,
 ): void {
   if (socket.writable) {
     socket.write(encodeMessage(message));

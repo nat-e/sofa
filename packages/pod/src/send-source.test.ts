@@ -18,7 +18,7 @@ import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {buffer} from 'node:stream/consumers';
-import {type SendSourceCommandResult, SendSourceCommandResultSchema} from '@sofa/contract';
+import {type PodCommandResult, PodCommandResultSchema} from '@sofa/contract';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {sendSource} from './send-source.ts';
 
@@ -75,13 +75,13 @@ function write(path: string, content: string): void {
   writeFileSync(join(repo, path), content);
 }
 
-async function send(repoName = 'app', maxBytes?: number): Promise<SendSourceCommandResult> {
+async function send(repoName = 'app', maxBytes?: number): Promise<PodCommandResult> {
   const reposFolder = join(directory, 'repos');
   const result = await sendSource(
     {buildId: BUILD_ID, repo: repoName},
     {apiUrl, token: 'secret', reposFolder, maxBytes},
   );
-  expect(SendSourceCommandResultSchema.parse(result)).toEqual(result);
+  expect(PodCommandResultSchema.parse(result)).toEqual(result);
   return result;
 }
 
@@ -101,7 +101,7 @@ it('sends the files as they are now, but not those that Git ignores', async () =
   write(`${'deep/'.repeat(40)}file.ts`, 'long path');
   utimesSync(join(repo, 'src/main.ts'), 1_700_000_000, 1_700_000_000);
 
-  expect(await send()).toEqual({ok: true, source: 'sent'});
+  expect(await send()).toEqual({ok: true});
 
   expect(requests).toMatchObject([
     {line: `POST /internal/builds/${BUILD_ID}/source`, authorization: 'Bearer secret'},

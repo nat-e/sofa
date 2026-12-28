@@ -451,8 +451,10 @@ function selectPreviews(client: Client) {
   );
 }
 
-/** The limits to the creation of a workspace by something else than the user. */
+/** The one who creates a workspace, and the limits if that is not the user. */
 export interface CreateWorkspaceOptions extends WorkspaceScope {
+  /** The ID of the user that it is for. Without it, or with null, it is for nobody. */
+  userId?: string | null;
   /** The number of open tasks at which its project gets no other one. Without it, there is no limit. */
   maxOpenTasks?: number;
 }
@@ -489,9 +491,9 @@ export async function createWorkspace(
 }
 
 /**
- * Returns the open desk of the project with this name, and whether this call created it, or null if
- * there is no such project. Wakes a desk that sleeps, and leaves any other as it is, even one that
- * failed.
+ * Returns the open desk of the project with this name, and whether this call created it for the user with
+ * the ID `userId`, or null if there is no such project. Wakes a desk that sleeps, and leaves any other as
+ * it is, even one that failed.
  *
  * @throws {WorkspaceRefusalError} If a desk must start while the project is paused.
  * @throws {DatabaseUnavailableError}
@@ -499,6 +501,7 @@ export async function createWorkspace(
 export async function openDesk(
   database: Database,
   projectName: string,
+  userId: string | null,
 ): Promise<{workspace: Workspace; isCreated: boolean} | null> {
   // No project has an invalid name, and Postgres refuses some, such as those with NUL
   if (!ProjectNameSchema.safeParse(projectName).success) {
@@ -507,7 +510,8 @@ export async function openDesk(
   const open = () =>
     insertUnderFreeName(
       attempt => deriveDeskName(projectName, attempt),
-      name => database.run(client => client.transaction(tx => openDeskTx(tx, projectName, name))),
+      name =>
+        database.run(client => client.transaction(tx => openDeskTx(tx, projectName, name, userId))),
     );
   try {
     return await open();
@@ -525,6 +529,7 @@ async function openDeskTx(
   tx: Transaction,
   projectName: string,
   name: string,
+  userId: string | null,
 ): Promise<{workspace: Workspace; isCreated: boolean} | null> {
   // Another call waits here, and then finds the desk that this one creates
   const project = await tx.orm.public.Project.where({name: projectName})
@@ -555,7 +560,7 @@ async function openDeskTx(
   const workspace = await insertWorkspaceTx(
     tx,
     {id: project.id, repos},
-    {name, prompt: null, kind: 'desk'},
+    {name, prompt: null, kind: 'desk', userId},
   );
   return {workspace, isCreated: true};
 }
@@ -730,7 +735,8 @@ async function checkProposalsTx(
 }
 
 /**
- * Queues a proposed workspace, with a branch in each repo that its project has now, and returns it.
+ * Queues a proposed workspace for the user who approves it, if any, with a branch in each repo that its
+ * project has now, and returns it.
  * Returns null if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it is not proposed, or its project is paused.
@@ -739,6 +745,7 @@ async function checkProposalsTx(
 export async function approveWorkspace(
   database: Database,
   idOrName: string,
+  userId: string | null,
 ): Promise<Workspace | null> {
   return changeProposal(database, idOrName, async (tx, locked) => {
     const {id, projectId, version} = locked;
@@ -748,6 +755,7 @@ export async function approveWorkspace(
     }
     await updateLocked(tx, locked, {
       state: 'queued',
+      userId,
       lastActiveAt: new Date(),
       version: version + 1,
     });
@@ -907,7 +915,7 @@ async function insertTask(
   database: Database,
   project: Project,
   {name, prompt, links}: NewTask,
-  {projectId, maxOpenTasks}: CreateWorkspaceOptions,
+  {projectId, maxOpenTasks, userId}: CreateWorkspaceOptions,
 ): Promise<Workspace | null> {
   try {
     return await database.run(client =>
@@ -929,6 +937,7 @@ async function insertTask(
           name,
           prompt: prompt ?? null,
           kind: 'task',
+          userId,
           links,
         });
       }),
@@ -983,6 +992,8 @@ interface NewWorkspace {
   name: string;
   prompt: string | null;
   kind: WorkspaceKind;
+  /** The ID of the user that starts it, if there is one. */
+  userId?: string | null;
   /** The schedule that starts it, if there is one. */
   scheduleId?: string;
   /** The event rule that starts it, if there is one. */
@@ -1001,7 +1012,7 @@ interface NewWorkspace {
 async function insertWorkspaceTx(
   tx: Transaction,
   {id: projectId, repos}: {id: string; repos: BranchedRepo[]},
-  {name, prompt, kind, scheduleId, eventRuleId, proposal, links = []}: NewWorkspace,
+  {name, prompt, kind, userId, scheduleId, eventRuleId, proposal, links = []}: NewWorkspace,
 ): Promise<Workspace> {
   let id: string;
   try {
@@ -1011,6 +1022,7 @@ async function insertWorkspaceTx(
       kind,
       state: proposal ? 'proposed' : 'queued',
       prompt,
+      userId,
       scheduleId,
       eventRuleId,
       proposalSummary: proposal?.summary,
@@ -2012,6 +2024,8 @@ export async function fillSlots(
 /** A workspace that is `starting`, with what only its pod needs to know. */
 interface StartingWorkspace {
   workspace: Workspace;
+  /** The ID of its user, or null if it has none. */
+  userId: string | null;
   /** The token of its previews. */
   previewToken: string;
   /**
@@ -2041,6 +2055,7 @@ export function findStartingWorkspace(
       usesCopy && row.firstStartedAt === null ? row.project?.preparedRunId : null;
     return {
       workspace: toWorkspace(row),
+      userId: row.userId,
       previewToken: row.previewToken,
       preparedRunId: preparedRunId ?? null,
     };
@@ -2073,6 +2088,8 @@ export interface AuthenticatedWorkspace extends WorkspaceVersion, PodCredential 
   kind: WorkspaceKind;
   state: ServingState;
   workspaceName: string;
+  /** The ID of its user, or null if it has none. */
+  userId: string | null;
   projectId: string;
   projectName: string;
   /** The URL of its project's Metorial endpoint with the tools that only read, if there is one. */
@@ -2097,7 +2114,7 @@ export async function authenticateWorkspace(
   const hash = hashToken(token);
   const row = await database.run(client =>
     client.orm.public.Workspace.where({tokenHash: hash})
-      .select('id', 'name', 'version', 'kind', 'state', 'tokenHash')
+      .select('id', 'name', 'version', 'kind', 'state', 'tokenHash', 'userId')
       .include('project', project =>
         project
           .select('id', 'name', 'readToolsUrl', 'writeToolsUrl', 'deskToolsUrl')
@@ -2115,7 +2132,7 @@ export async function authenticateWorkspace(
   if (!state) {
     return null;
   }
-  const {id, name: workspaceName, version, kind, project} = row;
+  const {id, name: workspaceName, version, kind, userId, project} = row;
   const {
     id: projectId,
     name: projectName,
@@ -2131,6 +2148,7 @@ export async function authenticateWorkspace(
     state,
     tokenHash: hash,
     workspaceName,
+    userId,
     projectId,
     projectName,
     readToolsUrl,
@@ -2247,6 +2265,7 @@ function selectWorkspaces(client: Client | Transaction) {
       .select('name', 'preparedRunId')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   )
+    .include('user', user => user.select('tailscaleLogin', 'name'))
     .include('branches', branches =>
       branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
     )
@@ -2261,7 +2280,7 @@ type WorkspaceRow = NonNullable<Awaited<ReturnType<ReturnType<typeof selectWorks
 
 /** Returns a workspace as the API shows it, without its tokens. */
 function toWorkspace(row: WorkspaceRow): Workspace {
-  const {project} = row;
+  const {project, user} = row;
   if (!project) {
     // Postgres does not allow it, which the types of a query with a nested `include` cannot tell
     throw new Error(`Workspace ${row.name} has no project`);
@@ -2274,6 +2293,7 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     id: row.id,
     name: row.name,
     project: project.name,
+    user: user && {login: user.tailscaleLogin, name: user.name},
     kind: row.kind,
     state: row.state,
     agentState: row.agentState,

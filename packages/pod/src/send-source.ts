@@ -9,11 +9,11 @@ import {createGzip} from 'node:zlib';
 import {
   ErrorEnvelopeSchema,
   MAX_BUILD_SOURCE_BYTES,
+  MAX_COMMAND_ERROR_LENGTH,
+  type PodCommandResult,
   RepoNameSchema,
-  type SendSourceCommandResult,
 } from '@sofa/contract';
 import {parseJson} from './protocol.ts';
-import {toErrorText} from './sync.ts';
 
 /** The time to send the files: less than the 2 minutes after which the API fails the build. */
 const SEND_TIMEOUT_MS = 110_000;
@@ -43,7 +43,7 @@ interface SendSourceOptions {
 export async function sendSource(
   {buildId, repo}: {buildId: string; repo: string},
   {apiUrl, token, reposFolder, maxBytes = MAX_BUILD_SOURCE_BYTES}: SendSourceOptions,
-): Promise<SendSourceCommandResult> {
+): Promise<PodCommandResult> {
   try {
     const folder = join(reposFolder, RepoNameSchema.parse(repo));
     const paths = await listFiles(folder);
@@ -54,7 +54,7 @@ export async function sendSource(
     const archive = pipeline(packFiles(folder, paths), createGzip(), () => undefined);
     const url = `${apiUrl}/internal/builds/${encodeURIComponent(buildId)}/source`;
     await upload(url, token, limitBytes(archive, maxBytes));
-    return {ok: true, source: 'sent'};
+    return {ok: true};
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error;
@@ -199,4 +199,13 @@ async function* limitBytes(
     }
     yield chunk;
   }
+}
+
+/** Returns the message of an error on one line, short enough for the control plane. */
+function toErrorText({message}: Error): string {
+  const text = message
+    .replaceAll(/[\p{Cc}\s]+/gu, ' ')
+    .trim()
+    .slice(0, MAX_COMMAND_ERROR_LENGTH);
+  return text || 'Unknown error';
 }

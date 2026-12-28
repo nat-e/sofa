@@ -111,6 +111,7 @@ describe('WorkspaceSchema', () => {
     id: '0197f3a0-0000-7000-8000-000000000000',
     name: 'taxes',
     project: 'life',
+    user: {login: 'ada@example.com', name: 'Ada Lovelace'},
     kind: 'task',
     state: 'running',
     agentState: 'waiting',

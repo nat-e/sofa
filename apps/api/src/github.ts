@@ -45,7 +45,7 @@ export class GitHubApiError extends Error {
 export interface GitHubUser {
   /** The ID of the workspace, or of the prepare's run. */
   id: string;
-  /** A `prepare` only reads the files of its project's repos, and never the dotfiles. */
+  /** A `prepare` only reads the files of its project's repos. */
   kind: WorkspaceKind | 'prepare';
   /** The repos of its project. */
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
@@ -66,8 +66,6 @@ interface GitHubAppConfig {
   /** The account whose repos the app is installed on. */
   owner: string;
   privateKey: KeyObject;
-  /** The name of the dotfiles repo, which every workspace can read. */
-  dotfilesRepo: string | null;
 }
 
 /** The owner and name of a repo on GitHub, which ignores their case. */
@@ -115,8 +113,7 @@ const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write
 };
 
 /**
- * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none. Its
- * workspaces can also read `SOFA_CHEZMOI_REPO`, if it is one of the owner's repos on GitHub.
+ * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none.
  *
  * @throws {Error} If they are incomplete or not valid. The message never contains the private key.
  */
@@ -150,7 +147,6 @@ export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
     installationId: required.SOFA_GITHUB_INSTALLATION_ID,
     owner,
     privateKey: parsePrivateKey(required.SOFA_GITHUB_APP_PRIVATE_KEY),
-    dotfilesRepo: parseDotfilesRepo(env.SOFA_CHEZMOI_REPO ?? '', owner),
   });
 }
 
@@ -165,12 +161,6 @@ function parsePrivateKey(pem: string): KeyObject {
     throw new Error('Invalid SOFA_GITHUB_APP_PRIVATE_KEY: it must be an RSA private key, as PEM');
   }
   return key;
-}
-
-/** Returns the name of the dotfiles repo, or null if it is not one of the owner's on GitHub. */
-function parseDotfilesRepo(url: string, owner: string): string | null {
-  const repo = parseRepoUrl(url);
-  return repo?.owner.toLowerCase() === owner.toLowerCase() ? repo.name : null;
 }
 
 /**
@@ -190,7 +180,6 @@ export class GitHubApp {
 
   /**
    * Returns a credential for one repo, or for all the project's repos when the request has no path.
-   * The dotfiles are not among those: they need their path.
    *
    * @throws {InvalidRepoPathError}
    * @throws {RepoForbiddenError}
@@ -256,25 +245,16 @@ export class GitHubApp {
 
   private resolveScope(user: GitHubUser, path?: string): TokenScope {
     const allowed = this.allowedRepos(user);
-    const isPrepare = user.kind === 'prepare';
-    const readPermission = isPrepare ? 'read-files' : 'read';
+    const readPermission = user.kind === 'prepare' ? 'read-files' : 'read';
 
     if (path !== undefined) {
       const requested = parseRequestPath(path);
       if (!requested) {
         throw new InvalidRepoPathError('Must be the path of a GitHub repo, <owner>/<repo>');
       }
-      const key = requested.name.toLowerCase();
-      if (this.isOwner(requested.owner)) {
-        const repo = allowed.get(key);
-        if (repo) {
-          return {repos: [repo.name], permission: repo.isWritable ? 'write' : readPermission};
-        }
-        // Comes second, as a project that lists the dotfiles can have more rights on them
-        const {dotfilesRepo} = this.config;
-        if (!isPrepare && dotfilesRepo !== null && key === dotfilesRepo.toLowerCase()) {
-          return {repos: [dotfilesRepo], permission: 'read-files'};
-        }
+      const repo = this.isOwner(requested.owner) && allowed.get(requested.name.toLowerCase());
+      if (repo) {
+        return {repos: [repo.name], permission: repo.isWritable ? 'write' : readPermission};
       }
       throw new RepoForbiddenError(
         `The project has no access to ${requested.owner}/${requested.name}`,

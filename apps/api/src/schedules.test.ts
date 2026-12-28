@@ -130,7 +130,6 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   }).request(`/v1/${path}`, {
     method,
@@ -724,19 +723,17 @@ describe('a job', () => {
       await request('POST', `workspaces/${name}/sleep`),
       await request('POST', `workspaces/${name}/messages`, {text: 'Hello'}),
       await request('GET', `workspaces/${name}/connect`),
-      await request('POST', `workspaces/${name}/sync`),
       await request('POST', `workspaces/${name}/retry`),
     ];
     await finish(token, FAILURE);
     answers.push(await request('POST', `workspaces/${name}/retry`));
 
-    expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409, 409, 409]);
+    expect(answers.map(({status}) => status)).toEqual([409, 409, 409, 409, 409]);
     const errors = await Promise.all(answers.map(answer => errorOf(answer)));
     expect(errors.map(({code}) => code)).toEqual([
       'WORKSPACE_NOT_SLEEPABLE',
       'WORKSPACE_NOT_MESSAGEABLE',
       'WORKSPACE_NOT_ATTACHABLE',
-      'WORKSPACE_NOT_SYNCABLE',
       'WORKSPACE_NOT_FAILED',
       'WORKSPACE_NOT_FAILED',
     ]);

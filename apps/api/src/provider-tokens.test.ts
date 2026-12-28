@@ -67,7 +67,6 @@ function serve(providerTokens: ProviderTokenManager | null): void {
     workspaces,
     schedules: workspaces.schedules,
     events: workspaces.events,
-    podCommands,
     providerTokens,
     version: 'dev',
   });

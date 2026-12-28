@@ -1,5 +1,5 @@
 import {parseArgs} from 'node:util';
-import {formatProjectYaml, type StatusResponse} from '@sofa/contract';
+import {formatProjectYaml, formatSettingsYaml, type StatusResponse} from '@sofa/contract';
 import {
   approveWorkspace,
   changeEventRulePause,
@@ -17,6 +17,7 @@ import {
   fetchProjects,
   fetchProviders,
   fetchSchedules,
+  fetchSettings,
   fetchWorkspace,
   fetchWorkspaces,
   fetchWorkspaceUrls,
@@ -54,7 +55,7 @@ import {
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
-import {syncAllWorkspaces, syncOneWorkspace} from './sync.ts';
+import {editSettings} from './settings.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
 import {
@@ -70,6 +71,8 @@ const HELP = `Usage: sofa <command>
 
 Commands:
   status [--live] [--json]             Show the control plane's status
+  settings [--json]                    Print your settings, for the workspaces that you start
+  settings edit [--file <path>]        Change your settings in your editor
   inbox [--json]                       List what needs you, most urgent first
   proposals [workspace]                List the workspaces that wait for your approval, or show all of one
       [--project <name>] [--json]
@@ -98,7 +101,6 @@ Commands:
   urls [workspace] [--json]            Print the secret URLs of a workspace's previews
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   wake <workspace> [--json]            Start a workspace that sleeps again
-  sync [workspace] [--all] [--json]    Apply the latest dotfiles to a workspace, or pick one with fzf
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
   schedules [--project <name>]         List the schedules, whose prompts run regularly
@@ -151,7 +153,7 @@ Options:
       --label <label>   Only match events with this label, or send one. An event can have several
       --clear-label     Match events whatever their labels
       --id <ID>         Count events with the same ID once
-      --all             List the removed workspaces too, or sync all that run
+      --all             List the removed workspaces too
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
       --no-attach       Only create or wake the desk
@@ -160,8 +162,8 @@ Options:
       --json            Print JSON
       --tsv             Print a line for each workspace with tabs between fields, most urgent first
       --live            Wait for the API, instead of printing its last known answer
-  -f, --file <path>     Read the project's YAML, the prompt or the body from a file, or from stdin
-                        with -
+  -f, --file <path>     Read the YAML of the project or the settings, the prompt or the body from a
+                        file, or from stdin with -
   -V, --version         Print the CLI's version
   -h, --help            Print this help
 
@@ -205,6 +207,20 @@ export async function runCli(
       }
       const status = await statusCache.fetch(apiUrl);
       return values.json ? JSON.stringify(status, null, 2) : formatStatus(status);
+    }
+    case 'settings': {
+      const [action, ...others] = rest;
+      rejectArguments(others);
+      if (action === 'edit') {
+        allowOptions(values, 'file');
+        return editSettings(await loadApiUrl(), values.file, terminal);
+      }
+      if (action !== undefined) {
+        throw unknownCommand(`settings ${action}`);
+      }
+      allowOptions(values, 'json');
+      const answer = await fetchSettings(await loadApiUrl());
+      return values.json ? JSON.stringify(answer, null, 2) : formatSettingsYaml(answer.settings);
     }
     case 'inbox': {
       allowOptions(values, 'json');
@@ -438,19 +454,6 @@ export async function runCli(
       return workspace.state === 'running'
         ? `Workspace ${workspace.name} is already running`
         : `Waking workspace ${workspace.name} (state: ${workspace.state})`;
-    }
-    case 'sync': {
-      allowOptions(values, 'all', 'json');
-      const [workspace, ...others] = rest;
-      rejectArguments(others);
-      const format = values.json ? 'json' : 'text';
-      if (!values.all) {
-        return syncOneWorkspace(await loadApiUrl(), {workspace, format}, terminal);
-      }
-      if (workspace !== undefined) {
-        throw new CliError('Give a workspace or --all, not both. See sofa --help');
-      }
-      return syncAllWorkspaces(await loadApiUrl(), format);
     }
     case REFRESH_COMMAND: {
       allowOptions(values);

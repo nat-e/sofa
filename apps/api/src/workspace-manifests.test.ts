@@ -17,7 +17,12 @@ import {
   TriageToolsNotConfiguredError,
 } from './workspace-manifests.ts';
 
-const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null};
+const START = {
+  version: 2,
+  token: 'token',
+  previewToken: PREVIEW_TOKEN,
+  preparedRunId: null,
+};
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
 const LABELS = {
@@ -41,7 +46,7 @@ function buildPrepare(
   project: Partial<Project> = {},
   preparedRunId: string | null = PREVIOUS_RUN_ID,
 ) {
-  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId};
+  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId, devTools: ['fzf']};
   return buildPreparePod({...PROJECT, ...project}, start, RUNTIME);
 }
 
@@ -230,13 +235,6 @@ describe('buildPod', () => {
       instructions: 'Be brief.\n',
       prompt: 'Fix the login',
     });
-  });
-
-  it('passes the dotfiles repo when there is one', () => {
-    const runtime = {...RUNTIME, chezmoiRepo: 'https://github.com/nat-e/dotfiles.git'};
-    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
-
-    expect(workspaceEnv(spec).SOFA_CHEZMOI_REPO).toBe('https://github.com/nat-e/dotfiles.git');
   });
 
   it('opens the port of SSH, and passes the key of the gateway when there is one', () => {
@@ -626,6 +624,7 @@ describe('a prepare', () => {
         {name: 'docs', url: 'https://github.com/nat-e/docs.git', defaultBranch: 'main'},
       ],
       setupCommand: TRICKY,
+      devTools: ['fzf'],
     });
   });
 

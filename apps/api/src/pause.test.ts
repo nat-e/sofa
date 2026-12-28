@@ -10,7 +10,6 @@ import {createTestManager, FakeCluster, type TestManager} from '../test/fake-clu
 import {projectConfig} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {fillSlots, findWorkspace} from './workspace-store.ts';
@@ -52,7 +51,6 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
-    podCommands: new PodCommandCoordinator(),
     version: 'dev',
   }).request(`/v1/${path}`, {
     method,

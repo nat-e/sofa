@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the command of `timeout --signal=<signal> --kill-after=<time> <limit> <command>`, without a limit
+shift 3
+exec "$@"

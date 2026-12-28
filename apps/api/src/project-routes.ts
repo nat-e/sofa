@@ -6,6 +6,7 @@ import {
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import type {IdentityEnv} from './identity.ts';
 import {
   createProject,
   deleteProject,
@@ -29,8 +30,8 @@ export function createProjectRoutes(
   database: Database,
   workspaces: WorkspaceManager,
   schedules: ScheduleManager,
-): Hono {
-  const app = new Hono();
+): Hono<IdentityEnv> {
+  const app = new Hono<IdentityEnv>();
 
   app.onError((error, c) => {
     const code = refusalCode(error);
@@ -103,7 +104,7 @@ export function createProjectRoutes(
 
   app.post('/:name/desk', async c => {
     const name = c.req.param('name');
-    const desk = await workspaces.openDesk(name);
+    const desk = await workspaces.openDesk(name, c.get('user')?.id ?? null);
     if (!desk) {
       return projectNotFound(c, name);
     }

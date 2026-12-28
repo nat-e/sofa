@@ -18,6 +18,8 @@ export const PrepareConfigSchema = z.object({
   /** The repos to check out. The first is the start folder. */
   repos: z.array(z.object({name: z.string(), url: z.string(), defaultBranch: z.string()})),
   setupCommand: z.string().nullable(),
+  /** The tools to install for the terminals of all users, as `mise use` takes them. */
+  devTools: z.array(z.string()),
 });
-/** The repos and the command that a prepared copy is made with. */
+/** The repos, the command and the tools that a prepared copy is made with. */
 export type PrepareConfig = z.infer<typeof PrepareConfigSchema>;

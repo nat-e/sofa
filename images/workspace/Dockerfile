@@ -26,7 +26,7 @@ ADD https://github.com/tmux/tmux.git#ce276a1d26271725d8164967cccba4ed11fe2bec /t
 WORKDIR /tmux
 # Without libpng, configure would leave out images without failing
 RUN sh autogen.sh \
-  && ./configure --prefix=/usr/local --enable-images --enable-utf8proc --disable-debug \
+  && ./configure --prefix=/usr/local --sysconfdir=/etc --enable-images --enable-utf8proc --disable-debug \
   && grep -q -- '-DHAVE_LIBPNG=1' Makefile \
   && make -j"$(nproc)" install
 
@@ -51,9 +51,6 @@ RUN dpkg --install /tmp/gh.deb && rm /tmp/gh.deb
 ADD --checksum=sha256:a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564183438 --chmod=755 \
   https://github.com/jdx/mise/releases/download/v2026.12.18/mise-v2026.12.18-linux-x64 \
   /usr/local/bin/mise
-ADD --checksum=sha256:939c4014ba174d7cc8af9080d6f140746454775605fab551badf2877fc09e98a --chmod=755 \
-  https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi-linux-amd64 \
-  /usr/local/bin/chezmoi
 COPY --from=tmux /usr/local/bin/tmux /usr/local/bin/tmux
 COPY --from=node /usr/local/bin /usr/local/bin
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -71,11 +68,13 @@ COPY --from=pod /app/packages/pod/dist /opt/sofa
 RUN ln -s /usr/local/bin/node /usr/bin/node \
   && ln -s /opt/sofa/sofa-gh.mjs /usr/local/bin/gh
 
-# Not in the home, where the dotfiles replace .gitconfig. Its user is for those without dotfiles
+# Not in the home, whose files are the user's. The author is for workspaces without a user
 COPY <<EOF /etc/gitconfig
 [user]
 	name = Sofa
 	email = sofa@k-labs.io
+[include]
+	path = ~/.config/sofa/gitconfig
 [credential "https://github.com"]
 	helper =
 	helper = /opt/sofa/sofa-git-credential.mjs
@@ -83,6 +82,16 @@ COPY <<EOF /etc/gitconfig
 [url "https://github.com/"]
 	insteadOf = git@github.com:
 	insteadOf = ssh://git@github.com/
+EOF
+
+COPY images/workspace/tmux.conf /etc/tmux.conf
+RUN --mount=type=bind,source=images/workspace/zshrc,target=/tmp/zshrc \
+  cat /tmp/zshrc >>/etc/zsh/zshrc
+# mise would also put its shims in the PATH of zsh: those of all installed tools, which the prepared copy
+# has for all users
+COPY <<EOF /etc/mise/config.toml
+[settings]
+activate_shims = false
 EOF
 
 # tmux needs it to draw more than ASCII

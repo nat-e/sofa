@@ -191,7 +191,7 @@ describe('a job that succeeds', () => {
   it('gives Pi the provider tokens before it starts', async () => {
     fakeCommand(bin, 'pi', 'cat .pi/agent/auth.json');
     syncTokens = async () => {
-      // After the dotfiles, which Pi's config is part of
+      // After the rest of Pi's config
       expect(existsSync(join(paths.home, '.pi/agent/extensions'))).toBe(true);
       await sleep(100);
       writeFileSync(join(paths.home, '.pi/agent/auth.json'), 'the tokens\n');

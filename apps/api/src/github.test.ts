@@ -102,9 +102,8 @@ function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHub
 }
 
 describe('createGitHubApp', () => {
-  it('returns null without variables, even with dotfiles', () => {
+  it('returns null without variables', () => {
     expect(createGitHubApp({})).toBeNull();
-    expect(createGitHubApp({SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles'})).toBeNull();
   });
 
   it.each(Object.keys(ENV))('refuses to work without %s', name => {
@@ -138,85 +137,6 @@ describe('createGitHubApp', () => {
         /^Invalid SOFA_GITHUB_APP_PRIVATE_KEY: it must be an RSA private key, as PEM$/,
       );
     }
-  });
-});
-
-describe('the dotfiles repo', () => {
-  const dotfiles = {SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/Dotfiles.git'};
-  const dotfilesScope = {
-    repositories: ['Dotfiles'],
-    permissions: {contents: 'read', metadata: 'read'},
-  };
-
-  beforeEach(() => {
-    app = createApp(dotfiles);
-  });
-
-  it.each(['nat-e/dotfiles', 'NAT-E/DOTFILES.git', 'nat-e/dotfiles.git/info/lfs'])(
-    'can be read by every workspace, as %s',
-    async path => {
-      for (const workspace of [WORKSPACE, withRepos([]), withRepos([['app', 'read']], 'triage')]) {
-        app = createApp(dotfiles);
-        await getToken(path, workspace);
-        expect(requestedScope()).toEqual(dotfilesScope);
-      }
-    },
-  );
-
-  it('is never part of a request without a path', async () => {
-    await getToken();
-    expect(requestedScope()).toEqual(scope(['Watch_Club'], 'write'));
-    await getToken(undefined, withRepos([['app', 'read']]));
-    expect(requestedScope()).toEqual(scope(['app'], 'read'));
-
-    await expect(getToken(undefined, withRepos([]))).rejects.toThrow(RepoForbiddenError);
-  });
-
-  it.each([
-    ['write', 'write'],
-    ['read', 'read'],
-  ] as const)('has the rights of a project that lists it with %s', async (access, permission) => {
-    const workspace = withRepos([['dotfiles', access]]);
-
-    await getToken('nat-e/dotfiles', workspace);
-
-    expect(requestedScope()).toEqual(scope(['dotfiles'], permission));
-  });
-
-  it('shares its tokens with no other request', async () => {
-    const listed = withRepos([['dotfiles', 'read']]);
-
-    const tokens = [
-      await getToken('nat-e/dotfiles', withRepos([])),
-      await getToken('nat-e/dotfiles', listed),
-      await getToken(undefined, listed),
-      await getToken('nat-e/dotfiles', withRepos([])),
-    ];
-
-    expect(tokens).toEqual(['ghs_1', 'ghs_2', 'ghs_2', 'ghs_1']);
-    app.clearCredentials('w1');
-    expect(await getToken('nat-e/dotfiles', withRepos([]))).toBe('ghs_3');
-  });
-
-  it.each(['nat-e/dotfiles-2', 'nat-e/klabs', 'someone/dotfiles'])(
-    'gives no access to %s',
-    async path => {
-      await expect(getToken(path)).rejects.toThrow(RepoForbiddenError);
-      expect(fetchMock).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    '',
-    'nat-e/dotfiles',
-    'git@github.com:nat-e/dotfiles.git',
-    'https://gitlab.com/nat-e/dotfiles',
-    'https://github.com/someone/dotfiles',
-    'https://github.com/nat-e/dotfiles/tree/main',
-  ])('gives no access when it is %j', async repo => {
-    app = createApp({SOFA_CHEZMOI_REPO: repo});
-
-    await expect(getToken('nat-e/dotfiles')).rejects.toThrow(RepoForbiddenError);
   });
 });
 
