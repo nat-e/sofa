@@ -21,9 +21,6 @@ import {
   type TabState,
 } from './protocol.ts';
 
-/** The file with the project's instructions, which only exists when there are some. */
-export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
-
 /** The tool of `pi-subagents`, which reads the folder of agents at each call. Subagents never have it. */
 const SUBAGENT_TOOL = 'subagent';
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
