@@ -402,7 +402,6 @@ for url in git@github.com:octocat/private.git ssh://git@github.com/octocat/priva
   [[ $(in_workspace git ls-remote --get-url "$url") == https://github.com/octocat/private.git ]]
 done
 [[ $(in_workspace git config --system user.email) == sofa@k-labs.io ]]
-in_workspace test -x /workspace/repos/hello/.git/hooks/pre-push
 
 if in_workspace grep --recursive --quiet --no-messages ghs_fake /workspace /tmp; then
   echo "A token is on the disk" >&2

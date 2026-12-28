@@ -217,14 +217,12 @@ describe('buildPod', () => {
           url: 'https://github.com/nat-e/watch_club.git',
           defaultBranch: 'rust',
           branch: 'sofa/fix-login',
-          access: 'branches',
         },
         {
           name: 'docs',
           url: 'https://github.com/nat-e/docs.git',
           defaultBranch: 'main',
           branch: 'main',
-          access: 'read',
         },
       ],
       setupCommand: './setup.sh',
@@ -411,7 +409,6 @@ describe('a triage', () => {
   const project: Project = {
     ...PROJECT,
     ...READ_TOOLS,
-    repos: PROJECT.repos.map(repo => ({...repo, access: 'direct'})),
     previews: [{name: 'web', port: 5173}],
   };
   const runtime = {...RUNTIME, outpostEnabled: true, previewDomain: 'preview.example'};
@@ -442,13 +439,12 @@ describe('a triage', () => {
     }
   });
 
-  it('runs no command of the project, and can only read its repos', () => {
+  it('runs no command of the project', () => {
     expect(bootConfig(spec)).toMatchObject({
       kind: 'triage',
       setupCommand: null,
       devCommand: null,
       instructions: 'Be brief.\n',
-      repos: [{access: 'read'}, {access: 'read'}],
     });
   });
 

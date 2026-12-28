@@ -95,7 +95,7 @@ async function setUp(fields: Partial<BootConfig> = {}, chezmoiRepo?: string): Pr
 
 function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
   const url = `file://${origin}`;
-  return {name: 'app', url, defaultBranch: 'trunk', branch, access: 'branches'};
+  return {name: 'app', url, defaultBranch: 'trunk', branch};
 }
 
 it("gives Pi the project's tools before it starts", async () => {
@@ -273,7 +273,6 @@ describe('a prepared copy', () => {
     expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('second');
     expect(existsSync(join(app(), 'removed-later'))).toBe(false);
     expect(readFileSync(join(app(), 'target/binary'), 'utf8')).toBe('built');
-    expect(existsSync(join(app(), '.git/hooks/pre-push'))).toBe(true);
     expect(existsSync(marker())).toBe(false);
     // Pi has not started before
     expect(tmuxArguments()).toContain('SOFA_INITIAL_PROMPT=1');
@@ -325,96 +324,6 @@ describe('a prepared copy', () => {
 
     expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('third');
     expect(existsSync(marker())).toBe(false);
-  });
-});
-
-describe('the default branch', () => {
-  const app = () => join(paths.repos, 'app');
-  const hook = () => join(app(), '.git/hooks/pre-push');
-
-  /** Sets up a workspace with a new commit. */
-  async function setUpWithCommit(fields: Partial<BootConfig['repos'][number]> = {}): Promise<void> {
-    await setUp({repos: [{...repo(), ...fields}]});
-    git(app(), 'commit', '--quiet', '--allow-empty', '--message=mine');
-  }
-
-  /** Pushes from the workspace, and returns what Git prints when it fails. */
-  function push(...args: string[]): string {
-    try {
-      execFileSync('git', ['push', '--quiet', 'origin', ...args], {cwd: app(), stdio: 'pipe'});
-      return '';
-    } catch (error) {
-      return String(error);
-    }
-  }
-
-  it.each(['HEAD:trunk', '+HEAD:refs/heads/trunk', ':trunk'])(
-    'refuses to push %s',
-    async refspec => {
-      await setUpWithCommit();
-
-      expect(push('HEAD:sofa/ok', refspec)).toContain(
-        'push another branch than refs/heads/trunk, and open a pull request',
-      );
-      expect(git(origin, 'branch', '--format=%(refname:short)')).toBe('trunk');
-    },
-  );
-
-  it('allows other branches', async () => {
-    await setUpWithCommit();
-
-    expect(push('HEAD:sofa/fix', 'HEAD:trunk-2', 'HEAD:refs/tags/v1')).toBe('');
-    expect(push(':trunk-2')).toBe('');
-    expect(git(origin, 'branch', '--format=%(refname:short)')).toBe('sofa/fix\ntrunk');
-  });
-
-  it.each(["it's-$(touch\tpwned)", '`touch<pwned`', "';exit#", '$HOME"&%s'])(
-    'can have the name %j',
-    async name => {
-      const defaultBranch = name.replaceAll('\t', '$IFS');
-      git(origin, 'branch', '--', defaultBranch);
-      await setUpWithCommit({defaultBranch});
-
-      expect(push(`HEAD:refs/heads/${defaultBranch}`)).toContain('Sofa: push another branch');
-      expect(push('HEAD:sofa/fix')).toBe('');
-      expect(existsSync(join(app(), 'pwned'))).toBe(false);
-    },
-  );
-
-  it('is protected after it changed', async () => {
-    await setUpWithCommit();
-    git(origin, 'checkout', '--quiet', '-b', 'next');
-    await setUp({repos: [{...repo(), defaultBranch: 'next'}]});
-
-    expect(push('HEAD:next')).toContain('push another branch than refs/heads/next');
-    expect(push('HEAD:trunk')).toBe('');
-  });
-
-  it('is protected again after a restart, but never in place of another hook', async () => {
-    await setUp({repos: [repo()]});
-    rmSync(hook());
-    await setUp({repos: [repo()]});
-    expect(statSync(hook()).mode & 0o111).toBe(0o111);
-
-    writeFileSync(hook(), 'mine');
-    await setUp({repos: [repo()]});
-    expect(readFileSync(hook(), 'utf8')).toBe('mine');
-  });
-
-  it.each(['direct', 'read'] as const)('is not protected with the access %s', async access => {
-    await setUp({repos: [{...repo(), access}]});
-
-    expect(existsSync(hook())).toBe(false);
-  });
-
-  it('does not keep the workspace from starting when it cannot be protected', async () => {
-    await setUp({repos: [repo()]});
-    rmSync(join(app(), '.git/hooks'), {recursive: true});
-    writeFileSync(join(app(), '.git/hooks'), '');
-
-    await setUp({repos: [repo()]});
-
-    expect(tmuxArguments()).toContain('new-session');
   });
 });
 

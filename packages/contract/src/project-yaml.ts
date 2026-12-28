@@ -109,8 +109,8 @@ resources:
 # Stops new workspaces from starting
 # paused: true
 
-# The first repo is the start folder. Its access is read, branches (pushes branches) or direct (also
-# commits to the default branch)
+# The first repo is the start folder. Its access is read, or branches to push. Protect the default
+# branch with the rules of the repo on GitHub
 # repos:
 #   - name: example
 #     url: https://github.com/nat-e/example.git

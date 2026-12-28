@@ -95,7 +95,10 @@ const OptionalToolsUrlSchema = z
 
 /** The accesses a project's workspaces can have to a repo. */
 export const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
-/** The access to a repo: read it, push any branch but the default one, or push every branch. */
+/**
+ * The access to a repo: `read` it, or push to it. `branches` and `direct` have the same rights, as the
+ * rules of the repo on GitHub decide which branches can be pushed.
+ */
 export type RepoAccess = z.infer<typeof RepoAccessSchema>;
 
 /** The name of a project, which never changes. */

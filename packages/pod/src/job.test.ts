@@ -112,7 +112,6 @@ function repo(fields: Partial<BootConfig['repos'][number]> = {}): BootConfig['re
     url,
     defaultBranch: 'main',
     branch: 'sofa/job',
-    access: 'branches',
     ...fields,
   };
 }
@@ -171,7 +170,6 @@ describe('a job that succeeds', () => {
     expect(readLog()).toMatch(/^--- Job started at \d{4}-\d\d-\d\dT[\d:.]+Z ---\n/);
     expect(readLog()).toContain(`set up\n${app}\nsofa/job\nfrom ${app}\nJob succeeded\n`);
     expect(existsSync(join(app, 'pwned'))).toBe(false);
-    expect(existsSync(join(app, '.git/hooks/pre-push'))).toBe(true);
     expect(results()).toEqual([{status: 'succeeded'}]);
     expect(reports.at(-1)).toEqual({
       ready: true,
@@ -290,7 +288,7 @@ describe('a triage', () => {
     await createJob(
       {
         kind: 'triage',
-        repos: [repo({branch: 'main', access: 'read'})],
+        repos: [repo({branch: 'main'})],
         instructions: TRICKY,
         prompt: TRICKY,
       },
