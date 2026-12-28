@@ -6,6 +6,7 @@ import {
   MAX_WAITING_FOR_LENGTH,
 } from './limits.ts';
 import {ProjectNameSchema, TextSchema} from './project.ts';
+import {UserSchema} from './settings.ts';
 
 /** The kinds of workspaces. */
 export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
@@ -100,6 +101,8 @@ export const WorkspaceSchema = z.object({
   name: z.string(),
   /** The project's name. */
   project: z.string(),
+  /** The one who started or approved it, or null if Sofa itself did. */
+  user: UserSchema.nullable(),
   kind: WorkspaceKindSchema,
   state: WorkspaceStateSchema,
   agentState: AgentStateSchema,

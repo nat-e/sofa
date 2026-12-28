@@ -72,6 +72,10 @@
       "model": "ServiceVariable",
       "namespace": "public"
     },
+    "User": {
+      "model": "User",
+      "namespace": "public"
+    },
     "Workspace": {
       "model": "Workspace",
       "namespace": "public"
@@ -2429,6 +2433,99 @@
               "table": "ServiceVariable"
             }
           },
+          "User": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "settings": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "tailscaleLogin": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "workspaces": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "Workspace",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "settings": {
+                  "column": "settings"
+                },
+                "tailscaleLogin": {
+                  "column": "tailscaleLogin"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "User"
+            }
+          },
           "Workspace": {
             "fields": {
               "agentState": {
@@ -2628,6 +2725,13 @@
                   }
                 }
               },
+              "userId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
               "version": {
                 "nullable": false,
                 "type": {
@@ -2819,6 +2923,22 @@
                   "model": "Schedule",
                   "namespace": "public"
                 }
+              },
+              "user": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "userId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -2891,6 +3011,9 @@
                 },
                 "updatedAt": {
                   "column": "updatedAt"
+                },
+                "userId": {
+                  "column": "userId"
                 },
                 "version": {
                   "column": "version"
@@ -4961,6 +5084,64 @@
                 }
               ]
             },
+            "User": {
+              "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "settings": {
+                  "codecId": "pg/json@1",
+                  "dataType": "pg/json",
+                  "default": {
+                    "kind": "literal",
+                    "value": {}
+                  },
+                  "nullable": false
+                },
+                "tailscaleLogin": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "tailscaleLogin"
+                  ]
+                }
+              ]
+            },
             "Workspace": {
               "checks": [
                 {
@@ -5162,6 +5343,11 @@
                     "precision": 3
                   }
                 },
+                "userId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
                 "version": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -5266,6 +5452,26 @@
                     "namespaceId": "public",
                     "tableName": "Schedule"
                   }
+                },
+                {
+                  "index": {
+                    "name": "Workspace_userId_idx_a489d58a"
+                  },
+                  "onDelete": "setNull",
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Workspace"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
                 }
               ],
               "indexes": [
@@ -5335,6 +5541,14 @@
                   ],
                   "name": "Workspace_state_createdAt_idx_f9712fdb",
                   "prefix": "Workspace_state_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "userId"
+                  ],
+                  "name": "Workspace_userId_idx_a489d58a",
+                  "prefix": "Workspace_userId_idx",
                   "unique": false
                 }
               ],
@@ -5646,10 +5860,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "7de41a373fd77ae96644bc992a242374f0ba42d1784987a515a53e5f2b4a1eb3"
+    "storageHash": "28f564507c9ead810618cbac6a37b6cc03c6756f5a3b0eda0b29efc0778b5280"
   },
   "execution": {
-    "executionHash": "87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e",
+    "executionHash": "df3f14bad4c63b64a55e362b9e317bb96c857069f4f8d9e478e27d1fb25b361b",
     "mutations": {
       "defaults": [
         {
@@ -6108,6 +6322,52 @@
           "ref": {
             "entry": "ServiceVariable",
             "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "User",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "User",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "User",
+            "field": "updatedAt",
             "namespace": "public"
           }
         },

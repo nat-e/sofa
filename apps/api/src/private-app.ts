@@ -11,6 +11,7 @@ import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import type {EventRouter} from './event-router.ts';
 import {createEventRoutes, createEventRuleRoutes} from './event-routes.ts';
+import {requestIdentity} from './identity.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
 import {createMacRoutes} from './mac-routes.ts';
@@ -20,6 +21,7 @@ import {createProviderRoutes} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
+import {createSettingsRoutes} from './user-routes.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
 
@@ -75,7 +77,7 @@ export function createPrivateApp({
     app.route('/mac', createMacRoutes(builds));
   }
 
-  app.use('/v1/*', requireSupportedCli);
+  app.use('/v1/*', requireSupportedCli, requestIdentity(database));
 
   app.get('/v1/status', async c => {
     await database.ping();
@@ -95,6 +97,7 @@ export function createPrivateApp({
   app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));
+  app.route('/v1/settings', createSettingsRoutes(database));
   app.route('/v1/workspaces', createWorkspaceRoutes(database, workspaces, previewDomain));
 
   return app;

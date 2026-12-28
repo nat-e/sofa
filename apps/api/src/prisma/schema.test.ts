@@ -325,13 +325,14 @@ it('stores one login for each provider, which works at first', async () => {
   expect(rows).toEqual([{needsLogin: false, lastError: null}]);
 });
 
-it('stores no JSON', async () => {
+it('stores no JSON but the settings of users, in the order in which they wrote them', async () => {
   const {rows} = await sql.query(
-    `SELECT table_name, column_name FROM information_schema.columns
+    `SELECT table_name, column_name, data_type FROM information_schema.columns
      WHERE table_schema = 'public' AND data_type IN ('json', 'jsonb')`,
   );
 
-  expect(rows).toEqual([]);
+  // `jsonb` would sort the keys
+  expect(rows).toEqual([{table_name: 'User', column_name: 'settings', data_type: 'json'}]);
 });
 
 it('matches the contract, and can migrate again, next to the tables of the jobs', async () => {

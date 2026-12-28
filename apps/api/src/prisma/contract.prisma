@@ -230,6 +230,20 @@ model EventCooldown {
   @@index([expiresAt])
 }
 
+/// Someone who uses Sofa, as Tailscale knows them. Created with their first request.
+model User {
+  id             Uuid               @id @onCreate(uuid(7))
+  /// Such as an email address, in lowercase.
+  tailscaleLogin String             @unique
+  name           String
+  /// What they set with `sofa settings edit`, as they wrote it. Empty until then.
+  settings       Json               @default(json`{}`)
+  createdAt      temporal.CreatedAt
+  updatedAt      temporal.UpdatedAt
+
+  workspaces     Workspace[]
+}
+
 /// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.
 enum WorkspaceKind {
   @@type("pg/text@1")
@@ -283,6 +297,9 @@ model Workspace {
   /// The host key of its pod's SSH server, new each time the pod starts. Null when it has no pod.
   sshHostPublicKey      String?
   previewToken          String         @unique
+  /// Who started or approved it. Null when Sofa itself did.
+  userId                Uuid?
+  user                  User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   /// The schedule that started a job. Null once it is deleted.
   scheduleId            Uuid?
   schedule              Schedule?      @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
@@ -323,6 +340,7 @@ model Workspace {
   @@index([state, createdAt])
   @@index([scheduleId, state])
   @@index([eventRuleId, state])
+  @@index([userId])
   @@index([proposedByWorkspaceId])
   @@index([projectId], unique: true, where: sql`kind = 'desk' AND state <> 'archived'`, name: "Workspace_one_open_desk_per_project")
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")

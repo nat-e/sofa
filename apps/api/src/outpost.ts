@@ -565,11 +565,11 @@ export class Outpost {
       body: body?.text,
     });
 
-    const {id: workspaceId, workspaceName, projectId, projectName, kind} = workspace;
+    const {id: workspaceId, workspaceName, userId, projectId, projectName, kind} = workspace;
     const events = new EventRelay();
     const outcome: RequestContext['outcome'] = {isSessionGone: false, refusalStatus: null};
     const context: RequestContext = {
-      caller: {workspaceId, workspaceName, projectId, projectName, kind, signal},
+      caller: {workspaceId, workspaceName, userId, projectId, projectName, kind, signal},
       endpointUrl: url.href,
       sessionId: sentHeaders.get(SESSION_HEADER),
       message: body?.message ?? null,

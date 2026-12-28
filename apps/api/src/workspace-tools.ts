@@ -90,17 +90,20 @@ export function registerWorkspaceTools(
     };
   });
 
-  register(WORKSPACE_TOOLS.workspaceStart, async ({prompt, name}, {projectId, projectName}) => {
-    const request = {project: projectName, name, prompt};
-    const workspace = found(
-      await workspaces.create(request, {projectId, maxOpenTasks: MAX_OPEN_TASKS}),
-      `Project ${projectName}`,
-    );
-    return {
-      text: `Created a task. It starts once there is a free slot.\n\n${formatWorkspace(workspace)}`,
-      logFields: {targetWorkspaceId: workspace.id},
-    };
-  });
+  register(
+    WORKSPACE_TOOLS.workspaceStart,
+    async ({prompt, name}, {userId, projectId, projectName}) => {
+      const request = {project: projectName, name, prompt};
+      const workspace = found(
+        await workspaces.create(request, {userId, projectId, maxOpenTasks: MAX_OPEN_TASKS}),
+        `Project ${projectName}`,
+      );
+      return {
+        text: `Created a task. It starts once there is a free slot.\n\n${formatWorkspace(workspace)}`,
+        logFields: {targetWorkspaceId: workspace.id},
+      };
+    },
+  );
 
   register(
     WORKSPACE_TOOLS.workspaceMessage,

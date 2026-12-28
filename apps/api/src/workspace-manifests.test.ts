@@ -17,7 +17,13 @@ import {
   TriageToolsNotConfiguredError,
 } from './workspace-manifests.ts';
 
-const START = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null};
+const START = {
+  version: 2,
+  token: 'token',
+  previewToken: PREVIEW_TOKEN,
+  preparedRunId: null,
+  settings: null,
+};
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
 const LABELS = {
@@ -41,7 +47,7 @@ function buildPrepare(
   project: Partial<Project> = {},
   preparedRunId: string | null = PREVIOUS_RUN_ID,
 ) {
-  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId};
+  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId, devTools: ['fzf']};
   return buildPreparePod({...PROJECT, ...project}, start, RUNTIME);
 }
 
@@ -619,6 +625,7 @@ describe('a prepare', () => {
         {name: 'docs', url: 'https://github.com/nat-e/docs.git', defaultBranch: 'main'},
       ],
       setupCommand: TRICKY,
+      devTools: ['fzf'],
     });
   });
 

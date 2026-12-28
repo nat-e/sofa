@@ -67,6 +67,7 @@ function createWorkspace(id: string, path = '/connect/magic/life'): Authenticate
     state: 'running',
     tokenHash: hashToken(`workspace-token-${id}`),
     workspaceName: 'fix',
+    userId: null,
     projectId: 'p',
     projectName: 'life',
     readToolsUrl: null,
@@ -766,6 +767,7 @@ it('lets a private tool answer its call, and knows who called', async () => {
     expect.objectContaining({
       workspaceId: 'a',
       workspaceName: 'fix',
+      userId: null,
       projectId: 'p',
       projectName: 'life',
       kind: 'task',

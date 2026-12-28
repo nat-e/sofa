@@ -159,6 +159,17 @@ export {
   parseScheduleYaml,
 } from './schedule-yaml.ts';
 export {
+  formatSettingsYaml,
+  parseSettingsYaml,
+  ReplaceUserSettingsRequestSchema,
+  renderSettingsTemplate,
+  type User,
+  type UserSettings,
+  type UserSettingsResponse,
+  UserSettingsResponseSchema,
+  UserSettingsSchema,
+} from './settings.ts';
+export {
   type AgentState,
   AgentStateSchema,
   type AutonomousKind,
@@ -207,7 +218,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.5.0';
+export const MIN_CLI_VERSION = '0.6.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

@@ -24,7 +24,8 @@ describe('PrepareConfigSchema', () => {
       PrepareConfigSchema.parse({
         repos: repos.map(repo => ({...repo, access: 'write'})),
         setupCommand: null,
+        devTools: ['fzf'],
       }),
-    ).toEqual({repos, setupCommand: null});
+    ).toEqual({repos, setupCommand: null, devTools: ['fzf']});
   });
 });

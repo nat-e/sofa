@@ -5,6 +5,8 @@ import {
   type PrepareConfig,
   type Project,
   type Resources,
+  type User,
+  type UserSettings,
   WORKSPACE_SSH_PORT,
   type Workspace,
   type WorkspaceKind,
@@ -12,7 +14,7 @@ import {
 import {selectToolsUrl} from './outpost.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 
-/** The most bytes of a pod's config: half of what Linux allows a variable, for the escaping. */
+/** The most bytes of each config of a pod: half of what Linux allows a variable, for the escaping. */
 const MAX_CONFIG_BYTES = 64 * 1024;
 
 /** The time a prepare can take, from the start of its pod. */
@@ -137,6 +139,8 @@ interface WorkspaceStart {
   previewToken: string;
   /** The prepare whose copy fills the volume first, or null for an empty one. */
   preparedRunId: string | null;
+  /** The settings of the workspace's user, or null if it has none. */
+  settings: UserSettings | null;
 }
 
 /** One prepare of a project's copy. */
@@ -147,6 +151,8 @@ interface PrepareStart {
   token: string;
   /** The prepare whose copy to start from, or null to start from nothing. */
   preparedRunId: string | null;
+  /** The tools to install for the terminals of all users. */
+  devTools: string[];
 }
 
 /** The volume claim of a workspace or a prepare, as the Kubernetes API takes it. */
@@ -244,7 +250,7 @@ function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: Wor
 export function buildPod(
   workspace: Workspace,
   fullProject: Project,
-  {version, token, previewToken, preparedRunId: givenRunId}: WorkspaceStart,
+  {version, token, previewToken, preparedRunId: givenRunId, settings}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
   const project = projectOfKind(fullProject, workspace.kind);
@@ -276,6 +282,9 @@ export function buildPod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
+      ...(workspace.user && settings
+        ? {SOFA_USER_SETTINGS: buildUserSettings(workspace.user, settings)}
+        : {}),
       ...(runtime.gatewaySshPublicKey && !isAutonomous
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
@@ -321,7 +330,7 @@ export function buildPod(
  */
 export function buildPreparePod(
   project: Project,
-  {runId, token, preparedRunId}: PrepareStart,
+  {runId, token, preparedRunId, devTools}: PrepareStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
   const prepareContainer: Container = {
@@ -336,7 +345,7 @@ export function buildPreparePod(
       SOFA_PREPARE: '1',
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_PREPARE_TOKEN: token,
-      SOFA_PREPARE_CONFIG: buildPrepareConfig(project),
+      SOFA_PREPARE_CONFIG: buildPrepareConfig(project, devTools),
     }),
     ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
@@ -556,17 +565,24 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
   return toConfigJson(config, "The prompt and the project's instructions, commands and repos");
 }
 
+/** Returns the settings of a user as JSON, with who they are as the default author of commits. */
+function buildUserSettings({login, name}: User, settings: UserSettings): string {
+  const git = {name, email: login, ...settings.git};
+  return toConfigJson({...settings, git}, "The user's settings");
+}
+
 /** Returns what the pod of a prepare works from, as JSON. */
-function buildPrepareConfig({repos, setupCommand}: Project): string {
+function buildPrepareConfig({repos, setupCommand}: Project, devTools: string[]): string {
   const config: PrepareConfig = {
     repos: repos.map(({name, url, defaultBranch}) => ({name, url, defaultBranch})),
     setupCommand,
+    devTools,
   };
-  return toConfigJson(config, "The project's setup command and repos");
+  return toConfigJson(config, "The project's setup command and repos, and the dev tools of users");
 }
 
 /** Returns a config as JSON, or throws an error about its `contents` if a variable cannot have it. */
-function toConfigJson(config: BootConfig | PrepareConfig, contents: string): string {
+function toConfigJson(config: BootConfig | PrepareConfig | UserSettings, contents: string): string {
   const json = JSON.stringify(config);
   const size = Buffer.byteLength(json);
   if (size > MAX_CONFIG_BYTES) {

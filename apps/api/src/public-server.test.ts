@@ -162,7 +162,13 @@ async function startServer(changes: PublicServerChanges = {}): Promise<void> {
 }
 
 function addPod(changes: Partial<ClusterPod> = {}): void {
-  const start = {version: 2, token: 'token', previewToken: PREVIEW_TOKEN, preparedRunId: null};
+  const start = {
+    version: 2,
+    token: 'token',
+    previewToken: PREVIEW_TOKEN,
+    preparedRunId: null,
+    settings: null,
+  };
   cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), {
     podIp: '127.0.0.1',
     ...changes,

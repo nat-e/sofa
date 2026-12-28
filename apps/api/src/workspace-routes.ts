@@ -13,6 +13,7 @@ import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {z} from 'zod';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import type {IdentityEnv} from './identity.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
@@ -40,8 +41,8 @@ export function createWorkspaceRoutes(
   database: Database,
   manager: WorkspaceManager,
   previewDomain?: string,
-): Hono {
-  const app = new Hono();
+): Hono<IdentityEnv> {
+  const app = new Hono<IdentityEnv>();
 
   app.onError((error, c) => {
     const refusal = findRefusal(error);
@@ -71,7 +72,7 @@ export function createWorkspaceRoutes(
       return invalidBody(c, 'Invalid workspace', body.errors);
     }
 
-    const workspace = await manager.create(body.value);
+    const workspace = await manager.create(body.value, {userId: c.get('user')?.id});
     if (!workspace) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);
     }
@@ -155,7 +156,7 @@ export function createWorkspaceRoutes(
 
   app.post('/:idOrName/approve', async c => {
     const idOrName = c.req.param('idOrName');
-    const workspace = await manager.approve(idOrName);
+    const workspace = await manager.approve(idOrName, c.get('user')?.id ?? null);
     return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
   });
 

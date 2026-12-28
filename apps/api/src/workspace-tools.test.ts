@@ -56,7 +56,7 @@ beforeEach(async () => {
   await createProject(database, projectConfig({name: 'life'}));
   // The config only takes https
   await sql.query('UPDATE "Project" SET "deskToolsUrl" = $1', [deskToolsUrl]);
-  const desk = await manager.openDesk('watch_club');
+  const desk = await manager.openDesk('watch_club', null);
   deskId = desk?.workspace.id ?? '';
   await setState('watch-club-desk', 'starting');
   token = (await issueToken(database, {id: deskId, version: 1})) ?? '';

@@ -183,6 +183,7 @@ describe('POST /v1/workspaces', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       name: 'login',
       project: 'watch_club',
+      user: null,
       kind: 'task',
       state: 'queued',
       agentState: 'idle',
@@ -550,6 +551,7 @@ describe('starting', () => {
           token: staleToken,
           previewToken: PREVIEW_TOKEN,
           preparedRunId: null,
+          settings: null,
         };
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
@@ -592,7 +594,7 @@ describe('starting', () => {
           buildPod(
             {...WORKSPACE, id},
             PROJECT,
-            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null},
+            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null, settings: null},
             RUNTIME,
           ),
         );

@@ -64,6 +64,7 @@ export const WORKSPACE: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000002',
   name: 'fix-login',
   project: 'watch_club',
+  user: null,
   kind: 'task',
   state: 'starting',
   agentState: 'idle',
