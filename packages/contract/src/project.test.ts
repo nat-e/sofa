@@ -57,7 +57,7 @@ it('fills in the defaults of repos and services', () => {
     services: [service()],
   });
 
-  expect(config.repos).toEqual([{...repo(), defaultBranch: 'main', access: 'branches'}]);
+  expect(config.repos).toEqual([{...repo(), defaultBranch: 'main', access: 'write'}]);
   expect(config.services).toEqual([{...service(), variables: {}, mounts: []}]);
 });
 
@@ -137,7 +137,7 @@ describe('repos', () => {
     {defaultBranch: 'user@feature-é'},
     {defaultBranch: 'a.lock.b'},
     {access: 'read'},
-    {access: 'direct'},
+    {access: 'write'},
   ])('accepts %j', fields => {
     expect(invalidPaths({repos: [repo(fields)]})).toEqual([]);
   });
@@ -187,7 +187,7 @@ describe('repos', () => {
         'a'.repeat(256),
       ],
     ],
-    ['access', ['write', '']],
+    ['access', ['branches', 'direct', '']],
   ])('rejects invalid values of %s', (field, values) => {
     for (const value of values) {
       expect(invalidPaths({repos: [repo({[field]: value})]}), JSON.stringify(value)).toContain(

@@ -109,13 +109,13 @@ resources:
 # Stops new workspaces from starting
 # paused: true
 
-# The first repo is the start folder. Its access is read, branches (pushes branches) or direct (also
-# commits to the default branch)
+# The first repo is the start folder. Its access is read, or write to also push. Protect the default
+# branch with the rules of the repo on GitHub
 # repos:
 #   - name: example
 #     url: https://github.com/nat-e/example.git
 #     defaultBranch: main
-#     access: branches
+#     access: write
 
 # Containers that run next to the workspace, on localhost. Their images must be pinned to a version.
 # A mount's folder is in the workspace. Without one, the path is an empty folder that restarts clear.

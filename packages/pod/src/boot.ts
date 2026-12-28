@@ -19,18 +19,6 @@ const PI_SCRIPT = 'if [ -n "$1" ]; then exec pi -- "$(cat -- "$1")"; else exec p
 const DEV_SCRIPT =
   'if [ -n "$1" ]; then bash "$1" || exit; fi; if [ -n "$2" ]; then exec bash "$2"; fi';
 
-/** The `pre-push` hook that refuses to push to the ref in Git's setting `sofa.protectedRef`. */
-const PRE_PUSH_SCRIPT = `#!/bin/sh
-# Installed by Sofa. Refuses to push to the default branch
-protected=$(git config --get sofa.protectedRef) || exit 0
-while IFS=' ' read -r _ _ remote_ref _; do
-  if [ "$remote_ref" = "$protected" ]; then
-    printf 'Sofa: push another branch than %s, and open a pull request\\n' "$remote_ref" >&2
-    exit 1
-  fi
-done
-`;
-
 /** The paths of the parts of a workspace. */
 export interface WorkspacePaths {
   /** The folder of the workspace's volume, which has the next two in it. */
@@ -144,32 +132,9 @@ async function checkOutRepos(
         console.error(`Could not update ${path}`, error);
       }
     }
-    if (repo.access === 'branches') {
-      protectDefaultBranch(repo, path);
-    }
   }
   // Before Pi and the user can change anything, as the next start must keep that
   rmSync(fromPreparedMarker, {force: true});
-}
-
-/**
- * Makes Git refuse to push to a repo's default branch or delete it, unless the repo has a `pre-push`
- * hook already. Only catches mistakes: the rules of the repo on GitHub are what protects it.
- */
-function protectDefaultBranch({defaultBranch}: BootRepo, path: string): void {
-  const hook = join(path, '.git/hooks/pre-push');
-  try {
-    // At every start, as the project's default branch can change
-    execFileSync('git', ['config', 'sofa.protectedRef', `refs/heads/${defaultBranch}`], {
-      cwd: path,
-    });
-    mkdirSync(dirname(hook), {recursive: true});
-    writeFileSync(hook, PRE_PUSH_SCRIPT, {flag: 'wx', mode: 0o755});
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-      console.error(`Could not protect the default branch of ${path}`, error);
-    }
-  }
 }
 
 /** Starts the tmux session `main` in the first repo, with a window for Pi and one for the project. */

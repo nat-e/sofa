@@ -15,9 +15,6 @@ const EXPIRY_MARGIN_MS = 5 * 60_000;
 /** The most tokens to keep. */
 const MAX_CACHED_CREDENTIALS = 256;
 
-/** The repos no workspace gets, whatever its project lists. The CI of `klabs` is cluster admin. */
-const HARD_DENIED_REPOS: readonly string[] = ['klabs'];
-
 const ID_PATTERN = /^[1-9]\d*$/;
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -69,8 +66,6 @@ interface GitHubAppConfig {
   /** The account whose repos the app is installed on. */
   owner: string;
   privateKey: KeyObject;
-  /** The lowercase names of the repos that no workspace gets. */
-  deniedRepos: ReadonlySet<string>;
   /** The name of the dotfiles repo, which every workspace can read. */
   dotfilesRepo: string | null;
 }
@@ -93,13 +88,29 @@ interface TokenScope {
   permission: TokenPermission;
 }
 
-/** The rights of a token. `read-files` leaves out the pull requests, which `read` has. */
+/** The rights of a token. `read-files` leaves out the issues, pull requests and CI, which `read` has. */
 type TokenPermission = 'read' | 'write' | 'read-files';
 
-/** The rights that a token asks GitHub for. */
+/** The rights to see the results and the logs of CI. */
+const CI_PERMISSIONS = {actions: 'read', checks: 'read', statuses: 'read'} as const;
+
+/** The rights that a token asks GitHub for. It refuses those that the GitHub App does not have. */
 const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write'>> = {
-  'read': {contents: 'read', pull_requests: 'read', metadata: 'read'},
-  'write': {contents: 'write', pull_requests: 'write', metadata: 'read'},
+  'read': {
+    contents: 'read',
+    issues: 'read',
+    pull_requests: 'read',
+    ...CI_PERMISSIONS,
+    metadata: 'read',
+  },
+  'write': {
+    contents: 'write',
+    issues: 'write',
+    pull_requests: 'write',
+    workflows: 'write',
+    ...CI_PERMISSIONS,
+    metadata: 'read',
+  },
   'read-files': {contents: 'read', metadata: 'read'},
 };
 
@@ -107,7 +118,7 @@ const GITHUB_PERMISSIONS: Record<TokenPermission, Record<string, 'read' | 'write
  * Returns the GitHub App that the `SOFA_GITHUB_*` variables describe, or null if there is none. Its
  * workspaces can also read `SOFA_CHEZMOI_REPO`, if it is one of the owner's repos on GitHub.
  *
- * @throws {Error} If they are incomplete or not valid, or if the dotfiles repo is a denied one. The message never contains the private key.
+ * @throws {Error} If they are incomplete or not valid. The message never contains the private key.
  */
 export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
   const required = {
@@ -134,14 +145,12 @@ export function createGitHubApp(env: NodeJS.ProcessEnv): GitHubApp | null {
     throw new Error('Invalid SOFA_GITHUB_OWNER: it must be the name of a GitHub account');
   }
 
-  const deniedRepos = parseDeniedRepos(env.SOFA_GITHUB_DENIED_REPOS ?? '');
   return new GitHubApp({
     appId: required.SOFA_GITHUB_APP_ID,
     installationId: required.SOFA_GITHUB_INSTALLATION_ID,
     owner,
     privateKey: parsePrivateKey(required.SOFA_GITHUB_APP_PRIVATE_KEY),
-    deniedRepos,
-    dotfilesRepo: parseDotfilesRepo(env.SOFA_CHEZMOI_REPO ?? '', owner, deniedRepos),
+    dotfilesRepo: parseDotfilesRepo(env.SOFA_CHEZMOI_REPO ?? '', owner),
   });
 }
 
@@ -158,35 +167,10 @@ function parsePrivateKey(pem: string): KeyObject {
   return key;
 }
 
-function parseDeniedRepos(names: string): Set<string> {
-  const denied = new Set(HARD_DENIED_REPOS);
-  for (const name of names.split(',').map(item => item.trim())) {
-    if (name === '') {
-      continue;
-    }
-    // An entry that matches no repo would silently allow what it should deny
-    if (!isRepoName(name)) {
-      throw new Error(`Invalid SOFA_GITHUB_DENIED_REPOS: "${name}" is not the name of a repo`);
-    }
-    denied.add(name.toLowerCase());
-  }
-  return denied;
-}
-
 /** Returns the name of the dotfiles repo, or null if it is not one of the owner's on GitHub. */
-function parseDotfilesRepo(
-  url: string,
-  owner: string,
-  deniedRepos: ReadonlySet<string>,
-): string | null {
+function parseDotfilesRepo(url: string, owner: string): string | null {
   const repo = parseRepoUrl(url);
-  if (repo?.owner.toLowerCase() !== owner.toLowerCase()) {
-    return null;
-  }
-  if (deniedRepos.has(repo.name.toLowerCase())) {
-    throw new Error(`Invalid SOFA_CHEZMOI_REPO: no workspace may have access to ${repo.name}`);
-  }
-  return repo.name;
+  return repo?.owner.toLowerCase() === owner.toLowerCase() ? repo.name : null;
 }
 
 /**
@@ -315,7 +299,7 @@ export class GitHubApp {
     for (const {url, access} of repos) {
       const repo = parseRepoUrl(url);
       const key = repo?.name.toLowerCase();
-      if (!repo || !key || !this.isOwner(repo.owner) || this.config.deniedRepos.has(key)) {
+      if (!repo || !key || !this.isOwner(repo.owner)) {
         continue;
       }
       const previous = allowed.get(key);

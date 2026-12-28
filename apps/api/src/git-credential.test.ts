@@ -20,13 +20,12 @@ const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
 const MIXED = projectConfig({
   name: 'mixed',
   repos: [
-    {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'branches'},
-    {name: 'site', url: 'https://github.com/nat-e/site', access: 'direct'},
+    {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'write'},
+    {name: 'site', url: 'https://github.com/nat-e/site', access: 'write'},
     {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
-    {name: 'twice', url: 'https://github.com/nat-e/Twice.git', access: 'direct'},
+    {name: 'twice', url: 'https://github.com/nat-e/Twice.git', access: 'write'},
     {name: 'twice-read', url: 'https://github.com/nat-e/twice', access: 'read'},
-    {name: 'infra', url: 'https://github.com/nat-e/klabs.git', access: 'direct'},
-    {name: 'other', url: 'https://github.com/someone/other.git', access: 'direct'},
+    {name: 'other', url: 'https://github.com/someone/other.git', access: 'write'},
   ],
 });
 const LIFE = projectConfig({name: 'life'});
@@ -102,11 +101,6 @@ async function errorCode(response: Response): Promise<unknown> {
 /** Returns the repos and the permission of the last token that GitHub was asked for. */
 function requestedScope() {
   const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
-  expect(body.permissions).toEqual({
-    contents: body.permissions.contents,
-    pull_requests: body.permissions.contents,
-    metadata: 'read',
-  });
   return [body.repositories, body.permissions.contents];
 }
 
@@ -253,10 +247,8 @@ describe('the scope', () => {
   );
 
   it.each([
-    ['github.com', 'nat-e/klabs', 403],
-    ['github.com', 'nat-e/KLABS.git', 403],
-    ['github.com', 'nat-e/klabs.git/info/lfs', 403],
     ['github.com', 'nat-e/unlisted', 403],
+    ['github.com', 'nat-e/unlisted.git/info/lfs', 403],
     ['github.com', 'someone/other', 403],
     ['github.com', 'someone/watch_club', 403],
     ['gitlab.com', 'nat-e/watch_club', 403],
@@ -287,7 +279,7 @@ describe('the scope', () => {
       name: 'dotfiles',
       url: 'https://github.com/nat-e/dotfiles.git',
       defaultBranch: 'main',
-      access: 'branches',
+      access: 'write',
     } as const;
     await replaceProject(database, {...MIXED, repos: [...MIXED.repos, dotfiles]});
 

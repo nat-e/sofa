@@ -18,7 +18,7 @@ repos:
   - name: watch_club
     url: https://github.com/nat-e/watch_club.git
     defaultBranch: rust
-    access: branches
+    access: write
 services:
   - name: db
     image: postgres:18.3-trixie

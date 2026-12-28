@@ -35,7 +35,7 @@ const WATCH_CLUB: ProjectConfig = {
   paused: true,
   // Not in the order of their names, as their own order matters
   repos: [
-    {name: 'watch_club', url: 'https://github.com/a/b', defaultBranch: 'trunk', access: 'direct'},
+    {name: 'watch_club', url: 'https://github.com/a/b', defaultBranch: 'trunk', access: 'write'},
     {name: 'docs', url: 'https://github.com/a/docs', defaultBranch: 'main', access: 'read'},
   ],
   services: [

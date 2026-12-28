@@ -165,9 +165,10 @@ export class EventRouter {
     if (workspaceId === null && event.fallbackToBranch) {
       workspaceId = await findWorkspaceOfBranchTx(tx, event);
     }
-    return workspaceId === null
-      ? this.applyRules(tx, event)
-      : this.sendToWorkspace(tx, event, workspaceId);
+    if (workspaceId !== null) {
+      return this.sendToWorkspace(tx, event, workspaceId);
+    }
+    return event.skipsRules ? {outcome: 'no_match'} : this.applyRules(tx, event);
   }
 
   /** Stores the message of an event in the workspace that is about the same thing, and wakes it. */

@@ -88,6 +88,7 @@ describe('an event of GitHub', () => {
       labels: [],
       actor: {login: 'reviewer', githubAppId: '12345'},
       allowSelfActor: false,
+      skipsRules: false,
       title: 'Comment on PR #42: Fix the login',
       body: 'Why?',
       url: COMMENT.html_url,
@@ -251,27 +252,31 @@ describe('an event of GitHub', () => {
       {action: 'completed', check_suite: {...FAILED_RUN, status: 'queued'}},
       'ci_in_progress',
     ],
-    ...['success', 'cancelled', 'skipped', 'neutral', 'stale', null].map(
+    ...['cancelled', 'skipped', 'neutral', 'stale', null].map(
       (conclusion): [string, object, string] => [
         'workflow_run',
         {action: 'completed', workflow_run: {...FAILED_RUN, conclusion}},
-        'ci_non_actionable',
+        'ci_without_result',
       ],
     ),
   ])('is ignored if it is the %s %j, which needs nobody', (name, payload, reason) => {
     expect(ignoredReason('github', name, {repository: REPOSITORY, ...payload})).toBe(reason);
   });
 
-  it.each(['failure', 'timed_out', 'action_required', 'startup_failure'])(
-    'can be a run of CI that ends with %s',
-    conclusion => {
-      const run = {...FAILED_RUN, conclusion};
+  it.each([
+    ['success', true],
+    ['failure', false],
+    ['timed_out', false],
+    ['action_required', false],
+    ['startup_failure', false],
+  ])('can be a run of CI that ends with %s, and skips the rules: %s', (conclusion, skipsRules) => {
+    const run = {...FAILED_RUN, conclusion};
 
-      expect(
-        normalizeGitHub('check_suite', {action: 'completed', check_suite: run}).eventType,
-      ).toBe('check_suite.completed');
-    },
-  );
+    expect(normalizeGitHub('check_suite', {action: 'completed', check_suite: run})).toMatchObject({
+      eventType: 'check_suite.completed',
+      skipsRules,
+    });
+  });
 
   it('is named by its header first', () => {
     const payload = {action: 'opened', repository: REPOSITORY, pull_request: PULL_REQUEST};

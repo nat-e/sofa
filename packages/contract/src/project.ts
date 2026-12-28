@@ -94,8 +94,8 @@ const OptionalToolsUrlSchema = z
   .default(null);
 
 /** The accesses a project's workspaces can have to a repo. */
-export const RepoAccessSchema = z.enum(['read', 'branches', 'direct']);
-/** The access to a repo: read it, push any branch but the default one, or push every branch. */
+export const RepoAccessSchema = z.enum(['read', 'write']);
+/** The access to a repo: read it, or push the branches that its rules on GitHub allow. */
 export type RepoAccess = z.infer<typeof RepoAccessSchema>;
 
 /** The name of a project, which never changes. */
@@ -125,7 +125,7 @@ const RepoConfigSchema = z.strictObject({
     .max(255, 'Must be at most 255 characters')
     .refine(value => !INVALID_BRANCH_PATTERN.test(value), 'Must be a valid Git branch name')
     .default('main'),
-  access: RepoAccessSchema.default('branches'),
+  access: RepoAccessSchema.default('write'),
 });
 
 const MountConfigSchema = z.strictObject({

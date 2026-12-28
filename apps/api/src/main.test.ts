@@ -787,20 +787,6 @@ it('refuses to start with webhooks and a GitHub App without its slug', () => {
   expect(stdout + stderr).not.toContain('secret');
 });
 
-it('refuses to start with dotfiles that no workspace may have', () => {
-  const {status, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
-    env: {
-      ...process.env,
-      ...gitHubAppEnv(),
-      SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/klabs.git',
-    },
-    encoding: 'utf8',
-  });
-
-  expect(status).toBe(1);
-  expect(stderr).toContain('Invalid SOFA_CHEZMOI_REPO');
-});
-
 describe.each([
   'SOFA_RECONCILE_INTERVAL_MS',
   'SOFA_JOB_TIMEOUT_MS',

@@ -31,7 +31,7 @@ const ENV = {
 const WORKSPACE: GitHubUser = {
   id: 'w1',
   kind: 'task',
-  repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'branches'}],
+  repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'write'}],
 };
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -80,7 +80,16 @@ function requestedScope(): unknown {
 function scope(repositories: string[], permission: 'read' | 'write') {
   return {
     repositories,
-    permissions: {contents: permission, pull_requests: permission, metadata: 'read'},
+    permissions: {
+      contents: permission,
+      issues: permission,
+      pull_requests: permission,
+      ...(permission === 'write' ? {workflows: 'write'} : {}),
+      actions: 'read',
+      checks: 'read',
+      statuses: 'read',
+      metadata: 'read',
+    },
   };
 }
 
@@ -93,9 +102,8 @@ function withRepos(repos: RepoSpec[], kind: GitHubUser['kind'] = 'task'): GitHub
 }
 
 describe('createGitHubApp', () => {
-  it('returns null without variables, even with denied repos', () => {
+  it('returns null without variables, even with dotfiles', () => {
     expect(createGitHubApp({})).toBeNull();
-    expect(createGitHubApp({SOFA_GITHUB_DENIED_REPOS: 'secret'})).toBeNull();
     expect(createGitHubApp({SOFA_CHEZMOI_REPO: 'https://github.com/nat-e/dotfiles'})).toBeNull();
   });
 
@@ -112,7 +120,6 @@ describe('createGitHubApp', () => {
     ['SOFA_GITHUB_OWNER', '-nat'],
     ['SOFA_GITHUB_OWNER', 'nat/e'],
     ['SOFA_GITHUB_OWNER', 'a'.repeat(40)],
-    ['SOFA_GITHUB_DENIED_REPOS', 'secret,nat-e/other'],
   ])('refuses %s=%j', (name, value) => {
     expect(() => createApp({[name]: value})).toThrow(`Invalid ${name}`);
   });
@@ -166,7 +173,7 @@ describe('the dotfiles repo', () => {
   });
 
   it.each([
-    ['branches', 'write'],
+    ['write', 'write'],
     ['read', 'read'],
   ] as const)('has the rights of a project that lists it with %s', async (access, permission) => {
     const workspace = withRepos([['dotfiles', access]]);
@@ -198,16 +205,6 @@ describe('the dotfiles repo', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
-
-  it.each([
-    ['https://github.com/nat-e/klabs.git', undefined],
-    ['https://github.com/NAT-E/KLABS', undefined],
-    ['https://github.com/nat-e/dotfiles', 'other, Dotfiles'],
-  ])('cannot be %s when %s is denied', (repo, denied) => {
-    expect(() => createApp({SOFA_CHEZMOI_REPO: repo, SOFA_GITHUB_DENIED_REPOS: denied})).toThrow(
-      'Invalid SOFA_CHEZMOI_REPO',
-    );
-  });
 
   it.each([
     '',
@@ -349,16 +346,14 @@ describe('the request to GitHub', () => {
 
 describe('the scope of a token', () => {
   it.each([
-    ['task', 'branches', 'write'],
-    ['task', 'direct', 'write'],
+    ['task', 'write', 'write'],
     ['task', 'read', 'read'],
-    ['desk', 'branches', 'write'],
+    ['desk', 'write', 'write'],
     ['desk', 'read', 'read'],
-    ['job', 'direct', 'write'],
+    ['job', 'write', 'write'],
     ['job', 'read', 'read'],
     ['triage', 'read', 'read'],
-    ['triage', 'branches', 'read'],
-    ['triage', 'direct', 'read'],
+    ['triage', 'write', 'read'],
   ] as const)('lets a %s with the access %s %s', async (kind, access, permission) => {
     const workspace = withRepos([['app', access]], kind);
 
@@ -370,7 +365,7 @@ describe('the scope of a token', () => {
     expect(requestedScope()).toEqual(scope(['app'], permission));
   });
 
-  it.each(['read', 'branches', 'direct'] as const)(
+  it.each(['read', 'write'] as const)(
     'only lets a prepare read files with the access %s',
     async access => {
       const prepare = withRepos([['app', access]], 'prepare');
@@ -390,9 +385,9 @@ describe('the scope of a token', () => {
 
   it('only has the writable repos when no path is given', async () => {
     const repos: RepoSpec[] = [
-      ['app', 'branches'],
+      ['app', 'write'],
       ['docs', 'read'],
-      ['site', 'direct'],
+      ['site', 'write'],
     ];
 
     await getToken(undefined, withRepos(repos));
@@ -405,14 +400,14 @@ describe('the scope of a token', () => {
   it.each([
     [
       ['app', 'read'],
-      ['APP.git', 'direct'],
+      ['APP.git', 'write'],
     ],
     [
-      ['app', 'direct'],
+      ['app', 'write'],
       ['APP.git', 'read'],
     ],
     [
-      ['app', 'branches'],
+      ['app', 'write'],
       ['APP/', 'read'],
     ],
   ] satisfies RepoSpec[][])(
@@ -422,7 +417,7 @@ describe('the scope of a token', () => {
 
       await getToken('nat-e/app', workspace);
       expect(requestedScope()).toEqual(scope(['app'], 'read'));
-      await getToken(undefined, withRepos([...repos, ['site', 'branches']]));
+      await getToken(undefined, withRepos([...repos, ['site', 'write']]));
       expect(requestedScope()).toEqual(scope(['site'], 'write'));
     },
   );
@@ -469,32 +464,15 @@ describe('the scope of a token', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'nat-e/klabs',
-    'nat-e/KLabs.git',
-    'nat-e/klabs/info/lfs',
-    'nat-e/klabs.git/info/lfs/objects/batch',
-    'nat-e/secret',
-    'nat-e/unlisted',
-    'someone/watch_club',
-  ])('refuses %s', async path => {
-    app = createApp({SOFA_GITHUB_DENIED_REPOS: ' Secret , ,other'});
-    const workspace = withRepos([
-      ['klabs', 'direct'],
-      ['KLABS.git', 'branches'],
-      ['secret', 'read'],
-      ['watch_club', 'branches'],
-    ]);
-
-    await expect(getToken(path, workspace)).rejects.toThrow(RepoForbiddenError);
-    expect(fetchMock).not.toHaveBeenCalled();
-    await getToken(undefined, workspace);
-    expect(requestedScope()).toEqual(scope(['watch_club'], 'write'));
-  });
+  it.each(['nat-e/unlisted', 'nat-e/unlisted.git/info/lfs/objects/batch', 'someone/watch_club'])(
+    'refuses %s, which the project does not list',
+    async path => {
+      await expect(getToken(path)).rejects.toThrow(RepoForbiddenError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
-    'https://github.com/nat-e/klabs',
-    'https://github.com/nat-e/Klabs.git',
     'https://github.com/nat-e/klabs.git.git',
     'https://github.com/nat-e/app/../klabs',
     'https://github.com/nat-e/%6blabs',
@@ -506,7 +484,7 @@ describe('the scope of a token', () => {
     'https://github.com/someone/app',
     'https://github.com/nat-e',
   ])('ignores the repo %s of a project', async url => {
-    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'direct'}]};
+    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'write'}]};
 
     await expect(getToken(undefined, workspace)).rejects.toThrow(RepoForbiddenError);
     await expect(getToken('nat-e/app', workspace)).rejects.toThrow(RepoForbiddenError);
@@ -543,18 +521,18 @@ describe('the cache', () => {
     await getToken('nat-e/watch_club.git');
     await getToken('nat-e/WATCH_CLUB/info/lfs');
     await getToken();
-    await getToken(undefined, withRepos([['WATCH_club', 'direct']]));
+    await getToken(undefined, withRepos([['WATCH_club', 'write']]));
 
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('does not share tokens between workspaces, rights and repos', async () => {
-    const repos: RepoSpec[] = [['a', 'direct']];
+    const repos: RepoSpec[] = [['a', 'write']];
     const tokens = [
       await getToken(undefined, withRepos(repos)),
       await getToken(undefined, {...withRepos(repos), id: 'w2'}),
       await getToken(undefined, withRepos([['a', 'read']])),
-      await getToken(undefined, withRepos([...repos, ['b', 'direct']])),
+      await getToken(undefined, withRepos([...repos, ['b', 'write']])),
     ];
 
     expect(new Set(tokens).size).toBe(4);

@@ -110,6 +110,7 @@ function event(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
     labels: [],
     actor: {login: 'reviewer'},
     allowSelfActor: false,
+    skipsRules: false,
     title: SECRET,
     body: SECRET,
     url: null,
@@ -480,6 +481,19 @@ describe('a run of CI', () => {
     const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
 
     expect(await manager.events.handle(ciRun())).toEqual(
+      answer({outcome: 'woke_workspace', workspaceId: id}),
+    );
+  });
+
+  it('that passes tells the workspace, but matches no rule', async () => {
+    const passed = {skipsRules: true, links: [PULL_REQUEST]};
+    await addRule(null, {eventType: 'check_suite.completed'});
+
+    expect(await manager.events.handle(ciRun({...passed, dedupKey: 'before'}))).toEqual(
+      answer({outcome: 'no_match'}),
+    );
+    const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
+    expect(await manager.events.handle(ciRun({...passed, dedupKey: 'after'}))).toEqual(
       answer({outcome: 'woke_workspace', workspaceId: id}),
     );
   });
