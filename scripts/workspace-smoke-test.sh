@@ -5,8 +5,8 @@
 # settings of its user work in Git, zsh, tmux and Pi, with and without a network, that Pi
 # gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
 # that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
-# tools and the Metorial skills of the project, knows that it is at a desk and reports what it said,
-# and that it stops cleanly and starts again with its files, its chat and new settings. Also checks that a scheduled job runs once with these skills, reports its result and leaves
+# tools and the Metorial skills of the project, with their agents, knows that it is at a desk and reports
+# what it said, and that it stops cleanly and starts again with its files, its chat and new settings. Also checks that a scheduled job runs once with these skills, reports its result and leaves
 # its log.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
@@ -55,12 +55,13 @@ reported() {
 pane_contains() {
   [[ $(in_workspace tmux capture-pane -p -t "main:$1") == *"$2"* ]]
 }
-# Whether the model got a request with this text that also has the Metorial skill and its tool
+# Whether the model got a request with this text that also has the Metorial skill, its tool and its agent
 model_got_skill() {
   local requests
   requests=$(docker logs "$name-api" | grep '/chat/completions' | grep --fixed-strings -- "$1")
   [[ $requests == *'<metorial_skills>'*'<id>acme/smoke-skill</id>'* &&
-    $requests == *'"name":"read_metorial_skill"'* ]]
+    $requests == *'"name":"read_metorial_skill"'* &&
+    $requests == *'- smoke-agent: An agent'* ]]
 }
 # Prints the output of a command that is typed in a new tab, in a folder of the container
 type_in_tab() {
@@ -91,7 +92,15 @@ gateway_key=$(docker run --rm --volume "$name-client:/client" --entrypoint cut "
   --delimiter=' ' --fields=1,2 /client/gateway.pub)
 
 docker run --detach --name "$name-api" --network "$name" --entrypoint node "$image" --eval '
+  const {createHash} = require("node:crypto");
   const {createServer} = require("node:http");
+  const skillFile = (path, text) => ({
+    uri: `skill://acme/smoke-skill/${path}`,
+    digest: `sha256:${createHash("sha256").update(text).digest("hex")}`,
+    size: text.length,
+  });
+  const agent = "---\ndescription: An agent\n---\nBe quick.";
+  const agentFile = skillFile("agents/smoke-agent.md", agent);
   // Waits from the start, when Pi also has a prompt to begin with
   let messages = [{id: "first", workspaceId: "smoke-test", text: "/quit $(touch /tmp/pwned)",
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}];
@@ -158,9 +167,10 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
           skills: [{
             uri: "skill://acme/smoke-skill/SKILL.md",
             frontmatter: {name: "smoke-skill", description: "A skill"},
-            resources: "dynamic",
+            resources: [skillFile("SKILL.md", ""), agentFile],
           }],
         },
+        "resources/read": {contents: [{uri: agentFile.uri, text: agent}]},
       };
       const result = results[method] ?? {};
       response.writeHead(200, {"content-type": "application/json"});
@@ -386,8 +396,9 @@ mcp_config() {
 mcp_servers=$(in_workspace bash -c 'cd && pi mcp list')
 [[ $mcp_servers == *sofa* && $mcp_servers == *smoke_tool* ]]
 reported 'POST /internal/mcp Bearer secret-token {"'
-# Its extension has the skills, from the same server
+# Its extension has the skills and their agents, from the same server
 eventually model_got_skill 'Say \"hi\"'
+[[ $(in_workspace tail -n 1 /workspace/home/.pi/agent/agents/smoke-agent.md) == 'Be quick.' ]]
 
 # Pi has the tokens of the subscriptions from before it started, and gets new ones while it runs
 auth=/workspace/home/.pi/agent/auth.json
