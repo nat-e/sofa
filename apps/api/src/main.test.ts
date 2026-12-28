@@ -216,7 +216,7 @@ async function createExpiredLogin(): Promise<void> {
     await sql.query(
       `INSERT INTO "ProviderToken" (provider, "encryptedBlob", "expiresAt", revision, "updatedAt")
        VALUES ('openai', $1, now(), gen_random_uuid(), now())`,
-      [encryptCredential(key, 'openai', credential)],
+      [encryptCredential(key, 'provider-token:v1:openai', credential)],
     );
   } finally {
     await sql.end();

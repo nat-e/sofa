@@ -1,26 +1,11 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
-import type {ProviderId} from '@sofa/contract';
-import {z} from 'zod';
+import type {z} from 'zod';
 
 const ALGORITHM = 'aes-256-gcm';
 const VERSION = 'v1';
 const KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
 const IV_LENGTH = 12;
 const TAG_LENGTH = 16;
-
-const StoredProviderCredentialSchema = z.object({
-  access: z.string(),
-  /** The refresh token alone, without the projects of `google`. */
-  refresh: z.string(),
-  /** The client that `openai` issued for this login. */
-  clientId: z.string().optional(),
-  /** The rights that `openai` gave. */
-  scopes: z.array(z.string()).optional(),
-  /** The projects of `google`, always as `<projectId>|<managedProjectId>`. */
-  projectSegments: z.string().optional(),
-});
-/** The secrets of a login, and what a refresh or a pod needs with them. */
-export type StoredProviderCredential = z.infer<typeof StoredProviderCredentialSchema>;
 
 /** An error thrown when a stored credential cannot be decrypted. Never has any part of it. */
 export class CredentialDecryptionError extends Error {
@@ -44,15 +29,14 @@ export function parseTokenEncryptionKey(value = ''): Buffer | null {
   return Buffer.from(value, 'hex');
 }
 
-/** Encrypts a credential, so that it can only be decrypted as one of the same provider. */
-export function encryptCredential(
-  key: Buffer,
-  provider: ProviderId,
-  credential: StoredProviderCredential,
-): string {
+/**
+ * Encrypts a credential as JSON, so that it can only be decrypted as that of the same row. `row` is a
+ * name that no other row shares, in any table.
+ */
+export function encryptCredential(key: Buffer, row: string, credential: object): string {
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, key, iv, {authTagLength: TAG_LENGTH});
-  cipher.setAAD(additionalData(provider));
+  cipher.setAAD(additionalData(row));
   const ciphertext = Buffer.concat([
     cipher.update(JSON.stringify(credential), 'utf8'),
     cipher.final(),
@@ -62,15 +46,16 @@ export function encryptCredential(
 }
 
 /**
- * Decrypts what `encryptCredential` returned.
+ * Decrypts what `encryptCredential` returned, which `schema` describes.
  *
- * @throws {CredentialDecryptionError} If the key or provider is another one, or anything was changed.
+ * @throws {CredentialDecryptionError} If the key or row is another one, or anything was changed.
  */
-export function decryptCredential(
+export function decryptCredential<Schema extends z.ZodType>(
   key: Buffer,
-  provider: ProviderId,
+  row: string,
   encrypted: string,
-): StoredProviderCredential {
+  schema: Schema,
+): z.infer<Schema> {
   const [version, ...parts] = encrypted.split(':');
   const [iv, tag, ciphertext] = parts.map(part => Buffer.from(part, 'base64url'));
   if (
@@ -84,18 +69,18 @@ export function decryptCredential(
   }
 
   const decipher = createDecipheriv(ALGORITHM, key, iv, {authTagLength: TAG_LENGTH});
-  decipher.setAAD(additionalData(provider));
+  decipher.setAAD(additionalData(row));
   decipher.setAuthTag(tag);
   try {
     const json = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-    return StoredProviderCredentialSchema.parse(JSON.parse(json));
+    return schema.parse(JSON.parse(json));
   } catch {
     // Without the cause, which could quote the credential
     throw new CredentialDecryptionError('The stored credential cannot be decrypted');
   }
 }
 
-/** Returns the data that ties a ciphertext to its provider, and so to its row. */
-function additionalData(provider: ProviderId): Buffer {
-  return Buffer.from(`sofa:provider-token:v1:${provider}`);
+/** Returns the data that ties a ciphertext to its row. */
+function additionalData(row: string): Buffer {
+  return Buffer.from(`sofa:${row}`);
 }

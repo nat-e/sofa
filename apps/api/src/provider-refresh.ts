@@ -9,9 +9,23 @@ import {
 } from '@sofa/contract/oauth';
 import {z} from 'zod';
 import {describeError} from './log.ts';
-import type {StoredProviderCredential} from './provider-crypto.ts';
 
 const REQUEST_TIMEOUT_MS = 15_000;
+
+/** The secrets of a login, as `ProviderToken` has them. */
+export const StoredProviderCredentialSchema = z.object({
+  access: z.string(),
+  /** The refresh token alone, without the projects of `google`. */
+  refresh: z.string(),
+  /** The client that `openai` issued for this login. */
+  clientId: z.string().optional(),
+  /** The rights that `openai` gave. */
+  scopes: z.array(z.string()).optional(),
+  /** The projects of `google`, always as `<projectId>|<managedProjectId>`. */
+  projectSegments: z.string().optional(),
+});
+/** The secrets of a login, and what a refresh or a pod needs with them. */
+export type StoredProviderCredential = z.infer<typeof StoredProviderCredentialSchema>;
 
 /** The codes that make a 403 a refusal of the login, and not of the request by a firewall. */
 const REFUSAL_CODES: readonly string[] = [

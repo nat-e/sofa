@@ -20,6 +20,7 @@ import {requestPrepare} from './prepare-store.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {decryptCredential} from './provider-crypto.ts';
+import {StoredProviderCredentialSchema} from './provider-refresh.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
 import {hashToken} from './token.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
@@ -164,7 +165,10 @@ async function readRow(provider: ProviderId) {
 
 /** Returns the stored credential of a provider. */
 async function readCredential(provider: ProviderId) {
-  return decryptCredential(KEY, provider, (await readRow(provider)).encryptedBlob);
+  const {encryptedBlob} = await readRow(provider);
+  // Another name would lose the logins that are stored already
+  const row = `provider-token:v1:${provider}`;
+  return decryptCredential(KEY, row, encryptedBlob, StoredProviderCredentialSchema);
 }
 
 interface PodRequest {
