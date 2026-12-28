@@ -137,6 +137,7 @@ function event(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
     labels: [],
     actor: null,
     allowSelfActor: false,
+    skipsWorkspace: false,
     skipsRules: false,
     title: SECRET,
     body: SECRET,

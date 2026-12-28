@@ -110,6 +110,7 @@ function event(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
     labels: [],
     actor: {login: 'reviewer'},
     allowSelfActor: false,
+    skipsWorkspace: false,
     skipsRules: false,
     title: SECRET,
     body: SECRET,
@@ -126,6 +127,7 @@ function pullRequest(fields: Partial<NormalizedEvent> = {}): NormalizedEvent {
     headBranch: 'sofa/fix',
     isSameRepoHead: true,
     autoLinkBranch: PULL_REQUEST,
+    skipsWorkspace: true,
     actor: {login: 'sofa-klabs[bot]'},
     ...fields,
   });
@@ -444,6 +446,39 @@ describe('a pull request', () => {
     await sql.query(`UPDATE "WorkspaceBranch" SET branch = 'sofa/fix'`);
     await manager.events.handle(pullRequest({repoFullName: 'nat-e/docs'}));
     expect(await linksOf(id)).toEqual([]);
+  });
+
+  it.each(['edited', 'labeled', 'reopened', 'synchronize'])(
+    'of a workspace that is %s sends no message, and matches no rule',
+    async action => {
+      const id = await addWorkspace('fix', {links: [PULL_REQUEST], columns: `state = 'asleep'`});
+      const eventType = `pull_request.${action}`;
+      const ruleId = await addRule(null, {eventType});
+      const fields = {eventType, actor: {login: 'ada'}};
+
+      expect(await manager.events.handle(pullRequest(fields))).toEqual(
+        answer({workspaceId: id, reason: 'no_message'}),
+      );
+
+      expect(await messagesOf(id)).toEqual([]);
+      expect((await findWorkspace(database, id))?.state).toBe('asleep');
+      await archiveWorkspace(database, 'fix');
+      expect(await manager.events.handle(pullRequest(fields))).toEqual(
+        answer({outcome: 'matched_rule', ruleId}),
+      );
+    },
+  );
+
+  it('that an agent opens as its user is linked to its workspace, without a message', async () => {
+    const id = await addWorkspace('fix');
+    await addRule(null, {eventType: 'pull_request.opened'});
+
+    expect(await manager.events.handle(pullRequest({actor: {login: 'ada'}}))).toEqual(
+      answer({workspaceId: id, reason: 'no_message'}),
+    );
+
+    expect(await linksOf(id)).toEqual(['nat-e/app#1']);
+    expect(await messagesOf(id)).toEqual([]);
   });
 
   it('that closes also closes its link, without a message', async () => {

@@ -165,6 +165,9 @@ export class EventRouter {
     if (workspaceId === null && event.fallbackToBranch) {
       workspaceId = await findWorkspaceOfBranchTx(tx, event);
     }
+    if (workspaceId !== null && event.skipsWorkspace) {
+      return {outcome: 'ignored', workspaceId, reason: 'no_message'};
+    }
     if (workspaceId !== null) {
       return this.sendToWorkspace(tx, event, workspaceId);
     }
