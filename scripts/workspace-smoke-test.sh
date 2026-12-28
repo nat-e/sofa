@@ -409,7 +409,8 @@ reported 'POST /internal/mcp Bearer secret-token {"'
 eventually model_got_skill 'Say \"hi\"'
 in_workspace pi --print --no-session /skill:sofa-smoke-skill >/dev/null
 reported 'Ask a subagent.'
-model_got_skill 'Help the skill'
+# With its quotes, as Pi's next request has the same text escaped, in the call of the tool
+model_got_skill '"Help the skill"'
 
 # Pi has the tokens of the subscriptions from before it started, and gets new ones while it runs
 auth=/workspace/home/.pi/agent/auth.json
