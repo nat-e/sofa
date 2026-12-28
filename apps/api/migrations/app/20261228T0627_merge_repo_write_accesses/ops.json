@@ -1,0 +1,203 @@
+[
+  {
+    "id": "dropCheckConstraint.Repo.Repo_access_check_22d12677",
+    "label": "Drop check constraint \"Repo_access_check_22d12677\" on \"Repo\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Repo_access_check_22d12677",
+        "table": "Repo"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Repo_access_check_22d12677\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Repo_access_check_22d12677",
+          "public",
+          "\"public\".\"Repo\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Repo_access_check_22d12677\" on \"Repo\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"Repo_access_check_22d12677\"",
+        "sql": "ALTER TABLE \"public\".\"Repo\" DROP CONSTRAINT \"Repo_access_check_22d12677\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Repo_access_check_22d12677\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Repo_access_check_22d12677",
+          "public",
+          "\"public\".\"Repo\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Repo_access_check_22d12677\" on \"Repo\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "setDefault.Repo.access",
+    "label": "Set default on \"Repo\".\"access\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "access",
+        "table": "Repo"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"access\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Repo",
+          "access"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"access\" on \"Repo\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set default on \"access\"",
+        "sql": "ALTER TABLE \"public\".\"Repo\" ALTER COLUMN \"access\" SET DEFAULT 'write'"
+      }
+    ],
+    "postcheck": []
+  },
+  {
+    "id": "replaceStoredValue.Repo.access.branches",
+    "label": "Replace value \"branches\" with \"write\" in column \"access\" of \"Repo\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "access",
+        "table": "Repo"
+      }
+    },
+    "precheck": [],
+    "execute": [
+      {
+        "description": "replace value \"branches\" with \"write\" in column \"access\"",
+        "sql": "UPDATE \"public\".\"Repo\" SET \"access\" = $2 WHERE \"access\" = $1",
+        "params": [
+          "branches",
+          "write"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify no row of \"Repo\" holds value \"branches\" in column \"access\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 FROM \"public\".\"Repo\" WHERE \"access\" = $1) AS result",
+        "params": [
+          "branches"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "replaceStoredValue.Repo.access.direct",
+    "label": "Replace value \"direct\" with \"write\" in column \"access\" of \"Repo\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "access",
+        "table": "Repo"
+      }
+    },
+    "precheck": [],
+    "execute": [
+      {
+        "description": "replace value \"direct\" with \"write\" in column \"access\"",
+        "sql": "UPDATE \"public\".\"Repo\" SET \"access\" = $2 WHERE \"access\" = $1",
+        "params": [
+          "direct",
+          "write"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify no row of \"Repo\" holds value \"direct\" in column \"access\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 FROM \"public\".\"Repo\" WHERE \"access\" = $1) AS result",
+        "params": [
+          "direct"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.Repo.Repo_access_check_fd8a4305",
+    "label": "Add check constraint \"Repo_access_check_fd8a4305\" on \"Repo\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Repo_access_check_fd8a4305",
+        "table": "Repo"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Repo_access_check_fd8a4305\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Repo_access_check_fd8a4305",
+          "public",
+          "\"public\".\"Repo\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Repo_access_check_fd8a4305\" on \"Repo\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"Repo_access_check_fd8a4305\"",
+        "sql": "ALTER TABLE \"public\".\"Repo\" ADD CONSTRAINT \"Repo_access_check_fd8a4305\" CHECK (\"access\" IN ('read', 'write'))"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify check constraint \"Repo_access_check_fd8a4305\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4)) AS \"result\"",
+        "params": [
+          "Repo_access_check_fd8a4305",
+          "public",
+          "\"public\".\"Repo\"",
+          "c"
+        ]
+      }
+    ]
+  }
+]

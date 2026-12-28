@@ -50,7 +50,7 @@ repos:
   - name: app
     url: https://github.com/nat-e/app.git
     defaultBranch: main
-    access: branches
+    access: write
 previews:
   - name: web
     port: 5173"

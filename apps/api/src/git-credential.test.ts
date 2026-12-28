@@ -20,12 +20,12 @@ const PEM = generateKeyPairSync('rsa', {modulusLength: 2048})
 const MIXED = projectConfig({
   name: 'mixed',
   repos: [
-    {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'branches'},
-    {name: 'site', url: 'https://github.com/nat-e/site', access: 'direct'},
+    {name: 'app', url: 'https://github.com/nat-e/watch_club.git', access: 'write'},
+    {name: 'site', url: 'https://github.com/nat-e/site', access: 'write'},
     {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
-    {name: 'twice', url: 'https://github.com/nat-e/Twice.git', access: 'direct'},
+    {name: 'twice', url: 'https://github.com/nat-e/Twice.git', access: 'write'},
     {name: 'twice-read', url: 'https://github.com/nat-e/twice', access: 'read'},
-    {name: 'other', url: 'https://github.com/someone/other.git', access: 'direct'},
+    {name: 'other', url: 'https://github.com/someone/other.git', access: 'write'},
   ],
 });
 const LIFE = projectConfig({name: 'life'});
@@ -279,7 +279,7 @@ describe('the scope', () => {
       name: 'dotfiles',
       url: 'https://github.com/nat-e/dotfiles.git',
       defaultBranch: 'main',
-      access: 'branches',
+      access: 'write',
     } as const;
     await replaceProject(database, {...MIXED, repos: [...MIXED.repos, dotfiles]});
 

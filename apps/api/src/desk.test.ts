@@ -31,7 +31,7 @@ const WATCH_CLUB = projectConfig({
   maxWorkspaces: 1,
   repos: [
     ...PROJECT.repos,
-    {name: 'notes', url: 'https://github.com/nat-e/notes.git', access: 'direct'},
+    {name: 'notes', url: 'https://github.com/nat-e/notes.git', access: 'write'},
   ],
   services: PROJECT.services,
   previews: [{name: 'web', port: 5173}],

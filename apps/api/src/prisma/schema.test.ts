@@ -120,7 +120,7 @@ afterEach(() => sql.end());
 it.each([
   ['Project', {...PROJECT, name: 'a', maxWorkspaces: 0}, 'project_max_workspaces_positive'],
   ['Repo', {...REPO, name: 'a', position: -1}, 'repo_position_non_negative'],
-  ['Repo', {...REPO, name: 'a', position: 1, access: 'write'}, 'Repo_access_check'],
+  ['Repo', {...REPO, name: 'a', position: 1, access: 'direct'}, 'Repo_access_check'],
   ['Preview', {...PREVIEW, name: 'a', port: 0}, 'preview_port_range'],
   ['Preview', {...PREVIEW, name: 'a', port: 65_536}, 'preview_port_range'],
   ['Project', PROJECT, 'Project_name_key'],

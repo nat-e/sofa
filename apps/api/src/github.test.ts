@@ -31,7 +31,7 @@ const ENV = {
 const WORKSPACE: GitHubUser = {
   id: 'w1',
   kind: 'task',
-  repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'branches'}],
+  repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'write'}],
 };
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -173,7 +173,7 @@ describe('the dotfiles repo', () => {
   });
 
   it.each([
-    ['branches', 'write'],
+    ['write', 'write'],
     ['read', 'read'],
   ] as const)('has the rights of a project that lists it with %s', async (access, permission) => {
     const workspace = withRepos([['dotfiles', access]]);
@@ -346,16 +346,14 @@ describe('the request to GitHub', () => {
 
 describe('the scope of a token', () => {
   it.each([
-    ['task', 'branches', 'write'],
-    ['task', 'direct', 'write'],
+    ['task', 'write', 'write'],
     ['task', 'read', 'read'],
-    ['desk', 'branches', 'write'],
+    ['desk', 'write', 'write'],
     ['desk', 'read', 'read'],
-    ['job', 'direct', 'write'],
+    ['job', 'write', 'write'],
     ['job', 'read', 'read'],
     ['triage', 'read', 'read'],
-    ['triage', 'branches', 'read'],
-    ['triage', 'direct', 'read'],
+    ['triage', 'write', 'read'],
   ] as const)('lets a %s with the access %s %s', async (kind, access, permission) => {
     const workspace = withRepos([['app', access]], kind);
 
@@ -367,7 +365,7 @@ describe('the scope of a token', () => {
     expect(requestedScope()).toEqual(scope(['app'], permission));
   });
 
-  it.each(['read', 'branches', 'direct'] as const)(
+  it.each(['read', 'write'] as const)(
     'only lets a prepare read files with the access %s',
     async access => {
       const prepare = withRepos([['app', access]], 'prepare');
@@ -387,9 +385,9 @@ describe('the scope of a token', () => {
 
   it('only has the writable repos when no path is given', async () => {
     const repos: RepoSpec[] = [
-      ['app', 'branches'],
+      ['app', 'write'],
       ['docs', 'read'],
-      ['site', 'direct'],
+      ['site', 'write'],
     ];
 
     await getToken(undefined, withRepos(repos));
@@ -402,14 +400,14 @@ describe('the scope of a token', () => {
   it.each([
     [
       ['app', 'read'],
-      ['APP.git', 'direct'],
+      ['APP.git', 'write'],
     ],
     [
-      ['app', 'direct'],
+      ['app', 'write'],
       ['APP.git', 'read'],
     ],
     [
-      ['app', 'branches'],
+      ['app', 'write'],
       ['APP/', 'read'],
     ],
   ] satisfies RepoSpec[][])(
@@ -419,7 +417,7 @@ describe('the scope of a token', () => {
 
       await getToken('nat-e/app', workspace);
       expect(requestedScope()).toEqual(scope(['app'], 'read'));
-      await getToken(undefined, withRepos([...repos, ['site', 'branches']]));
+      await getToken(undefined, withRepos([...repos, ['site', 'write']]));
       expect(requestedScope()).toEqual(scope(['site'], 'write'));
     },
   );
@@ -486,7 +484,7 @@ describe('the scope of a token', () => {
     'https://github.com/someone/app',
     'https://github.com/nat-e',
   ])('ignores the repo %s of a project', async url => {
-    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'direct'}]};
+    const workspace: GitHubUser = {...WORKSPACE, repos: [{url, access: 'write'}]};
 
     await expect(getToken(undefined, workspace)).rejects.toThrow(RepoForbiddenError);
     await expect(getToken('nat-e/app', workspace)).rejects.toThrow(RepoForbiddenError);
@@ -523,18 +521,18 @@ describe('the cache', () => {
     await getToken('nat-e/watch_club.git');
     await getToken('nat-e/WATCH_CLUB/info/lfs');
     await getToken();
-    await getToken(undefined, withRepos([['WATCH_club', 'direct']]));
+    await getToken(undefined, withRepos([['WATCH_club', 'write']]));
 
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('does not share tokens between workspaces, rights and repos', async () => {
-    const repos: RepoSpec[] = [['a', 'direct']];
+    const repos: RepoSpec[] = [['a', 'write']];
     const tokens = [
       await getToken(undefined, withRepos(repos)),
       await getToken(undefined, {...withRepos(repos), id: 'w2'}),
       await getToken(undefined, withRepos([['a', 'read']])),
-      await getToken(undefined, withRepos([...repos, ['b', 'direct']])),
+      await getToken(undefined, withRepos([...repos, ['b', 'write']])),
     ];
 
     expect(new Set(tokens).size).toBe(4);

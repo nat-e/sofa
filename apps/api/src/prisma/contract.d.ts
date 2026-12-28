@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'1b15f61e601ec6a0875309119f136b10831ffb8463a5c123c211a89263a06e4a'>;
+  StorageHashBase<'7de41a373fd77ae96644bc992a242374f0ba42d1784987a515a53e5f2b4a1eb3'>;
 export type ExecutionHash =
   ExecutionHashBase<'87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e'>;
 export type ProfileHash =
@@ -345,10 +345,7 @@ type FieldTypeOverrides = {
         };
       };
       readonly Repo: {
-        readonly access: {
-          readonly output: 'read' | 'branches' | 'direct';
-          readonly input: 'read' | 'branches' | 'direct';
-        };
+        readonly access: { readonly output: 'read' | 'write'; readonly input: 'read' | 'write' };
       };
       readonly Workspace: {
         readonly agentState: {
@@ -453,10 +450,7 @@ type ColumnTypeOverrides = {
       };
     };
     readonly Repo: {
-      readonly access: {
-        readonly output: 'read' | 'branches' | 'direct';
-        readonly input: 'read' | 'branches' | 'direct';
-      };
+      readonly access: { readonly output: 'read' | 'write'; readonly input: 'read' | 'write' };
     };
     readonly Workspace: {
       readonly agentState: {
@@ -1905,7 +1899,7 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly default: {
                     readonly kind: 'literal';
-                    readonly value: DefaultLiteralValue<'pg/text@1', 'branches'>;
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'write'>;
                   };
                   readonly many: false;
                 };
@@ -2725,7 +2719,7 @@ type ContractBase = Omit<
             };
             readonly RepoAccess: {
               readonly kind: 'valueSet';
-              readonly values: readonly ['read', 'branches', 'direct'];
+              readonly values: readonly ['read', 'write'];
             };
             readonly WorkspaceKind: {
               readonly kind: 'valueSet';
@@ -4577,8 +4571,7 @@ type ContractBase = Omit<
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
               { readonly name: 'read'; readonly value: 'read' },
-              { readonly name: 'branches'; readonly value: 'branches' },
-              { readonly name: 'direct'; readonly value: 'direct' },
+              { readonly name: 'write'; readonly value: 'write' },
             ];
           };
           readonly WorkspaceKind: {
@@ -4647,8 +4640,7 @@ type ContractBase = Omit<
           ];
           readonly RepoAccess: readonly [
             { readonly name: 'read'; readonly value: 'read' },
-            { readonly name: 'branches'; readonly value: 'branches' },
-            { readonly name: 'direct'; readonly value: 'direct' },
+            { readonly name: 'write'; readonly value: 'write' },
           ];
           readonly WorkspaceKind: readonly [
             { readonly name: 'task'; readonly value: 'task' },

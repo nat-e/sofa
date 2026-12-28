@@ -236,12 +236,8 @@
                 "value": "read"
               },
               {
-                "name": "branches",
-                "value": "branches"
-              },
-              {
-                "name": "direct",
-                "value": "direct"
+                "name": "write",
+                "value": "write"
               }
             ]
           },
@@ -4513,8 +4509,8 @@
             "Repo": {
               "checks": [
                 {
-                  "expression": "\"access\" IN ('read', 'branches', 'direct')",
-                  "name": "Repo_access_check_22d12677",
+                  "expression": "\"access\" IN ('read', 'write')",
+                  "name": "Repo_access_check_fd8a4305",
                   "prefix": "Repo_access_check"
                 },
                 {
@@ -4529,7 +4525,7 @@
                   "dataType": "pg/text",
                   "default": {
                     "kind": "literal",
-                    "value": "branches"
+                    "value": "write"
                   },
                   "nullable": false,
                   "valueSet": {
@@ -5619,8 +5615,7 @@
               "kind": "valueSet",
               "values": [
                 "read",
-                "branches",
-                "direct"
+                "write"
               ]
             },
             "WorkspaceKind": {
@@ -5651,7 +5646,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "1b15f61e601ec6a0875309119f136b10831ffb8463a5c123c211a89263a06e4a"
+    "storageHash": "7de41a373fd77ae96644bc992a242374f0ba42d1784987a515a53e5f2b4a1eb3"
   },
   "execution": {
     "executionHash": "87680c8f4b94c2744f9dc1653c6d37b30a97e5441e5cb6cf24a8a6e9b5de645e",

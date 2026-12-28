@@ -22,7 +22,7 @@ describe('PrepareConfigSchema', () => {
 
     expect(
       PrepareConfigSchema.parse({
-        repos: repos.map(repo => ({...repo, access: 'direct'})),
+        repos: repos.map(repo => ({...repo, access: 'write'})),
         setupCommand: null,
       }),
     ).toEqual({repos, setupCommand: null});

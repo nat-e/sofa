@@ -4,12 +4,11 @@ capabilities {
   +postgresDriver
 }
 
-/// What a workspace can do in a repo: read it, push branches, or also commit to the default branch.
+/// What a workspace can do in a repo: read it, or also push to it.
 enum RepoAccess {
   @@type("pg/text@1")
   read
-  branches
-  direct
+  write
 }
 
 /// How to prepare a project's copy: from the previous one, or from nothing.
@@ -80,7 +79,7 @@ model Repo {
   name          String
   url           String
   defaultBranch String     @default("main")
-  access        RepoAccess @default(branches)
+  access        RepoAccess @default(write)
   /// Starts at 0, the repo workspaces start in.
   position      Int
 

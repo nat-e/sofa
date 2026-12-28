@@ -91,7 +91,7 @@ beforeEach(async () => {
       previews: [{name: 'web', port: 5173}],
       repos: [
         {name: 'app', url: 'https://github.com/nat-e/app.git', defaultBranch: 'rust'},
-        {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'direct'},
+        {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'write'},
       ],
     }),
   ));
