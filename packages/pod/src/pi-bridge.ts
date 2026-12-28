@@ -169,7 +169,7 @@ export function bridgePi(
     if (skillSession !== session) {
       return;
     }
-    const skills = store.renderPromptSection();
+    const skills = store.renderSkillsSection();
     if (skills !== undefined && hasTool(READ_METORIAL_SKILL_TOOL, options, initialTools)) {
       // Missing if Pi got the tool after it had made these options
       options.toolSnippets[READ_METORIAL_SKILL_TOOL] ??= READ_METORIAL_SKILL_SNIPPET;

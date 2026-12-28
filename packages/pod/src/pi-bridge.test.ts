@@ -848,7 +848,7 @@ describe('the agents of Metorial skills', () => {
   async function startRunWithTools(selectedTools: string[]): Promise<string[]> {
     const systemPromptOptions = {
       sections: {},
-      toolSnippets: {subagent: 'A tool', [READ_METORIAL_SKILL_TOOL]: 'A tool'},
+      toolSnippets: {'subagent': 'A tool', [READ_METORIAL_SKILL_TOOL]: 'A tool'},
       selectedTools,
     };
     await pi.emit('before_agent_start', {systemPromptOptions});
