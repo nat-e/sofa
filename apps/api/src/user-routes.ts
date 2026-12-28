@@ -16,7 +16,7 @@ export function createSettingsRoutes(database: Database): Hono<IdentityEnv> {
       return userRequired(c);
     }
     const {id, login, name} = user;
-    const settings = (await findSettings(database, id)) ?? {};
+    const settings = await findSettings(database, id);
     return c.json({user: {login, name}, settings} satisfies UserSettingsResponse);
   });
 

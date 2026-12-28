@@ -84,7 +84,6 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
     token: `token-${id}`,
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
-    settings: null,
   };
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }

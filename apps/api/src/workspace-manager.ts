@@ -101,7 +101,7 @@ const START_OPTIONS = {
   expireInSeconds: 60,
 };
 
-/** An error thrown when the pod of a running workspace cannot be reached now, or Sofa is restarting. */
+/** An error thrown when the pod of a running workspace cannot be reached now. */
 export class WorkspaceUnreachableError extends Error {
   override readonly name = 'WorkspaceUnreachableError';
 }
@@ -603,7 +603,7 @@ export class WorkspaceManager {
       return;
     }
     const {workspace, userId, previewToken, preparedRunId} = starting;
-    const settings = userId === null ? null : await findSettings(this.database, userId);
+    const settings = userId === null ? undefined : await findSettings(this.database, userId);
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {

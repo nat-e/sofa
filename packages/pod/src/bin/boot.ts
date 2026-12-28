@@ -114,6 +114,8 @@ async function runJob(jobConfig: BootConfig): Promise<void> {
 /** Sets up a workspace for the user, which runs until Kubernetes stops the pod. */
 async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   let sshServer: SshServer | undefined;
+  let installation: Promise<void> | undefined;
+  const stopping = new AbortController();
   await setUpWorkspace(workspaceConfig, {
     settings,
     mcpUrl,
@@ -121,7 +123,8 @@ async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   });
   // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
   shutDownOnSignal(async () => {
-    await stopTmux();
+    stopping.abort();
+    await Promise.all([stopTmux(), installation]);
     await sshServer?.stop();
   });
 
@@ -137,5 +140,9 @@ async function startWorkspace(workspaceConfig: BootConfig): Promise<void> {
   await sendReady(SOCKET_PATH, {sshHostPublicKey: sshServer?.hostPublicKey});
   console.info('Workspace ready');
   // Last, as it can take minutes
-  await installDevTools(settings.devTools ?? [], {home: POD_PATHS.home});
+  installation = installDevTools(settings.devTools ?? [], {
+    home: POD_PATHS.home,
+    signal: stopping.signal,
+  });
+  await installation;
 }

@@ -167,7 +167,6 @@ function addPod(changes: Partial<ClusterPod> = {}): void {
     token: 'token',
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
-    settings: null,
   };
   cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), {
     podIp: '127.0.0.1',

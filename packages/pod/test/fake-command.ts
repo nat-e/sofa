@@ -1,5 +1,14 @@
 import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {delimiter, join} from 'node:path';
+import {vi} from 'vitest';
+
+/** The folder with a simple `timeout`, for macOS, which has none. */
+const FALLBACK_BIN = join(import.meta.dirname, 'fallback-bin');
+
+/** Makes the processes of a test find the commands of a folder first. */
+export function stubPath(directory: string): void {
+  vi.stubEnv('PATH', [directory, process.env.PATH, FALLBACK_BIN].join(delimiter));
+}
 
 /**
  * Puts a command in a folder of the path that logs its arguments, then runs a shell script. Returns

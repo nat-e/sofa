@@ -139,8 +139,8 @@ interface WorkspaceStart {
   previewToken: string;
   /** The prepare whose copy fills the volume first, or null for an empty one. */
   preparedRunId: string | null;
-  /** The settings of the workspace's user, or null if it has none. */
-  settings: UserSettings | null;
+  /** The settings of the workspace's user, if it has one. */
+  settings?: UserSettings;
 }
 
 /** One prepare of a project's copy. */
@@ -282,9 +282,7 @@ export function buildPod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
-      ...(workspace.user && settings
-        ? {SOFA_USER_SETTINGS: buildUserSettings(workspace.user, settings)}
-        : {}),
+      ...(workspace.user ? {SOFA_USER_SETTINGS: buildUserSettings(workspace.user, settings)} : {}),
       ...(runtime.gatewaySshPublicKey && !isAutonomous
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
@@ -566,7 +564,7 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
 }
 
 /** Returns the settings of a user as JSON, with who they are as the default author of commits. */
-function buildUserSettings({login, name}: User, settings: UserSettings): string {
+function buildUserSettings({login, name}: User, settings: UserSettings = {}): string {
   const git = {name, email: login, ...settings.git};
   return toConfigJson({...settings, git}, "The user's settings");
 }

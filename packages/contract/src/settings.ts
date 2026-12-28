@@ -42,9 +42,9 @@ export const UserSettingsSchema = z.strictObject({
   git: z.strictObject({name: LineSchema.optional(), email: LineSchema.optional()}).optional(),
   /** The tools to install for the terminals, as `mise use` takes them. */
   devTools: z.array(DevToolSchema).max(50).optional(),
-  /** What zsh runs after Sofa's defaults. */
+  /** The config of zsh, which runs after Sofa's defaults. */
   shell: TextSchema.optional(),
-  /** What tmux loads after Sofa's defaults. */
+  /** The config of tmux, which loads after Sofa's defaults. */
   tmux: TextSchema.optional(),
   agents: z
     .strictObject({pi: z.strictObject({settings: PiSettingsSchema.optional()}).optional()})

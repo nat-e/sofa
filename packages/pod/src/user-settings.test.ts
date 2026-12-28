@@ -9,9 +9,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {delimiter, join} from 'node:path';
+import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {fakeCommand} from '../test/fake-command.ts';
+import {fakeCommand, stubPath} from '../test/fake-command.ts';
 import {installDevTools, writeUserSettings} from './user-settings.ts';
 
 /** Text that a shell, Git or tmux could run or expand. */
@@ -93,7 +93,7 @@ describe('installDevTools', () => {
   function fakeMise(script: string): void {
     const bin = join(home, 'bin');
     mkdirSync(bin, {recursive: true});
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
+    stubPath(bin);
     miseCalls = fakeCommand(bin, 'mise', script);
   }
 
@@ -129,18 +129,24 @@ describe('installDevTools', () => {
     expect(log()).toContain('ENOENT');
   });
 
-  it('starts no other tool once it is stopped', async () => {
-    const stopping = new AbortController();
-    fakeMise('exec sleep 20');
-    const installed = installDevTools(['slow', 'fzf'], {home, signal: stopping.signal});
-    await expect.poll(() => miseCalls().length, {timeout: 10_000}).toBe(1);
+  it.each([[['slow', 'fzf']], [['slow']]])(
+    'waits for mise to end once it is stopped, and starts no other: %j',
+    async tools => {
+      const stopping = new AbortController();
+      fakeMise(
+        `trap 'sleep 0.3; touch ended; exit' INT; touch started; while :; do sleep 0.05; done`,
+      );
+      const installed = installDevTools(tools, {home, signal: stopping.signal});
+      await expect.poll(() => existsSync(join(home, 'started')), {timeout: 10_000}).toBe(true);
 
-    stopping.abort();
-    await installed;
+      stopping.abort();
+      await installed;
 
-    expect(miseCalls()).toHaveLength(1);
-    expect(log()).toContain('Stopped before all tools were installed');
-  });
+      expect(existsSync(join(home, 'ended'))).toBe(true);
+      expect(miseCalls()).toHaveLength(1);
+      expect(log()).toContain('Stopped before all tools were installed');
+    },
+  );
 
   it('only logs an error', async () => {
     writeFileSync(join(home, '.local'), 'not a folder');

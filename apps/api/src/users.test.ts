@@ -2,6 +2,7 @@ import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
   PrepareConfigSchema,
+  type User,
   type UserSettings,
   UserSettingsSchema,
   type Workspace,
@@ -22,8 +23,8 @@ import {identifyUser} from './user-store.ts';
 import {findWorkspace} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
 
-const ADA = {login: 'ada@example.com', name: 'Ada Lovelace'};
-const GRACE = {login: 'grace@example.com', name: 'Grace Hopper'};
+const ADA: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
+const GRACE: User = {login: 'grace@example.com', name: 'Grace Hopper'};
 /** Text that a shell or Kubernetes could expand. */
 const TRICKY = 'a "b" \'c\' `d` $(SOFA_WORKSPACE_TOKEN) $HOME \\\n\n  e\t\n';
 

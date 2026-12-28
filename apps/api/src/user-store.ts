@@ -33,18 +33,15 @@ export function identifyUser(database: Database, {login, name}: User): Promise<S
 }
 
 /**
- * Returns the settings of the user with this ID, as they wrote them, or null if there is no such user.
+ * Returns the settings of the user with this ID, as they wrote them.
  *
  * @throws {DatabaseUnavailableError}
  */
-export async function findSettings(
-  database: Database,
-  userId: string,
-): Promise<UserSettings | null> {
+export async function findSettings(database: Database, userId: string): Promise<UserSettings> {
   const user = await database.run(client =>
     client.orm.public.User.where({id: userId}).select('settings').first(),
   );
-  return user && UserSettingsSchema.parse(user.settings);
+  return UserSettingsSchema.parse(user?.settings ?? {});
 }
 
 /**

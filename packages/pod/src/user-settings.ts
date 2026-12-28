@@ -1,5 +1,5 @@
 import {execFile, spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {addAbortListener, once} from 'node:events';
 import {appendFile, mkdir, open, rm, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {promisify} from 'node:util';
@@ -14,7 +14,11 @@ const DEV_TOOLS_CONFIG = '.config/mise/conf.d/10-sofa.toml';
 const DEV_TOOLS_LOG = '.local/state/sofa/dev-tools.log';
 
 /** The time that each dev tool has, as some are compiled. */
-const DEV_TOOL_TIMEOUT_MS = 10 * 60_000;
+const DEV_TOOL_TIMEOUT = '10m';
+/** The time that mise has to end once it is told to, before it is killed. */
+const KILL_AFTER = '5s';
+/** The signal that tells mise to end. After any other, the commands that it runs would go on. */
+const STOP_SIGNAL = 'SIGINT';
 
 const run = promisify(execFile);
 
@@ -49,13 +53,13 @@ export async function writeUserSettings(
 
 interface InstallOptions {
   home: string;
-  /** The signal that ends the installation early. */
+  /** The signal that ends the installation early, within a few seconds. */
   signal?: AbortSignal;
 }
 
 /**
  * Installs dev tools one after the other, and adds each to the config of mise. Leaves out one that fails.
- * Never rejects: the errors are in a log in the home.
+ * Never rejects: the errors are in a log in the home. Once it returns, mise no longer runs.
  */
 export async function installDevTools(
   tools: readonly string[],
@@ -67,24 +71,29 @@ export async function installDevTools(
     await using log = await open(logPath, 'w');
     for (const tool of tools) {
       if (signal.aborted) {
-        await log.write('Stopped before all tools were installed\n');
-        return;
+        break;
       }
       await log.write(`--- ${tool}\n`);
       try {
-        const args = ['use', '--path', join(home, DEV_TOOLS_CONFIG), '--', tool];
-        const child = spawn('mise', args, {
+        const limit = [`--signal=${STOP_SIGNAL}`, `--kill-after=${KILL_AFTER}`, DEV_TOOL_TIMEOUT];
+        const mise = ['mise', 'use', '--path', join(home, DEV_TOOLS_CONFIG), '--', tool];
+        // `timeout` passes the signal on to mise
+        const child = spawn('timeout', [...limit, ...mise], {
           cwd: home,
           // Only here, or mise would trust the config of any repo
           env: {...process.env, MISE_YES: '1'},
           stdio: ['ignore', log.fd, log.fd],
-          signal: AbortSignal.any([signal, AbortSignal.timeout(DEV_TOOL_TIMEOUT_MS)]),
         });
+        // Not the option `signal` of `spawn`, which would not wait for the end
+        using _stop = addAbortListener(signal, () => child.kill(STOP_SIGNAL));
         const [code, exitSignal] = await once(child, 'exit');
         checkExit('mise', code, exitSignal);
       } catch (error) {
         await log.write(`Not installed: ${error}\n`);
       }
+    }
+    if (signal.aborted) {
+      await log.write('Stopped before all tools were installed\n');
     }
   } catch (error) {
     console.error('Could not install the dev tools', error);

@@ -1,13 +1,18 @@
 import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseSettingsYaml, renderSettingsTemplate, type UserSettings} from '@sofa/contract';
+import {
+  parseSettingsYaml,
+  renderSettingsTemplate,
+  type User,
+  type UserSettings,
+} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
 import {TERMINAL} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
 
-const USER = {login: 'ada@example.com', name: 'Ada Lovelace'};
+const USER: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
 const SETTINGS: UserSettings = {
   devTools: ['neovim'],
   shell: '\n\n  alias a="b \'c\'"  # $(d) `e`\n\t\\\n\n\n',

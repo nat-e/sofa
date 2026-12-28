@@ -470,7 +470,6 @@ describe('formatTriagePrompt', () => {
         token: 'token',
         previewToken: PREVIEW_TOKEN,
         preparedRunId: null,
-        settings: null,
       },
       {...RUNTIME, outpostEnabled: true},
     );

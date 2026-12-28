@@ -1,7 +1,5 @@
 import {randomUUID} from 'node:crypto';
 import type {PodCommand, PodCommandResult} from '@sofa/contract';
-import {WorkspaceRefusalError} from './refusal.ts';
-import {WorkspaceUnreachableError} from './workspace-manager.ts';
 
 interface CommandTimeouts {
   /** The time a pod has to send the source of a build, once it is asked for. */
@@ -51,7 +49,7 @@ export class PodCommandCoordinator {
     source: {buildId: string; repo: string},
   ): Promise<void> {
     if (this.hasClosed) {
-      throw new WorkspaceUnreachableError('Sofa is restarting. Try again');
+      throw new Error('Sofa is restarting. Try again');
     }
     const command: PodCommand = {id: randomUUID(), type: 'send-source', ...source};
     const queue = this.pending.get(workspaceId) ?? [];
@@ -123,14 +121,7 @@ export class PodCommandCoordinator {
   revokeWorkspace(workspaceId: string): void {
     this.waiters.get(workspaceId)?.(null);
     for (const pending of this.pending.get(workspaceId) ?? []) {
-      this.fail(
-        workspaceId,
-        pending,
-        new WorkspaceRefusalError(
-          'WORKSPACE_NOT_RUNNING',
-          `Workspace ${pending.workspaceName} stopped`,
-        ),
-      );
+      this.fail(workspaceId, pending, new Error(`Workspace ${pending.workspaceName} stopped`));
     }
   }
 
@@ -142,11 +133,7 @@ export class PodCommandCoordinator {
     }
     for (const [workspaceId, queue] of this.pending) {
       for (const pending of queue) {
-        this.fail(
-          workspaceId,
-          pending,
-          new WorkspaceUnreachableError('Sofa is restarting. Try again'),
-        );
+        this.fail(workspaceId, pending, new Error('Sofa is restarting. Try again'));
       }
     }
   }

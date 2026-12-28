@@ -22,7 +22,6 @@ const START = {
   token: 'token',
   previewToken: PREVIEW_TOKEN,
   preparedRunId: null,
-  settings: null,
 };
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';

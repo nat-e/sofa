@@ -977,7 +977,6 @@ describe('the copies that were replaced', () => {
       token: 'token',
       previewToken: PREVIEW_TOKEN,
       preparedRunId: OLD_RUN_ID,
-      settings: null,
     };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
     cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME));

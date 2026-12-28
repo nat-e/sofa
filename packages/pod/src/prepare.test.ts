@@ -17,7 +17,7 @@ import {delimiter, join} from 'node:path';
 import {json} from 'node:stream/consumers';
 import type {PrepareConfig} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {fakeCommand} from '../test/fake-command.ts';
+import {fakeCommand, stubPath} from '../test/fake-command.ts';
 import {type PreparePaths, runPrepare} from './prepare.ts';
 import {removeTree} from './remove-tree.ts';
 import {CommandRunner} from './run-command.ts';
@@ -232,7 +232,7 @@ describe('the dev tools', () => {
   beforeEach(() => {
     const bin = join(directory, 'bin');
     mkdirSync(bin);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
+    stubPath(bin);
     // Adds each tool to the config, like the real one, except for the unknown one
     const script = `[ "$5" != unknown ] || { echo "$5 not found"; exit 1; }
       [ "$5" != slow ] || { touch '${directory}/started'; exec sleep 20; }
