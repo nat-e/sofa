@@ -63,9 +63,7 @@ A workspace borrows an iPhone, an Android phone or the real Android phone, a Gal
 
 In `apps/mac`, `source.ts` only writes what changed into the folder of a workspace and repo, and checks each path and link first. Never follow a link there, as builds can make any. `processes.ts` ends all processes with the ID of a build in their environment. `Builder` only deletes folders whose name is an ID that `GET /mac/keep` leaves out.
 
-Pi does not read skills over MCP, so in every Pi, also that of a job or a subagent, `pi-bridge` gets the project's from the same proxy, with `metorial-skills.ts`. It lists them in a section of the prompt of their own, next to Pi's `<skills>`, and registers `read_metorial_skill`, which only returns a file that matches its digest. Skills are text of others: check each URI, path and description before use, and never log their content. `pi-bridge` must bundle no package: `build.ts` fails if it does, and only leaves out Pi's own, which Pi provides.
-
-A skill's files `agents/<name>.md` are subagents. If Pi has the tool `subagent`, `SkillStore` writes them, as they are, to `~/.pi/agent/agents`, which `pi-subagents` reads at each call, and lists them in a section of the prompt, as the tool's description is older than they are. Sofa owns that folder: `pi-setup.ts` removes it at each start, so that the agents of a removed skill go away. Never write a file whose frontmatter cannot be parsed there, or each call of `subagent` fails.
+Pi does not read skills over MCP, so the package `pi-mcp-skills` of `pi-extensions` does, in every Pi, also that of a job or a subagent. It finds the project's through the server `sofa` that `pi-setup.ts` writes to Pi's `mcp.json`, and adds them to Pi's own list as `sofa-<skill>`.
 
 ## Commands
 
