@@ -230,8 +230,10 @@ describe('a body that stalls', () => {
 
   it('ends when the pod leaves', async () => {
     const [pod, received] = await startBody();
-    const closed = new Promise(resolve => {
-      received.once('close', resolve);
+    const closed = new Promise<void>(resolve => {
+      received.once('close', () => {
+        resolve();
+      });
     });
 
     pod.destroy();

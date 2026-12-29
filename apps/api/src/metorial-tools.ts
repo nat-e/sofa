@@ -75,19 +75,19 @@ export class MetorialTools {
     headers.set('authorization', `Bearer ${this.token}`);
 
     const signal = AbortSignal.any([request.signal, this.shutdown.signal]);
+    const init: RequestInit & {duplex: 'half'; dispatcher: Dispatcher} = {
+      method: request.method,
+      headers,
+      body: request.body,
+      // Needed for a body that is a stream
+      duplex: 'half',
+      // Another server must not get the token
+      redirect: 'error',
+      signal,
+      dispatcher: this.dispatcher,
+    };
     let answer: Response;
     try {
-      const init: RequestInit & {duplex: 'half'; dispatcher: Dispatcher} = {
-        method: request.method,
-        headers,
-        body: request.body,
-        // Needed for a body that is a stream
-        duplex: 'half',
-        // Another server must not get the token
-        redirect: 'error',
-        signal,
-        dispatcher: this.dispatcher,
-      };
       answer = await fetch(toolsUrl, init);
     } catch (error) {
       if (!signal.aborted) {

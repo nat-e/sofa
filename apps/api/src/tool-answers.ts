@@ -80,15 +80,9 @@ export function createTool<Input extends z.ZodType>(
         return refuse('VALIDATION_ERROR', problems.join('\n'));
       }
 
+      let result: Answer;
       try {
-        const {text, picture, logFields} = await answer(parsed.data, caller);
-        logCall('OK', logFields);
-        return {
-          content: [
-            {type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)},
-            ...(picture ? [{type: 'image' as const, ...picture}] : []),
-          ],
-        };
+        result = await answer(parsed.data, caller);
       } catch (error) {
         const code = refusalCode(error);
         if (code === null || !(error instanceof Error)) {
@@ -97,6 +91,15 @@ export function createTool<Input extends z.ZodType>(
         }
         return refuse(code, error.message);
       }
+
+      const {text, picture, logFields} = result;
+      logCall('OK', logFields);
+      return {
+        content: [
+          {type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)},
+          ...(picture ? [{type: 'image' as const, ...picture}] : []),
+        ],
+      };
     },
   };
 }
