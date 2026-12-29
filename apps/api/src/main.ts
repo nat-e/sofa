@@ -225,7 +225,9 @@ const workspaces = new WorkspaceManager({
   onPrepareRevoked,
   onPrepareFailed,
 });
-const onWorkspaceQueued = () => workspaces.requestSchedule();
+function onWorkspaceQueued(): Promise<void> {
+  return workspaces.requestSchedule();
+}
 const schedules = new ScheduleManager({database, boss, onWorkspaceQueued});
 const events = new EventRouter({database, onWorkspaceQueued, self: selfIdentity});
 // Here, as the server must exist before the manager of workspaces, which the events need
