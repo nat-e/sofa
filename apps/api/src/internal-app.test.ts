@@ -130,7 +130,7 @@ describe('a refusal', () => {
     expect(metorial.requests.at(-1)?.url).toBe('/connect/magic/other');
   });
 
-  it('says that the URL is not that of an endpoint', async () => {
+  it('says that the URL is not one of Metorial', async () => {
     await setToolsUrl('https://metorial.example/connect/magic/life');
 
     expect(await request()).toMatchObject({status: 422, code: 'INVALID_TOOLS_URL'});

@@ -360,8 +360,7 @@ describe('builds', () => {
     const build = await addBuild({state: 'failed'});
 
     expect(await call('app_build_status', {build})).toMatch(/The end of its log:\nsecret-log$/);
-    const {logFields} = await callTool('app_build_status', {build});
-    expect(logFields).toEqual({buildId: build, outcome: 'OK'});
+    expect(logs.join('')).toContain(`"buildId":"${build}"`);
     expect(logs.join('')).not.toContain('secret-log');
   });
 });
@@ -380,7 +379,6 @@ it('tells the agent why a phone failed, but not the log', async () => {
 
   expect(await call('phone_tap', {element: '@e1'})).toBe('!PHONE_FAILED: secret-screen is covered');
 
-  const {logFields} = await callTool('phone_tap', {element: '@e1'});
-  expect(logFields).toEqual({outcome: 'PHONE_FAILED'});
+  expect(logs.join('')).toContain('"outcome":"PHONE_FAILED"');
   expect(logs.join('')).not.toContain('secret-');
 });

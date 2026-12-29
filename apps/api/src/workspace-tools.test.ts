@@ -1,13 +1,13 @@
 import {WORKSPACE_TOOLS, type WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {listSchedules} from './schedule-store.ts';
-import type {Tool, ToolResult} from './tool-answers.ts';
+import type {Tool} from './tool-answers.ts';
 import {
   createWorkspace,
   findWorkspace,
@@ -22,8 +22,14 @@ let manager: TestManager;
 let tools: Tool[];
 let callerId: string;
 let projectId: string;
+let logs: string[];
 
 beforeEach(async () => {
+  logs = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation(line => {
+    logs.push(String(line));
+    return true;
+  });
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
@@ -45,6 +51,7 @@ afterEach(async () => {
   await manager.stop();
   await database.close();
   await sql.end();
+  vi.restoreAllMocks();
 });
 
 async function setState(name: string, state: WorkspaceState): Promise<void> {
@@ -69,8 +76,11 @@ async function stateOf(name: string): Promise<WorkspaceState | undefined> {
   return (await findWorkspace(database, name))?.state;
 }
 
-/** Calls a tool as the workspace `caller` of Watch Club, and returns the result. */
-async function callTool(name: string, args: object = {}): Promise<ToolResult> {
+/**
+ * Calls a tool as the workspace `caller` of Watch Club, and returns its text. That of a refusal starts
+ * with `!`.
+ */
+async function call(name: string, args: object = {}): Promise<string> {
   const result = await tools
     .find(tool => tool.name === name)
     ?.execute(args, {
@@ -81,29 +91,23 @@ async function callTool(name: string, args: object = {}): Promise<ToolResult> {
   if (!result) {
     throw new Error(`There is no tool ${name}`);
   }
-  return result;
-}
-
-/** Calls a tool, and returns its text. That of a refusal starts with `!`. */
-async function call(name: string, args: object = {}): Promise<string> {
-  const {content, isError} = await callTool(name, args);
-  const text = content.map(block => (block.type === 'text' ? block.text : '')).join('');
-  return isError ? `!${text}` : text;
+  const text = result.content.map(block => (block.type === 'text' ? block.text : '')).join('');
+  return result.isError ? `!${text}` : text;
 }
 
 it('has all the tools of the contract', () => {
   expect(tools).toMatchObject(Object.values(WORKSPACE_TOOLS));
 });
 
-it('gives the log IDs and codes, but not what was said', async () => {
+it('gives the log the ID of the workspace, but not what was said', async () => {
   const id = await add('fix');
 
-  const read = await callTool('workspace_read', {workspace: 'fix'});
-  expect(read.logFields).toEqual({targetWorkspaceId: id, outcome: 'OK'});
-  const missing = await callTool('workspace_read', {workspace: 'secret-name'});
-  expect(missing.logFields).toEqual({outcome: 'NOT_FOUND'});
-  const invalid = await callTool('workspace_start', {prompt: 'Fix it', name: 'secret-Name'});
-  expect(invalid.logFields).toEqual({outcome: 'VALIDATION_ERROR'});
+  await call('workspace_read', {workspace: 'fix'});
+  await call('workspace_read', {workspace: 'secret-name'});
+  await call('workspace_start', {prompt: 'Fix it', name: 'secret-Name'});
+
+  expect(logs.join('')).toContain(`"targetWorkspaceId":"${id}"`);
+  expect(logs.join('')).not.toContain('secret-');
 });
 
 describe('workspace_list', () => {

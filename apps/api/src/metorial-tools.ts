@@ -27,7 +27,6 @@ export class ToolsError extends Error {
 export function createMetorialTools(env: NodeJS.ProcessEnv): MetorialTools | null {
   const {METORIAL_URL: url, METORIAL_MCP_TOKEN: token} = env;
   if (!url && !token) {
-    log.info('Metorial is not configured, so workspaces get no tools');
     return null;
   }
   if (!url || !token) {
@@ -49,7 +48,7 @@ function parseOrigin(text: string): string {
   return url.origin;
 }
 
-/** Forwards the MCP requests of workspaces to Metorial, with the token that all its endpoints take. */
+/** The way of workspaces' MCP requests to Metorial, with the token that all its endpoints take. */
 export class MetorialTools {
   private readonly origin: string;
   private readonly token: string;
@@ -75,21 +74,32 @@ export class MetorialTools {
     const headers = pickHeaders(request.headers);
     headers.set('authorization', `Bearer ${this.token}`);
 
+    const signal = AbortSignal.any([request.signal, this.shutdown.signal]);
     let answer: Response;
     try {
-      const init: RequestInit & {dispatcher: Dispatcher} = {
+      const init: RequestInit & {duplex: 'half'; dispatcher: Dispatcher} = {
         method: request.method,
         headers,
-        body: request.body && (await request.arrayBuffer()),
+        body: request.body,
+        // Needed for a body that is a stream
+        duplex: 'half',
         // Another server must not get the token
         redirect: 'error',
-        signal: AbortSignal.any([request.signal, this.shutdown.signal]),
+        signal,
         dispatcher: this.dispatcher,
       };
       answer = await fetch(toolsUrl, init);
     } catch (error) {
-      log.warn('No answer from Metorial', {...describeError(error)});
+      if (!signal.aborted) {
+        log.warn('No answer from Metorial', {...describeError(error)});
+      }
       throw new ToolsError('TOOLS_UPSTREAM_ERROR', 'Metorial did not answer');
+    }
+    // Pi would take these for a login that it needs, but it is Sofa's token that Metorial refuses
+    if (answer.status === 401 || answer.status === 403) {
+      await answer.body?.cancel();
+      log.warn('Metorial refused the token', {status: answer.status});
+      throw new ToolsError('TOOLS_UPSTREAM_ERROR', "Metorial refused Sofa's token");
     }
     return new Response(answer.body, {
       status: answer.status,

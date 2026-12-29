@@ -2,12 +2,10 @@ import type {ErrorEnvelope, ValidationDetail} from '@sofa/contract';
 import {Hono} from 'hono';
 import {DatabaseUnavailableError} from './database.ts';
 import {log} from './log.ts';
-import type {ToolsError} from './metorial-tools.ts';
 import type {WorkspaceRefusalCode} from './refusal.ts';
 
 /** The codes of the API's errors. */
 export type ApiErrorCode =
-  | ToolsError['code']
   | WorkspaceRefusalCode
   | 'CLI_UPGRADE_REQUIRED'
   | 'DATABASE_UNAVAILABLE'
@@ -15,6 +13,7 @@ export type ApiErrorCode =
   | 'GITHUB_API_ERROR'
   | 'GITHUB_NOT_CONFIGURED'
   | 'INTERNAL_ERROR'
+  | 'INVALID_TOOLS_URL'
   | 'METORIAL_NOT_CONFIGURED'
   | 'NOT_FOUND'
   | 'PAYLOAD_TOO_LARGE'
@@ -26,6 +25,7 @@ export type ApiErrorCode =
   | 'REQUEST_TIMEOUT'
   | 'SECRET_UNREADABLE'
   | 'TOOLS_NOT_CONFIGURED'
+  | 'TOOLS_UPSTREAM_ERROR'
   | 'UNAUTHORIZED'
   | 'USER_REQUIRED'
   | 'VALIDATION_ERROR'

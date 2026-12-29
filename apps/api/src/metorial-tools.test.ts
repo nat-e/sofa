@@ -1,5 +1,12 @@
 import {once} from 'node:events';
-import {createServer, type Server, type ServerResponse} from 'node:http';
+import {
+  type ClientRequest,
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+  request as sendRequest,
+} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {getRequestListener} from '@hono/node-server';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
@@ -74,12 +81,12 @@ describe('the settings', () => {
 });
 
 it.each(['GET', 'POST', 'DELETE'])('forwards a %s with the token of Metorial', async method => {
-  const body = method === 'POST' ? MESSAGE : '';
-  await fetch(apiUrl, {method, ...(body && {body})});
+  const body = method === 'POST' ? MESSAGE : undefined;
+  await fetch(apiUrl, {method, body});
 
   expect(metorial.requests).toMatchObject([
     {
-      ...{method, body, url: '/connect/magic/life?key=secret-key'},
+      ...{method, body: body ?? '', url: '/connect/magic/life?key=secret-key'},
       headers: {authorization: `Bearer ${FakeMetorial.TOKEN}`},
     },
   ]);
@@ -125,7 +132,7 @@ it('only passes on the headers of MCP', async () => {
   expect(JSON.stringify([...headers])).not.toContain('secret');
 });
 
-it.each([202, 400, 401, 404, 500])('passes on an answer with HTTP %i', async status => {
+it.each([202, 400, 404, 500])('passes on an answer with HTTP %i', async status => {
   metorial.answer = response => {
     response.writeHead(status).end('text');
   };
@@ -193,6 +200,45 @@ it('ends a request without an answer when the pod leaves', async () => {
 
   await expect(request).rejects.toThrow('aborted');
   await once(response, 'close');
+  expect(logs).toEqual([]);
+});
+
+describe('a body that stalls', () => {
+  /** Sends the start of a body, and returns the pod's side of the request with Metorial's. */
+  async function startBody(): Promise<[ClientRequest, IncomingMessage]> {
+    const started = Promise.withResolvers<IncomingMessage>();
+    metorial.onStart = request => {
+      started.resolve(request);
+    };
+    const pod = sendRequest(apiUrl, {method: 'POST'});
+    // Its connection ends before the body does
+    pod.on('error', () => undefined);
+    pod.write('{');
+    return [pod, await started.promise];
+  }
+
+  it('does not keep the API from shutting down', async () => {
+    await startBody();
+    const closed = once(api, 'close');
+
+    api.close();
+    tools.close();
+
+    await closed;
+    expect(logs).toEqual([]);
+  });
+
+  it('ends when the pod leaves', async () => {
+    const [pod, received] = await startBody();
+    const closed = new Promise(resolve => {
+      received.once('close', resolve);
+    });
+
+    pod.destroy();
+
+    await closed;
+    expect(logs).toEqual([]);
+  });
 });
 
 describe('a refusal', () => {
@@ -218,6 +264,16 @@ describe('a refusal', () => {
 
     expect(await refusal()).toBe('TOOLS_UPSTREAM_ERROR');
     expect(metorial.requests).toHaveLength(1);
+  });
+
+  it.each([401, 403])('hides HTTP %i, which is about the token of Sofa', async status => {
+    metorial.answer = response => {
+      response.writeHead(status, {'www-authenticate': 'Bearer'}).end('secret');
+    };
+
+    expect(await refusal()).toBe('TOOLS_UPSTREAM_ERROR');
+    expect(logs.join('')).toContain(`"status":${status}`);
+    expect(logs.join('')).not.toContain('secret');
   });
 
   it('says that Metorial is down, and logs no secret', async () => {

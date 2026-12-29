@@ -1,5 +1,11 @@
 import {once} from 'node:events';
-import {createServer, type IncomingHttpHeaders, type Server, type ServerResponse} from 'node:http';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {text} from 'node:stream/consumers';
 
@@ -16,18 +22,26 @@ export class FakeMetorial {
   /** The token that its endpoints take. */
   static readonly TOKEN = 'metorial-secret';
 
-  /** The requests so far. */
+  /** The requests so far whose body has arrived. */
   readonly requests: MetorialRequest[] = [];
   /** Answers a request, by default with an empty JSON object. */
   answer: (response: ServerResponse) => void = response => {
     response.writeHead(200, {'content-type': 'application/json'}).end('{}');
   };
+  /** Sees a request before its body has arrived. Does nothing by default. */
+  onStart: (request: IncomingMessage) => void = () => undefined;
   private readonly server: Server;
 
   private constructor() {
     this.server = createServer(async (request, response) => {
       const {method = '', url = '', headers} = request;
-      this.requests.push({method, url, headers, body: await text(request)});
+      this.onStart(request);
+      const body = await text(request).catch(() => null);
+      if (body === null) {
+        // The API has left
+        return;
+      }
+      this.requests.push({method, url, headers, body});
       this.answer(response);
     });
   }
