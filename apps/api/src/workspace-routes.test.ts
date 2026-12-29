@@ -48,7 +48,6 @@ const WATCH_CLUB = projectConfig({
   services: PROJECT.services,
 });
 const LIFE = projectConfig({name: 'life'});
-const _UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
 let database: Database;
 let sql: Client;

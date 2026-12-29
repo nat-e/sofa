@@ -23,7 +23,6 @@ import {findWorkspace, listPendingMessages} from './workspace-store.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const _DAY = 24 * HOUR;
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
 const MEDIA = projectConfig({
