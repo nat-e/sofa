@@ -169,6 +169,7 @@ function addPod(changes: Partial<ClusterPod> = {}): void {
     token: 'token',
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
+    settings: {},
   };
   cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), {
     podIp: '127.0.0.1',
@@ -631,7 +632,7 @@ describe('finding the pod', () => {
     expect(podLookups()).toBe(0);
   });
 
-  it.each(['queued', 'proposed', 'starting', 'sleeping', 'asleep', 'failed'])(
+  it.each(['queued', 'starting', 'sleeping', 'asleep', 'failed'])(
     'answers with 503 while the workspace is %s',
     async state => {
       await setState(state);

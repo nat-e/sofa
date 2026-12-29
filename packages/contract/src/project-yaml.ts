@@ -32,9 +32,7 @@ export function formatProjectYaml(config: ProjectConfig): string {
     devCommand: config.devCommand ?? undefined,
     instructions: config.instructions ?? undefined,
     secretName: config.secretName ?? undefined,
-    readToolsUrl: config.readToolsUrl ?? undefined,
-    writeToolsUrl: config.writeToolsUrl ?? undefined,
-    deskToolsUrl: config.deskToolsUrl ?? undefined,
+    toolsUrl: config.toolsUrl ?? undefined,
     maxWorkspaces: config.maxWorkspaces ?? undefined,
     paused: config.paused || undefined,
     repos: undefinedIfEmpty(
@@ -98,10 +96,7 @@ resources:
 # secretName: sofa-project-example
 
 # The Metorial tools the agent can use
-# readToolsUrl: https://example.com/read
-# writeToolsUrl: https://example.com/write
-# Only for its desk, instead of the write tools
-# deskToolsUrl: https://example.com/desk
+# toolsUrl: https://example.com/tools
 
 # How many workspaces can be open at once
 # maxWorkspaces: 3

@@ -84,15 +84,6 @@ const OptionalTextSchema = TextSchema.refine(value => value.trim() !== '', 'Must
   .nullable()
   .default(null);
 
-const OptionalToolsUrlSchema = z
-  .string()
-  .refine(
-    value => parsePublicHttpsUrl(value) !== null,
-    'Must be an https:// URL without credentials',
-  )
-  .nullable()
-  .default(null);
-
 /** The accesses a project's workspaces can have to a repo. */
 export const RepoAccessSchema = z.enum(['read', 'write']);
 /** The access to a repo: read it, or push the branches that its rules on GitHub allow. */
@@ -219,9 +210,15 @@ export const ProjectConfigSchema = z.strictObject({
     .regex(DNS_SUBDOMAIN_PATTERN, "Must be a Kubernetes secret's name, such as sofa-project-life")
     .nullable()
     .default(null),
-  readToolsUrl: OptionalToolsUrlSchema,
-  writeToolsUrl: OptionalToolsUrlSchema,
-  deskToolsUrl: OptionalToolsUrlSchema,
+  /** The Metorial endpoint with the tools of its workspaces, or null for none. */
+  toolsUrl: z
+    .string()
+    .refine(
+      value => parsePublicHttpsUrl(value) !== null,
+      'Must be an https:// URL without credentials',
+    )
+    .nullable()
+    .default(null),
   maxWorkspaces: z.int32().min(1).nullable().default(null),
   paused: z.boolean().default(false),
   repos: z.array(RepoConfigSchema).superRefine(uniqueBy('name')).default([]),
@@ -261,10 +258,7 @@ export const ProjectSchema = z.object({
   devCommand: z.string().nullable(),
   instructions: z.string().nullable(),
   secretName: z.string().nullable(),
-  readToolsUrl: z.string().nullable(),
-  writeToolsUrl: z.string().nullable(),
-  /** The endpoint for desks, or null for that of the write tools. */
-  deskToolsUrl: z.string().nullable().default(null),
+  toolsUrl: z.string().nullable(),
   maxWorkspaces: z.number().nullable(),
   paused: z.boolean(),
   repos: z.array(

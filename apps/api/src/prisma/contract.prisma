@@ -36,10 +36,8 @@ model Project {
   instructions       String?
   /// The name of a Kubernetes secret, never its value.
   secretName         String?
-  readToolsUrl       String?
-  writeToolsUrl      String?
-  /// The tools of its desk, or the write tools when null.
-  deskToolsUrl       String?
+  /// The Metorial endpoint with the tools of its workspaces. None when null.
+  toolsUrl           String?
   /// No limit of its own when null.
   maxWorkspaces      Int?
   /// When its files were last prepared for new workspaces.
@@ -64,7 +62,6 @@ model Project {
   previews           Preview[]
   schedules          Schedule[]
   eventRules         EventRule[]
-  eventCooldowns     EventCooldown[]
   workspaces         Workspace[]
   builds             Build[]
 
@@ -142,29 +139,28 @@ model Preview {
   @@check(expression: sql`port BETWEEN 1 AND 65535`, name: "preview_port_range")
 }
 
-/// A prompt that a project runs regularly, each time in a new workspace of the kind `job`.
+/// A prompt that regularly starts a workspace in a project.
 model Schedule {
-  id             Uuid               @id @onCreate(uuid(7))
-  projectId      Uuid
-  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  name           String
+  id        Uuid               @id @onCreate(uuid(7))
+  projectId Uuid
+  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// The user of its workspaces.
+  userId    Uuid
+  user      User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name      String
   /// 5 numeric fields, in the time zone below.
-  cron           String
-  timeZone       String             @default("UTC")
-  prompt         String
-  paused         Boolean            @default(false)
-  /// The third one pauses the schedule. A success or a resume resets it.
-  failuresInARow Int                @default(0)
-  /// When its last job was created.
-  lastRunAt      DateTime?
-  createdAt      temporal.CreatedAt
-  updatedAt      temporal.UpdatedAt
-
-  workspaces     Workspace[]
+  cron      String
+  timeZone  String             @default("UTC")
+  prompt    String
+  paused    Boolean            @default(false)
+  /// When it last started a workspace.
+  lastRunAt DateTime?
+  createdAt temporal.CreatedAt
+  updatedAt temporal.UpdatedAt
 
   @@unique([projectId, name])
   @@index([projectId])
-  @@check(expression: sql`"failuresInARow" >= 0`, name: "schedule_failures_non_negative")
+  @@index([userId])
 }
 
 /// Where an event comes from, and the thing that a workspace is about. `custom` is for the user's scripts.
@@ -176,28 +172,27 @@ enum EventSource {
   custom
 }
 
-/// The events of a project to look at, when no open workspace is about the same thing.
+/// The events that start a workspace in a project, when no open one is about the same thing.
 model EventRule {
-  id             Uuid               @id @onCreate(uuid(7))
-  projectId      Uuid
-  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  source         EventSource
+  id        Uuid               @id @onCreate(uuid(7))
+  projectId Uuid
+  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// The user of its workspaces.
+  userId    Uuid
+  user      User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  source    EventSource
   /// Such as `issue.created`.
-  eventType      String
+  eventType String
   /// Only matches events with this label, in any case. Null for all events.
-  label          String?
-  prompt         String
-  paused         Boolean            @default(false)
-  /// The third one pauses the rule. A success or a resume resets it.
-  failuresInARow Int                @default(0)
-  createdAt      temporal.CreatedAt
-  updatedAt      temporal.UpdatedAt
-
-  workspaces     Workspace[]
+  label     String?
+  prompt    String
+  paused    Boolean            @default(false)
+  createdAt temporal.CreatedAt
+  updatedAt temporal.UpdatedAt
 
   @@index([projectId, source, eventType])
+  @@index([userId])
   @@index(expression: sql`"projectId", source, "eventType", (COALESCE(lower(label), ''))`, unique: true, name: "event_rule_unique")
-  @@check(expression: sql`"failuresInARow" >= 0`, name: "event_rule_failures_non_negative")
 }
 
 /// An event that Sofa has handled, kept for 30 days to ignore its repeats.
@@ -212,24 +207,6 @@ model ReceivedEvent {
   @@index([receivedAt])
 }
 
-/// An issue or alert whose events start no triage in a project for a while, as a triage ignored it or the
-/// user dismissed its proposal.
-model EventCooldown {
-  id         Uuid               @id @onCreate(uuid(7))
-  projectId  Uuid
-  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  source     EventSource
-  /// Like that of a `WorkspaceLink`.
-  externalId String
-  /// From then on, it no longer counts and can be deleted.
-  expiresAt  DateTime
-  createdAt  temporal.CreatedAt
-  updatedAt  temporal.UpdatedAt
-
-  @@unique([projectId, source, externalId])
-  @@index([expiresAt])
-}
-
 /// Someone who uses Sofa, as Tailscale knows them. Created with their first request.
 model User {
   id             Uuid               @id @onCreate(uuid(7))
@@ -242,6 +219,8 @@ model User {
   updatedAt      temporal.UpdatedAt
 
   workspaces     Workspace[]
+  schedules      Schedule[]
+  eventRules     EventRule[]
   githubLogin    GitHubLogin?
 }
 
@@ -261,20 +240,10 @@ model GitHubLogin {
   updatedAt       temporal.UpdatedAt
 }
 
-/// What a workspace is for: a task, the project's desk, the triage of an event or a scheduled job.
-enum WorkspaceKind {
-  @@type("pg/text@1")
-  task
-  desk
-  triage
-  job
-}
-
 /// Where a workspace is in its life. `starting`, `running` and `sleeping` ones take a slot.
 enum WorkspaceState {
   @@type("pg/text@1")
   queued
-  proposed
   starting
   running
   sleeping
@@ -296,73 +265,47 @@ enum AgentState {
 
 /// A remote working environment of a project: a pod with its volume.
 model Workspace {
-  id                    Uuid           @id @onCreate(uuid(7))
-  projectId             Uuid
-  project               Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  name                  String         @unique
-  kind                  WorkspaceKind  @default(task)
-  state                 WorkspaceState @default(queued)
-  agentState            AgentState     @default(idle)
+  id               Uuid           @id @onCreate(uuid(7))
+  projectId        Uuid
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  /// The one who started it, or whose schedule or event rule did.
+  userId           Uuid
+  user             User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name             String         @unique
+  state            WorkspaceState @default(queued)
+  agentState       AgentState     @default(idle)
   /// The title of Pi's question, while it is waiting.
-  waitingFor            String?
-  /// The first message to Pi.
-  prompt                String?
+  waitingFor       String?
   /// Goes up with every change of state, so that a change based on an older one fails.
-  version               Int            @default(1)
+  version          Int            @default(1)
   /// The SHA-256 of the token its pod authenticates with. Null when it has no pod.
-  tokenHash             String?        @unique
+  tokenHash        String?        @unique
   /// The host key of its pod's SSH server, new each time the pod starts. Null when it has no pod.
-  sshHostPublicKey      String?
-  previewToken          String         @unique
-  /// Who started or approved it. Null when Sofa itself did.
-  userId                Uuid?
-  user                  User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
-  /// The schedule that started a job. Null once it is deleted.
-  scheduleId            Uuid?
-  schedule              Schedule?      @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
-  /// The rule that started a triage. Null once it is deleted.
-  eventRuleId           Uuid?
-  eventRule             EventRule?     @relation(fields: [eventRuleId], references: [id], onDelete: SetNull)
-  /// The line that says what a proposed workspace is for. Null when nothing proposed it.
-  proposalSummary       String?
-  /// The triage or job that proposed it. Null once it is deleted, or when nothing proposed it.
-  proposedByWorkspaceId Uuid?
-  proposedByWorkspace   Workspace?     @relation("ProposedWorkspaces", fields: [proposedByWorkspaceId], references: [id], onDelete: SetNull)
-  failureReason         String?
+  sshHostPublicKey String?
+  previewToken     String         @unique
+  failureReason    String?
   /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
-  wakeRequested         Boolean        @default(false)
-  /// The times that events woke it since the user last used it. After 5, they no longer do.
-  autoWakesInARow       Int            @default(0)
-  /// When an event first could not wake it, which alerted the user. Null while events can.
-  autoWakeLimitedAt     DateTime?
+  wakeRequested    Boolean        @default(false)
   /// When it first became `running`. Until then, it starts from its project's prepared copy.
-  firstStartedAt        DateTime?
-  /// When it failed or was removed. The volume of a failed job or triage is deleted 7 days later.
-  endedAt               DateTime?
-  lastActiveAt          DateTime
-  /// The start of Pi's last answer that it finished, for a desk to read.
-  lastOutput            String?
-  createdAt             temporal.CreatedAt
-  updatedAt             temporal.UpdatedAt
+  firstStartedAt   DateTime?
+  lastActiveAt     DateTime
+  /// The start of Pi's last answer that it finished, for other workspaces to read.
+  lastOutput       String?
+  createdAt        temporal.CreatedAt
+  /// Once it has failed or was removed, the time of that: nothing changes it later.
+  updatedAt        temporal.UpdatedAt
 
-  branches              WorkspaceBranch[]
-  messages              Message[]
-  links                 WorkspaceLink[]
-  proposedWorkspaces    Workspace[]    @relation("ProposedWorkspaces")
-  phoneLoans            PhoneLoan[]
-  builds                Build[]
-  buildWaiters          BuildWaiter[]
+  branches         WorkspaceBranch[]
+  messages         Message[]
+  links            WorkspaceLink[]
+  phoneLoans       PhoneLoan[]
+  builds           Build[]
+  buildWaiters     BuildWaiter[]
 
   @@index([projectId])
   @@index([state, createdAt])
-  @@index([scheduleId, state])
-  @@index([eventRuleId, state])
   @@index([userId])
-  @@index([proposedByWorkspaceId])
-  @@index([projectId], unique: true, where: sql`kind = 'desk' AND state <> 'archived'`, name: "Workspace_one_open_desk_per_project")
   @@check(expression: sql`version >= 1`, name: "workspace_version_positive")
-  @@check(expression: sql`"autoWakesInARow" >= 0`, name: "workspace_auto_wakes_non_negative")
-  @@check(expression: sql`"scheduleId" IS NULL OR "eventRuleId" IS NULL`, name: "workspace_single_trigger")
 }
 
 /// A pull request, issue or alert that a workspace is about, whose events go to it.
@@ -394,7 +337,8 @@ model WorkspaceBranch {
   @@index([workspaceId])
 }
 
-/// A message to Pi, in the first tab of a workspace. It waits there until the workspace runs.
+/// A message to Pi, in the first tab of a workspace, such as its first prompt. It waits until the workspace
+/// runs.
 model Message {
   id          Uuid               @id @onCreate(uuid(7))
   workspaceId Uuid

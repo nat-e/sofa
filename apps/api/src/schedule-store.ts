@@ -70,7 +70,7 @@ export async function findSchedule(
 }
 
 /**
- * Stores a new schedule and returns it, or null if its project does not exist.
+ * Stores a new schedule of a user and returns it, or null if its project does not exist.
  *
  * @throws {WorkspaceRefusalError} If its project has another one with its name.
  * @throws {DatabaseUnavailableError}
@@ -78,22 +78,18 @@ export async function findSchedule(
 export async function createSchedule(
   database: Database,
   {project: projectName, ...fields}: CreateScheduleRequest,
-  {projectId}: ScheduleScope = {},
+  userId: string,
 ): Promise<Schedule | null> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
-        const project = await tx.orm.public.Project.where({
-          name: projectName,
-          ...(projectId === undefined ? {} : {id: projectId}),
-        })
-          .select('id')
-          .first();
+        const project = await tx.orm.public.Project.where({name: projectName}).select('id').first();
         if (!project) {
           return null;
         }
         const {id} = await tx.orm.public.Schedule.select('id').create({
           projectId: project.id,
+          userId,
           ...fields,
         });
         return readSchedule(tx, id);
@@ -172,8 +168,8 @@ interface SpawnOptions extends ScheduleScope {
 }
 
 /**
- * Creates a workspace with the prompt of a schedule, and a name that starts like that of the schedule.
- * Returns it, or null if there is no schedule with this ID or name, or if its cron expression triggers it
+ * Creates a workspace of the user of a schedule, with its prompt and a name that starts like its own.
+ * Returns the workspace, or null if there is no schedule with this ID or name, or if its cron expression triggers it
  * while it is paused.
  *
  * @throws {WorkspaceRefusalError} If its project is paused.
@@ -187,17 +183,24 @@ export async function spawnScheduledWorkspace(
   return database.run(client =>
     client.transaction(async tx => {
       const id = await resolveScheduleId(tx, idOrName, scope);
-      const schedule = id === null ? null : await readSchedule(tx, id);
-      if (!schedule || (schedule.paused && trigger === 'cron')) {
+      if (id === null) {
         return null;
       }
-      const {project, name, prompt} = schedule;
+      const schedule = await tx.orm.public.Schedule.where({id})
+        .select('userId', 'name', 'prompt', 'paused')
+        .include('project', project => project.select('name'))
+        .first();
+      if (!schedule?.project || (schedule.paused && trigger === 'cron')) {
+        return null;
+      }
+
+      const {userId, name, prompt, project} = schedule;
       const workspace = await createWorkspaceTx(
         tx,
-        {project, name: randomWorkspaceName(name), prompt},
-        null,
+        {project: project.name, name: randomWorkspaceName(name), prompt},
+        userId,
       );
-      await tx.orm.public.Schedule.where({id: schedule.id}).updateAndCount({lastRunAt: new Date()});
+      await tx.orm.public.Schedule.where({id}).updateAndCount({lastRunAt: new Date()});
       return workspace;
     }),
   );

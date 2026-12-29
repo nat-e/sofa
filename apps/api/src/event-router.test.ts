@@ -169,13 +169,17 @@ async function addRule(
   label: string | null = null,
   {project = 'life', source = 'github', eventType = 'pull_request.comment'} = {},
 ): Promise<string> {
-  const rule = await createEventRule(database, {
-    project,
-    source: source === 'linear' ? 'linear' : 'github',
-    eventType,
-    label,
-    prompt: 'Look',
-  });
+  const rule = await createEventRule(
+    database,
+    {
+      project,
+      source: source === 'linear' ? 'linear' : 'github',
+      eventType,
+      label,
+      prompt: 'Look',
+    },
+    await adaId(database),
+  );
   return rule?.id ?? '';
 }
 

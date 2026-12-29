@@ -232,7 +232,7 @@ export class WorkspaceManager {
    *     its project is paused.
    * @throws {DatabaseUnavailableError}
    */
-  async create(request: CreateWorkspaceRequest, userId: string | null): Promise<Workspace | null> {
+  async create(request: CreateWorkspaceRequest, userId: string): Promise<Workspace | null> {
     const workspace = await createWorkspace(this.database, request, userId);
     if (workspace) {
       await this.requestSchedule();
@@ -489,8 +489,7 @@ export class WorkspaceManager {
       return;
     }
     const {workspace, userId, previewToken, preparedRunId} = starting;
-    const settings =
-      userId === null ? undefined : await findWorkspaceSettings(this.database, userId);
+    const settings = await findWorkspaceSettings(this.database, userId);
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {

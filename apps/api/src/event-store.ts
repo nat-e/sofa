@@ -115,6 +115,7 @@ export interface MatchedRule {
   id: string;
   /** The name of its project. */
   project: string;
+  userId: string;
   label: string | null;
   prompt: string;
 }
@@ -136,7 +137,7 @@ export async function matchEventRulesTx(
     .include('eventRules', rules =>
       rules
         .where({source, eventType, paused: false})
-        .select('id', 'label', 'prompt')
+        .select('id', 'userId', 'label', 'prompt')
         .orderBy(rule => rule.id.asc()),
     )
     .orderBy(({name}) => name.asc())

@@ -43,8 +43,8 @@ export type GitHubCaller = WorkspaceCaller | PrepareCaller;
 interface WorkspaceCaller {
   kind: 'workspace';
   id: string;
-  /** The ID of its user, or null if it has none. */
-  userId: string | null;
+  /** The ID of its user. */
+  userId: string;
   /** The repos of its project. */
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
 }
@@ -208,7 +208,7 @@ export class GitHubApp {
     }
     const scope = this.resolveScope(caller, path);
     const userCredential =
-      caller.kind === 'prepare' || caller.userId === null
+      caller.kind === 'prepare'
         ? null
         : await this.logins?.getCredential(caller.userId, {
             owner: this.config.owner,

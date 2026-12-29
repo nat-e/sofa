@@ -346,7 +346,6 @@ it('limits a caller to the schedules of a project', async () => {
   expect(await listSchedules(database, scope)).toEqual([taxes]);
   expect(await listSchedules(database, {...scope, project: 'media'})).toEqual([]);
   expect(await findSchedule(database, stuck.id, scope)).toBeNull();
-  expect(await schedules.create({...STUCK, name: 'other'}, scope)).toBeNull();
   expect(await schedules.update(stuck.id, {prompt: 'Else'}, scope)).toBeNull();
   expect(await schedules.pause(stuck.id, scope)).toBeNull();
   expect(await schedules.resume(stuck.id, scope)).toBeNull();
@@ -354,9 +353,6 @@ it('limits a caller to the schedules of a project', async () => {
   expect(await schedules.remove(stuck.id, scope)).toBeNull();
   expect(await read(stuck.id)).toEqual(stuck);
 
-  expect(await schedules.create({...STUCK, project: 'life'}, scope)).toMatchObject({
-    name: STUCK.name,
-  });
   expect(await schedules.pause(taxes.id, scope)).toMatchObject({paused: true});
 });
 
@@ -461,6 +457,7 @@ describe('a run of a schedule', () => {
     const workspace = WorkspaceSchema.parse(await response.json());
     expect(response.headers.get('location')).toBe(`/v1/workspaces/${workspace.name}`);
     expect(workspace).toMatchObject({
+      user: {login: 'ada@example.com', name: 'Ada'},
       name: expect.stringMatching(/^stuck-downloads-[0-9a-f]{8}$/),
       project: 'media',
       state: 'queued',

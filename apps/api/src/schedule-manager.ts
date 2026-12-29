@@ -88,15 +88,15 @@ export class ScheduleManager {
   }
 
   /**
-   * Creates a schedule. Returns null if its project does not exist.
+   * Creates a schedule of a user. Returns null if its project does not exist.
    *
    * @throws {InvalidCronError}
    * @throws {WorkspaceRefusalError} If its project has another one with its name.
    * @throws {DatabaseUnavailableError}
    */
-  async create(request: CreateScheduleRequest, scope?: ScheduleScope): Promise<Schedule | null> {
+  async create(request: CreateScheduleRequest, userId: string): Promise<Schedule | null> {
     this.checkCron(request);
-    const schedule = await createSchedule(this.database, request, scope);
+    const schedule = await createSchedule(this.database, request, userId);
     return this.applied(schedule);
   }
 

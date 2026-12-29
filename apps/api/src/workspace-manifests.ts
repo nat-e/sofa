@@ -120,8 +120,8 @@ interface WorkspaceStart {
   previewToken: string;
   /** The prepare whose copy fills the volume first, or null for an empty one. */
   preparedRunId: string | null;
-  /** The settings of the workspace's user, if it has one. */
-  settings?: UserSettings;
+  /** The settings of the workspace's user. */
+  settings: UserSettings;
 }
 
 /** One prepare of a project's copy. */
@@ -211,16 +211,14 @@ export function buildPod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
-      ...(settings ? {SOFA_USER_SETTINGS: toConfigJson(settings, "The user's settings")} : {}),
+      SOFA_USER_SETTINGS: toConfigJson(settings, "The user's settings"),
       ...(runtime.gatewaySshPublicKey
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
-      ...(runtime.outpostEnabled && (project.writeToolsUrl ?? project.readToolsUrl) !== null
-        ? {SOFA_MCP_ENABLED: '1'}
-        : {}),
+      ...(runtime.outpostEnabled && project.toolsUrl !== null ? {SOFA_MCP_ENABLED: '1'} : {}),
     }),
     ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
     ...buildSecretEnv(project),

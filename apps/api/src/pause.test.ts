@@ -7,7 +7,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, type MockInstance, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -63,10 +63,11 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
 async function add(name: string, project: string, state: WorkspaceState = 'queued') {
   await sql.query(
     `INSERT INTO "Workspace"
-       (id, "projectId", name, state, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
-     SELECT gen_random_uuid(), id, $1, $3, $1, now(), now(), now()
+       (id, "projectId", "userId", name, state, "previewToken", "lastActiveAt", "createdAt",
+        "updatedAt")
+     SELECT gen_random_uuid(), id, $4, $1, $3, $1, now(), now(), now()
      FROM "Project" WHERE name = $2`,
-    [name, project, state],
+    [name, project, state, await adaId(database)],
   );
 }
 

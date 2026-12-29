@@ -42,8 +42,8 @@ export interface PrivateToolResult extends CallToolResult {
 export interface PrivateToolContext {
   workspaceId: string;
   workspaceName: string;
-  /** The ID of the workspace's user, or null if it has none. */
-  userId: string | null;
+  /** The ID of the workspace's user. */
+  userId: string;
   projectId: string;
   projectName: string;
   /** The signal that aborts once nobody waits for the answer: the workspace left, or time is up. */

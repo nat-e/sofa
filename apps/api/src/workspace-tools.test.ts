@@ -50,7 +50,7 @@ beforeEach(async () => {
   manager = createTestManager(database, new FakeCluster());
   await startApi();
 
-  const writeToolsUrl = `${metorial.origin}/connect/magic/watch-club`;
+  const toolsUrl = `${metorial.origin}/connect/magic/watch-club`;
   await createProject(
     database,
     projectConfig({
@@ -60,7 +60,7 @@ beforeEach(async () => {
   );
   await createProject(database, projectConfig({name: 'life'}));
   // The config only takes https
-  await sql.query('UPDATE "Project" SET "writeToolsUrl" = $1', [writeToolsUrl]);
+  await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [toolsUrl]);
   callerId = await add('caller', {state: 'starting'});
   token = (await issueToken(database, {id: callerId, version: 1})) ?? '';
   await setState('caller', 'running');
@@ -478,7 +478,10 @@ describe('the schedule tools', () => {
   });
 
   it("do not see another project's schedules", async () => {
-    const other = await manager.schedules.create({...morning, project: 'life', timeZone: 'UTC'});
+    const other = await manager.schedules.create(
+      {...morning, project: 'life', timeZone: 'UTC'},
+      await adaId(database),
+    );
 
     expect(await call('schedule_list')).toBe('The schedules of this project (0)');
     for (const schedule of ['morning', other?.id]) {

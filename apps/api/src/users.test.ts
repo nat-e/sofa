@@ -149,17 +149,25 @@ describe('the user of a request', () => {
   });
 
   it.each([null, {login: ' '}, {login: 'a'.repeat(257)}, {login: '=?utf-8?q?ada=00?='}])(
-    'is nobody with the login of %j, which works as before',
+    'is nobody with the login of %j, who can own nothing',
     async user => {
       expect((await request(user, 'GET', 'projects')).status).toBe(200);
-      expect(await userAfter(null, 'POST', 'workspaces', {project: 'life', name: 'a'})).toBeNull();
-      for (const method of ['GET', 'PUT']) {
-        const response = await request(user, method, 'settings', method === 'PUT' ? {} : undefined);
+      const schedule = {name: 'daily', cron: '0 9 * * *', prompt: 'Look'};
+      const rule = {source: 'linear', eventType: 'issue.created', prompt: 'Look'};
+      for (const [method, path, body] of [
+        ['GET', 'settings'],
+        ['PUT', 'settings', {}],
+        ['POST', 'workspaces', {project: 'life'}],
+        ['POST', 'schedules', {project: 'life', ...schedule}],
+        ['POST', 'event-rules', {project: 'life', ...rule}],
+      ] as const) {
+        const response = await request(user, method, path, body);
         expect(response.status).toBe(403);
         expect((await response.json()).error.code).toBe('USER_REQUIRED');
       }
 
       expect(await readUsers()).toEqual([]);
+      expect((await sql.query('SELECT FROM "Workspace"')).rowCount).toBe(0);
     },
   );
 
@@ -237,24 +245,42 @@ describe('the user of a workspace', () => {
     const {id: userId} = await identifyUser(database, ADA);
 
     await tool?.execute({prompt: 'Do it', name: 'mine'}, {...caller, userId});
-    await tool?.execute({prompt: 'Do it', name: 'nobodys'}, {...caller, userId: null});
 
     expect((await findWorkspace(database, 'mine'))?.user).toEqual(ADA);
-    expect((await findWorkspace(database, 'nobodys'))?.user).toBeNull();
   });
 
-  it('is nobody for a schedule', async () => {
+  it('is that of the schedule or event rule that starts it, whoever changes or runs that', async () => {
     const schedule = {project: 'life', name: 'daily', cron: '0 9 * * *', prompt: 'Look'};
-    const created = await request(ADA, 'POST', 'schedules', schedule);
-    const {id} = await created.json();
-    expect(await userAfter(ADA, 'POST', `schedules/${id}/run`)).toBeNull();
+    const {id} = await (await request(ADA, 'POST', 'schedules', schedule)).json();
+    await request(GRACE, 'PUT', `schedules/${id}`, {prompt: 'Else'});
+    expect(await userAfter(GRACE, 'POST', `schedules/${id}/run`)).toEqual(ADA);
+    expect(await userAfter(null, 'POST', `schedules/${id}/run`)).toEqual(ADA);
+
+    const rule = {project: 'life', source: 'custom', eventType: 'a', prompt: 'Look'};
+    const {id: ruleId} = await (await request(ADA, 'POST', 'event-rules', rule)).json();
+    await request(GRACE, 'PUT', `event-rules/${ruleId}`, {prompt: 'Else'});
+    const event = {source: 'custom', eventType: 'a', title: 'Hi'};
+    const {workspaceId} = await (await request(null, 'POST', 'events', event)).json();
+    expect(await userAfter(null, 'GET', `workspaces/${workspaceId}`)).toEqual(ADA);
   });
 
-  it('is nobody once the user is deleted', async () => {
+  it('keeps the user from being deleted', async () => {
     await request(ADA, 'POST', 'workspaces', {project: 'life', name: 'taxes'});
-    await sql.query('DELETE FROM "User"');
 
-    expect(await userAfter(null, 'GET', 'workspaces/taxes')).toBeNull();
+    await expect(sql.query('DELETE FROM "User"')).rejects.toThrow('Workspace_userId_fkey');
+  });
+
+  it('is not needed to connect to it, to message it or to send an event about it', async () => {
+    const link = {source: 'custom', externalId: 'nas'};
+    await request(ADA, 'POST', 'workspaces', {project: 'life', name: 'taxes', links: [link]});
+
+    // It only does not run yet
+    expect((await request(null, 'GET', 'workspaces/taxes/connect')).status).toBe(409);
+    const message = {text: 'Hello'};
+    expect((await request(null, 'POST', 'workspaces/taxes/messages', message)).status).toBe(201);
+    const event = {...link, eventType: 'backup.failed', title: 'Disk full'};
+    const response = await request(null, 'POST', 'events', event);
+    expect(await response.json()).toMatchObject({outcome: 'messaged_workspace'});
   });
 });
 
@@ -315,13 +341,6 @@ describe('the pods', () => {
     await request(user, 'POST', 'workspaces', {project: 'life'});
 
     expect(settingsOf(await startPod()).shell).toHaveLength(61_400);
-  });
-
-  it('get no settings without a user', async () => {
-    await request(ADA, 'PUT', 'settings', {shell: 'a'});
-    await request(null, 'POST', 'workspaces', {project: 'life'});
-
-    expect((await startPod()).has('SOFA_USER_SETTINGS')).toBe(false);
   });
 
   it('get the different dev tools of all users for a prepared copy', async () => {

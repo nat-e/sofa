@@ -68,7 +68,7 @@ export async function findEventRule(
 }
 
 /**
- * Stores a new event rule and returns it, or null if its project does not exist.
+ * Stores a new event rule of a user and returns it, or null if its project does not exist.
  *
  * @throws {WorkspaceRefusalError} If its project has another one for the same events and label.
  * @throws {DatabaseUnavailableError}
@@ -76,22 +76,18 @@ export async function findEventRule(
 export async function createEventRule(
   database: Database,
   {project: projectName, ...fields}: CreateEventRuleRequest,
-  {projectId}: EventRuleScope = {},
+  userId: string,
 ): Promise<EventRule | null> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
-        const project = await tx.orm.public.Project.where({
-          name: projectName,
-          ...(projectId === undefined ? {} : {id: projectId}),
-        })
-          .select('id')
-          .first();
+        const project = await tx.orm.public.Project.where({name: projectName}).select('id').first();
         if (!project) {
           return null;
         }
         const {id} = await tx.orm.public.EventRule.select('id').create({
           projectId: project.id,
+          userId,
           ...fields,
         });
         return readEventRule(tx, id);

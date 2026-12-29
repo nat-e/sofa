@@ -294,7 +294,6 @@ function isAbandoned(
   switch (state) {
     case 'failed':
     case 'archived':
-    case 'proposed':
       return true;
     case 'asleep':
       return loanState === 'held';

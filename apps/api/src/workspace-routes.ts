@@ -9,7 +9,7 @@ import {type Context, Hono} from 'hono';
 import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
-import type {IdentityEnv} from './identity.ts';
+import {type IdentityEnv, requireUser} from './identity.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
@@ -51,13 +51,13 @@ export function createWorkspaceRoutes(
     return c.json(workspaces);
   });
 
-  app.post('/', async c => {
+  app.post('/', requireUser, async c => {
     const body = await readBody(c, CreateWorkspaceRequestSchema);
     if (!body.ok) {
       return invalidBody(c, 'Invalid workspace', body.errors);
     }
 
-    const workspace = await manager.create(body.value, c.get('user')?.id ?? null);
+    const workspace = await manager.create(body.value, c.get('user').id);
     if (!workspace) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);
     }

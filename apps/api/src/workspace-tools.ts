@@ -120,9 +120,11 @@ export function registerWorkspaceTools(
     return {text: [`The schedules of this project (${listed.length})`, ...texts].join('\n\n')};
   });
 
-  register(WORKSPACE_TOOLS.scheduleCreate, async (fields, {projectId, projectName}) => {
-    const request = {...fields, project: projectName};
-    const schedule = found(await schedules.create(request, {projectId}), `Project ${projectName}`);
+  register(WORKSPACE_TOOLS.scheduleCreate, async (fields, {userId, projectName}) => {
+    const schedule = found(
+      await schedules.create({...fields, project: projectName}, userId),
+      `Project ${projectName}`,
+    );
     return answerWithSchedule('Created a schedule.', schedule);
   });
 

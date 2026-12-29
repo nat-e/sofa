@@ -7,7 +7,6 @@ import {UserSchema} from './settings.ts';
 /** The states of a workspace. */
 export const WorkspaceStateSchema = z.enum([
   'queued',
-  'proposed',
   'starting',
   'running',
   'sleeping',
@@ -81,8 +80,8 @@ export const WorkspaceSchema = z.object({
   name: z.string(),
   /** The project's name. */
   project: z.string(),
-  /** The one who started or approved it, or null if Sofa itself did. */
-  user: UserSchema.nullable(),
+  /** The one who started it, or whose schedule or event rule did. */
+  user: UserSchema,
   state: WorkspaceStateSchema,
   agentState: AgentStateSchema,
   /** The question Pi waits for an answer to, when it has a title. */

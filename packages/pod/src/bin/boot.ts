@@ -27,7 +27,7 @@ function exitAfter(name: string, reason: unknown): void {
 
 const {env} = process;
 const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
-const settings = UserSettingsSchema.parse(JSON.parse(env.SOFA_USER_SETTINGS ?? '{}'));
+const settings = UserSettingsSchema.parse(JSON.parse(requiredVariable('SOFA_USER_SETTINGS')));
 // Before any process starts. Not for secrecy: it keeps long texts out of logs that print the environment
 delete env.SOFA_BOOT_CONFIG;
 delete env.SOFA_USER_SETTINGS;

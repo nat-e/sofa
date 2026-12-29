@@ -9,7 +9,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig, RESOURCES, USER_HEADERS} from '../test/fixtures.ts';
+import {adaId, projectConfig, RESOURCES, USER_HEADERS} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -27,9 +27,7 @@ const WATCH_CLUB: ProjectConfig = {
   devCommand: 'process-compose up',
   instructions: 'Two\nlines\n',
   secretName: 'sofa-project-watch-club',
-  readToolsUrl: 'https://metorial.example/read',
-  writeToolsUrl: 'https://metorial.example/write',
-  deskToolsUrl: 'https://metorial.example/desk',
+  toolsUrl: 'https://metorial.example/tools',
   maxWorkspaces: 3,
   paused: true,
   // Not in the order of their names, as their own order matters
@@ -100,10 +98,11 @@ async function store(config: ProjectConfig): Promise<Project> {
 async function addWorkspace(project: Project, name: string, state: string): Promise<string> {
   const {rows} = await sql.query(
     `INSERT INTO "Workspace"
-       (id, "projectId", name, state, "previewToken", "lastActiveAt", "createdAt", "updatedAt")
-     VALUES (gen_random_uuid(), $1, $2, $3, $2, now(), now(), now())
+       (id, "projectId", "userId", name, state, "previewToken", "lastActiveAt", "createdAt",
+        "updatedAt")
+     VALUES (gen_random_uuid(), $1, $4, $2, $3, $2, now(), now(), now())
      RETURNING id`,
-    [project.id, name, state],
+    [project.id, name, state, await adaId(database)],
   );
   return String(rows[0].id);
 }

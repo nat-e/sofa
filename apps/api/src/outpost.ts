@@ -459,7 +459,7 @@ export class Outpost {
 
   /** Returns the endpoint of a workspace. Never the token of another endpoint. */
   private resolveEndpoint(workspace: AuthenticatedWorkspace): Endpoint {
-    const toolsUrl = workspace.writeToolsUrl ?? workspace.readToolsUrl;
+    const {toolsUrl} = workspace;
     if (toolsUrl === null) {
       throw new ToolsRefusalError('TOOLS_NOT_CONFIGURED', 'The project has no tools');
     }

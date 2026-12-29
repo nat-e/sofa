@@ -21,6 +21,7 @@ const START = {
   token: 'token',
   previewToken: PREVIEW_TOKEN,
   preparedRunId: null,
+  settings: {shell: 'export A=1'},
 };
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
@@ -209,6 +210,7 @@ describe('buildPod', () => {
       SOFA_API_INTERNAL_URL: RUNTIME.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: 'token',
       SOFA_BOOT_CONFIG: expect.any(String),
+      SOFA_USER_SETTINGS: JSON.stringify(START.settings),
     });
     expect(bootConfig(spec)).toEqual({
       repos: [
@@ -263,8 +265,7 @@ describe('buildPod', () => {
   });
 
   it('has the tools of Metorial only if there are any, and never their URL', () => {
-    const readToolsUrl = 'https://metorial.example/connect/magic/read';
-    const writeToolsUrl = 'https://metorial.example/connect/magic/write';
+    const toolsUrl = 'https://metorial.example/connect/magic/life';
     const isEnabled = (project: Partial<Project>, outpostEnabled = true) => {
       const runtime = {...RUNTIME, outpostEnabled};
       const {spec} = buildPod(WORKSPACE, {...PROJECT, ...project}, START, runtime);
@@ -272,10 +273,9 @@ describe('buildPod', () => {
       return workspaceEnv(spec).SOFA_MCP_ENABLED === '1';
     };
 
-    expect(isEnabled({readToolsUrl})).toBe(true);
-    expect(isEnabled({writeToolsUrl})).toBe(true);
+    expect(isEnabled({toolsUrl})).toBe(true);
     expect(isEnabled({})).toBe(false);
-    expect(isEnabled({writeToolsUrl}, /* outpostEnabled= */ false)).toBe(false);
+    expect(isEnabled({toolsUrl}, /* outpostEnabled= */ false)).toBe(false);
   });
 
   it('keeps texts as they are, whatever Kubernetes could expand in them', () => {

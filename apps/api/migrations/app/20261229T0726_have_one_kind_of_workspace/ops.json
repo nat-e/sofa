@@ -1,0 +1,2175 @@
+[
+  {
+    "id": "data_migration.delete-archived-workspaces-without-user",
+    "label": "Data transform: delete-archived-workspaces-without-user",
+    "operationClass": "data",
+    "target": {
+      "id": "postgres"
+    },
+    "precheck": [
+      {
+        "description": "Check delete-archived-workspaces-without-user has work to do",
+        "sql": "SELECT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Workspace\" WHERE (\"Workspace\".\"state\" = $1 AND \"Workspace\".\"userId\" IS NULL) LIMIT 1) AS ok",
+        "params": [
+          "archived"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "Run delete-archived-workspaces-without-user",
+        "sql": "DELETE FROM \"public\".\"Workspace\" WHERE (\"Workspace\".\"state\" = $1 AND \"Workspace\".\"userId\" IS NULL)",
+        "params": [
+          "archived"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "Verify delete-archived-workspaces-without-user resolved all violations",
+        "sql": "SELECT NOT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Workspace\" WHERE (\"Workspace\".\"state\" = $1 AND \"Workspace\".\"userId\" IS NULL) LIMIT 1) AS ok",
+        "params": [
+          "archived"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "renameColumn.Project.writeToolsUrl",
+    "label": "Rename column \"Project\".\"writeToolsUrl\" to \"toolsUrl\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "toolsUrl",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"writeToolsUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "writeToolsUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"writeToolsUrl\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure column \"toolsUrl\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "toolsUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"toolsUrl\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "rename column \"writeToolsUrl\" to \"toolsUrl\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" RENAME COLUMN \"writeToolsUrl\" TO \"toolsUrl\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"toolsUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "toolsUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"toolsUrl\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"writeToolsUrl\" no longer exists",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "writeToolsUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"writeToolsUrl\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropConstraint.Workspace.Workspace_eventRuleId_fkey",
+    "label": "Drop constraint \"Workspace_eventRuleId_fkey\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_eventRuleId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_eventRuleId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_eventRuleId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_eventRuleId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop constraint \"Workspace_eventRuleId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_eventRuleId_fkey\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_eventRuleId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_eventRuleId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_eventRuleId_fkey\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropConstraint.Workspace.Workspace_proposedByWorkspaceId_fkey",
+    "label": "Drop constraint \"Workspace_proposedByWorkspaceId_fkey\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_proposedByWorkspaceId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_proposedByWorkspaceId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_proposedByWorkspaceId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_proposedByWorkspaceId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop constraint \"Workspace_proposedByWorkspaceId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_proposedByWorkspaceId_fkey\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_proposedByWorkspaceId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_proposedByWorkspaceId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_proposedByWorkspaceId_fkey\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropConstraint.Workspace.Workspace_scheduleId_fkey",
+    "label": "Drop constraint \"Workspace_scheduleId_fkey\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_scheduleId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_scheduleId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_scheduleId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_scheduleId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop constraint \"Workspace_scheduleId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_scheduleId_fkey\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_scheduleId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_scheduleId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_scheduleId_fkey\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropConstraint.Workspace.Workspace_userId_fkey",
+    "label": "Drop constraint \"Workspace_userId_fkey\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_userId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_userId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_userId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_userId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop constraint \"Workspace_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_userId_fkey\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_userId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_userId_fkey\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropTable.EventCooldown",
+    "label": "Drop table \"EventCooldown\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "EventCooldown"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"EventCooldown\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventCooldown\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"EventCooldown\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop table \"EventCooldown\"",
+        "sql": "DROP TABLE \"public\".\"EventCooldown\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"EventCooldown\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventCooldown\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"EventCooldown\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.EventRule.event_rule_failures_non_negative_6468139a",
+    "label": "Drop check constraint \"event_rule_failures_non_negative_6468139a\" on \"EventRule\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "event_rule_failures_non_negative_6468139a",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"event_rule_failures_non_negative_6468139a\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "event_rule_failures_non_negative_6468139a",
+          "public",
+          "\"public\".\"EventRule\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"event_rule_failures_non_negative_6468139a\" on \"EventRule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"event_rule_failures_non_negative_6468139a\"",
+        "sql": "ALTER TABLE \"public\".\"EventRule\" DROP CONSTRAINT \"event_rule_failures_non_negative_6468139a\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"event_rule_failures_non_negative_6468139a\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "event_rule_failures_non_negative_6468139a",
+          "public",
+          "\"public\".\"EventRule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"event_rule_failures_non_negative_6468139a\" on \"EventRule\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.EventRule.failuresInARow",
+    "label": "Drop column \"failuresInARow\" from \"EventRule\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "failuresInARow",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"failuresInARow\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "failuresInARow"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"failuresInARow\" on \"EventRule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"failuresInARow\"",
+        "sql": "ALTER TABLE \"public\".\"EventRule\" DROP COLUMN \"failuresInARow\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"failuresInARow\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "failuresInARow"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"failuresInARow\" on \"EventRule\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Project.deskToolsUrl",
+    "label": "Drop column \"deskToolsUrl\" from \"Project\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "deskToolsUrl",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"deskToolsUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "deskToolsUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"deskToolsUrl\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"deskToolsUrl\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" DROP COLUMN \"deskToolsUrl\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"deskToolsUrl\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "deskToolsUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"deskToolsUrl\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Project.readToolsUrl",
+    "label": "Drop column \"readToolsUrl\" from \"Project\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "readToolsUrl",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"readToolsUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "readToolsUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"readToolsUrl\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"readToolsUrl\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" DROP COLUMN \"readToolsUrl\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"readToolsUrl\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "readToolsUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"readToolsUrl\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.Schedule.schedule_failures_non_negative_6468139a",
+    "label": "Drop check constraint \"schedule_failures_non_negative_6468139a\" on \"Schedule\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "schedule_failures_non_negative_6468139a",
+        "table": "Schedule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"schedule_failures_non_negative_6468139a\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "schedule_failures_non_negative_6468139a",
+          "public",
+          "\"public\".\"Schedule\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"schedule_failures_non_negative_6468139a\" on \"Schedule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"schedule_failures_non_negative_6468139a\"",
+        "sql": "ALTER TABLE \"public\".\"Schedule\" DROP CONSTRAINT \"schedule_failures_non_negative_6468139a\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"schedule_failures_non_negative_6468139a\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "schedule_failures_non_negative_6468139a",
+          "public",
+          "\"public\".\"Schedule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"schedule_failures_non_negative_6468139a\" on \"Schedule\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Schedule.failuresInARow",
+    "label": "Drop column \"failuresInARow\" from \"Schedule\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "failuresInARow",
+        "table": "Schedule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"failuresInARow\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "failuresInARow"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"failuresInARow\" on \"Schedule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"failuresInARow\"",
+        "sql": "ALTER TABLE \"public\".\"Schedule\" DROP COLUMN \"failuresInARow\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"failuresInARow\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "failuresInARow"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"failuresInARow\" on \"Schedule\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.Workspace.Workspace_kind_check_75590232",
+    "label": "Drop check constraint \"Workspace_kind_check_75590232\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Workspace_kind_check_75590232",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_kind_check_75590232\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_kind_check_75590232",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_kind_check_75590232\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"Workspace_kind_check_75590232\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_kind_check_75590232\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_kind_check_75590232\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_kind_check_75590232",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_kind_check_75590232\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.Workspace.Workspace_state_check_3fec0763",
+    "label": "Drop check constraint \"Workspace_state_check_3fec0763\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Workspace_state_check_3fec0763",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_state_check_3fec0763\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_state_check_3fec0763",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"Workspace_state_check_3fec0763\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"Workspace_state_check_3fec0763\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"Workspace_state_check_3fec0763\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"Workspace_state_check_3fec0763\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_state_check_3fec0763",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_state_check_3fec0763\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.Workspace.workspace_auto_wakes_non_negative_f2806e18",
+    "label": "Drop check constraint \"workspace_auto_wakes_non_negative_f2806e18\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "workspace_auto_wakes_non_negative_f2806e18",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"workspace_auto_wakes_non_negative_f2806e18\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "workspace_auto_wakes_non_negative_f2806e18",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"workspace_auto_wakes_non_negative_f2806e18\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"workspace_auto_wakes_non_negative_f2806e18\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"workspace_auto_wakes_non_negative_f2806e18\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"workspace_auto_wakes_non_negative_f2806e18\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "workspace_auto_wakes_non_negative_f2806e18",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"workspace_auto_wakes_non_negative_f2806e18\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropCheckConstraint.Workspace.workspace_single_trigger_6c68fd02",
+    "label": "Drop check constraint \"workspace_single_trigger_6c68fd02\" on \"Workspace\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "workspace_single_trigger_6c68fd02",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"workspace_single_trigger_6c68fd02\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "workspace_single_trigger_6c68fd02",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "constraint \"workspace_single_trigger_6c68fd02\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop check constraint \"workspace_single_trigger_6c68fd02\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP CONSTRAINT \"workspace_single_trigger_6c68fd02\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"workspace_single_trigger_6c68fd02\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "workspace_single_trigger_6c68fd02",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"workspace_single_trigger_6c68fd02\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.autoWakeLimitedAt",
+    "label": "Drop column \"autoWakeLimitedAt\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "autoWakeLimitedAt",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"autoWakeLimitedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "autoWakeLimitedAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"autoWakeLimitedAt\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"autoWakeLimitedAt\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"autoWakeLimitedAt\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"autoWakeLimitedAt\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "autoWakeLimitedAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"autoWakeLimitedAt\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.autoWakesInARow",
+    "label": "Drop column \"autoWakesInARow\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "autoWakesInARow",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"autoWakesInARow\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "autoWakesInARow"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"autoWakesInARow\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"autoWakesInARow\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"autoWakesInARow\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"autoWakesInARow\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "autoWakesInARow"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"autoWakesInARow\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.endedAt",
+    "label": "Drop column \"endedAt\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "endedAt",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"endedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "endedAt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"endedAt\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"endedAt\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"endedAt\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"endedAt\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "endedAt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"endedAt\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.kind",
+    "label": "Drop column \"kind\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "kind",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"kind\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "kind"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"kind\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"kind\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"kind\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"kind\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "kind"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"kind\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.prompt",
+    "label": "Drop column \"prompt\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "prompt",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"prompt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "prompt"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"prompt\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"prompt\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"prompt\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"prompt\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "prompt"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"prompt\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.proposalSummary",
+    "label": "Drop column \"proposalSummary\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "proposalSummary",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"proposalSummary\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "proposalSummary"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"proposalSummary\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"proposalSummary\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"proposalSummary\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"proposalSummary\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "proposalSummary"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"proposalSummary\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_eventRuleId_idx_b35b3344",
+    "label": "Drop index \"Workspace_eventRuleId_idx_b35b3344\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_eventRuleId_idx_b35b3344",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_eventRuleId_idx_b35b3344\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_idx_b35b3344\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_eventRuleId_idx_b35b3344\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_eventRuleId_idx_b35b3344\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_eventRuleId_idx_b35b3344\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_eventRuleId_idx_b35b3344\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_idx_b35b3344\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_eventRuleId_idx_b35b3344\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_eventRuleId_state_idx_9f3f1643",
+    "label": "Drop index \"Workspace_eventRuleId_state_idx_9f3f1643\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_eventRuleId_state_idx_9f3f1643",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_eventRuleId_state_idx_9f3f1643\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_state_idx_9f3f1643\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_eventRuleId_state_idx_9f3f1643\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_eventRuleId_state_idx_9f3f1643\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_eventRuleId_state_idx_9f3f1643\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_eventRuleId_state_idx_9f3f1643\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_eventRuleId_state_idx_9f3f1643\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_eventRuleId_state_idx_9f3f1643\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.eventRuleId",
+    "label": "Drop column \"eventRuleId\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "eventRuleId",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"eventRuleId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "eventRuleId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"eventRuleId\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"eventRuleId\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"eventRuleId\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"eventRuleId\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "eventRuleId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"eventRuleId\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_one_open_desk_per_project_3f9960aa",
+    "label": "Drop index \"Workspace_one_open_desk_per_project_3f9960aa\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_one_open_desk_per_project_3f9960aa",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_one_open_desk_per_project_3f9960aa\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_one_open_desk_per_project_3f9960aa\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_one_open_desk_per_project_3f9960aa\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_one_open_desk_per_project_3f9960aa\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_one_open_desk_per_project_3f9960aa\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_one_open_desk_per_project_3f9960aa\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_one_open_desk_per_project_3f9960aa\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_one_open_desk_per_project_3f9960aa\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_proposedByWorkspaceId_idx_379510cb",
+    "label": "Drop index \"Workspace_proposedByWorkspaceId_idx_379510cb\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_proposedByWorkspaceId_idx_379510cb",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_proposedByWorkspaceId_idx_379510cb\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_proposedByWorkspaceId_idx_379510cb\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_proposedByWorkspaceId_idx_379510cb\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_proposedByWorkspaceId_idx_379510cb\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_proposedByWorkspaceId_idx_379510cb\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_proposedByWorkspaceId_idx_379510cb\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_proposedByWorkspaceId_idx_379510cb\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_proposedByWorkspaceId_idx_379510cb\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.proposedByWorkspaceId",
+    "label": "Drop column \"proposedByWorkspaceId\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "proposedByWorkspaceId",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"proposedByWorkspaceId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "proposedByWorkspaceId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"proposedByWorkspaceId\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"proposedByWorkspaceId\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"proposedByWorkspaceId\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"proposedByWorkspaceId\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "proposedByWorkspaceId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"proposedByWorkspaceId\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_scheduleId_idx_5a3bfbcb",
+    "label": "Drop index \"Workspace_scheduleId_idx_5a3bfbcb\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_scheduleId_idx_5a3bfbcb",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_scheduleId_idx_5a3bfbcb\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_scheduleId_idx_5a3bfbcb\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_scheduleId_idx_5a3bfbcb\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_scheduleId_idx_5a3bfbcb\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_scheduleId_idx_5a3bfbcb\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_scheduleId_idx_5a3bfbcb\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_scheduleId_idx_5a3bfbcb\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_scheduleId_idx_5a3bfbcb\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropIndex.Workspace.Workspace_scheduleId_state_idx_4af886f2",
+    "label": "Drop index \"Workspace_scheduleId_state_idx_4af886f2\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Workspace_scheduleId_state_idx_4af886f2",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Workspace_scheduleId_state_idx_4af886f2\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_scheduleId_state_idx_4af886f2\""
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "index \"Workspace_scheduleId_state_idx_4af886f2\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop index \"Workspace_scheduleId_state_idx_4af886f2\"",
+        "sql": "DROP INDEX \"public\".\"Workspace_scheduleId_state_idx_4af886f2\"",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Workspace_scheduleId_state_idx_4af886f2\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Workspace_scheduleId_state_idx_4af886f2\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Workspace_scheduleId_state_idx_4af886f2\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "dropColumn.Workspace.scheduleId",
+    "label": "Drop column \"scheduleId\" from \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "scheduleId",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"scheduleId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "scheduleId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"scheduleId\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"scheduleId\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" DROP COLUMN \"scheduleId\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"scheduleId\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "scheduleId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"scheduleId\" on \"Workspace\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Workspace.userId",
+    "label": "Set NOT NULL on \"Workspace\".\"userId\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "userId",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"userId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "userId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"userId\" on \"Workspace\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"userId\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Workspace\" WHERE \"userId\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Workspace",
+            "column": "userId",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"userId\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" ALTER COLUMN \"userId\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"userId\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Workspace",
+          "userId",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.EventRule.userId",
+    "label": "Add column userId to EventRule",
+    "summary": "Adds column userId to table EventRule",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "userId",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"userId\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "userId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"userId\" on \"EventRule\""
+        }
+      },
+      {
+        "description": "ensure table \"EventRule\" is empty before adding NOT NULL column without default",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"EventRule\" LIMIT 1) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "EventRule",
+            "column": "userId",
+            "reason": "newField"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"userId\"",
+        "sql": "ALTER TABLE \"public\".\"EventRule\" ADD COLUMN \"userId\" uuid NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"userId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "userId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"userId\" on \"EventRule\""
+        }
+      },
+      {
+        "description": "verify column \"userId\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "userId",
+          "NO"
+        ]
+      },
+      {
+        "description": "verify column \"userId\" has type \"uuid\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "EventRule",
+          "userId",
+          "uuid"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.Schedule.userId",
+    "label": "Add column userId to Schedule",
+    "summary": "Adds column userId to table Schedule",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "userId",
+        "table": "Schedule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"userId\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "userId"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"userId\" on \"Schedule\""
+        }
+      },
+      {
+        "description": "ensure table \"Schedule\" is empty before adding NOT NULL column without default",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Schedule\" LIMIT 1) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Schedule",
+            "column": "userId",
+            "reason": "newField"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"userId\"",
+        "sql": "ALTER TABLE \"public\".\"Schedule\" ADD COLUMN \"userId\" uuid NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"userId\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "userId"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"userId\" on \"Schedule\""
+        }
+      },
+      {
+        "description": "verify column \"userId\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "userId",
+          "NO"
+        ]
+      },
+      {
+        "description": "verify column \"userId\" has type \"uuid\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Schedule",
+          "userId",
+          "uuid"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "removeStoredValue.Workspace.state.proposed",
+    "label": "Remove value \"proposed\" from column \"state\" of \"Workspace\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "state",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"state\" of \"Workspace\" takes NULL, or no row holds \"proposed\" in it",
+        "sql": "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $2 AND column_name = $3 AND is_nullable = 'YES') OR NOT EXISTS (SELECT 1 FROM \"public\".\"Workspace\" WHERE \"state\" = $1) AS result",
+        "params": [
+          "proposed",
+          "Workspace",
+          "state"
+        ],
+        "meta": {
+          "rowsHoldingValue": {
+            "enumValue": {
+              "namespaceId": "public",
+              "enum": "WorkspaceState",
+              "member": "proposed"
+            },
+            "value": "proposed",
+            "codecRef": {
+              "codecId": "pg/text@1"
+            },
+            "table": "Workspace",
+            "column": "state",
+            "storedValue": "proposed"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "remove value \"proposed\" from column \"state\"",
+        "sql": "UPDATE \"public\".\"Workspace\" SET \"state\" = NULL WHERE \"state\" = $1",
+        "params": [
+          "proposed"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify no row of \"Workspace\" holds value \"proposed\" in column \"state\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 FROM \"public\".\"Workspace\" WHERE \"state\" = $1) AS result",
+        "params": [
+          "proposed"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.Workspace.Workspace_state_check_43eb9262",
+    "label": "Add check constraint \"Workspace_state_check_43eb9262\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Workspace_state_check_43eb9262",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Workspace_state_check_43eb9262\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_state_check_43eb9262",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Workspace_state_check_43eb9262\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"Workspace_state_check_43eb9262\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\" ADD CONSTRAINT \"Workspace_state_check_43eb9262\" CHECK (\"state\" IN ('queued', 'starting', 'running', 'sleeping', 'asleep', 'failed', 'archived'))"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify check constraint \"Workspace_state_check_43eb9262\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4)) AS \"result\"",
+        "params": [
+          "Workspace_state_check_43eb9262",
+          "public",
+          "\"public\".\"Workspace\"",
+          "c"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.EventRule.EventRule_userId_idx_a489d58a",
+    "label": "Create index \"EventRule_userId_idx_a489d58a\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "EventRule_userId_idx_a489d58a",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"EventRule_userId_idx_a489d58a\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_userId_idx_a489d58a\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"EventRule_userId_idx_a489d58a\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"EventRule_userId_idx_a489d58a\"",
+        "sql": "CREATE INDEX \"EventRule_userId_idx_a489d58a\" ON \"public\".\"EventRule\" (\"userId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"EventRule_userId_idx_a489d58a\" exists on \"EventRule\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"EventRule_userId_idx_a489d58a\"",
+          "i",
+          "I",
+          "\"public\".\"EventRule\"",
+          "btree",
+          "[\"userId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.Schedule.Schedule_userId_idx_a489d58a",
+    "label": "Create index \"Schedule_userId_idx_a489d58a\" on \"Schedule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Schedule_userId_idx_a489d58a",
+        "table": "Schedule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Schedule_userId_idx_a489d58a\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Schedule_userId_idx_a489d58a\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Schedule_userId_idx_a489d58a\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"Schedule_userId_idx_a489d58a\"",
+        "sql": "CREATE INDEX \"Schedule_userId_idx_a489d58a\" ON \"public\".\"Schedule\" (\"userId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Schedule_userId_idx_a489d58a\" exists on \"Schedule\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"Schedule_userId_idx_a489d58a\"",
+          "i",
+          "I",
+          "\"public\".\"Schedule\"",
+          "btree",
+          "[\"userId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.EventRule.EventRule_userId_fkey",
+    "label": "Add foreign key \"EventRule_userId_fkey\" on \"EventRule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "EventRule_userId_fkey",
+        "table": "EventRule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"EventRule_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "EventRule_userId_fkey",
+          "public",
+          "\"public\".\"EventRule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"EventRule_userId_fkey\" on \"EventRule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"EventRule_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"EventRule\"\nADD CONSTRAINT \"EventRule_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")\nON DELETE RESTRICT"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"EventRule_userId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "EventRule_userId_fkey",
+          "public",
+          "\"public\".\"EventRule\"",
+          "f",
+          "[\"userId\"]",
+          "\"public\".\"User\"",
+          "[\"id\"]",
+          "r",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.Schedule.Schedule_userId_fkey",
+    "label": "Add foreign key \"Schedule_userId_fkey\" on \"Schedule\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Schedule_userId_fkey",
+        "table": "Schedule"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"Schedule_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Schedule_userId_fkey",
+          "public",
+          "\"public\".\"Schedule\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"Schedule_userId_fkey\" on \"Schedule\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"Schedule_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Schedule\"\nADD CONSTRAINT \"Schedule_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")\nON DELETE RESTRICT"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"Schedule_userId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "Schedule_userId_fkey",
+          "public",
+          "\"public\".\"Schedule\"",
+          "f",
+          "[\"userId\"]",
+          "\"public\".\"User\"",
+          "[\"id\"]",
+          "r",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.Workspace.Workspace_userId_fkey",
+    "label": "Add foreign key \"Workspace_userId_fkey\" on \"Workspace\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Workspace_userId_fkey",
+        "table": "Workspace"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"Workspace_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Workspace_userId_fkey",
+          "public",
+          "\"public\".\"Workspace\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"Workspace_userId_fkey\" on \"Workspace\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"Workspace_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Workspace\"\nADD CONSTRAINT \"Workspace_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")\nON DELETE RESTRICT"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"Workspace_userId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "Workspace_userId_fkey",
+          "public",
+          "\"public\".\"Workspace\"",
+          "f",
+          "[\"userId\"]",
+          "\"public\".\"User\"",
+          "[\"id\"]",
+          "r",
+          "a"
+        ]
+      }
+    ]
+  }
+]

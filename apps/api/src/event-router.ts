@@ -181,7 +181,7 @@ async function startWorkspaces(tx: Transaction, event: NormalizedEvent): Promise
   const matchedRules = await matchEventRulesTx(tx, event);
   const rules = event.links.length > 0 ? matchedRules.slice(0, 1) : matchedRules;
   const routings: Routing[] = [];
-  for (const {id: ruleId, project, label, prompt} of rules) {
+  for (const {id: ruleId, project, userId, label, prompt} of rules) {
     const workspace = await createWorkspaceTx(
       tx,
       {
@@ -190,7 +190,7 @@ async function startWorkspaces(tx: Transaction, event: NormalizedEvent): Promise
         prompt: `${prompt}\n\n${formatEventMessage(event)}`,
         links: [...event.links],
       },
-      null,
+      userId,
     );
     if (workspace) {
       routings.push({outcome: 'started_workspace', workspaceId: workspace.id, ruleId});

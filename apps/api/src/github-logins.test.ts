@@ -195,9 +195,9 @@ async function signIn(user: User, minutes?: number): Promise<void> {
   expect((await call(user, 'PUT', loginBody(minutes))).status).toBe(200);
 }
 
-/** Starts a workspace of a user, or of nobody, without a pod, and returns its token. */
-async function startWorkspace(user: User | null): Promise<string> {
-  const userId = user && (await identifyUser(database, user)).id;
+/** Starts a workspace of a user without a pod, and returns its token. */
+async function startWorkspace(user: User): Promise<string> {
+  const {id: userId} = await identifyUser(database, user);
   await createWorkspace(database, {project: 'life'}, userId);
   const started: WorkspaceVersion[] = [];
   await fillSlots(database, async (_transaction, workspace) => {
@@ -373,14 +373,10 @@ describe('the token of a workspace', () => {
     expect(requestsOf(NARROW)).toHaveLength(3);
   });
 
-  it('is one of the app for another user, nobody and a job', async () => {
+  it('is one of the app for another user', async () => {
     await signIn(ADA);
-    const job = await startWorkspace(null);
-    await sql.query(`UPDATE "Workspace" SET kind = 'job'`);
 
-    for (const token of [job, await startWorkspace(GRACE), await startWorkspace(null)]) {
-      expect(await requestToken(token)).toBe('secret-app');
-    }
+    expect(await requestToken(await startWorkspace(GRACE))).toBe('secret-app');
     expect(requestsOf(NARROW)).toEqual([]);
   });
 

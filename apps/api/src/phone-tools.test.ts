@@ -135,7 +135,7 @@ async function callTool(name: string, args: object) {
   };
   const session: ToolSession = {
     caller: {
-      ...{workspaceId, workspaceName: 'a', userId: null, projectId, projectName: 'life'},
+      ...{workspaceId, workspaceName: 'a', userId: 'u', projectId, projectName: 'life'},
       signal: new AbortController().signal,
     },
     endpointUrl: 'https://api.metorial.com/connect/magic/life',

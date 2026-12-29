@@ -84,10 +84,7 @@ instructions: |
   Personal assistant and accounting workspace.
 `;
 
-const TOOLS_YAML = `${LIFE_YAML}readToolsUrl: https://api.metorial.com/connect/magic/read
-writeToolsUrl: https://api.metorial.com/connect/magic/write
-deskToolsUrl: https://api.metorial.com/connect/magic/desk
-`;
+const TOOLS_YAML = `${LIFE_YAML}toolsUrl: https://api.metorial.com/connect/magic/life\n`;
 
 /** The resources of the projects above, as YAML on one line. */
 const RESOURCES_YAML =

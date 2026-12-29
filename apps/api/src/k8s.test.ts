@@ -37,6 +37,7 @@ const POD = buildPod(
     token: 'secret-token',
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
+    settings: {},
   },
   RUNTIME,
 );

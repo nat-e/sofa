@@ -12,10 +12,6 @@
       "model": "BuildWaiter",
       "namespace": "public"
     },
-    "EventCooldown": {
-      "model": "EventCooldown",
-      "namespace": "public"
-    },
     "EventRule": {
       "model": "EventRule",
       "namespace": "public"
@@ -249,37 +245,12 @@
               }
             ]
           },
-          "WorkspaceKind": {
-            "codecId": "pg/text@1",
-            "members": [
-              {
-                "name": "task",
-                "value": "task"
-              },
-              {
-                "name": "desk",
-                "value": "desk"
-              },
-              {
-                "name": "triage",
-                "value": "triage"
-              },
-              {
-                "name": "job",
-                "value": "job"
-              }
-            ]
-          },
           "WorkspaceState": {
             "codecId": "pg/text@1",
             "members": [
               {
                 "name": "queued",
                 "value": "queued"
-              },
-              {
-                "name": "proposed",
-                "value": "proposed"
               },
               {
                 "name": "starting",
@@ -662,119 +633,6 @@
               "table": "BuildWaiter"
             }
           },
-          "EventCooldown": {
-            "fields": {
-              "createdAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "expiresAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "externalId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "id": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
-                }
-              },
-              "projectId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
-                }
-              },
-              "source": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                },
-                "valueSet": {
-                  "entityKind": "enum",
-                  "entityName": "EventSource",
-                  "namespaceId": "public",
-                  "plane": "domain"
-                }
-              },
-              "updatedAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              }
-            },
-            "relations": {
-              "project": {
-                "cardinality": "N:1",
-                "nullable": false,
-                "on": {
-                  "localFields": [
-                    "projectId"
-                  ],
-                  "targetFields": [
-                    "id"
-                  ]
-                },
-                "to": {
-                  "model": "Project",
-                  "namespace": "public"
-                }
-              }
-            },
-            "storage": {
-              "fields": {
-                "createdAt": {
-                  "column": "createdAt"
-                },
-                "expiresAt": {
-                  "column": "expiresAt"
-                },
-                "externalId": {
-                  "column": "externalId"
-                },
-                "id": {
-                  "column": "id"
-                },
-                "projectId": {
-                  "column": "projectId"
-                },
-                "source": {
-                  "column": "source"
-                },
-                "updatedAt": {
-                  "column": "updatedAt"
-                }
-              },
-              "namespaceId": "public",
-              "table": "EventCooldown"
-            }
-          },
           "EventRule": {
             "fields": {
               "createdAt": {
@@ -791,13 +649,6 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "failuresInARow": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/int4@1",
                   "kind": "scalar"
                 }
               },
@@ -858,6 +709,13 @@
                     "precision": 3
                   }
                 }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
               }
             },
             "relations": {
@@ -877,18 +735,19 @@
                   "namespace": "public"
                 }
               },
-              "workspaces": {
-                "cardinality": "1:N",
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
                 "on": {
                   "localFields": [
-                    "id"
+                    "userId"
                   ],
                   "targetFields": [
-                    "eventRuleId"
+                    "id"
                   ]
                 },
                 "to": {
-                  "model": "Workspace",
+                  "model": "User",
                   "namespace": "public"
                 }
               }
@@ -900,9 +759,6 @@
                 },
                 "eventType": {
                   "column": "eventType"
-                },
-                "failuresInARow": {
-                  "column": "failuresInARow"
                 },
                 "id": {
                   "column": "id"
@@ -924,6 +780,9 @@
                 },
                 "updatedAt": {
                   "column": "updatedAt"
+                },
+                "userId": {
+                  "column": "userId"
                 }
               },
               "namespaceId": "public",
@@ -1510,13 +1369,6 @@
                   }
                 }
               },
-              "deskToolsUrl": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
               "devCommand": {
                 "nullable": true,
                 "type": {
@@ -1634,13 +1486,6 @@
                   }
                 }
               },
-              "readToolsUrl": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
               "secretName": {
                 "nullable": true,
                 "type": {
@@ -1662,6 +1507,13 @@
                   "kind": "scalar"
                 }
               },
+              "toolsUrl": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": false,
                 "type": {
@@ -1670,13 +1522,6 @@
                   "typeParams": {
                     "precision": 3
                   }
-                }
-              },
-              "writeToolsUrl": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
                 }
               }
             },
@@ -1693,21 +1538,6 @@
                 },
                 "to": {
                   "model": "Build",
-                  "namespace": "public"
-                }
-              },
-              "eventCooldowns": {
-                "cardinality": "1:N",
-                "on": {
-                  "localFields": [
-                    "id"
-                  ],
-                  "targetFields": [
-                    "projectId"
-                  ]
-                },
-                "to": {
-                  "model": "EventCooldown",
                   "namespace": "public"
                 }
               },
@@ -1813,9 +1643,6 @@
                 "createdAt": {
                   "column": "createdAt"
                 },
-                "deskToolsUrl": {
-                  "column": "deskToolsUrl"
-                },
                 "devCommand": {
                   "column": "devCommand"
                 },
@@ -1861,9 +1688,6 @@
                 "preparingStartedAt": {
                   "column": "preparingStartedAt"
                 },
-                "readToolsUrl": {
-                  "column": "readToolsUrl"
-                },
                 "secretName": {
                   "column": "secretName"
                 },
@@ -1873,11 +1697,11 @@
                 "storage": {
                   "column": "storage"
                 },
+                "toolsUrl": {
+                  "column": "toolsUrl"
+                },
                 "updatedAt": {
                   "column": "updatedAt"
-                },
-                "writeToolsUrl": {
-                  "column": "writeToolsUrl"
                 }
               },
               "namespaceId": "public",
@@ -2164,13 +1988,6 @@
                   "kind": "scalar"
                 }
               },
-              "failuresInARow": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/int4@1",
-                  "kind": "scalar"
-                }
-              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -2232,6 +2049,13 @@
                     "precision": 3
                   }
                 }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
               }
             },
             "relations": {
@@ -2251,18 +2075,19 @@
                   "namespace": "public"
                 }
               },
-              "workspaces": {
-                "cardinality": "1:N",
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
                 "on": {
                   "localFields": [
-                    "id"
+                    "userId"
                   ],
                   "targetFields": [
-                    "scheduleId"
+                    "id"
                   ]
                 },
                 "to": {
-                  "model": "Workspace",
+                  "model": "User",
                   "namespace": "public"
                 }
               }
@@ -2274,9 +2099,6 @@
                 },
                 "cron": {
                   "column": "cron"
-                },
-                "failuresInARow": {
-                  "column": "failuresInARow"
                 },
                 "id": {
                   "column": "id"
@@ -2301,6 +2123,9 @@
                 },
                 "updatedAt": {
                   "column": "updatedAt"
+                },
+                "userId": {
+                  "column": "userId"
                 }
               },
               "namespaceId": "public",
@@ -2593,6 +2418,21 @@
               }
             },
             "relations": {
+              "eventRules": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "EventRule",
+                  "namespace": "public"
+                }
+              },
               "githubLogin": {
                 "cardinality": "1:1",
                 "nullable": true,
@@ -2606,6 +2446,21 @@
                 },
                 "to": {
                   "model": "GitHubLogin",
+                  "namespace": "public"
+                }
+              },
+              "schedules": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "Schedule",
                   "namespace": "public"
                 }
               },
@@ -2665,23 +2520,6 @@
                   "plane": "domain"
                 }
               },
-              "autoWakeLimitedAt": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "autoWakesInARow": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/int4@1",
-                  "kind": "scalar"
-                }
-              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -2690,23 +2528,6 @@
                   "typeParams": {
                     "precision": 3
                   }
-                }
-              },
-              "endedAt": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "eventRuleId": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
                 }
               },
               "failureReason": {
@@ -2731,19 +2552,6 @@
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
-                }
-              },
-              "kind": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                },
-                "valueSet": {
-                  "entityKind": "enum",
-                  "entityName": "WorkspaceKind",
-                  "namespaceId": "public",
-                  "plane": "domain"
                 }
               },
               "lastActiveAt": {
@@ -2779,34 +2587,6 @@
               },
               "projectId": {
                 "nullable": false,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
-                }
-              },
-              "prompt": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "proposalSummary": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "proposedByWorkspaceId": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
-                }
-              },
-              "scheduleId": {
-                "nullable": true,
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
@@ -2850,7 +2630,7 @@
                 }
               },
               "userId": {
-                "nullable": true,
+                "nullable": false,
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
@@ -2924,22 +2704,6 @@
                   "namespace": "public"
                 }
               },
-              "eventRule": {
-                "cardinality": "N:1",
-                "nullable": true,
-                "on": {
-                  "localFields": [
-                    "eventRuleId"
-                  ],
-                  "targetFields": [
-                    "id"
-                  ]
-                },
-                "to": {
-                  "model": "EventRule",
-                  "namespace": "public"
-                }
-              },
               "links": {
                 "cardinality": "1:N",
                 "on": {
@@ -3001,56 +2765,9 @@
                   "namespace": "public"
                 }
               },
-              "proposedByWorkspace": {
-                "cardinality": "N:1",
-                "nullable": true,
-                "on": {
-                  "localFields": [
-                    "proposedByWorkspaceId"
-                  ],
-                  "targetFields": [
-                    "id"
-                  ]
-                },
-                "to": {
-                  "model": "Workspace",
-                  "namespace": "public"
-                }
-              },
-              "proposedWorkspaces": {
-                "cardinality": "1:N",
-                "on": {
-                  "localFields": [
-                    "id"
-                  ],
-                  "targetFields": [
-                    "proposedByWorkspaceId"
-                  ]
-                },
-                "to": {
-                  "model": "Workspace",
-                  "namespace": "public"
-                }
-              },
-              "schedule": {
-                "cardinality": "N:1",
-                "nullable": true,
-                "on": {
-                  "localFields": [
-                    "scheduleId"
-                  ],
-                  "targetFields": [
-                    "id"
-                  ]
-                },
-                "to": {
-                  "model": "Schedule",
-                  "namespace": "public"
-                }
-              },
               "user": {
                 "cardinality": "N:1",
-                "nullable": true,
+                "nullable": false,
                 "on": {
                   "localFields": [
                     "userId"
@@ -3070,20 +2787,8 @@
                 "agentState": {
                   "column": "agentState"
                 },
-                "autoWakeLimitedAt": {
-                  "column": "autoWakeLimitedAt"
-                },
-                "autoWakesInARow": {
-                  "column": "autoWakesInARow"
-                },
                 "createdAt": {
                   "column": "createdAt"
-                },
-                "endedAt": {
-                  "column": "endedAt"
-                },
-                "eventRuleId": {
-                  "column": "eventRuleId"
                 },
                 "failureReason": {
                   "column": "failureReason"
@@ -3093,9 +2798,6 @@
                 },
                 "id": {
                   "column": "id"
-                },
-                "kind": {
-                  "column": "kind"
                 },
                 "lastActiveAt": {
                   "column": "lastActiveAt"
@@ -3111,18 +2813,6 @@
                 },
                 "projectId": {
                   "column": "projectId"
-                },
-                "prompt": {
-                  "column": "prompt"
-                },
-                "proposalSummary": {
-                  "column": "proposalSummary"
-                },
-                "proposedByWorkspaceId": {
-                  "column": "proposedByWorkspaceId"
-                },
-                "scheduleId": {
-                  "column": "scheduleId"
                 },
                 "sshHostPublicKey": {
                   "column": "sshHostPublicKey"
@@ -3685,132 +3375,12 @@
                 }
               ]
             },
-            "EventCooldown": {
-              "checks": [
-                {
-                  "expression": "\"source\" IN ('github', 'linear', 'sentry', 'custom')",
-                  "name": "EventCooldown_source_check_109e250a",
-                  "prefix": "EventCooldown_source_check"
-                }
-              ],
-              "columns": {
-                "createdAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "expiresAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "externalId": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "id": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": false
-                },
-                "projectId": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": false
-                },
-                "source": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false,
-                  "valueSet": {
-                    "entityKind": "valueSet",
-                    "entityName": "EventSource",
-                    "namespaceId": "public",
-                    "plane": "storage"
-                  }
-                },
-                "updatedAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "foreignKeys": [
-                {
-                  "index": {
-                    "name": "EventCooldown_projectId_idx_a96e4d92"
-                  },
-                  "onDelete": "cascade",
-                  "source": {
-                    "columns": [
-                      "projectId"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "EventCooldown"
-                  },
-                  "target": {
-                    "columns": [
-                      "id"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Project"
-                  }
-                }
-              ],
-              "indexes": [
-                {
-                  "columns": [
-                    "expiresAt"
-                  ],
-                  "name": "EventCooldown_expiresAt_idx_6b6b8c10",
-                  "prefix": "EventCooldown_expiresAt_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "projectId"
-                  ],
-                  "name": "EventCooldown_projectId_idx_a96e4d92",
-                  "prefix": "EventCooldown_projectId_idx",
-                  "unique": false
-                }
-              ],
-              "primaryKey": {
-                "columns": [
-                  "id"
-                ]
-              },
-              "uniques": [
-                {
-                  "columns": [
-                    "projectId",
-                    "source",
-                    "externalId"
-                  ]
-                }
-              ]
-            },
             "EventRule": {
               "checks": [
                 {
                   "expression": "\"source\" IN ('github', 'linear', 'sentry', 'custom')",
                   "name": "EventRule_source_check_109e250a",
                   "prefix": "EventRule_source_check"
-                },
-                {
-                  "expression": "\"failuresInARow\" >= 0",
-                  "name": "event_rule_failures_non_negative_6468139a",
-                  "prefix": "event_rule_failures_non_negative"
                 }
               ],
               "columns": {
@@ -3825,15 +3395,6 @@
                 "eventType": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
-                  "nullable": false
-                },
-                "failuresInARow": {
-                  "codecId": "pg/int4@1",
-                  "dataType": "pg/int4",
-                  "default": {
-                    "kind": "literal",
-                    "value": 0
-                  },
                   "nullable": false
                 },
                 "id": {
@@ -3883,6 +3444,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "userId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
                 }
               },
               "foreignKeys": [
@@ -3905,6 +3471,26 @@
                     "namespaceId": "public",
                     "tableName": "Project"
                   }
+                },
+                {
+                  "index": {
+                    "name": "EventRule_userId_idx_a489d58a"
+                  },
+                  "onDelete": "restrict",
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "EventRule"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
                 }
               ],
               "indexes": [
@@ -3924,6 +3510,14 @@
                   ],
                   "name": "EventRule_projectId_source_eventType_idx_e881e17c",
                   "prefix": "EventRule_projectId_source_eventType_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "userId"
+                  ],
+                  "name": "EventRule_userId_idx_a489d58a",
+                  "prefix": "EventRule_userId_idx",
                   "unique": false
                 },
                 {
@@ -4539,11 +4133,6 @@
                     "precision": 3
                   }
                 },
-                "deskToolsUrl": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
-                },
                 "devCommand": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -4635,11 +4224,6 @@
                     "precision": 3
                   }
                 },
-                "readToolsUrl": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
-                },
                 "secretName": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -4655,6 +4239,11 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "toolsUrl": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -4662,11 +4251,6 @@
                   "typeParams": {
                     "precision": 3
                   }
-                },
-                "writeToolsUrl": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
                 }
               },
               "foreignKeys": [],
@@ -4948,13 +4532,6 @@
               ]
             },
             "Schedule": {
-              "checks": [
-                {
-                  "expression": "\"failuresInARow\" >= 0",
-                  "name": "schedule_failures_non_negative_6468139a",
-                  "prefix": "schedule_failures_non_negative"
-                }
-              ],
               "columns": {
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -4967,15 +4544,6 @@
                 "cron": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
-                  "nullable": false
-                },
-                "failuresInARow": {
-                  "codecId": "pg/int4@1",
-                  "dataType": "pg/int4",
-                  "default": {
-                    "kind": "literal",
-                    "value": 0
-                  },
                   "nullable": false
                 },
                 "id": {
@@ -5031,6 +4599,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "userId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
                 }
               },
               "foreignKeys": [
@@ -5053,6 +4626,26 @@
                     "namespaceId": "public",
                     "tableName": "Project"
                   }
+                },
+                {
+                  "index": {
+                    "name": "Schedule_userId_idx_a489d58a"
+                  },
+                  "onDelete": "restrict",
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Schedule"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
                 }
               ],
               "indexes": [
@@ -5062,6 +4655,14 @@
                   ],
                   "name": "Schedule_projectId_idx_a96e4d92",
                   "prefix": "Schedule_projectId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "userId"
+                  ],
+                  "name": "Schedule_userId_idx_a489d58a",
+                  "prefix": "Schedule_userId_idx",
                   "unique": false
                 }
               ],
@@ -5352,24 +4953,9 @@
                   "prefix": "Workspace_agentState_check"
                 },
                 {
-                  "expression": "\"kind\" IN ('task', 'desk', 'triage', 'job')",
-                  "name": "Workspace_kind_check_75590232",
-                  "prefix": "Workspace_kind_check"
-                },
-                {
-                  "expression": "\"state\" IN ('queued', 'proposed', 'starting', 'running', 'sleeping', 'asleep', 'failed', 'archived')",
-                  "name": "Workspace_state_check_3fec0763",
+                  "expression": "\"state\" IN ('queued', 'starting', 'running', 'sleeping', 'asleep', 'failed', 'archived')",
+                  "name": "Workspace_state_check_43eb9262",
                   "prefix": "Workspace_state_check"
-                },
-                {
-                  "expression": "\"autoWakesInARow\" >= 0",
-                  "name": "workspace_auto_wakes_non_negative_f2806e18",
-                  "prefix": "workspace_auto_wakes_non_negative"
-                },
-                {
-                  "expression": "\"scheduleId\" IS NULL OR \"eventRuleId\" IS NULL",
-                  "name": "workspace_single_trigger_6c68fd02",
-                  "prefix": "workspace_single_trigger"
                 },
                 {
                   "expression": "version >= 1",
@@ -5393,23 +4979,6 @@
                     "plane": "storage"
                   }
                 },
-                "autoWakeLimitedAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": true,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "autoWakesInARow": {
-                  "codecId": "pg/int4@1",
-                  "dataType": "pg/int4",
-                  "default": {
-                    "kind": "literal",
-                    "value": 0
-                  },
-                  "nullable": false
-                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -5417,19 +4986,6 @@
                   "typeParams": {
                     "precision": 3
                   }
-                },
-                "endedAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": true,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "eventRuleId": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": true
                 },
                 "failureReason": {
                   "codecId": "pg/text@1",
@@ -5448,21 +5004,6 @@
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
-                },
-                "kind": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "default": {
-                    "kind": "literal",
-                    "value": "task"
-                  },
-                  "nullable": false,
-                  "valueSet": {
-                    "entityKind": "valueSet",
-                    "entityName": "WorkspaceKind",
-                    "namespaceId": "public",
-                    "plane": "storage"
-                  }
                 },
                 "lastActiveAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -5491,26 +5032,6 @@
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
-                },
-                "prompt": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
-                },
-                "proposalSummary": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
-                },
-                "proposedByWorkspaceId": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": true
-                },
-                "scheduleId": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": true
                 },
                 "sshHostPublicKey": {
                   "codecId": "pg/text@1",
@@ -5548,7 +5069,7 @@
                 "userId": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
-                  "nullable": true
+                  "nullable": false
                 },
                 "version": {
                   "codecId": "pg/int4@1",
@@ -5577,26 +5098,6 @@
               "foreignKeys": [
                 {
                   "index": {
-                    "name": "Workspace_eventRuleId_idx_b35b3344"
-                  },
-                  "onDelete": "setNull",
-                  "source": {
-                    "columns": [
-                      "eventRuleId"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Workspace"
-                  },
-                  "target": {
-                    "columns": [
-                      "id"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "EventRule"
-                  }
-                },
-                {
-                  "index": {
                     "name": "Workspace_projectId_idx_a96e4d92"
                   },
                   "onDelete": "restrict",
@@ -5617,49 +5118,9 @@
                 },
                 {
                   "index": {
-                    "name": "Workspace_proposedByWorkspaceId_idx_379510cb"
-                  },
-                  "onDelete": "setNull",
-                  "source": {
-                    "columns": [
-                      "proposedByWorkspaceId"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Workspace"
-                  },
-                  "target": {
-                    "columns": [
-                      "id"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Workspace"
-                  }
-                },
-                {
-                  "index": {
-                    "name": "Workspace_scheduleId_idx_5a3bfbcb"
-                  },
-                  "onDelete": "setNull",
-                  "source": {
-                    "columns": [
-                      "scheduleId"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Workspace"
-                  },
-                  "target": {
-                    "columns": [
-                      "id"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "Schedule"
-                  }
-                },
-                {
-                  "index": {
                     "name": "Workspace_userId_idx_a489d58a"
                   },
-                  "onDelete": "setNull",
+                  "onDelete": "restrict",
                   "source": {
                     "columns": [
                       "userId"
@@ -5679,61 +5140,10 @@
               "indexes": [
                 {
                   "columns": [
-                    "eventRuleId"
-                  ],
-                  "name": "Workspace_eventRuleId_idx_b35b3344",
-                  "prefix": "Workspace_eventRuleId_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "eventRuleId",
-                    "state"
-                  ],
-                  "name": "Workspace_eventRuleId_state_idx_9f3f1643",
-                  "prefix": "Workspace_eventRuleId_state_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "projectId"
-                  ],
-                  "name": "Workspace_one_open_desk_per_project_3f9960aa",
-                  "prefix": "Workspace_one_open_desk_per_project",
-                  "unique": true,
-                  "where": "kind = 'desk' AND state <> 'archived'"
-                },
-                {
-                  "columns": [
                     "projectId"
                   ],
                   "name": "Workspace_projectId_idx_a96e4d92",
                   "prefix": "Workspace_projectId_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "proposedByWorkspaceId"
-                  ],
-                  "name": "Workspace_proposedByWorkspaceId_idx_379510cb",
-                  "prefix": "Workspace_proposedByWorkspaceId_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "scheduleId"
-                  ],
-                  "name": "Workspace_scheduleId_idx_5a3bfbcb",
-                  "prefix": "Workspace_scheduleId_idx",
-                  "unique": false
-                },
-                {
-                  "columns": [
-                    "scheduleId",
-                    "state"
-                  ],
-                  "name": "Workspace_scheduleId_state_idx_4af886f2",
-                  "prefix": "Workspace_scheduleId_state_idx",
                   "unique": false
                 },
                 {
@@ -6034,20 +5444,10 @@
                 "write"
               ]
             },
-            "WorkspaceKind": {
-              "kind": "valueSet",
-              "values": [
-                "task",
-                "desk",
-                "triage",
-                "job"
-              ]
-            },
             "WorkspaceState": {
               "kind": "valueSet",
               "values": [
                 "queued",
-                "proposed",
                 "starting",
                 "running",
                 "sleeping",
@@ -6062,10 +5462,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "ed48497587bc28652d41dcb9ea9356ad1743d70b77358bea6f121d2a9b777528"
+    "storageHash": "7faf52568334292ff6b7facd9bd3e75f46084c1f314feb18635f4775ff1273b2"
   },
   "execution": {
-    "executionHash": "9be8b3f9cfe268531baffd14a76ec4c2b6f09a55655bb141fa435c5de7e93985",
+    "executionHash": "f4e5d4ce9b3b21577666a6983e73eeb6a0c21845878761e6fc3781c51bd67268",
     "mutations": {
       "defaults": [
         {
@@ -6136,52 +5536,6 @@
           "ref": {
             "entry": "BuildWaiter",
             "field": "id",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "ref": {
-            "entry": "EventCooldown",
-            "field": "createdAt",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "uuidv7",
-            "kind": "generator"
-          },
-          "ref": {
-            "entry": "EventCooldown",
-            "field": "id",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "onUpdate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "ref": {
-            "entry": "EventCooldown",
-            "field": "updatedAt",
             "namespace": "public"
           }
         },

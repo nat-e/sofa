@@ -66,12 +66,10 @@ function createWorkspace(id: string, path = '/connect/magic/life'): Authenticate
     state: 'running',
     tokenHash: hashToken(`workspace-token-${id}`),
     workspaceName: 'fix',
-    userId: null,
+    userId: 'u',
     projectId: 'p',
     projectName: 'life',
-    readToolsUrl: null,
-    writeToolsUrl: `${metorial.origin}${path}`,
-    deskToolsUrl: null,
+    toolsUrl: `${metorial.origin}${path}`,
     repos: [],
   };
 }
@@ -291,11 +289,11 @@ describe('the endpoint', () => {
     'ORIGIN/oauth/token',
     'not a url',
   ])('is never %j', async url => {
-    const writeToolsUrl = url
+    const toolsUrl = url
       .replace('ORIGIN', metorial.origin)
       .replace('HOST', new URL(metorial.origin).host);
 
-    const answer = send(LIST, {from: {...workspace, writeToolsUrl}});
+    const answer = send(LIST, {from: {...workspace, toolsUrl}});
 
     expect(await refusalOf(answer)).toBe('INVALID_TOOLS_URL');
     expect(metorial.requests).toEqual([]);
@@ -313,7 +311,7 @@ describe('the endpoint', () => {
   });
 
   it('is missing without a URL', async () => {
-    const from = {...workspace, writeToolsUrl: null};
+    const from = {...workspace, toolsUrl: null};
     expect(await refusalOf(send(LIST, {from}))).toBe('TOOLS_NOT_CONFIGURED');
   });
 });
@@ -745,7 +743,7 @@ it('lets a private tool answer its call, and knows who called', async () => {
     expect.objectContaining({
       workspaceId: 'a',
       workspaceName: 'fix',
-      userId: null,
+      userId: 'u',
       projectId: 'p',
       projectName: 'life',
     }),

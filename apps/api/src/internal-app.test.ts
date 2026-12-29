@@ -32,7 +32,7 @@ beforeEach(async () => {
   app = createTestApp(outpost);
 
   await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
-  await setToolsUrl('writeToolsUrl', `${metorial.origin}/connect/magic/life`);
+  await setToolsUrl(`${metorial.origin}/connect/magic/life`);
   const workspace = await createWorkspace(database, {project: 'life'}, await adaId(database));
   await fillSlots(database, async () => undefined);
   token = (workspace && (await issueToken(database, {id: workspace.id, version: 2}))) ?? '';
@@ -54,8 +54,8 @@ function createTestApp(appOutpost: Outpost | null): Hono {
   });
 }
 
-async function setToolsUrl(column: 'readToolsUrl' | 'writeToolsUrl', url: string | null) {
-  await sql.query(`UPDATE "Project" SET "${column}" = $1`, [url]);
+async function setToolsUrl(url: string | null) {
+  await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [url]);
 }
 
 async function request(method = 'POST', bearer: string | null = token, target = app) {
@@ -145,18 +145,18 @@ describe('a refusal', () => {
 
   it('says that the project has no tools', async () => {
     await startOutpost();
-    await setToolsUrl('writeToolsUrl', null);
+    await setToolsUrl(null);
 
     expect(await request()).toMatchObject({status: 404, code: 'TOOLS_NOT_CONFIGURED'});
 
-    await setToolsUrl('readToolsUrl', `${metorial.origin}/connect/magic/read`);
+    await setToolsUrl(`${metorial.origin}/connect/magic/other`);
     expect((await request()).status).toBe(200);
-    expect(metorial.requests.at(-1)?.url).toBe('/connect/magic/read');
+    expect(metorial.requests.at(-1)?.url).toBe('/connect/magic/other');
   });
 
   it('says that the URL is not that of an endpoint', async () => {
     await startOutpost();
-    await setToolsUrl('writeToolsUrl', 'https://metorial.example/connect/magic/life');
+    await setToolsUrl('https://metorial.example/connect/magic/life');
 
     expect(await request()).toMatchObject({status: 422, code: 'INVALID_TOOLS_URL'});
   });

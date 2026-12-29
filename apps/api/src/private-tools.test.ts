@@ -63,7 +63,7 @@ function createSession(
     caller: {
       workspaceId,
       workspaceName: 'fix',
-      userId: null,
+      userId: 'u',
       projectId: 'p',
       projectName: 'life',
       signal,
@@ -139,7 +139,7 @@ describe('a listed private tool', () => {
     const context = {
       workspaceId: 'a',
       workspaceName: 'fix',
-      userId: null,
+      userId: 'u',
       projectId: 'p',
       projectName: 'life',
       signal: expect.any(AbortSignal),

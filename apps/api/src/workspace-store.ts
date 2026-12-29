@@ -376,7 +376,7 @@ function selectPreviews(client: Client) {
 export async function createWorkspace(
   database: Database,
   {name, ...content}: CreateWorkspaceRequest,
-  userId: string | null,
+  userId: string,
 ): Promise<Workspace | null> {
   const create = (chosenName: string) =>
     database.run(client =>
@@ -413,7 +413,7 @@ interface NewWorkspace extends CreateWorkspaceRequest {
 export async function createWorkspaceTx(
   tx: Transaction,
   {project: projectName, name, prompt, links = []}: NewWorkspace,
-  userId: string | null,
+  userId: string,
 ): Promise<Workspace | null> {
   // Keeps the project from being paused or deleted meanwhile. `forKeyShare` would not see a pause that it
   // had to wait for
@@ -1099,8 +1099,8 @@ export async function fillSlots(
 /** A workspace that is `starting`, with what only its pod needs to know. */
 interface StartingWorkspace {
   workspace: Workspace;
-  /** The ID of its user, or null if it has none. */
-  userId: string | null;
+  /** The ID of its user. */
+  userId: string;
   /** The token of its previews. */
   previewToken: string;
   /**
@@ -1160,16 +1160,12 @@ export interface AuthenticatedWorkspace extends FailableWorkspace {
   /** The hash of that token. */
   tokenHash: string;
   workspaceName: string;
-  /** The ID of its user, or null if it has none. */
-  userId: string | null;
+  /** The ID of its user. */
+  userId: string;
   projectId: string;
   projectName: string;
-  /** The URL of its project's Metorial endpoint with the tools that only read, if there is one. */
-  readToolsUrl: string | null;
-  /** The URL of its project's Metorial endpoint with all tools, if there is one. */
-  writeToolsUrl: string | null;
-  /** The URL of its project's Metorial endpoint for desks, if there is one. */
-  deskToolsUrl: string | null;
+  /** The URL of its project's Metorial endpoint with tools, if there is one. */
+  toolsUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -1189,7 +1185,7 @@ export async function authenticateWorkspace(
       .select('id', 'name', 'version', 'state', 'tokenHash', 'userId')
       .include('project', project =>
         project
-          .select('id', 'name', 'readToolsUrl', 'writeToolsUrl', 'deskToolsUrl')
+          .select('id', 'name', 'toolsUrl')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
@@ -1205,14 +1201,7 @@ export async function authenticateWorkspace(
     return null;
   }
   const {id, name: workspaceName, version, userId, project} = row;
-  const {
-    id: projectId,
-    name: projectName,
-    readToolsUrl,
-    writeToolsUrl,
-    deskToolsUrl,
-    repos,
-  } = project;
+  const {id: projectId, name: projectName, toolsUrl, repos} = project;
   return {
     id,
     version,
@@ -1222,9 +1211,7 @@ export async function authenticateWorkspace(
     userId,
     projectId,
     projectName,
-    readToolsUrl,
-    writeToolsUrl,
-    deskToolsUrl,
+    toolsUrl,
     repos,
   };
 }
@@ -1348,9 +1335,9 @@ type WorkspaceRow = NonNullable<Awaited<ReturnType<ReturnType<typeof selectWorks
 /** Returns a workspace as the API shows it, without its tokens. */
 function toWorkspace(row: WorkspaceRow): Workspace {
   const {project, user} = row;
-  if (!project) {
+  if (!project || !user) {
     // Postgres does not allow it, which the types of a query with a nested `include` cannot tell
-    throw new Error(`Workspace ${row.name} has no project`);
+    throw new Error(`Workspace ${row.name} has no project or user`);
   }
   // Repos the project no longer has come last
   const positions = new Map(project.repos.map(({name}, position) => [name, position]));
@@ -1360,7 +1347,7 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     id: row.id,
     name: row.name,
     project: project.name,
-    user: user && {login: user.tailscaleLogin, name: user.name},
+    user: {login: user.tailscaleLogin, name: user.name},
     state: row.state,
     agentState: row.agentState,
     waitingFor: row.waitingFor,

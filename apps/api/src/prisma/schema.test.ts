@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {Client} from 'pg';
-import {afterEach, beforeEach, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../../test/fake-cluster.ts';
 import {Database} from '../database.ts';
 import {databaseUrl} from '../db-url.ts';
@@ -8,6 +8,7 @@ import {databaseUrl} from '../db-url.ts';
 const PROJECT_ID = '0197f3a0-0000-7000-8000-000000000001';
 const SERVICE_ID = '0197f3a0-0000-7000-8000-000000000002';
 const WORKSPACE_ID = '0197f3a0-0000-7000-8000-000000000003';
+const USER_ID = '0197f3a0-0000-7000-8000-000000000005';
 
 let sql: Client;
 
@@ -39,18 +40,19 @@ const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
 const VARIABLE = {serviceId: SERVICE_ID, name: 'A', value: ''};
 const MOUNT = {serviceId: SERVICE_ID, path: '/data', folder: 'data'};
 const PREVIEW = {projectId: PROJECT_ID, name: 'web', port: 80};
-const SCHEDULE_ID = '0197f3a0-0000-7000-8000-000000000005';
+const USER = {tailscaleLogin: 'ada@example.com', name: 'Ada', createdAt: NOW, updatedAt: NOW};
 const SCHEDULE = {
   projectId: PROJECT_ID,
+  userId: USER_ID,
   name: 'morning',
   cron: '0 9 * * *',
   prompt: 'Look',
   createdAt: NOW,
   updatedAt: NOW,
 };
-const EVENT_RULE_ID = '0197f3a0-0000-7000-8000-000000000007';
 const EVENT_RULE = {
   projectId: PROJECT_ID,
+  userId: USER_ID,
   source: 'linear',
   eventType: 'issue.created',
   label: 'Bug',
@@ -60,6 +62,7 @@ const EVENT_RULE = {
 };
 const WORKSPACE = {
   projectId: PROJECT_ID,
+  userId: USER_ID,
   name: 'fix',
   tokenHash: 'hash',
   previewToken: 'token',
@@ -68,7 +71,6 @@ const WORKSPACE = {
   updatedAt: NOW,
 };
 const OTHER_WORKSPACE = {...WORKSPACE, name: 'a', tokenHash: null, previewToken: 'a'};
-const DESK = {...OTHER_WORKSPACE, kind: 'desk'};
 const BRANCH = {workspaceId: WORKSPACE_ID, repo: 'app', branch: 'sofa/fix'};
 const PROVIDER_TOKEN = {
   provider: 'openai',
@@ -81,14 +83,6 @@ const LINK = {
   workspaceId: WORKSPACE_ID,
   source: 'github',
   externalId: 'nat-e/app#1',
-  createdAt: NOW,
-  updatedAt: NOW,
-};
-const COOLDOWN = {
-  projectId: PROJECT_ID,
-  source: 'sentry',
-  externalId: '12',
-  expiresAt: NOW,
   createdAt: NOW,
   updatedAt: NOW,
 };
@@ -105,14 +99,14 @@ beforeEach(async () => {
   await insert('ServiceVariable', VARIABLE);
   await insert('ServiceMount', MOUNT);
   await insert('Preview', PREVIEW);
-  await insert('Schedule', {id: SCHEDULE_ID, ...SCHEDULE});
-  await insert('EventRule', {id: EVENT_RULE_ID, ...EVENT_RULE});
-  await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE, scheduleId: SCHEDULE_ID});
+  await insert('User', {id: USER_ID, ...USER});
+  await insert('Schedule', SCHEDULE);
+  await insert('EventRule', EVENT_RULE);
+  await insert('Workspace', {id: WORKSPACE_ID, ...WORKSPACE});
   await insert('WorkspaceBranch', BRANCH);
   await insert('WorkspaceLink', LINK);
   await insert('Message', MESSAGE);
   await insert('ReceivedEvent', EVENT);
-  await insert('EventCooldown', COOLDOWN);
 });
 
 afterEach(() => sql.end());
@@ -137,41 +131,28 @@ it.each([
   ['Preview', {...PREVIEW, name: 'a'}, 'Preview_projectId_port_key'],
   ['Schedule', SCHEDULE, 'Schedule_projectId_name_key'],
   ['Schedule', {...SCHEDULE, name: 'a', projectId: SERVICE_ID}, 'Schedule_projectId_fkey'],
-  ['Schedule', {...SCHEDULE, name: 'a', failuresInARow: -1}, 'schedule_failures_non_negative'],
-  ['Workspace', {...OTHER_WORKSPACE, scheduleId: SERVICE_ID}, 'Workspace_scheduleId_fkey'],
+  ['Schedule', {...SCHEDULE, name: 'a', userId: SERVICE_ID}, 'Schedule_userId_fkey'],
+  ['Schedule', {...SCHEDULE, name: 'a', userId: null}, '"userId"'],
   ['Workspace', {...OTHER_WORKSPACE, version: 0}, 'workspace_version_positive'],
-  ['Workspace', {...OTHER_WORKSPACE, autoWakesInARow: -1}, 'workspace_auto_wakes_non_negative'],
-  ['Workspace', {...OTHER_WORKSPACE, kind: 'chore'}, 'Workspace_kind_check'],
   ['Workspace', {...OTHER_WORKSPACE, state: 'stopped'}, 'Workspace_state_check'],
   ['Workspace', {...OTHER_WORKSPACE, agentState: 'busy'}, 'Workspace_agentState_check'],
   ['Workspace', {...OTHER_WORKSPACE, name: 'fix'}, 'Workspace_name_key'],
   ['Workspace', {...OTHER_WORKSPACE, tokenHash: 'hash'}, 'Workspace_tokenHash_key'],
   ['Workspace', {...OTHER_WORKSPACE, previewToken: 'token'}, 'Workspace_previewToken_key'],
   ['Workspace', {...OTHER_WORKSPACE, projectId: SERVICE_ID}, 'Workspace_projectId_fkey'],
+  ['Workspace', {...OTHER_WORKSPACE, userId: SERVICE_ID}, 'Workspace_userId_fkey'],
+  ['Workspace', {...OTHER_WORKSPACE, userId: null}, '"userId"'],
   ['WorkspaceBranch', BRANCH, 'WorkspaceBranch_workspaceId_repo_key'],
   ['Message', {...MESSAGE, workspaceId: SERVICE_ID}, 'Message_workspaceId_fkey'],
   ['EventRule', {...EVENT_RULE, label: 'bug'}, 'event_rule_unique_'],
   ['EventRule', {...EVENT_RULE, label: 'a', source: 'gitlab'}, 'EventRule_source_check'],
   ['EventRule', {...EVENT_RULE, label: 'a', projectId: SERVICE_ID}, 'EventRule_projectId_fkey'],
-  ['EventRule', {...EVENT_RULE, label: 'a', failuresInARow: -1}, 'event_rule_failures_non_neg'],
+  ['EventRule', {...EVENT_RULE, label: 'a', userId: SERVICE_ID}, 'EventRule_userId_fkey'],
+  ['EventRule', {...EVENT_RULE, label: 'a', userId: null}, '"userId"'],
   ['WorkspaceLink', LINK, 'workspace_link_open_'],
   ['WorkspaceLink', {...LINK, source: 'gitlab'}, 'WorkspaceLink_source_check'],
   ['WorkspaceLink', {...LINK, workspaceId: SERVICE_ID, externalId: 'a'}, 'workspaceId_fkey'],
-  ['EventCooldown', COOLDOWN, 'EventCooldown_projectId_source_externalId_key'],
-  ['EventCooldown', {...COOLDOWN, source: 'gitlab'}, 'EventCooldown_source_check'],
-  ['EventCooldown', {...COOLDOWN, projectId: SERVICE_ID}, 'EventCooldown_projectId_fkey'],
-  [
-    'Workspace',
-    {...OTHER_WORKSPACE, proposedByWorkspaceId: SERVICE_ID},
-    'Workspace_proposedByWorkspaceId_fkey',
-  ],
   ['ReceivedEvent', EVENT, 'ReceivedEvent_dedupKey_key'],
-  ['Workspace', {...OTHER_WORKSPACE, eventRuleId: SERVICE_ID}, 'Workspace_eventRuleId_fkey'],
-  [
-    'Workspace',
-    {...OTHER_WORKSPACE, scheduleId: SCHEDULE_ID, eventRuleId: EVENT_RULE_ID},
-    'workspace_single_trigger',
-  ],
   ['ProviderToken', {...PROVIDER_TOKEN, provider: 'mistral'}, 'provider_token_provider_valid'],
 ])('refuses the %s %j', async (table, row, constraint) => {
   await expect(insert(table, row)).rejects.toThrow(constraint);
@@ -181,57 +162,18 @@ it('stores a mount without a folder', async () => {
   await insert('ServiceMount', {...MOUNT, path: '/run', folder: null});
 });
 
-it('has one open desk for each project, and any number of other workspaces', async () => {
-  await insert('Workspace', DESK);
-  const another = {...DESK, name: 'b', previewToken: 'b'};
-  await expect(insert('Workspace', another)).rejects.toThrow(
-    'Workspace_one_open_desk_per_project_',
-  );
-
-  await insert('Workspace', {...another, name: 'c', previewToken: 'c', kind: 'task'});
-  await insert('Workspace', {...another, name: 'd', previewToken: 'd', kind: 'job'});
-  await insert('Workspace', {...another, name: 'e', previewToken: 'e', state: 'archived'});
-  await sql.query(`UPDATE "Workspace" SET state = 'archived' WHERE name = 'a'`);
-  await insert('Workspace', another);
-});
-
-it('keeps a proposal when the workspace that made it is deleted', async () => {
-  await insert('Workspace', {...OTHER_WORKSPACE, proposedByWorkspaceId: WORKSPACE_ID});
-
-  await sql.query('DELETE FROM "Workspace" WHERE id = $1', [WORKSPACE_ID]);
-
-  const {rows} = await sql.query(
-    'SELECT name, "proposedByWorkspaceId", "proposalSummary" FROM "Workspace"',
-  );
-  expect(rows).toEqual([{name: 'a', proposedByWorkspaceId: null, proposalSummary: null}]);
-});
-
 it('creates a workspace that is queued', async () => {
   const {rows} = await sql.query(
-    `SELECT kind, state, "agentState", "wakeRequested", "autoWakesInARow", "autoWakeLimitedAt",
-       version
-     FROM "Workspace"`,
+    'SELECT state, "agentState", "wakeRequested", version FROM "Workspace"',
   );
 
-  expect(rows).toEqual([
-    {
-      kind: 'task',
-      state: 'queued',
-      agentState: 'idle',
-      wakeRequested: false,
-      autoWakesInARow: 0,
-      autoWakeLimitedAt: null,
-      version: 1,
-    },
-  ]);
+  expect(rows).toEqual([{state: 'queued', agentState: 'idle', wakeRequested: false, version: 1}]);
 });
 
 it('creates a schedule that is active, in UTC', async () => {
-  const {rows} = await sql.query(
-    'SELECT "timeZone", paused, "failuresInARow", "lastRunAt" FROM "Schedule"',
-  );
+  const {rows} = await sql.query('SELECT "timeZone", paused, "lastRunAt" FROM "Schedule"');
 
-  expect(rows).toEqual([{timeZone: 'UTC', paused: false, failuresInARow: 0, lastRunAt: null}]);
+  expect(rows).toEqual([{timeZone: 'UTC', paused: false, lastRunAt: null}]);
 });
 
 it('gives the schedules of two projects the same name', async () => {
@@ -239,13 +181,6 @@ it('gives the schedules of two projects the same name', async () => {
   await insert('Project', {...PROJECT, id: projectId, name: 'media'});
 
   await insert('Schedule', {...SCHEDULE, projectId});
-});
-
-it('keeps the workspaces of a schedule that is deleted', async () => {
-  await sql.query('DELETE FROM "Schedule"');
-
-  const {rows} = await sql.query('SELECT id, "scheduleId" FROM "Workspace"');
-  expect(rows).toEqual([{id: WORKSPACE_ID, scheduleId: null}]);
 });
 
 it('has one rule without a label for the same events, next to those with one', async () => {
@@ -260,13 +195,15 @@ it('has one rule without a label for the same events, next to those with one', a
   await insert('EventRule', {...unlabeled, projectId});
 });
 
-it('keeps the workspaces of an event rule that is deleted', async () => {
-  await insert('Workspace', {...OTHER_WORKSPACE, eventRuleId: EVENT_RULE_ID});
+it.each(['Workspace', 'Schedule', 'EventRule'])('keeps a user who has a %s', async table => {
+  const others = ['Workspace', 'Schedule', 'EventRule'].filter(other => other !== table);
+  for (const other of others) {
+    await sql.query(`DELETE FROM "${other}"`);
+  }
+  await expect(sql.query('DELETE FROM "User"')).rejects.toThrow(`${table}_userId_fkey`);
 
-  await sql.query('DELETE FROM "EventRule"');
-
-  const {rows} = await sql.query(`SELECT "eventRuleId" FROM "Workspace" WHERE name = 'a'`);
-  expect(rows).toEqual([{eventRuleId: null}]);
+  await sql.query(`DELETE FROM "${table}"`);
+  await sql.query('DELETE FROM "User"');
 });
 
 it('links a thing again once its link is closed', async () => {
@@ -348,10 +285,13 @@ it('matches the contract, and can migrate again, next to the tables of the jobs'
   execFileSync('prisma', ['db', 'migrate', '--no-advance-ref'], {stdio: 'pipe'});
 });
 
-/** Runs `test` with a new database that has the migrations up to this one, and what adds the others. */
+/**
+ * Runs `test` with a new database that has the migrations up to this one, and what adds the others, or
+ * those up to another one.
+ */
 async function withOldDatabase(
   lastMigration: string,
-  test: (old: Client, migrate: () => void) => Promise<void>,
+  test: (old: Client, migrate: (lastMigration?: string) => void) => Promise<void>,
 ): Promise<void> {
   const name = `sofa_test_old_${process.pid}`;
   const url = new URL(databaseUrl());
@@ -367,8 +307,8 @@ async function withOldDatabase(
   try {
     migrate('--to', lastMigration);
     await old.connect();
-    await test(old, () => {
-      migrate();
+    await test(old, (nextMigration?: string) => {
+      migrate(...(nextMigration === undefined ? [] : ['--to', nextMigration]));
     });
   } finally {
     await old.end();
@@ -389,7 +329,7 @@ it('migrates workspaces that have run, so that they never start from a prepared 
        FROM unnest(ARRAY['queued', 'starting', 'running', 'sleeping', 'asleep', 'failed']) state`,
     );
 
-    migrate();
+    migrate('20261226T0725_add_prepared_copies');
 
     const {rows} = await old.query(
       `SELECT state FROM "Workspace" WHERE "firstStartedAt" = "createdAt" ORDER BY state`,
@@ -435,5 +375,109 @@ it('gives projects the resources of their size, and does not change when they we
         updatedAt,
       },
     ]);
+  });
+});
+
+describe('the migration to one kind of workspace', () => {
+  const LAST_MIGRATION = '20261228T1520_add_github_logins';
+
+  /** Stores a workspace before the migration, with a message. */
+  async function addOldWorkspace(
+    old: Client,
+    name: string,
+    fields: {kind: string; state: string; userId: string | null},
+  ): Promise<void> {
+    const {rows} = await old.query(
+      `INSERT INTO "Workspace"
+         (id, "projectId", name, "previewToken", kind, state, "userId", prompt, "lastActiveAt",
+          "createdAt", "updatedAt")
+       VALUES (gen_random_uuid(), $1, $2, $2, $3, $4, $5, 'Look', now(), now(), now())
+       RETURNING id`,
+      [PROJECT_ID, name, fields.kind, fields.state, fields.userId],
+    );
+    await old.query(
+      `INSERT INTO "Message" (id, "workspaceId", text, "createdAt")
+       VALUES (gen_random_uuid(), $1, 'Hello', now())`,
+      [rows[0].id],
+    );
+  }
+
+  /** Stores a user, and a project with tools and workspaces that can be migrated. */
+  async function fillOldDatabase(old: Client): Promise<void> {
+    await old.query(
+      `INSERT INTO "User" (id, "tailscaleLogin", name, "createdAt", "updatedAt")
+       VALUES ($1, 'ada@example.com', 'Ada', now(), now())`,
+      [USER_ID],
+    );
+    await old.query(
+      `INSERT INTO "Project"
+         (id, name, "cpuRequest", "memoryRequest", "memoryLimit", storage, "writeToolsUrl",
+          "createdAt", "updatedAt")
+       VALUES ($1, 'life', '1', '1Gi', '1Gi', '5Gi', 'https://metorial.example', now(), now())`,
+      [PROJECT_ID],
+    );
+    await addOldWorkspace(old, 'old-job', {kind: 'job', state: 'archived', userId: null});
+    await addOldWorkspace(old, 'old-task', {kind: 'task', state: 'archived', userId: null});
+    await old.query(
+      `UPDATE "Workspace" SET "proposedByWorkspaceId" =
+         (SELECT id FROM "Workspace" WHERE name = 'old-job') WHERE name = 'old-task'`,
+    );
+    await addOldWorkspace(old, 'old-of-ada', {kind: 'desk', state: 'archived', userId: USER_ID});
+    await addOldWorkspace(old, 'of-ada', {kind: 'task', state: 'asleep', userId: USER_ID});
+  }
+
+  it('only deletes the archived workspaces without a user, and keeps the tools', async () => {
+    await withOldDatabase(LAST_MIGRATION, async (old, migrate) => {
+      await fillOldDatabase(old);
+
+      migrate();
+
+      const workspaces = await old.query('SELECT name FROM "Workspace" ORDER BY name');
+      expect(workspaces.rows).toEqual([{name: 'of-ada'}, {name: 'old-of-ada'}]);
+      expect((await old.query('SELECT FROM "Message"')).rowCount).toBe(2);
+      const projects = await old.query('SELECT "toolsUrl" FROM "Project"');
+      expect(projects.rows).toEqual([{toolsUrl: 'https://metorial.example'}]);
+    });
+  });
+
+  it.each<[string, (old: Client) => Promise<unknown>]>([
+    ...['queued', 'running', 'asleep', 'failed'].map(
+      (state): [string, (old: Client) => Promise<unknown>] => [
+        `a workspace that is ${state}`,
+        old => addOldWorkspace(old, 'open', {kind: 'job', state, userId: null}),
+      ],
+    ),
+    [
+      'a schedule',
+      old =>
+        old.query(
+          `INSERT INTO "Schedule" (id, "projectId", name, cron, prompt, "createdAt", "updatedAt")
+           VALUES (gen_random_uuid(), $1, 'daily', '0 9 * * *', 'Look', now(), now())`,
+          [PROJECT_ID],
+        ),
+    ],
+    [
+      'an event rule',
+      old =>
+        old.query(
+          `INSERT INTO "EventRule"
+             (id, "projectId", source, "eventType", prompt, "createdAt", "updatedAt")
+           VALUES (gen_random_uuid(), $1, 'linear', 'issue.created', 'Look', now(), now())`,
+          [PROJECT_ID],
+        ),
+    ],
+  ])('fails and changes nothing if %s has no user', async (_name, add) => {
+    await withOldDatabase(LAST_MIGRATION, async (old, migrate) => {
+      await fillOldDatabase(old);
+      await add(old);
+      const read = async () => (await old.query('SELECT * FROM "Workspace" ORDER BY id')).rows;
+      const before = await read();
+
+      expect(() => {
+        migrate();
+      }).toThrow('"userId"');
+
+      expect(await read()).toEqual(before);
+    });
   });
 });

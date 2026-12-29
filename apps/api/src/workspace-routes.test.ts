@@ -506,6 +506,7 @@ describe('starting', () => {
           token: staleToken,
           previewToken: PREVIEW_TOKEN,
           preparedRunId: null,
+          settings: {},
         };
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
@@ -548,7 +549,7 @@ describe('starting', () => {
           buildPod(
             {...WORKSPACE, id},
             PROJECT,
-            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null},
+            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null, settings: {}},
             RUNTIME,
           ),
         );

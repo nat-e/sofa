@@ -30,12 +30,12 @@ const ENV = {
   SOFA_GITHUB_CLIENT_SECRET: 'client-secret',
 };
 
-const WORKSPACE: GitHubCaller = {
+const WORKSPACE = {
   id: 'w1',
   kind: 'workspace',
-  userId: null,
+  userId: 'u1',
   repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'write'}],
-};
+} satisfies GitHubCaller;
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -71,7 +71,7 @@ function tokenResponse(token: string): Response {
 }
 
 /** Returns the token for a path, or for all the repos without one. */
-async function getToken(path?: string, workspace = WORKSPACE): Promise<string> {
+async function getToken(path?: string, workspace: GitHubCaller = WORKSPACE): Promise<string> {
   return (await app.getCredential(workspace, {host: 'github.com', path})).password;
 }
 
@@ -495,6 +495,9 @@ describe('the cache', () => {
     const answer = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(answer.promise);
     const late = getToken();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
 
     app.clearCredentials('w1');
     const next = getToken();

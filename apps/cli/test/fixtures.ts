@@ -24,7 +24,7 @@ export const FIX: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000000',
   name: 'fix-login',
   project: 'watch_club',
-  user: null,
+  user: {login: 'ada@example.com', name: 'Ada'},
   state: 'running',
   agentState: 'working',
   waitingFor: null,
@@ -42,7 +42,7 @@ export const FIX: Workspace = {
 /** The status of a control plane that works. */
 export const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.6.0',
+  minCliVersion: '0.7.0',
   database: 'ok',
 };
 

@@ -157,7 +157,7 @@ async function setToolsUrl(url: string): Promise<void> {
   const sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   try {
-    await sql.query('UPDATE "Project" SET "writeToolsUrl" = $1', [url]);
+    await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [url]);
   } finally {
     await sql.end();
   }
@@ -357,13 +357,17 @@ describe('with Postgres', () => {
     const database = new Database(databaseUrl());
     try {
       await createProject(database, projectConfig({name: 'life'}));
-      await createEventRule(database, {
-        project: 'life',
-        source: 'custom',
-        eventType: 'backup.failed',
-        label: null,
-        prompt: 'Look',
-      });
+      await createEventRule(
+        database,
+        {
+          project: 'life',
+          source: 'custom',
+          eventType: 'backup.failed',
+          label: null,
+          prompt: 'Look',
+        },
+        await adaId(database),
+      );
     } finally {
       await database.close();
     }
