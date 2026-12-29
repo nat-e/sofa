@@ -750,11 +750,10 @@ describe('the token of a prepare', () => {
       // As it asks GitHub again
       await github.getCredential(
         {kind: 'prepare', id: prepare.runId, repos: REPOS},
-        {
-          host: 'github.com',
-          path: 'nat-e/watch_club',
-        },
+        {host: 'github.com', path: 'nat-e/watch_club'},
       );
+      const [before, after] = fetchMock.mock.calls.map(([, init]) => init?.body);
+      expect(after).toBe(before);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );

@@ -282,7 +282,7 @@ describe('the scope of a token', () => {
   );
 
   it('only lets a prepare read files', async () => {
-    const repos = [{url: 'https://github.com/nat-e/app'}];
+    const {repos} = withRepos([['app', 'write']]);
     const prepare: GitHubCaller = {kind: 'prepare', id: 'r1', repos};
     const readFiles = {
       repositories: ['app'],
@@ -481,6 +481,7 @@ describe('the cache', () => {
     const prepare: GitHubCaller = {kind: 'prepare', id, repos};
     await getToken();
     await getToken(undefined, prepare);
+    expect(requestedScope()).toMatchObject({permissions: {contents: 'read'}});
 
     app.clearPrepareCredentials('w1');
 

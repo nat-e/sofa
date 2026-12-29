@@ -301,8 +301,8 @@ export class GitHubApp {
       : {repos: repos.map(({name}) => name), permission: readPermission};
   }
 
-  /** Returns the repos a caller can use, by lowercase name. */
-  private allowedRepos({repos}: GitHubCaller): Map<string, AllowedRepo> {
+  /** Returns the repos a caller can use, by lowercase name. A prepare can write to none. */
+  private allowedRepos({kind, repos}: GitHubCaller): Map<string, AllowedRepo> {
     const allowed = new Map<string, AllowedRepo>();
     for (const projectRepo of repos) {
       const repo = parseRepoUrl(projectRepo.url);
@@ -315,6 +315,7 @@ export class GitHubApp {
         name: previous?.name ?? repo.name,
         // A project can list a repo twice: the least access wins
         isWritable:
+          kind === 'workspace' &&
           'access' in projectRepo &&
           projectRepo.access === 'write' &&
           (previous?.isWritable ?? true),
