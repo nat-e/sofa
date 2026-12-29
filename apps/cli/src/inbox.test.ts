@@ -11,7 +11,6 @@ const WAITING: InboxItem = {
   id: '0197f3a0-0000-7000-8000-000000000001',
   name: 'taxes',
   project: 'life',
-  workspaceKind: 'task',
   detail: 'Which year?',
   since: '2026-12-25T09:55:00.000Z',
 };
@@ -46,7 +45,6 @@ it('says when nothing needs the user', async () => {
 });
 
 it('prints every kind of item, with the command that deals with it', async () => {
-  const other = {workspaceKind: null, detail: '3 failures in a row'};
   items = [
     {
       ...WAITING,
@@ -54,40 +52,21 @@ it('prints every kind of item, with the command that deals with it', async () =>
       id: 'openai',
       name: 'openai',
       project: null,
-      workspaceKind: null,
       detail: null,
       since: NOW,
     },
     WAITING,
     {...WAITING, kind: 'workspace_failed', detail: 'Out of memory'},
-    {...WAITING, kind: 'workspace_proposed', name: 'login', workspaceKind: 'triage'},
-    {...WAITING, ...other, kind: 'prepare_failed', name: 'life', detail: 'npm failed'},
-    {...WAITING, ...other, kind: 'schedule_paused', name: 'nightly'},
-    {...WAITING, ...other, kind: 'rule_paused', name: 'sentry/issue'},
+    {...WAITING, kind: 'prepare_failed', name: 'life', detail: 'npm failed'},
   ];
 
   expect(await runCli(['inbox'])).toMatchInlineSnapshot(`
-    "KIND                NAME          PROJECT  DETAIL               SINCE     ACTION
-    provider_login      openai        -        -                    just now  sofa login openai
-    workspace_waiting   taxes         life     Which year?          5m ago    sofa attach taxes
-    workspace_failed    taxes         life     Out of memory        5m ago    sofa retry taxes
-    workspace_proposed  login         life     Which year?          5m ago    sofa approve login
-    prepare_failed      life          life     npm failed           5m ago    sofa prepare life
-    schedule_paused     nightly       life     3 failures in a row  5m ago    sofa schedules resume life/nightly
-    rule_paused         sentry/issue  life     3 failures in a row  5m ago    sofa rules resume 0197f3a0-0000-7000-8000-000000000001"
+    "KIND               NAME    PROJECT  DETAIL         SINCE     ACTION
+    provider_login     openai  -        -              just now  sofa login openai
+    workspace_waiting  taxes   life     Which year?    5m ago    sofa attach taxes
+    workspace_failed   taxes   life     Out of memory  5m ago    sofa retry taxes
+    prepare_failed     life    life     npm failed     5m ago    sofa prepare life"
   `);
-});
-
-it.each([
-  ['task', 'sofa retry taxes'],
-  ['desk', 'sofa retry taxes'],
-  [null, 'sofa retry taxes'],
-  ['job', 'sofa rm taxes'],
-  ['triage', 'sofa rm taxes'],
-] as const)('suggests for a failed %s: %s', async (workspaceKind, action) => {
-  const cells = await printedCells({kind: 'workspace_failed', workspaceKind});
-
-  expect(cells.at(-1)).toBe(action);
 });
 
 it.each([
@@ -119,13 +98,12 @@ it('prints no control characters', async () => {
   const text = 'a\u001b[2J\nb\u0085c';
   items = [
     {...WAITING, id: text, name: text, project: text, detail: text},
-    {...WAITING, kind: 'schedule_paused', name: text, project: text},
-    {...WAITING, kind: 'rule_paused', id: text},
+    {...WAITING, kind: 'workspace_failed', name: text},
   ];
 
   const lines = (await runCli(['inbox'])).split('\n');
 
-  expect(lines).toHaveLength(4);
+  expect(lines).toHaveLength(3);
   expect(lines.join('')).not.toMatch(/\p{Cc}/u);
   expect(lines[1]).toContain('a b c');
 });

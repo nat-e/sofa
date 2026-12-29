@@ -13,7 +13,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -58,7 +58,6 @@ function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinato
   });
   internalApp = createInternalApp({
     database,
-    workspaces: manager,
     github: null,
     podCommands,
   });
@@ -66,7 +65,7 @@ function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinato
 
 /** Creates a workspace that runs, without a pod. */
 async function startWorkspace(name: string): Promise<{workspace: Workspace; token: string}> {
-  const created = await createWorkspace(database, {project: 'life', name});
+  const created = await createWorkspace(database, {project: 'life', name}, await adaId(database));
   const started: WorkspaceVersion[] = [];
   await fillSlots(database, async (_transaction, version) => {
     started.push(version);

@@ -45,7 +45,6 @@ import {
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   WorkspaceSchema,
-  type WorkspaceState,
   type WorkspaceUrlsResponse,
   WorkspaceUrlsResponseSchema,
 } from '@sofa/contract';
@@ -185,41 +184,21 @@ export function prepareProject(
   return request(ProjectSchema, 'POST', url, {body: prepare});
 }
 
-/**
- * Opens the desk of the project called `name`: creates it if there is none, or wakes it if it sleeps.
- * Returns it, even if it failed.
- *
- * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
- */
-export function openDesk(apiUrl: string, name: string): Promise<Workspace> {
-  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'projects', name)}/desk`);
-}
-
-/** The workspaces to ask for. */
-interface WorkspaceFilter {
-  /** Whether to return the removed ones too. False by default. */
-  includeArchived?: boolean;
-  /** The only state to return. */
-  state?: WorkspaceState;
-  /** The name of the only project to return. */
-  project?: string;
+interface FetchWorkspacesOptions {
+  /** Whether to return the removed ones too. */
+  includeArchived: boolean;
 }
 
 /**
- * Returns the workspaces that a filter matches, newest first.
+ * Returns the workspaces, newest first.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function fetchWorkspaces(
   apiUrl: string,
-  {includeArchived = false, state, project}: WorkspaceFilter,
+  {includeArchived}: FetchWorkspacesOptions,
 ): Promise<WorkspaceListResponse> {
-  const query = new URLSearchParams({
-    ...(includeArchived ? {includeArchived: 'true'} : {}),
-    ...(state === undefined ? {} : {state}),
-    ...(project === undefined ? {} : {project}),
-  });
-  const url = `${apiUrl}/v1/workspaces${query.size === 0 ? '' : `?${query}`}`;
+  const url = `${apiUrl}/v1/workspaces${includeArchived ? '?includeArchived=true' : ''}`;
   return request(WorkspaceListResponseSchema, 'GET', url);
 }
 
@@ -257,8 +236,7 @@ export function fetchWorkspaceUrls(apiUrl: string, name: string): Promise<Worksp
 /**
  * Wakes the workspace with this name or ID if it sleeps, and returns it.
  *
- * @throws {ApiError} If the API refuses the request, or is too old to wake workspaces.
- * @throws {CliError} If the API is unreachable or answers something else.
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/wake`);
@@ -274,25 +252,6 @@ export function createWorkspace(
   workspace: CreateWorkspaceRequest,
 ): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, {body: workspace});
-}
-
-/**
- * Approves the proposed workspace with this name or ID, which then starts, and returns it.
- *
- * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
- */
-export function approveWorkspace(apiUrl: string, name: string): Promise<Workspace> {
-  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/approve`);
-}
-
-/**
- * Dismisses the proposed workspace with this name or ID, whose events are then ignored for a while, and
- * returns it.
- *
- * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
- */
-export function dismissWorkspace(apiUrl: string, name: string): Promise<Workspace> {
-  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/dismiss`);
 }
 
 /**
@@ -316,23 +275,10 @@ export function removeWorkspace(apiUrl: string, name: string): Promise<Workspace
 /**
  * Puts the workspace with this name or ID to sleep, which keeps its files, and returns it.
  *
- * @throws {CliError} If the API is unreachable, refuses the request, answers something else or is too
- *     old to put workspaces to sleep.
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
-export async function sleepWorkspace(apiUrl: string, name: string): Promise<Workspace> {
-  const url = resourceUrl(apiUrl, 'workspaces', name);
-  try {
-    return await request(WorkspaceSchema, 'POST', `${url}/sleep`);
-  } catch (error) {
-    if (!(error instanceof ApiError) || ![404, 405, 501].includes(error.status)) {
-      throw error;
-    }
-    if (error.status === 404) {
-      // Either the workspace or the route is missing. This fails if it is the workspace
-      await request(WorkspaceSchema, 'GET', url);
-    }
-    throw new CliError('Sleep is not supported by this Sofa server yet', {cause: error});
-  }
+export function sleepWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/sleep`);
 }
 
 /**
@@ -399,7 +345,7 @@ export function deleteSchedule(apiUrl: string, id: string): Promise<Schedule> {
 }
 
 /**
- * Starts a job of the schedule with this ID now, and returns its workspace.
+ * Runs the schedule with this ID now, and returns the new workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
@@ -449,7 +395,7 @@ export function updateEventRule(
 }
 
 /**
- * Pauses the event rule with this ID, or ends its pause and forgets its failures, and returns it.
+ * Pauses the event rule with this ID, or ends its pause, and returns it.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */

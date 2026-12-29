@@ -14,12 +14,6 @@ import {
 } from './database.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 
-/** The event rules that a caller can see and change. All others are missing for it. */
-export interface EventRuleScope {
-  /** The only project whose rules to consider. Without it, those of all projects. */
-  projectId?: string;
-}
-
 /**
  * Returns the event rules, ordered by project, source, event type, then label. Those of only one
  * project if `project` names it.
@@ -28,13 +22,10 @@ export interface EventRuleScope {
  */
 export async function listEventRules(
   database: Database,
-  {project, projectId}: EventRuleScope & {project?: string} = {},
+  {project}: {project?: string} = {},
 ): Promise<EventRule[]> {
   const projects = await database.run(async client =>
-    client.orm.public.Project.where({
-      ...(project === undefined ? {} : {name: project}),
-      ...(projectId === undefined ? {} : {id: projectId}),
-    })
+    client.orm.public.Project.where(project === undefined ? {} : {name: project})
       .select('name')
       .include('eventRules', rules =>
         rules.orderBy([
@@ -57,18 +48,14 @@ export async function listEventRules(
  *
  * @throws {DatabaseUnavailableError}
  */
-export async function findEventRule(
-  database: Database,
-  id: string,
-  scope: EventRuleScope = {},
-): Promise<EventRule | null> {
+export async function findEventRule(database: Database, id: string): Promise<EventRule | null> {
   return isEventRuleId(id)
-    ? database.run(client => client.transaction(tx => readEventRule(tx, id, scope)))
+    ? database.run(client => client.transaction(tx => readEventRule(tx, id)))
     : null;
 }
 
 /**
- * Stores a new event rule and returns it, or null if its project does not exist.
+ * Stores a new event rule of a user and returns it, or null if its project does not exist.
  *
  * @throws {WorkspaceRefusalError} If its project has another one for the same events and label.
  * @throws {DatabaseUnavailableError}
@@ -76,22 +63,18 @@ export async function findEventRule(
 export async function createEventRule(
   database: Database,
   {project: projectName, ...fields}: CreateEventRuleRequest,
-  {projectId}: EventRuleScope = {},
+  userId: string,
 ): Promise<EventRule | null> {
   try {
     return await database.run(client =>
       client.transaction(async tx => {
-        const project = await tx.orm.public.Project.where({
-          name: projectName,
-          ...(projectId === undefined ? {} : {id: projectId}),
-        })
-          .select('id')
-          .first();
+        const project = await tx.orm.public.Project.where({name: projectName}).select('id').first();
         if (!project) {
           return null;
         }
         const {id} = await tx.orm.public.EventRule.select('id').create({
           projectId: project.id,
+          userId,
           ...fields,
         });
         return readEventRule(tx, id);
@@ -116,18 +99,16 @@ export async function updateEventRule(
   database: Database,
   id: string,
   changes: UpdateEventRuleRequest,
-  scope: EventRuleScope = {},
 ): Promise<EventRule | null> {
   try {
-    return await changeEventRule(database, id, changes, scope);
+    return await changeEventRule(database, id, changes);
   } catch (error) {
     throw toDuplicateRefusal(error);
   }
 }
 
 /**
- * Pauses an event rule, or ends its pause and forgets its failures. Returns it, or null if there is none
- * with this ID.
+ * Pauses an event rule, or ends its pause. Returns it, or null if there is none with this ID.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -135,10 +116,8 @@ export function setEventRulePaused(
   database: Database,
   id: string,
   paused: boolean,
-  scope: EventRuleScope = {},
 ): Promise<EventRule | null> {
-  const changes = paused ? {paused} : {paused, failuresInARow: 0};
-  return changeEventRule(database, id, changes, scope);
+  return changeEventRule(database, id, {paused});
 }
 
 /**
@@ -147,22 +126,15 @@ export function setEventRulePaused(
  *
  * @throws {DatabaseUnavailableError}
  */
-export async function deleteEventRule(
-  database: Database,
-  id: string,
-  scope: EventRuleScope = {},
-): Promise<EventRule | null> {
+export async function deleteEventRule(database: Database, id: string): Promise<EventRule | null> {
   if (!isEventRuleId(id)) {
     return null;
   }
   return database.run(client =>
     client.transaction(async tx => {
-      const locked = await tx.orm.public.EventRule.where(ruleKey(id, scope))
-        .select('id')
-        .forUpdate()
-        .first();
+      const locked = await tx.orm.public.EventRule.where({id}).select('id').forUpdate().first();
       const rule = locked && (await readEventRule(tx, id));
-      await tx.orm.public.EventRule.where(ruleKey(id, scope)).deleteAndCount();
+      await tx.orm.public.EventRule.where({id}).deleteAndCount();
       return rule;
     }),
   );
@@ -171,16 +143,15 @@ export async function deleteEventRule(
 async function changeEventRule(
   database: Database,
   id: string,
-  changes: UpdateEventRuleRequest & {paused?: boolean; failuresInARow?: number},
-  scope: EventRuleScope,
+  changes: UpdateEventRuleRequest & {paused?: boolean},
 ): Promise<EventRule | null> {
   if (!isEventRuleId(id)) {
     return null;
   }
   return database.run(client =>
     client.transaction(async tx => {
-      await tx.orm.public.EventRule.where(ruleKey(id, scope)).updateAndCount(changes);
-      return readEventRule(tx, id, scope);
+      await tx.orm.public.EventRule.where({id}).updateAndCount(changes);
+      return readEventRule(tx, id);
     }),
   );
 }
@@ -188,10 +159,6 @@ async function changeEventRule(
 /** Returns whether an ID can be that of a rule. Postgres refuses to compare others. */
 function isEventRuleId(id: string): boolean {
   return EventRuleIdSchema.safeParse(id).success;
-}
-
-function ruleKey(id: string, {projectId}: EventRuleScope): {id: string; projectId?: string} {
-  return {id, ...(projectId === undefined ? {} : {projectId})};
 }
 
 /** Returns the refusal of a rule that its project already has, or else the same error. */
@@ -210,12 +177,8 @@ function toDuplicateRefusal(error: unknown): unknown {
     : error;
 }
 
-async function readEventRule(
-  tx: Transaction,
-  id: string,
-  scope: EventRuleScope = {},
-): Promise<EventRule | null> {
-  const row = await tx.orm.public.EventRule.where(ruleKey(id, scope))
+async function readEventRule(tx: Transaction, id: string): Promise<EventRule | null> {
+  const row = await tx.orm.public.EventRule.where({id})
     .include('project', project => project.select('name'))
     .first();
   return row && toEventRule(row);
@@ -230,7 +193,6 @@ interface EventRuleRow {
   label: string | null;
   prompt: string;
   paused: boolean;
-  failuresInARow: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -245,7 +207,6 @@ function toEventRule(row: EventRuleRow): EventRule {
     label: row.label,
     prompt: row.prompt,
     paused: row.paused,
-    failuresInARow: row.failuresInARow,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

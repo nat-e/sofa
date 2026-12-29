@@ -1,7 +1,7 @@
 import type {MacCpu, PhonePlatform, WorkspaceState} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {lockWorkspaceTx, type MessageDelivery, sendEventMessageTx} from './workspace-store.ts';
+import {lockWorkspaceTx, tryCreateMessageTx} from './workspace-store.ts';
 
 /** The choice between the phones that a workspace can have at the same time, one of each. */
 export interface PhoneChoice {
@@ -168,8 +168,8 @@ export type LoanSettlement =
   | {settled: false}
   | {
       settled: true;
-      /** The message with the news, for `WorkspaceManager.finishDelivery`. Null if none was stored. */
-      delivery: MessageDelivery | null;
+      /** Whether a message to the workspace has the news. */
+      hasMessage: boolean;
     };
 
 /** An error that undoes the transaction of a loan which can no longer change. Never leaves this file. */
@@ -189,9 +189,8 @@ export function holdPhoneLoan(
   {leaseId, cpu}: HeldPhone,
   news: LoanNews,
 ): Promise<LoanSettlement> {
-  return settleWaitingLoan(database, loan, news, (tx, workspace, delivery) => {
-    const canUsePhone = workspace.state === 'running' || (delivery?.wakeState ?? null) !== null;
-    if (!canUsePhone) {
+  return settleWaitingLoan(database, loan, news, (tx, workspace, hasMessage) => {
+    if (workspace.state !== 'running' && !hasMessage) {
       throw new LoanChangedError('The workspace cannot use the phone');
     }
     return tx.orm.public.PhoneLoan.where({id: loan.id, state: 'waiting'}).updateAndCount({
@@ -234,11 +233,7 @@ async function settleWaitingLoan(
   database: Database,
   {workspaceId}: PhoneLoan,
   {text, isAwaited}: LoanNews,
-  settle: (
-    tx: Transaction,
-    workspace: LockedWorkspace,
-    delivery: MessageDelivery | null,
-  ) => Promise<number>,
+  settle: (tx: Transaction, workspace: LockedWorkspace, hasMessage: boolean) => Promise<number>,
 ): Promise<LoanSettlement> {
   try {
     return await database.run(client =>
@@ -247,12 +242,12 @@ async function settleWaitingLoan(
         const workspace = await lockWorkspaceTx(tx, workspaceId);
         // A call that waits cannot keep its workspace awake
         const needsMessage = !isAwaited || workspace?.state !== 'running';
-        const delivery =
-          workspace && needsMessage ? await sendEventMessageTx(tx, workspace, text) : null;
-        if (!workspace || (await settle(tx, workspace, delivery)) === 0) {
+        const hasMessage =
+          workspace !== null && needsMessage && (await tryCreateMessageTx(tx, workspace, text));
+        if (!workspace || (await settle(tx, workspace, hasMessage)) === 0) {
           throw new LoanChangedError('The loan no longer waits');
         }
-        return {settled: true, delivery};
+        return {settled: true, hasMessage};
       }),
     );
   } catch (error) {
@@ -299,7 +294,6 @@ function isAbandoned(
   switch (state) {
     case 'failed':
     case 'archived':
-    case 'proposed':
       return true;
     case 'asleep':
       return loanState === 'held';

@@ -61,7 +61,7 @@ export async function findWorkspaceSettings(
       .first(),
   );
   if (!user) {
-    return {};
+    throw new Error(`User ${userId} is missing`);
   }
   const {tailscaleLogin, name, githubLogin} = user;
   const settings = UserSettingsSchema.parse(user.settings);

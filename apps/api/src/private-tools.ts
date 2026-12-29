@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 import type {McpForward} from '@metorial-outpost/mcp';
-import type {WorkspaceKind} from '@sofa/contract';
 import {z} from 'zod';
 import {BoundedMap} from './bounded-map.ts';
 import {describeError, log} from './log.ts';
@@ -43,11 +42,10 @@ export interface PrivateToolResult extends CallToolResult {
 export interface PrivateToolContext {
   workspaceId: string;
   workspaceName: string;
-  /** The ID of the workspace's user, or null if it has none. */
-  userId: string | null;
+  /** The ID of the workspace's user. */
+  userId: string;
   projectId: string;
   projectName: string;
-  kind: WorkspaceKind;
   /** The signal that aborts once nobody waits for the answer: the workspace left, or time is up. */
   signal: AbortSignal;
 }
@@ -276,12 +274,11 @@ export class PrivateToolRegistry {
   ): Promise<CallToolResult> {
     const startedAt = performance.now();
     const {logFields, ...result} = await this.execute(definition, args, caller);
-    const {workspaceId, projectId, kind} = caller;
+    const {workspaceId, projectId} = caller;
     log.info('Private tool call', {
       ...logFields,
       workspaceId,
       projectId,
-      kind,
       tool: definition.name,
       listedName,
       durationMs: Math.round(performance.now() - startedAt),

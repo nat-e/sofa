@@ -24,24 +24,16 @@ export const FIX: Workspace = {
   id: '0197f3a0-0000-7000-8000-000000000000',
   name: 'fix-login',
   project: 'watch_club',
-  user: null,
-  kind: 'task',
+  user: {login: 'ada@example.com', name: 'Ada'},
   state: 'running',
   agentState: 'working',
   waitingFor: null,
-  prompt: 'Fix the login',
-  proposalSummary: null,
   failureReason: null,
   branches: [
     {repo: 'watch_club', branch: 'sofa/fix-login'},
     {repo: 'docs', branch: 'main'},
   ],
-  scheduleId: null,
-  eventRuleId: null,
   links: [],
-  endedAt: null,
-  autoWakesInARow: 0,
-  autoWakeLimitedAt: null,
   lastActiveAt: '2026-12-25T10:00:00.000Z',
   createdAt: '2026-12-25T10:00:00.000Z',
   updatedAt: '2026-12-25T10:00:00.000Z',
@@ -50,7 +42,7 @@ export const FIX: Workspace = {
 /** The status of a control plane that works. */
 export const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.6.0',
+  minCliVersion: '0.7.0',
   database: 'ok',
 };
 

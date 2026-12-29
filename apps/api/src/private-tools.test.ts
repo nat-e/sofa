@@ -63,10 +63,9 @@ function createSession(
     caller: {
       workspaceId,
       workspaceName: 'fix',
-      userId: null,
+      userId: 'u',
       projectId: 'p',
       projectName: 'life',
-      kind: 'desk',
       signal,
     },
     endpointUrl,
@@ -140,10 +139,9 @@ describe('a listed private tool', () => {
     const context = {
       workspaceId: 'a',
       workspaceName: 'fix',
-      userId: null,
+      userId: 'u',
       projectId: 'p',
       projectName: 'life',
-      kind: 'desk',
       signal: expect.any(AbortSignal),
     };
     expect(execute.mock.calls).toEqual([
@@ -200,7 +198,6 @@ describe('the log of a call', () => {
         message: 'Private tool call',
         workspaceId: 'a',
         projectId: 'p',
-        kind: 'desk',
         tool: 'workspace_list',
         listedName: LISTED,
         durationMs: expect.any(Number),

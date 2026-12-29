@@ -71,7 +71,7 @@ async function cachedStates(): Promise<Array<[string, string]> | undefined> {
 
 /** Runs the CLI in its own process, and returns what it prints. */
 async function runProcess(...args: string[]): Promise<string> {
-  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.6.0'`;
+  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.7.0'`;
   const main = join(import.meta.dirname, 'main.ts');
   const {stdout} = await promisify(execFile)(process.execPath, [
     ...['--import', version, main],
@@ -148,9 +148,9 @@ describe('sofa ls', () => {
 
   it('prints a table', async () => {
     expect(await runCli(['ls'])).toMatchInlineSnapshot(`
-      "NAME       PROJECT     KIND  STATE    AGENT    BRANCH
-      fix-login  watch_club  task  running  working  sofa/fix-login
-      taxes      life        task  running  waiting  -"
+      "NAME       PROJECT     STATE    AGENT    BRANCH
+      fix-login  watch_club  running  working  sofa/fix-login
+      taxes      life        running  waiting  -"
     `);
     expect(requests).toEqual([{method: 'GET', url: '/v1/workspaces', body: ''}]);
   });
@@ -166,14 +166,14 @@ describe('sofa ls', () => {
     answer = {status: 200, body: {workspaces: [FIX, failed]}};
 
     expect(await runCli(['ls'])).toMatchInlineSnapshot(`
-      "NAME       PROJECT     KIND  STATE    AGENT    BRANCH          REASON
-      fix-login  watch_club  task  running  working  sofa/fix-login  -
-      taxes      life        task  failed   idle     -               Pod evicted: low on memory"
+      "NAME       PROJECT     STATE    AGENT    BRANCH          REASON
+      fix-login  watch_club  running  working  sofa/fix-login  -
+      taxes      life        failed   idle     -               Pod evicted: low on memory"
     `);
     const lines = (await runCli(['ls', '--tsv'])).split('\n').map(line => line.split('\t'));
     expect(lines).toEqual([
-      ['taxes', 'life', 'task', 'failed', 'idle', '', ''],
-      ['fix-login', 'watch_club', 'task', 'running', 'working', '', 'sofa/fix-login'],
+      ['taxes', 'life', 'failed', 'idle', '', ''],
+      ['fix-login', 'watch_club', 'running', 'working', '', 'sofa/fix-login'],
     ]);
     expect(JSON.parse(await runCli(['ls', '--json']))).toEqual(answer.body);
   });
@@ -198,8 +198,8 @@ describe('sofa ls', () => {
     const output = await runCli(['ls', '--tsv', '--live']);
 
     expect(output.split('\n').map(line => line.split('\t'))).toEqual([
-      ['taxes', 'life', 'task', 'running', 'waiting', 'Which year? This one?', ''],
-      ['fix-login', 'watch_club', 'task', 'running', 'working', '', 'sofa/fix-login'],
+      ['taxes', 'life', 'running', 'waiting', 'Which year? This one?', ''],
+      ['fix-login', 'watch_club', 'running', 'working', '', 'sofa/fix-login'],
     ]);
   });
 
@@ -214,7 +214,7 @@ describe('sofa ls', () => {
 
       const output = await runCli(['ls', '--tsv', '--live']);
 
-      expect(output.split('\t')[5]).toBe(cleaned);
+      expect(output.split('\t')[4]).toBe(cleaned);
     },
   );
 
@@ -228,7 +228,6 @@ describe('sofa ls', () => {
     }
     const workspaces: Workspace[] = [
       ...pair('archived', {state: 'archived'}),
-      ...pair('proposed', {state: 'proposed'}),
       // The agent of a workspace that does not run no longer waits
       ...pair('asleep', {state: 'asleep', agentState: 'waiting'}),
       ...pair('sleeping', {state: 'sleeping', agentState: 'done'}),
@@ -248,7 +247,7 @@ describe('sofa ls', () => {
 
     const pairs = [
       ...['done', 'working', 'background', 'idle'],
-      ...['starting', 'queued', 'sleeping', 'asleep', 'proposed', 'archived'],
+      ...['starting', 'queued', 'sleeping', 'asleep', 'archived'],
     ];
     expect(output.split('\n').map(line => line.split('\t')[0])).toEqual([
       ...['failed', 'waiting', 'error'],
@@ -330,11 +329,6 @@ describe('sofa ls', () => {
 
 describe('sofa sleep', () => {
   const sleepRoute = 'POST /v1/workspaces/fix-login/sleep';
-  const getRoute = 'GET /v1/workspaces/fix-login';
-  const notFound = {
-    status: 404,
-    body: {error: {code: 'NOT_FOUND', message: 'Workspace fix-login not found'}},
-  };
 
   beforeEach(() => {
     answer = {status: 500, body: {}};
@@ -371,43 +365,6 @@ describe('sofa sleep', () => {
       ...FIX,
       state: 'sleeping',
     });
-  });
-
-  it.each([405, 501])('says when the API answers %i, as it cannot do it yet', async status => {
-    routes[sleepRoute] = {status, body: {}};
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(
-      'Sleep is not supported by this Sofa server yet',
-    );
-    expect(requestedRoutes()).toEqual([sleepRoute]);
-  });
-
-  it.each([
-    [
-      'the workspace exists',
-      {status: 200, body: FIX},
-      'Sleep is not supported by this Sofa server yet',
-    ],
-    ['the workspace is missing', notFound, 'Workspace fix-login not found'],
-    ['the API fails', {status: 503, body: {}}, 'HTTP 503'],
-  ])('explains a 404 when %s', async (_reason, get, message) => {
-    routes[sleepRoute] = notFound;
-    routes[getRoute] = get;
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(message);
-    expect(requestedRoutes()).toEqual([sleepRoute, getRoute]);
-  });
-
-  it('explains a 404 when the API can no longer be reached', async () => {
-    routes[sleepRoute] = notFound;
-    beforeAnswer = () => {
-      if (requests.length === 2) {
-        server.closeAllConnections();
-      }
-      return Promise.resolve();
-    };
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow('Cannot reach');
   });
 
   it('leaves the cache as it was when the API refuses', async () => {

@@ -6,55 +6,32 @@ import {
   findLinkedWorkspaceTx,
   findWorkspaceOfBranchTx,
   linkWorkspaceOfBranchTx,
-  type MatchedRule,
   matchEventRulesTx,
   projectExists,
   recordEventTx,
 } from './event-store.ts';
 import {log} from './log.ts';
-import {WorkspaceRefusalError} from './refusal.ts';
+import {type WorkspaceRefusalCode, WorkspaceRefusalError} from './refusal.ts';
 import {isSelf, type SelfIdentity} from './self-actor.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
-import {createMessageTx, lockWorkspaceTx, type MessageDelivery} from './workspace-store.ts';
+import {
+  createMessageTx,
+  createWorkspaceTx,
+  isAsleep,
+  lockWorkspaceTx,
+  randomWorkspaceName,
+} from './workspace-store.ts';
 
-/** A function to call once a transaction is committed. */
-type AfterCommit = () => Promise<void> | void;
-
-/** An event that matches a rule, as no open workspace is about the same thing. */
-export interface RuleMatch {
-  rule: MatchedRule;
-  event: NormalizedEvent;
-  projectId: string;
-}
-
-/** The result of a match, which counts once the transaction is committed. */
-export type EventRuleHandlerResult =
-  | {action: 'queued_triage'; workspaceId: string; afterCommit?: AfterCommit}
-  | {action: 'logged_only'; afterCommit?: AfterCommit}
-  /** An event without an effect, for the reason with this code. */
-  | {action: 'ignored'; reason: string};
-
-/** A listener that reacts to the events that match a rule. */
-export interface EventRuleHandler {
-  /**
-   * Reacts to a match in the transaction that stores the event: an error undoes both, and the event can
-   * come again. Must not wait for anything but Postgres.
-   */
-  handleMatchedRule(tx: Transaction, match: RuleMatch): Promise<EventRuleHandlerResult>;
-}
-
-/** An `EventRuleHandler` that only logs each match. */
-const LOG_MATCHES: EventRuleHandler = {
-  async handleMatchedRule(_tx, {rule, event, projectId}) {
-    const {source, eventType, dedupKey} = event;
-    return {
-      action: 'logged_only',
-      afterCommit() {
-        log.info('Event rule matched', {ruleId: rule.id, projectId, source, eventType, dedupKey});
-      },
-    };
-  },
-};
+/**
+ * The refusals that only another transaction causes, once it has committed. Each ends by itself: the next
+ * try finds the open link, leaves out the paused project and the workspace that stopped, and makes another
+ * name.
+ */
+const CONFLICTS: ReadonlySet<WorkspaceRefusalCode> = new Set([
+  'PROJECT_PAUSED',
+  'WORKSPACE_ALREADY_EXISTS',
+  'WORKSPACE_LINK_ALREADY_OPEN',
+  'WORKSPACE_NOT_RUNNING',
+]);
 
 /** An error thrown when an event names a project that does not exist. */
 export class EventProjectNotFoundError extends Error {
@@ -63,40 +40,36 @@ export class EventProjectNotFoundError extends Error {
 
 interface EventRouterOptions {
   database: Database;
-  workspaces: WorkspaceManager;
+  /** The listener for each workspace that now waits for a slot. */
+  onWorkspaceQueued: () => Promise<void>;
   /** The names of Sofa, whose own events are dropped. */
   self: SelfIdentity;
-  /** The listener for the events that match a rule. By default, they are only logged. */
-  ruleHandler?: EventRuleHandler;
 }
 
 /** The result of an event. */
 type Outcome = IngestEventResponse['outcome'];
 
-/** The result of an event, with what to do once it is committed. */
+/** The result of an event, for the fields that it has. */
 interface Routing {
   outcome: Outcome;
   workspaceId?: string;
   ruleId?: string;
   reason?: string;
-  afterCommit?: AfterCommit[];
 }
 
 /**
- * The router that takes each event to the open workspace that is about the same thing, as a message that
- * wakes it, or else to the event rules of projects.
+ * The router that sends each event as a message: to the open workspace that is about the same thing, or
+ * else to a new one if it matches the event rule of a project.
  */
 export class EventRouter {
   private readonly database: Database;
-  private readonly workspaces: WorkspaceManager;
+  private readonly onWorkspaceQueued: () => Promise<void>;
   private readonly self: SelfIdentity;
-  private readonly ruleHandler: EventRuleHandler;
 
-  constructor({database, workspaces, self, ruleHandler = LOG_MATCHES}: EventRouterOptions) {
+  constructor({database, onWorkspaceQueued, self}: EventRouterOptions) {
     this.database = database;
-    this.workspaces = workspaces;
+    this.onWorkspaceQueued = onWorkspaceQueued;
     this.self = self;
-    this.ruleHandler = ruleHandler;
   }
 
   /**
@@ -118,16 +91,11 @@ export class EventRouter {
       workspaceId = null,
       ruleId = null,
       reason = null,
-      afterCommit = [],
-    } = await this.database.run(client => client.transaction(tx => this.route(tx, event)));
-
-    for (const callback of afterCommit) {
-      try {
-        await callback();
-      } catch (error) {
-        log.error('Event not followed up', {eventId: dedupKey, error});
-      }
+    } = await this.routeInTransaction(event);
+    if (outcome === 'started_workspace' || outcome === 'woke_workspace') {
+      await this.onWorkspaceQueued();
     }
+
     // Never the texts of the event, which are those of strangers
     log.info('Event', {
       eventId: dedupKey,
@@ -139,6 +107,22 @@ export class EventRouter {
       reason,
     });
     return {ok: true, outcome, workspaceId, ruleId, reason};
+  }
+
+  /**
+   * Routes an event, all or nothing. Starts over if something has changed meanwhile: most often, another
+   * event about the same thing has just started a workspace, which this one then finds.
+   */
+  private async routeInTransaction(event: NormalizedEvent): Promise<Routing> {
+    while (true) {
+      try {
+        return await this.database.run(client => client.transaction(tx => this.route(tx, event)));
+      } catch (error) {
+        if (!(error instanceof WorkspaceRefusalError && CONFLICTS.has(error.code))) {
+          throw error;
+        }
+      }
+    }
   }
 
   private async route(tx: Transaction, event: NormalizedEvent): Promise<Routing> {
@@ -169,67 +153,63 @@ export class EventRouter {
       return {outcome: 'ignored', workspaceId, reason: 'no_message'};
     }
     if (workspaceId !== null) {
-      return this.sendToWorkspace(tx, event, workspaceId);
+      return sendToWorkspace(tx, event, workspaceId);
     }
-    return event.skipsRules ? {outcome: 'no_match'} : this.applyRules(tx, event);
+    return event.skipsRules ? {outcome: 'no_match'} : startWorkspaces(tx, event);
   }
+}
 
-  /** Stores the message of an event in the workspace that is about the same thing, and wakes it. */
-  private async sendToWorkspace(
-    tx: Transaction,
-    event: NormalizedEvent,
-    workspaceId: string,
-  ): Promise<Routing> {
-    const locked = await lockWorkspaceTx(tx, workspaceId);
-    if (!locked) {
-      return {outcome: 'ignored', workspaceId, reason: 'workspace_not_messageable'};
-    }
-    let delivery: MessageDelivery;
-    try {
-      delivery = await createMessageTx(tx, locked, formatEventMessage(event), 'event');
-    } catch (error) {
-      const reason = refusalReason(error);
-      if (reason === null) {
-        throw error;
-      }
-      // Not an error for the sender, which would send the event again for hours
-      return {outcome: 'ignored', workspaceId, reason};
-    }
-    return {
-      outcome: delivery.didWake ? 'woke_workspace' : 'messaged_workspace',
-      workspaceId,
-      reason: delivery.wakeLimited ? 'wake_limit' : undefined,
-      afterCommit: [() => this.workspaces.finishDelivery(delivery)],
-    };
+/** Stores the message of an event in the workspace that is about the same thing, and wakes it. */
+async function sendToWorkspace(
+  tx: Transaction,
+  event: NormalizedEvent,
+  workspaceId: string,
+): Promise<Routing> {
+  const locked = await lockWorkspaceTx(tx, workspaceId);
+  if (!locked) {
+    return {outcome: 'ignored', workspaceId, reason: 'workspace_not_messageable'};
   }
+  try {
+    await createMessageTx(tx, locked, formatEventMessage(event));
+  } catch (error) {
+    const reason = refusalReason(error);
+    if (reason === null) {
+      throw error;
+    }
+    // Not an error for the sender, which would send the event again for hours
+    return {outcome: 'ignored', workspaceId, reason};
+  }
+  const outcome = isAsleep(locked.state) ? 'woke_workspace' : 'messaged_workspace';
+  return {outcome, workspaceId};
+}
 
-  /** Gives an event to the handler for each rule that it matches, at most one for each project. */
-  private async applyRules(tx: Transaction, event: NormalizedEvent): Promise<Routing> {
-    const afterCommit: AfterCommit[] = [];
-    const routings: Routing[] = [];
-    for (const rule of await matchEventRulesTx(tx, event)) {
-      const {projectId} = rule;
-      const result = await this.ruleHandler.handleMatchedRule(tx, {rule, event, projectId});
-      if (result.action === 'ignored') {
-        routings.push({outcome: 'ignored', reason: result.reason});
-        continue;
+/**
+ * Creates a workspace for an event in each project with a rule that it matches, or only in the first one
+ * if the event is about a thing, as only one open workspace can be. Returns the first of them, as the
+ * answer only has room for one.
+ */
+async function startWorkspaces(tx: Transaction, event: NormalizedEvent): Promise<Routing> {
+  let started: Routing | undefined;
+  for (const {id: ruleId, project, userId, label, prompt} of await matchEventRulesTx(tx, event)) {
+    const workspace = await createWorkspaceTx(
+      tx,
+      {
+        project,
+        name: randomWorkspaceName(label ?? event.eventType),
+        prompt: `${prompt}\n\n${formatEventMessage(event)}`,
+        links: [...event.links],
+      },
+      userId,
+    );
+    // Null if the project was just deleted
+    if (workspace) {
+      started ??= {outcome: 'started_workspace', workspaceId: workspace.id, ruleId};
+      if (event.links.length > 0) {
+        break;
       }
-      if (result.afterCommit) {
-        afterCommit.push(result.afterCommit);
-      }
-      routings.push(
-        result.action === 'queued_triage'
-          ? {outcome: 'queued_triage', workspaceId: result.workspaceId, ruleId: rule.id}
-          : {outcome: 'matched_rule', ruleId: rule.id},
-      );
     }
-    // The answer only has room for one: the first triage, or else the first match
-    const answer =
-      routings.find(({outcome}) => outcome === 'queued_triage') ??
-      routings.find(({outcome}) => outcome === 'matched_rule') ??
-      routings[0];
-    return {...(answer ?? {outcome: 'no_match'}), afterCommit};
   }
+  return started ?? {outcome: 'no_match'};
 }
 
 /** Returns the code of the reason why a workspace cannot get an event, or null for another error. */

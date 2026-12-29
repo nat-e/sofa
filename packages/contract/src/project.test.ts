@@ -38,9 +38,7 @@ it('fills in the defaults of a project with only a name and resources', () => {
     devCommand: null,
     instructions: null,
     secretName: null,
-    readToolsUrl: null,
-    writeToolsUrl: null,
-    deskToolsUrl: null,
+    toolsUrl: null,
     maxWorkspaces: null,
     paused: false,
     repos: [],
@@ -70,11 +68,7 @@ describe('project fields', () => {
     {setupCommand: null},
     {secretName: 'sofa-project-life'},
     {secretName: 'a.b-c.d'},
-    {
-      readToolsUrl: 'https://metorial.example/read?key=1',
-      writeToolsUrl: 'https://metorial.example',
-      deskToolsUrl: 'https://metorial.example/desk',
-    },
+    {toolsUrl: 'https://metorial.example/life?key=1'},
     {maxWorkspaces: 1},
     {paused: true},
   ])('accepts %j', fields => {
@@ -96,11 +90,14 @@ describe('project fields', () => {
       ['', 'Secret', 'a_b', '-a', 'a-', 'a..b', '.a', 'a.', 'a'.repeat(64), 'a.'.repeat(127)],
     ],
     [
-      'readToolsUrl',
+      'toolsUrl',
       ['', 'example.com', 'http://example.com', 'https://', 'https://user:pass@example.com'],
     ],
-    ['writeToolsUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
-    ['deskToolsUrl', ['http://example.com', 'https://user@example.com', '']],
+    ['toolsUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
+    ...['readToolsUrl', 'writeToolsUrl', 'deskToolsUrl'].map((field): [string, unknown[]] => [
+      field,
+      ['https://metorial.example'],
+    ]),
     ['maxWorkspaces', [0, -1, 1.5, 2 ** 31, '1']],
     ['paused', ['yes', null]],
   ])('rejects invalid values of %s', (field, values) => {
@@ -425,8 +422,4 @@ const PROJECT: Project = {
 
 it('drops unknown fields from responses, so older CLIs accept newer ones', () => {
   expect(ProjectSchema.parse({...PROJECT, addedLater: true})).toEqual(PROJECT);
-});
-
-it('reads a project of an API without desk tools', () => {
-  expect(ProjectSchema.parse({...PROJECT, deskToolsUrl: undefined})).toEqual(PROJECT);
 });

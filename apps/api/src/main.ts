@@ -31,8 +31,6 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
-import {TriageManager} from './triage-manager.ts';
-import {logTriggerPause, type OnTriggerPaused} from './trigger-failures.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -60,7 +58,6 @@ const {
   SOFA_WEBHOOK_HOST,
   SOFA_RECONCILE_INTERVAL_MS = '30000',
   SOFA_IDLE_SLEEP_MINUTES = '30',
-  SOFA_JOB_TIMEOUT_MS = '7200000',
   SOFA_PREPARE_CRON = '0 3 * * *',
   SOFA_PREPARE_TIMEZONE = 'UTC',
   SOFA_TOKEN_ENCRYPTION_KEY,
@@ -140,7 +137,6 @@ const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
   SOFA_PROVIDER_REFRESH_INTERVAL_MS,
 );
-const jobTimeoutMs = parseMilliseconds('SOFA_JOB_TIMEOUT_MS', SOFA_JOB_TIMEOUT_MS);
 
 const database = new Database(databaseUrl());
 const boss = createJobQueue(database.url);
@@ -203,19 +199,6 @@ const onWorkspaceFailed: OnWorkspaceFailed = event => {
   const {workspaceName, projectName} = event;
   alerter.notify({kind: 'workspace_failed', workspaceName, projectName});
 };
-const onTriggerPaused: OnTriggerPaused = async event => {
-  logTriggerPause(event);
-  const {kind, triggerId, triggerName, projectName} = event;
-  switch (kind) {
-    case 'schedule':
-      alerter.notify({kind: 'schedule_paused', scheduleName: triggerName, projectName});
-      await schedules.applyChanges([triggerId]);
-      break;
-    case 'event_rule':
-      alerter.notify({kind: 'rule_paused', ruleName: triggerName, projectName});
-      break;
-  }
-};
 const onPrepareFailed: OnPrepareFailed = event => {
   logPrepareFailure(event);
   alerter.notify({kind: 'prepare_failed', projectName: event.projectName});
@@ -231,35 +214,22 @@ const workspaces = new WorkspaceManager({
     internalApiUrl: SOFA_API_INTERNAL_URL,
     gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
     previewDomain,
-    jobTimeoutMs,
     outpostEnabled: outpost !== null,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
-  onTriggerPaused,
   onSleepActivity() {
     reconciler.onSleepActivity();
-  },
-  onWorkspaceWakeLimit({workspaceName, projectName}) {
-    alerter.notify({kind: 'workspace_wake_limit', workspaceName, projectName});
   },
   prepareSchedule: {cron: SOFA_PREPARE_CRON, timezone: SOFA_PREPARE_TIMEZONE},
   onPrepareRevoked,
   onPrepareFailed,
 });
-const schedules = new ScheduleManager({
-  database,
-  boss,
-  onWorkspaceQueued: () => workspaces.requestSchedule(),
-});
-const triages = new TriageManager({
-  database,
-  onWorkspaceQueued: () => workspaces.requestSchedule(),
-  onWorkspaceProposed({workspaceName, projectName}) {
-    alerter.notify({kind: 'workspace_proposed', workspaceName, projectName});
-  },
-});
-const events = new EventRouter({database, workspaces, self: selfIdentity, ruleHandler: triages});
+function onWorkspaceQueued(): Promise<void> {
+  return workspaces.requestSchedule();
+}
+const schedules = new ScheduleManager({database, boss, onWorkspaceQueued});
+const events = new EventRouter({database, onWorkspaceQueued, self: selfIdentity});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
 
@@ -292,25 +262,23 @@ const phones =
   });
 const builds = new BuildManager({
   database,
-  workspaces,
   commands: podCommands,
   sourcesFolder: join(tmpdir(), 'sofa-build-sources'),
+  onWorkspaceQueued,
   onMacAway,
 });
 registerPhoneTools(privateTools, {phones, builds});
-registerWorkspaceTools(privateTools, {database, workspaces, schedules, triages});
+registerWorkspaceTools(privateTools, {database, workspaces, schedules});
 const reconciler = new Reconciler({
   database,
   cluster,
   onWorkspaceFailed,
-  onTriggerPaused,
   onWorkspaceRevoked,
   onPrepareRevoked,
   onPrepareFailed,
   onSlotsFreed: () => workspaces.requestSchedule(),
   intervalMs: parseMilliseconds('SOFA_RECONCILE_INTERVAL_MS', SOFA_RECONCILE_INTERVAL_MS),
   idleSleepMs: parseIdleSleep(SOFA_IDLE_SLEEP_MINUTES),
-  jobTimeoutMs,
 });
 const privateServer = createAppServer(
   createPrivateApp({
@@ -334,7 +302,6 @@ const internalServer = createAppServer(
     outpost,
     providerTokens,
     podCommands,
-    workspaces,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;
       alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});

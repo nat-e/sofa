@@ -2,7 +2,7 @@ import {once} from 'node:events';
 import {createConnection, type Socket} from 'node:net';
 import {createInterface} from 'node:readline';
 import {addAbortSignal} from 'node:stream';
-import type {GitCredentialRequest, GitCredentialResponse, JobResult} from '@sofa/contract';
+import type {GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
 import {
   type AgentError,
   type AgentMessage,
@@ -181,19 +181,6 @@ export async function ensureProviderTokens(
 }
 
 /**
- * Gives the control plane the result of a scheduled job, through `sofa-agent`. Waits until it has it,
- * for as long as `sofa-agent` runs.
- *
- * @throws {Error} If the control plane refuses it, or `sofa-agent` stops.
- */
-export async function sendJobResult(socketPath: string, result: JobResult): Promise<void> {
-  const reply = await exchange(socketPath, {type: 'job-result', result});
-  if (isAgentError(reply)) {
-    throw new Error(reply.message);
-  }
-}
-
-/**
  * Sends a message to `sofa-agent`, and returns the value of its answer.
  *
  * @throws {Error} If there is none, or `timeout` aborts first. The message is for the user.
@@ -201,12 +188,9 @@ export async function sendJobResult(socketPath: string, result: JobResult): Prom
 async function exchange(
   socketPath: string,
   message: AgentMessage,
-  timeout?: AbortSignal,
+  timeout: AbortSignal,
 ): Promise<unknown> {
-  const socket = createConnection(socketPath);
-  if (timeout) {
-    addAbortSignal(timeout, socket);
-  }
+  const socket = addAbortSignal(timeout, createConnection(socketPath));
   socket.setEncoding('utf8');
   socket.write(encodeMessage(message));
 
@@ -220,7 +204,7 @@ async function exchange(
       }
     }
   } catch (error) {
-    throw new Error(timeout?.aborted ? 'sofa-agent did not answer' : 'Could not reach sofa-agent', {
+    throw new Error(timeout.aborted ? 'sofa-agent did not answer' : 'Could not reach sofa-agent', {
       cause: error,
     });
   }

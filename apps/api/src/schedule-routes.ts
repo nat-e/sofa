@@ -8,14 +8,18 @@ import {
 import {type Context, Hono} from 'hono';
 import {errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {type IdentityEnv, requireUser} from './identity.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {InvalidCronError, type ScheduleManager} from './schedule-manager.ts';
 import {findSchedule, listSchedules} from './schedule-store.ts';
 
 /** Returns the routes that list, read, create, change, pause, resume, delete and run schedules. */
-export function createScheduleRoutes(database: Database, schedules: ScheduleManager): Hono {
-  const app = new Hono();
+export function createScheduleRoutes(
+  database: Database,
+  schedules: ScheduleManager,
+): Hono<IdentityEnv> {
+  const app = new Hono<IdentityEnv>();
 
   app.onError((error, c) => {
     if (error instanceof WorkspaceRefusalError) {
@@ -38,12 +42,12 @@ export function createScheduleRoutes(database: Database, schedules: ScheduleMana
     return c.json(list);
   });
 
-  app.post('/', async c => {
+  app.post('/', requireUser, async c => {
     const body = await readBody(c, CreateScheduleRequestSchema);
     if (!body.ok) {
       return invalidBody(c, 'Invalid schedule', body.errors);
     }
-    const schedule = await schedules.create(body.value);
+    const schedule = await schedules.create(body.value, c.get('user').id);
     if (!schedule) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);
     }

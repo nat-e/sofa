@@ -8,7 +8,7 @@ import {setImmediate as nextTurn, setTimeout as sleep} from 'node:timers/promise
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {WorkspaceReportSchema} from '@sofa/contract';
 import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
-import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AgentMessageSchema} from './agent.ts';
 import {bridgePi} from './pi-bridge.ts';
 import {encodeMessage, type MessageAck, type TabOutput} from './protocol.ts';
@@ -64,6 +64,12 @@ class FakePi {
     this.handlers.get(event)?.({type: event, ...fields}, ctx);
   }
 
+  /** Starts a session, until all extensions have added their skills. */
+  start(): void {
+    this.emit('session_start');
+    this.emit('resources_discover');
+  }
+
   subagent(event: string, id?: string): void {
     this.events.emit(`subagents:${event}`, {id});
   }
@@ -84,13 +90,7 @@ let sockets: Socket[];
 let pi: FakePi;
 
 beforeEach(async () => {
-  for (const name of [
-    'PI_SESSION_ID',
-    'SOFA_PRIMARY_TAB',
-    'SOFA_INITIAL_PROMPT',
-    'SOFA_WORKSPACE_KIND',
-    'SOFA_PROJECT_NAME',
-  ]) {
+  for (const name of ['PI_SESSION_ID', 'SOFA_PRIMARY_TAB']) {
     vi.stubEnv(name, undefined);
   }
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
@@ -147,7 +147,7 @@ afterEach(() => {
 
 /** Starts the session of a tab, and waits until it is connected. */
 async function startSession(): Promise<void> {
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   await expect.poll(() => states).toEqual(['idle']);
   states.length = 0;
 }
@@ -172,7 +172,7 @@ describe('in a Pi that is not a tab', () => {
     writeFileSync(instructionsPath, 'Be brief.');
     pi.mode = mode;
 
-    pi.emit('session_start');
+    pi.start();
     const sections = startRun();
     pi.emit('ui_prompt_start', {title: 'Deploy?'});
     pi.subagent('created', 'a');
@@ -185,7 +185,7 @@ describe('in a Pi that is not a tab', () => {
   it('does nothing when one of the tools of Pi started it', async () => {
     vi.stubEnv('PI_SESSION_ID', 'parent');
 
-    pi.emit('session_start');
+    pi.start();
 
     await sleep(50);
     expect(connectionCount).toBe(0);
@@ -354,7 +354,7 @@ describe('in a tab', () => {
     await expect.poll(() => states).toEqual(['background', 'closed']);
     expect(pi.events.listenerCount('subagents:created')).toBe(0);
 
-    pi.emit('session_start');
+    pi.start();
     await expect.poll(() => states).toEqual(['background', 'closed', 'idle']);
   });
 
@@ -371,46 +371,9 @@ it('adds the instructions of the project to the prompt of each run', async () =>
   expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
 });
 
-describe('at the desk of a project', () => {
-  beforeEach(() => {
-    vi.stubEnv('SOFA_WORKSPACE_KIND', 'desk');
-    vi.stubEnv('SOFA_PROJECT_NAME', 'watch_club');
-  });
-
-  it('tells Pi so in each run, next to the instructions', async () => {
-    writeFileSync(instructionsPath, 'Be brief.\n');
-    await startSession();
-
-    for (const sections of [startRun(), startRun()]) {
-      expect(sections).toEqual({
-        project_instructions: 'Be brief.\n',
-        sofa_desk: expect.stringContaining('the desk of the project watch_club'),
-      });
-    }
-  });
-
-  it('tells nothing to a subagent, or to a Pi that one of its tools started', () => {
-    pi.mode = 'print';
-    pi.emit('session_start', {reason: 'startup'});
-    expect(startRun()).toEqual({});
-
-    pi.mode = 'tui';
-    vi.stubEnv('PI_SESSION_ID', 'parent');
-    pi.emit('session_start', {reason: 'startup'});
-    expect(startRun()).toEqual({});
-  });
-});
-
-it('says nothing about a desk in a task', async () => {
-  vi.stubEnv('SOFA_WORKSPACE_KIND', 'task');
-  await startSession();
-
-  expect(startRun()).toEqual({});
-});
-
 it('says with an answer that it comes from the first tab', async () => {
   vi.stubEnv('SOFA_PRIMARY_TAB', '1');
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   await expect.poll(() => states).toEqual(['idle (first tab)']);
   startRun();
   answer('Done');
@@ -422,12 +385,35 @@ it('says with an answer that it comes from the first tab', async () => {
 it('says in each state that it is the first tab', async () => {
   vi.stubEnv('SOFA_PRIMARY_TAB', '1');
 
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   startRun();
   pi.emit('ui_prompt_start', {title: 'Deploy?'});
 
   await expect.poll(() => states.at(-1)).toBe('waiting: Deploy? (first tab)');
   expect(states.every(state => state.endsWith(' (first tab)'))).toBe(true);
+});
+
+it('only connects once Pi knows the skills of all extensions', async () => {
+  pi.emit('session_start');
+  await sleep(50);
+  expect(connectionCount).toBe(0);
+
+  pi.emit('resources_discover');
+  await expect.poll(() => states).toEqual(['idle']);
+
+  pi.emit('resources_discover');
+  await sleep(50);
+  expect(connectionCount).toBe(1);
+});
+
+it('follows a run that starts before it connects, with the instructions', async () => {
+  writeFileSync(instructionsPath, 'Be brief.');
+  pi.emit('session_start');
+
+  expect(startRun()).toEqual({project_instructions: 'Be brief.'});
+  pi.emit('resources_discover');
+
+  await expect.poll(() => states).toEqual(['working']);
 });
 
 describe('a message', () => {
@@ -442,15 +428,17 @@ describe('a message', () => {
     return acks.at(-1)?.ok;
   }
 
-  it('is a follow-up for Pi, whether or not it works, and never a command', async () => {
+  it('is a follow-up for Pi, whether or not it works, and never a command or a file', async () => {
     await startSession();
     expect(await deliver('a', '/quit')).toBe(true);
+    expect(await deliver('c', '@README.md')).toBe(true);
     startRun();
     pi.isIdle = false;
     expect(await deliver('b')).toBe(true);
 
     expect(pi.sent).toEqual([
       ['/quit', followUp],
+      ['@README.md', followUp],
       ['Do b', followUp],
     ]);
   });
@@ -505,59 +493,6 @@ describe('a message', () => {
     expect(await deliver('a')).toBe(true);
     expect(pi.sent).toEqual([['Do a', followUp]]);
   });
-
-  it('waits until the prompt that Pi was opened with has started', async () => {
-    vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
-    await startSession();
-    expect(await deliver('a')).toBe(false);
-
-    startRun();
-    expect(await deliver('a')).toBe(true);
-
-    // Another session of the same Pi has no such prompt
-    pi.emit('session_shutdown');
-    pi.emit('session_start', {reason: 'new'});
-    await expect.poll(() => connectionCount).toBe(2);
-    pi.emit('agent_settled', {aborted: false});
-    expect(await deliver('b')).toBe(true);
-  });
-
-  it('is given to Pi once it has a model, if it had none for the prompt it was opened with', async () => {
-    vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
-    pi.model = undefined;
-    await startSession();
-    expect(await deliver('a')).toBe(false);
-
-    pi.model = {id: 'fake'};
-    expect(await deliver('a')).toBe(true);
-  });
-
-  it.each<[string, () => void, number]>([
-    [
-      'fails',
-      () => {
-        pi.emit('input', {source: 'interactive'});
-      },
-      10_000,
-    ],
-    ['is only a command', () => undefined, 30_000],
-  ])(
-    'waits no longer when the prompt that Pi was opened with %s',
-    async (_name, submit, waitMs) => {
-      vi.stubEnv('SOFA_INITIAL_PROMPT', '1');
-      const now = vi.spyOn(Date, 'now').mockReturnValue(0);
-      onTestFinished(() => {
-        now.mockRestore();
-      });
-      await startSession();
-      submit();
-      now.mockReturnValue(waitMs - 1);
-      expect(await deliver('a')).toBe(false);
-
-      now.mockReturnValue(waitMs);
-      expect(await deliver('a')).toBe(true);
-    },
-  );
 
   it('is ignored when it is invalid', async () => {
     await startSession();

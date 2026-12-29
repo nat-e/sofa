@@ -252,9 +252,7 @@ export async function deleteProject(database: Database, name: string): Promise<s
         );
       }
 
-      // Both before the workspaces, see `lockTriggerOfWorkspaceTx`
-      const schedules = await tx.orm.public.Schedule.where(children).select('id').forUpdate().all();
-      await tx.orm.public.EventRule.where(children).select('id').forUpdate().all();
+      const schedules = await tx.orm.public.Schedule.where(children).select('id').all();
       // Never brought back, so they are all still archived
       await tx.orm.public.Workspace.where({...children, state: 'archived'}).deleteAndCount();
       await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
@@ -276,9 +274,7 @@ function editableColumns(config: ProjectConfig) {
     devCommand: config.devCommand,
     instructions: config.instructions,
     secretName: config.secretName,
-    readToolsUrl: config.readToolsUrl,
-    writeToolsUrl: config.writeToolsUrl,
-    deskToolsUrl: config.deskToolsUrl,
+    toolsUrl: config.toolsUrl,
     maxWorkspaces: config.maxWorkspaces,
     paused: config.paused,
   };
@@ -338,9 +334,7 @@ export async function readProject(
       'devCommand',
       'instructions',
       'secretName',
-      'readToolsUrl',
-      'writeToolsUrl',
-      'deskToolsUrl',
+      'toolsUrl',
       'maxWorkspaces',
       'paused',
       'preparedAt',
@@ -381,9 +375,7 @@ export async function readProject(
     devCommand: row.devCommand,
     instructions: row.instructions,
     secretName: row.secretName,
-    readToolsUrl: row.readToolsUrl,
-    writeToolsUrl: row.writeToolsUrl,
-    deskToolsUrl: row.deskToolsUrl,
+    toolsUrl: row.toolsUrl,
     maxWorkspaces: row.maxWorkspaces,
     paused: row.paused,
     repos: row.repos,

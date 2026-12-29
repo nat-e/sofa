@@ -19,7 +19,7 @@ import {
   updateSchedule,
 } from './schedule-store.ts';
 
-/** The queue of jobs that start a job of a schedule, one for each time its cron expression matches. */
+/** The queue of jobs that run a schedule, one for each time its cron expression matches. */
 const SCHEDULE_TRIGGER_QUEUE = 'schedule.trigger';
 
 /** The queue of the job that repairs the crons, in case a change did not reach pg-boss. */
@@ -47,7 +47,7 @@ interface ScheduleManagerOptions {
 }
 
 /**
- * The manager that creates, changes and deletes schedules, and starts their jobs: when their cron
+ * The manager that creates, changes and deletes schedules, and starts their workspaces: when their cron
  * expression says, or when the user asks. A `ScheduleScope` limits a call to the schedules of a
  * project, and lets it name them.
  */
@@ -63,7 +63,7 @@ export class ScheduleManager {
     this.onWorkspaceQueued = onWorkspaceQueued;
   }
 
-  /** Whether the schedules start their jobs. */
+  /** Whether the schedules run. */
   get isReady(): boolean {
     return this.hasStarted;
   }
@@ -85,15 +85,15 @@ export class ScheduleManager {
   }
 
   /**
-   * Creates a schedule. Returns null if its project does not exist.
+   * Creates a schedule of a user. Returns null if its project does not exist.
    *
    * @throws {InvalidCronError}
    * @throws {WorkspaceRefusalError} If its project has another one with its name.
    * @throws {DatabaseUnavailableError}
    */
-  async create(request: CreateScheduleRequest, scope?: ScheduleScope): Promise<Schedule | null> {
+  async create(request: CreateScheduleRequest, userId: string): Promise<Schedule | null> {
     this.checkCron(request);
-    const schedule = await createSchedule(this.database, request, scope);
+    const schedule = await createSchedule(this.database, request, userId);
     return this.applied(schedule);
   }
 
@@ -121,8 +121,7 @@ export class ScheduleManager {
   }
 
   /**
-   * Keeps a schedule from starting jobs by itself. Returns it, or null if there is none with this ID
-   * or name.
+   * Keeps a schedule from running by itself. Returns it, or null if there is none with this ID or name.
    *
    * @throws {DatabaseUnavailableError}
    */
@@ -133,8 +132,7 @@ export class ScheduleManager {
   }
 
   /**
-   * Ends the pause of a schedule, and forgets its failures. Returns it, or null if there is none with
-   * this ID or name.
+   * Ends the pause of a schedule. Returns it, or null if there is none with this ID or name.
    *
    * @throws {DatabaseUnavailableError}
    */
@@ -145,8 +143,8 @@ export class ScheduleManager {
   }
 
   /**
-   * Deletes a schedule. A job of it that runs goes on. Returns the schedule, or null if there is none
-   * with this ID or name.
+   * Deletes a schedule. The workspaces that it started stay. Returns the schedule, or null if there is
+   * none with this ID or name.
    *
    * @throws {DatabaseUnavailableError}
    */
@@ -155,10 +153,10 @@ export class ScheduleManager {
   }
 
   /**
-   * Starts a job of a schedule now, even if the schedule is paused. Returns its workspace, or null if
-   * there is no schedule with this ID or name.
+   * Runs a schedule now, even if it is paused. Returns the new workspace, or null if there is no schedule
+   * with this ID or name.
    *
-   * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
+   * @throws {WorkspaceRefusalError} If its project is paused.
    * @throws {DatabaseUnavailableError}
    */
   async runNow(idOrName: string, scope?: ScheduleScope): Promise<Workspace | null> {
@@ -172,7 +170,7 @@ export class ScheduleManager {
     return workspace;
   }
 
-  /** Returns the next time at which a schedule starts a job by itself, or null while it is paused. */
+  /** Returns the next time at which a schedule runs by itself, or null while it is paused. */
   nextRunAt({cron, timeZone, paused}: Schedule): Date | null {
     if (paused) {
       return null;
@@ -182,7 +180,7 @@ export class ScheduleManager {
 
   /**
    * Makes pg-boss follow the changes of these schedules that this manager did not make, such as their
-   * pause after failures or their deletion with their project.
+   * deletion with their project.
    * Never fails, as the changes are stored: the next sync, within a minute, applies them.
    */
   async applyChanges(scheduleIds: readonly string[]): Promise<void> {
@@ -213,10 +211,7 @@ export class ScheduleManager {
     }
   }
 
-  /**
-   * Starts a job of a schedule at one of its times, unless it or its project is paused, or its last
-   * job still runs.
-   */
+  /** Runs a schedule at one of its times, unless it or its project is paused. */
   private async trigger(scheduleId: string): Promise<void> {
     let workspace: Workspace | null;
     try {
@@ -229,7 +224,12 @@ export class ScheduleManager {
       return;
     }
     if (workspace) {
-      await this.onWorkspaceQueued();
+      try {
+        await this.onWorkspaceQueued();
+      } catch (error) {
+        // Or pg-boss would run the schedule again
+        log.error('Queued workspace not announced', {workspaceId: workspace.id, error});
+      }
     }
   }
 

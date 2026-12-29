@@ -264,24 +264,12 @@ describe('before it connects', () => {
     },
   );
 
-  it.each([404, 501])('closes when the API answers a wake with %i', async status => {
-    workspaces = [inState('asleep')];
-    wake = refusal(status, 'Not found');
-    keys = [true];
-
-    const problem = 'Workspace taxes is asleep, and this Sofa cannot wake it';
-    await expect(connect()).rejects.toThrow(problem);
-    expect(prompts).toEqual([[problem]]);
-    expect(wakeRequests()).toHaveLength(1);
-  });
-
   it.each([
     [
       inState('failed', 'No such image'),
       'Workspace taxes failed: No such image\nStart it again with "sofa retry taxes", or remove it with "sofa rm taxes"',
     ],
     [inState('archived'), 'Workspace taxes was removed'],
-    [inState('proposed'), 'Workspace taxes has not been approved yet'],
     [refusal(404, 'Not found'), 'Workspace taxes was removed'],
   ])('shows why it cannot run before it closes: %j', async (answer, problem) => {
     workspaces = [inState('starting'), answer];

@@ -47,7 +47,6 @@ import type {PodCommandCoordinator} from './pod-commands.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {RepeatingTask} from './repeating-task.ts';
 import {toSingleLine} from './single-line.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 
 /** The time that an app is kept once its workspace has ended or it has expired. */
 const KEEP_AFTER_END_MS = 60 * 60_000;
@@ -84,10 +83,11 @@ const DEFAULT_TIMINGS: BuildTimings = {
 
 interface BuildManagerOptions {
   database: Database;
-  workspaces: WorkspaceManager;
   commands: PodCommandCoordinator;
   /** The folder for the source of the builds in line. Only for this manager, which empties it. */
   sourcesFolder: string;
+  /** The listener for each workspace that now waits for a slot. */
+  onWorkspaceQueued: () => Promise<void>;
   /** The listener that alerts the user to a Mac that is away while a build waits for it. */
   onMacAway: () => void;
   timings?: Partial<BuildTimings>;
@@ -187,7 +187,7 @@ export class BuildManager {
 
   /**
    * Returns the build of a project with the label of a wish, or starts a new one. The workspace gets a
-   * message once it ends, except for a job, which cannot get any.
+   * message once it ends.
    *
    * @throws {WorkspaceRefusalError} If the workspace cannot build this.
    * @throws {DatabaseUnavailableError}
@@ -565,16 +565,14 @@ export class BuildManager {
 
   /** Sends a message to the workspaces whose build has ended, unless a call is about to tell them. */
   private async tellWaiters(): Promise<void> {
-    const {database, workspaces} = this.options;
+    const {database, onWorkspaceQueued} = this.options;
     for (const waiter of await listWaitersOfEndedBuilds(database)) {
       const {workspaceId, build} = waiter;
       if (this.activeCalls.has(callKey(build.id, workspaceId))) {
         continue;
       }
-      const delivery = await tellBuildWaiter(database, waiter, formatEndMessage(build));
-      if (delivery) {
-        await workspaces.finishDelivery(delivery);
-      }
+      await tellBuildWaiter(database, waiter, formatEndMessage(build));
+      await onWorkspaceQueued();
     }
   }
 }

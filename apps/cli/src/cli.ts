@@ -1,7 +1,6 @@
 import {parseArgs} from 'node:util';
 import {formatProjectYaml, formatSettingsYaml, type StatusResponse} from '@sofa/contract';
 import {
-  approveWorkspace,
   changeEventRulePause,
   changeProjectPause,
   changeSchedulePause,
@@ -11,7 +10,6 @@ import {
   deleteProject,
   deleteProviderLogin,
   deleteSchedule,
-  dismissWorkspace,
   fetchEventRules,
   fetchInbox,
   fetchProject,
@@ -19,10 +17,8 @@ import {
   fetchProviders,
   fetchSchedules,
   fetchSettings,
-  fetchWorkspace,
   fetchWorkspaces,
   fetchWorkspaceUrls,
-  openDesk,
   removeWorkspace,
   retryWorkspace,
   runSchedule,
@@ -41,7 +37,6 @@ import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
-import {formatProposal, formatProposals} from './proposals.ts';
 import {formatLogin, formatProviders, logInToProvider, parseLoginTarget} from './providers.ts';
 import {
   createEventRuleWithPrompt,
@@ -61,8 +56,6 @@ import {editSettings} from './settings.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
 import {
-  formatApprovedWorkspace,
-  formatDesk,
   formatNewWorkspace,
   formatWorkspaces,
   formatWorkspacesTsv,
@@ -76,10 +69,6 @@ Commands:
   settings [--json]                    Print your settings, for the workspaces that you start
   settings edit [--file <path>]        Change your settings in your editor
   inbox [--json]                       List what needs you, most urgent first
-  proposals [workspace]                List the workspaces that wait for your approval, or show all of one
-      [--project <name>] [--json]
-  approve <workspace> [--json]         Start a proposed workspace
-  dismiss <workspace> [--json]         Refuse a proposed workspace, and ignore its events for 7 days
   providers [--json]                   List the model subscriptions and GitHub, and the state of their
                                        logins
   login <provider> [--no-browser]      Sign in to a model subscription for all workspaces, or to GitHub
@@ -96,8 +85,6 @@ Commands:
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
       [--name <name>] [--link <link>] [--json]
-  desk <project> [--ssh]               Open the desk of a project, for questions and planning, or
-      [--no-attach] [--json]           create it
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
   attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
@@ -106,7 +93,7 @@ Commands:
   wake <workspace> [--json]            Start a workspace that sleeps again
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
-  schedules [--project <name>]         List the schedules, whose prompts run regularly
+  schedules [--project <name>]         List the schedules, which start workspaces regularly
       [--json]
   schedules new <project> <name>       Create a schedule, with its prompt from your editor if missing
       --cron <expression> [--tz <zone>]
@@ -114,12 +101,13 @@ Commands:
   schedules edit <schedule>            Change a schedule, in your editor without options
       [--name <name>] [--cron <expression>] [--tz <zone>]
       [--prompt <text> | --file <path>] [--json]
-  schedules pause <schedule> [--json]  Keep a schedule from starting jobs
-  schedules resume <schedule>          Let a schedule start jobs again, and forget its failures
+  schedules pause <schedule> [--json]  Keep a schedule from running by itself
+  schedules resume <schedule>          Let a schedule run by itself again
       [--json]
   schedules rm <schedule> [--json]     Delete a schedule
-  schedules run <schedule> [--json]    Start a job of a schedule now
-  rules [--project <name>] [--json]    List the event rules, for events that no workspace is about
+  schedules run <schedule> [--json]    Run a schedule now, in a new workspace
+  rules [--project <name>] [--json]    List the event rules, which start a workspace for an event that
+                                       no other one is about
   rules new <project>                  Create an event rule, with its prompt from your editor if
       --source <source> --event <type> missing
       [--label <label>]
@@ -128,7 +116,7 @@ Commands:
       [--source <source>] [--event <type>] [--label <label> | --clear-label]
       [--prompt <text> | --file <path>] [--json]
   rules pause <rule> [--json]          Keep an event rule from matching events
-  rules resume <rule> [--json]         Let an event rule match again, and forget its failures
+  rules resume <rule> [--json]         Let an event rule match again
   rules rm <rule> [--json]             Delete an event rule
   event <source> <type>                Send an event, to the workspace with its link or to the rules
       --title <text> [--link <ID>]
@@ -147,11 +135,10 @@ it go to the workspace.
 
 Options:
       --name <name>     Name the workspace, instead of after its brief, or rename the schedule
-      --cron <expr>     Start a job at these times: 5 numeric fields, such as "0 9 * * 1-5"
+      --cron <expr>     Run it at these times: 5 numeric fields, such as "0 9 * * 1-5"
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
-      --prompt <text>   Give Pi this text in each job, or for each event
-      --project <name>  List only the schedules, rules or proposals of this project, or
-                        only use its rules
+      --prompt <text>   The first message to Pi in each workspace, before the event if there is one
+      --project <name>  List only the schedules or rules of this project, or only use its rules
       --link <link>     Send the events about this to the workspace. Can be repeated
       --label <label>   Only match events with this label, or send one. An event can have several
       --clear-label     Match events whatever their labels
@@ -159,7 +146,6 @@ Options:
       --all             List the removed workspaces too
       --ssh             Connect with SSH instead of mosh, to see images and hidden links
       --fresh           Prepare from nothing, instead of from the previous copy
-      --no-attach       Only create or wake the desk
       --no-browser      Only print the address where to sign in, such as over SSH
       --wait            Wait until the copy is ready
       --json            Print JSON
@@ -230,43 +216,6 @@ export async function runCli(
       rejectArguments(rest);
       const inbox = await fetchInbox(await loadApiUrl());
       return values.json ? JSON.stringify(inbox, null, 2) : formatInbox(inbox);
-    }
-    case 'proposals': {
-      allowOptions(values, 'json', 'project');
-      const [name, ...others] = rest;
-      rejectArguments(others);
-      if (name === undefined) {
-        const {project} = values;
-        const proposals = await fetchWorkspaces(await loadApiUrl(), {state: 'proposed', project});
-        return values.json ? JSON.stringify(proposals, null, 2) : formatProposals(proposals);
-      }
-      if (values.project !== undefined) {
-        throw new CliError('Give a workspace or --project, not both. See sofa --help');
-      }
-      const workspace = await fetchWorkspace(await loadApiUrl(), name);
-      return values.json ? JSON.stringify(workspace, null, 2) : formatProposal(workspace);
-    }
-    case 'approve': {
-      allowOptions(values, 'json');
-      const [name, ...others] = rest;
-      const required = requireName(name, 'workspace');
-      rejectArguments(others);
-      const apiUrl = await loadApiUrl();
-      const workspace = await approveWorkspace(apiUrl, required);
-      await workspacesCache.upsert(apiUrl, workspace);
-      return values.json ? JSON.stringify(workspace, null, 2) : formatApprovedWorkspace(workspace);
-    }
-    case 'dismiss': {
-      allowOptions(values, 'json');
-      const [name, ...others] = rest;
-      const required = requireName(name, 'workspace');
-      rejectArguments(others);
-      const apiUrl = await loadApiUrl();
-      const workspace = await dismissWorkspace(apiUrl, required);
-      await workspacesCache.remove(apiUrl, workspace.id);
-      return values.json
-        ? JSON.stringify(workspace, null, 2)
-        : `Dismissed proposal ${workspace.name}`;
     }
     case 'providers': {
       allowOptions(values, 'json');
@@ -352,24 +301,6 @@ export async function runCli(
       });
       await workspacesCache.upsert(apiUrl, workspace);
       return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
-    }
-    case 'desk': {
-      allowOptions(values, 'json', 'no-attach', 'ssh');
-      const [name, ...others] = rest;
-      const project = requireName(name, 'project');
-      rejectArguments(others);
-      const attaches = !values['no-attach'] && !values.json;
-      if (values.ssh && !attaches) {
-        throw new CliError('--ssh only works without --no-attach and --json. See sofa --help');
-      }
-      const apiUrl = await loadApiUrl();
-      const desk = await openDesk(apiUrl, project);
-      await workspacesCache.upsert(apiUrl, desk);
-      if (!attaches) {
-        return values.json ? JSON.stringify(desk, null, 2) : formatDesk(desk);
-      }
-      await attachWorkspace({workspace: desk, useSsh: values.ssh ?? false}, terminal);
-      return '';
     }
     case 'ls': {
       allowOptions(values, 'all', 'json', 'live', 'tsv');
@@ -818,7 +749,6 @@ function parseCliArgs(args: string[]) {
         'link': {type: 'string', multiple: true},
         'live': {type: 'boolean'},
         'name': {type: 'string'},
-        'no-attach': {type: 'boolean'},
         'no-browser': {type: 'boolean'},
         'project': {type: 'string'},
         'prompt': {type: 'string'},

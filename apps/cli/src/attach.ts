@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {type Workspace, WorkspaceRefSchema} from '@sofa/contract';
+import {WorkspaceRefSchema} from '@sofa/contract';
 import {fetchWorkspace} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {configEnvironment, loadApiUrl, loadAttachConfig} from './config.ts';
@@ -11,18 +11,14 @@ import type {Terminal} from './terminal.ts';
 import {unattachableReason} from './workspaces.ts';
 
 interface AttachOptions {
-  /**
-   * The workspace, or its name or ID. One that was just loaded is not fetched again. The user picks one
-   * when missing.
-   */
-  workspace?: string | Workspace;
+  /** The name or ID of the workspace. The user picks one when missing. */
+  workspace?: string;
   useSsh: boolean;
 }
 
 /**
  * Shows a workspace in a local tmux session of its own, which passes every key on to the workspace.
- * Goes back to that session if there is one, even offline, unless a loaded workspace cannot run any
- * more. Connects right here without tmux.
+ * Goes back to that session if there is one, even offline. Connects right here without tmux.
  *
  * @throws {CliError} If there is no such workspace, or it cannot run any more.
  */
@@ -30,16 +26,10 @@ export async function attachWorkspace(
   {workspace: given, useSsh}: AttachOptions,
   terminal: Terminal,
 ): Promise<void> {
-  const target = given ?? (await pickAnyWorkspace(await loadApiUrl(), terminal));
-  if (target === null) {
+  const nameOrId = given ?? (await pickAnyWorkspace(await loadApiUrl(), terminal));
+  if (nameOrId === null) {
     return;
   }
-  const loaded = typeof target === 'string' ? null : target;
-  if (loaded) {
-    // It may have left a local session when it failed
-    checkAttachable(loaded);
-  }
-  const nameOrId = typeof target === 'string' ? target : target.name;
   if (!WorkspaceRefSchema.safeParse(nameOrId).success) {
     throw new CliError(`Invalid workspace name: ${nameOrId}`);
   }
@@ -50,8 +40,11 @@ export async function attachWorkspace(
 
   // Fails here, as the new session would close before the user could read why
   const {apiUrl, ssh} = await loadAttachConfig();
-  const workspace = loaded ?? (await fetchWorkspace(apiUrl, nameOrId));
-  checkAttachable(workspace);
+  const workspace = await fetchWorkspace(apiUrl, nameOrId);
+  const problem = unattachableReason(workspace);
+  if (problem !== null) {
+    throw new CliError(problem);
+  }
   const {name} = workspace;
 
   if (!hasTmux) {
@@ -66,14 +59,6 @@ export async function attachWorkspace(
   const connect = buildSelfSpawnArgs(['_connect', ...(useSsh ? ['--ssh'] : []), name]);
   await createSession(session, [process.execPath, ...connect]);
   await attachSession(session);
-}
-
-/** Throws a `CliError` that says why nobody can attach to a workspace, if so. */
-function checkAttachable(workspace: Workspace): void {
-  const problem = unattachableReason(workspace);
-  if (problem !== null) {
-    throw new CliError(problem);
-  }
 }
 
 /** Returns the name of the local session of a workspace. One for each transport can exist. */

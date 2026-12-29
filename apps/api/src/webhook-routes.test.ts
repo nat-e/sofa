@@ -7,7 +7,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -142,10 +142,11 @@ describe('parseWebhookSecret', () => {
 describe('a webhook with a valid signature', () => {
   it('goes to the workspace that it is about, once', async () => {
     await createProject(database, projectConfig({name: 'life'}));
-    const workspace = await createWorkspace(database, {
-      project: 'life',
-      links: [{source: 'github', externalId: 'nat-e/app#1'}],
-    });
+    const workspace = await createWorkspace(
+      database,
+      {project: 'life', links: [{source: 'github', externalId: 'nat-e/app#1'}]},
+      await adaId(database),
+    );
     const body = JSON.stringify(COMMENT_EVENT);
 
     const delivered: IngestEventResponse = {

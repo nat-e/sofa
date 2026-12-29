@@ -1,11 +1,9 @@
 import {stripVTControlCharacters} from 'node:util';
 import {
-  isAutonomousKind,
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
   type RealAndroidState,
   type ToolDefinition,
-  type WorkspaceKind,
 } from '@sofa/contract';
 import type {z} from 'zod';
 import type {BuildManager, BuildStatus} from './build-manager.ts';
@@ -68,9 +66,9 @@ export function registerPhoneTools(
     );
   }
 
-  register(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, kind, signal}) => {
+  register(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, signal}) => {
     const result = await requirePhones().borrow({workspaceId, ...wish}, signal);
-    return {text: formatBorrowed(result, kind)};
+    return {text: formatBorrowed(result)};
   });
 
   register(PHONE_TOOLS.phoneReturn, async (choice, {workspaceId}) => {
@@ -124,12 +122,12 @@ export function registerPhoneTools(
 
   register(PHONE_TOOLS.appBuild, async (wish, caller) => {
     const status = await builds.request(caller, wish);
-    return {text: formatBuild(status, caller.kind), logFields: {buildId: status.build.id}};
+    return {text: formatBuild(status), logFields: {buildId: status.build.id}};
   });
 
   register(PHONE_TOOLS.appBuildStatus, async ({build}, caller) => {
     const status = await builds.waitForChange(caller, build, caller.signal);
-    const lines = [formatBuild(status, caller.kind), formatLog(status.build.logTail)];
+    const lines = [formatBuild(status), formatLog(status.build.logTail)];
     return {text: lines.join('\n\n'), logFields: {buildId: build}};
   });
 }
@@ -164,8 +162,8 @@ function explainWait({isStarting, isMacAway, realAndroidState}: PlaceInLine): st
     : 'Other workspaces have the phones.';
 }
 
-/** Returns the answer to a workspace of this kind that asked for a phone. */
-function formatBorrowed(result: BorrowResult, kind: WorkspaceKind): string {
+/** Returns the answer to a workspace that asked for a phone. */
+function formatBorrowed(result: BorrowResult): string {
   if (result.state === 'ready') {
     const {description, ports, portProblem} = result;
     const list = ports.join(', ');
@@ -186,14 +184,12 @@ function formatBorrowed(result: BorrowResult, kind: WorkspaceKind): string {
   const {position} = result;
   return [
     `${explainWait(result)} You are number ${position} in line, and keep that place.`,
-    isAutonomousKind(kind)
-      ? 'Ask again to go on waiting.'
-      : 'You get a message once the phone is ready, so you can do something else or end your turn.',
+    'You get a message once the phone is ready, so you can do something else or end your turn.',
   ].join('\n');
 }
 
-/** Returns the answer to a workspace of this kind that asked for a build. */
-function formatBuild({build, position, isMacAway}: BuildStatus, kind: WorkspaceKind): string {
+/** Returns the answer to a workspace that asked for a build. */
+function formatBuild({build, position, isMacAway}: BuildStatus): string {
   const {id, platform, state, error} = build;
   const name = `Build ${id} for ${platform}`;
   if (!isOpenBuild(build)) {
@@ -206,9 +202,7 @@ function formatBuild({build, position, isMacAway}: BuildStatus, kind: WorkspaceK
       ? `${name} is running on the Mac.`
       : `${name} is number ${position} in line${state === 'uploading' ? ', and its files are on the way' : ''}.`,
     ...(isMacAway ? ['No Mac is connected to build it. It keeps its place in line.'] : []),
-    isAutonomousKind(kind)
-      ? 'Ask app_build_status to go on waiting.'
-      : 'You get a message once it ends, so you can do something else or end your turn.',
+    'You get a message once it ends, so you can do something else or end your turn.',
   ].join('\n');
 }
 

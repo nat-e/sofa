@@ -1,9 +1,9 @@
-import type {PhonePlatform, RealAndroidState, WorkspaceKind, WorkspaceState} from '@sofa/contract';
+import type {PhonePlatform, RealAndroidState, WorkspaceState} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakePhoneDriver} from '../test/fake-phones.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {PhoneError, PhoneStartError, PhoneUnavailableError} from './phone-driver.ts';
@@ -76,10 +76,9 @@ async function restartPhones(timings: Partial<PhoneTimings> = {}): Promise<void>
 }
 
 /** Creates a workspace that runs, and returns its ID. */
-async function add(name: string, kind: WorkspaceKind = 'task'): Promise<string> {
-  const workspace = await createWorkspace(database, {project: 'life', name, prompt: 'Test'});
+async function add(name: string): Promise<string> {
+  const workspace = await createWorkspace(database, {project: 'life', name}, await adaId(database));
   const id = workspace?.id ?? '';
-  await sql.query('UPDATE "Workspace" SET kind = $2 WHERE id = $1', [id, kind]);
   await setState(id, 'running');
   return id;
 }
@@ -338,19 +337,6 @@ describe('the line', () => {
     expect(await borrowed).toMatchObject({state: 'ready'});
     expect((await findWorkspace(database, id))?.state).toBe('queued');
     expect(await messagesOf(id)).toHaveLength(1);
-  });
-
-  it('gives a job no message, but its phone when it asks again', async () => {
-    const start = holdStarts();
-    const id = await add('a', 'job');
-    await borrow(id);
-    start();
-    await vi.waitFor(async () => {
-      expect(await loansOf(id)).toMatchObject([{state: 'held'}]);
-    });
-
-    expect(await borrow(id)).toMatchObject({state: 'ready'});
-    expect(await messagesOf(id)).toEqual([]);
   });
 
   it('gives the ports that the last call has asked for', async () => {

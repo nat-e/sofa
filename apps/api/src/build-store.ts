@@ -7,15 +7,11 @@ import type {
   MacBuild,
   MacCpu,
   PhonePlatform,
+  WorkspaceState,
 } from '@sofa/contract';
 import {type Database, type Transaction, UNIQUE_VIOLATION} from './database.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {
-  lockProjectTx,
-  lockWorkspaceTx,
-  type MessageDelivery,
-  sendEventMessageTx,
-} from './workspace-store.ts';
+import {isAsleep, lockWorkspaceTx, tryCreateMessageTx} from './workspace-store.ts';
 
 /** The states of builds that can still get an app. */
 const OPEN_STATES = ['uploading', 'queued', 'running'] as const;
@@ -156,7 +152,7 @@ async function requestBuildTx(
   {platform, real, command, output, repo: repoName, folder, label}: BuildWish,
 ): Promise<RequestedBuild> {
   // Before the workspace, as a new build locks it too
-  await lockProjectTx(tx, projectId);
+  await tx.orm.public.Project.where({id: projectId}).select('id').forKeyShare().first();
   const workspace = await lockWorkspaceTx(tx, workspaceId);
   if (workspace?.state !== 'running') {
     throw new WorkspaceRefusalError(
@@ -504,11 +500,16 @@ export function listBuildsWithSource(database: Database): Promise<string[]> {
 export function listKeptOnMac(database: Database, endedSince: Date): Promise<KeptOnMac> {
   return database.run(async client => {
     const {Build, Workspace} = client.orm.public;
+    const endedStates: WorkspaceState[] = ['failed', 'archived'];
     const builders = Workspace.where(({builds}) => builds.some()).select('id');
     const builds = Build.select('id');
     const kept = await Promise.all([
-      builders.where({endedAt: null}).all(),
-      builders.where(({endedAt}) => endedAt.gt(endedSince)).all(),
+      builders.where(({state}) => state.notIn(endedStates)).all(),
+      builders
+        .where(({state}) => state.in(endedStates))
+        // Nothing changes them later
+        .where(({updatedAt}) => updatedAt.gt(endedSince))
+        .all(),
       builds.where(({state}) => state.in(['running', 'succeeded'])).all(),
       builds
         .where({state: 'expired'})
@@ -572,10 +573,10 @@ export function listWaitersOfEndedBuilds(database: Database): Promise<BuildWaite
 }
 
 /**
- * Sends a workspace the message that a build has ended, once, which wakes it if it sleeps. Returns it for
- * `WorkspaceManager.finishDelivery`, or null if there is none to send now: the workspace knows or can get
- * no message. A workspace whose own build was cancelled as it stopped only gets it once it runs again, or
- * it could never sleep.
+ * Stores the message to a workspace that a build has ended, once, which wakes it if it sleeps. The caller
+ * must request a schedule after the last one. Does nothing if the workspace knows, or can get no message.
+ * A workspace whose own build was cancelled as it stopped only gets it once it runs again, or it could
+ * never sleep.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -583,19 +584,21 @@ export function tellBuildWaiter(
   database: Database,
   {workspaceId, build}: BuildWaiter,
   text: string,
-): Promise<MessageDelivery | null> {
+): Promise<void> {
   return database.run(client =>
     client.transaction(async tx => {
       const workspace = await lockWorkspaceTx(tx, workspaceId);
-      const isStopped = workspace?.state === 'sleeping' || workspace?.state === 'asleep';
+      const isStopped = workspace !== null && isAsleep(workspace.state);
       if (isStopped && build.state === 'cancelled' && build.workspaceId === workspaceId) {
-        return null;
+        return;
       }
       const count = await tx.orm.public.BuildWaiter.where({
         buildId: build.id,
         workspaceId,
       }).deleteAndCount();
-      return workspace && count > 0 ? sendEventMessageTx(tx, workspace, text) : null;
+      if (workspace && count > 0) {
+        await tryCreateMessageTx(tx, workspace, text);
+      }
     }),
   );
 }

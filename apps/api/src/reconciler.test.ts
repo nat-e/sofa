@@ -7,7 +7,14 @@ import {
   FakeCluster,
   type TestManager,
 } from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {
+  adaId,
+  PREVIEW_TOKEN,
+  PROJECT,
+  projectConfig,
+  RUNTIME,
+  WORKSPACE,
+} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -63,14 +70,12 @@ function createReconciler(intervalMs = 30 * SECOND): Reconciler {
     database,
     cluster,
     onWorkspaceFailed,
-    onTriggerPaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked: () => undefined,
     onPrepareFailed: () => undefined,
     onSlotsFreed,
     intervalMs,
     idleSleepMs: 30 * MINUTE,
-    jobTimeoutMs: 120 * MINUTE,
   });
 }
 
@@ -84,6 +89,7 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
     token: `token-${id}`,
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
+    settings: {},
   };
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }
@@ -106,7 +112,7 @@ async function addWorkspace(
   state: WorkspaceState,
   podChanges: Partial<ClusterPod> | null = {},
 ): Promise<string> {
-  const workspace = await createWorkspace(database, {project: 'life', name});
+  const workspace = await createWorkspace(database, {project: 'life', name}, await adaId(database));
   const id = workspace?.id ?? '';
   const version = state === 'running' ? START_VERSION + 1 : START_VERSION;
   await sql.query(
@@ -400,57 +406,6 @@ describe('a workspace whose pod fails', () => {
   });
 });
 
-describe('a triage', () => {
-  async function addTriage(podChanges: Partial<ClusterPod>): Promise<string> {
-    const id = await addWorkspace('look', 'running', podChanges);
-    await sql.query(
-      `UPDATE "Workspace" SET kind = 'triage', "agentState" = 'idle', "lastActiveAt" = $1`,
-      [ago(60 * MINUTE)],
-    );
-    return id;
-  }
-
-  it.each<[string, Partial<ClusterPod>]>([
-    ['is stopped by Kubernetes at the limit', {phase: 'Failed', reason: 'DeadlineExceeded'}],
-    ['takes longer than the limit', {createdAt: ago(121 * MINUTE)}],
-  ])('fails when it %s', async (_name, podChanges) => {
-    const id = await addTriage(podChanges);
-    const {uid} = (await cluster.getPod(`ws-${id}`)) ?? {};
-
-    await reconciler.reconcileOnce();
-
-    expect(await findWorkspace(database, id)).toMatchObject({
-      state: 'failed',
-      failureReason: 'Triage timed out after 2 hours',
-    });
-    expect(cluster.deletions).toEqual([{method: 'deletePod', name: `ws-${id}`, uid}]);
-  });
-
-  it('that failed is archived after 7 days, and its volume deleted', async () => {
-    const id = await addWorkspace('look', 'failed', null);
-    const setEndedAt = (endedAt: Date) =>
-      sql.query(`UPDATE "Workspace" SET kind = 'triage', "endedAt" = $1`, [endedAt]);
-    await setEndedAt(ago(7 * DAY - MINUTE));
-    await reconciler.reconcileOnce();
-    expect(await stateOf(id)).toBe('failed');
-    expect(cluster.pvcs.has(`ws-${id}`)).toBe(true);
-
-    await setEndedAt(ago(7 * DAY));
-    await reconciler.reconcileOnce();
-
-    expect(await stateOf(id)).toBe('archived');
-    expect(cluster.pvcs.has(`ws-${id}`)).toBe(false);
-  });
-
-  it('never falls asleep, although it seems idle', async () => {
-    const id = await addTriage({createdAt: ago(119 * MINUTE)});
-
-    await reconciler.reconcileOnce();
-
-    expect(await stateOf(id)).toBe('running');
-  });
-});
-
 describe('a workspace without a pod', () => {
   it.each<[WorkspaceState, number, string | null]>([
     ['running', 4 * SECOND, null],
@@ -657,7 +612,6 @@ describe('orphans', () => {
     ['asleep', false, true],
     ['failed', false, true],
     ['archived', false, false],
-    ['proposed', false, false],
     ['starting', true, true],
     ['running', true, true],
   ])('of a workspace that is %s: keeps its pod %s, its volume %s', async (...expected) => {
@@ -744,30 +698,6 @@ it.each(['listPods', 'listPvcs'] as const)('changes nothing when %s fails', asyn
   cluster.before = () => undefined;
   await reconciler.reconcileOnce();
   expect(await stateOf(lost)).toBe('failed');
-});
-
-it('deletes the cooldowns that have ended, with a look once an hour', async () => {
-  const addCooldown = (externalId: string, expiresAt: Date) =>
-    sql.query(
-      `INSERT INTO "EventCooldown"
-         (id, "projectId", source, "externalId", "expiresAt", "createdAt", "updatedAt")
-       SELECT gen_random_uuid(), id, 'sentry', $1, $2, now(), now() FROM "Project"
-       WHERE name = 'life'`,
-      [externalId, expiresAt],
-    );
-  const list = async () => {
-    const {rows} = await sql.query('SELECT "externalId" FROM "EventCooldown"');
-    return rows.map(({externalId}) => externalId);
-  };
-  await addCooldown('ended', ago(SECOND));
-  await addCooldown('active', ago(-MINUTE));
-
-  await reconciler.reconcileOnce();
-  expect(await list()).toEqual(['active']);
-
-  await addCooldown('ended', ago(SECOND));
-  await reconciler.reconcileOnce();
-  expect(await list()).toHaveLength(2);
 });
 
 describe('the received events', () => {
@@ -927,7 +857,7 @@ describe('with the jobs', () => {
   });
 
   async function create(name: string, project = 'life'): Promise<string> {
-    return (await manager.create({project, name}))?.id ?? '';
+    return (await manager.create({project, name}, await adaId(database)))?.id ?? '';
   }
 
   /** Waits until the pod of a workspace exists, and returns its token. */
@@ -940,7 +870,6 @@ describe('with the jobs', () => {
   async function report(token: string): Promise<number> {
     const response = await createInternalApp({
       database,
-      workspaces: manager,
       podCommands: new PodCommandCoordinator(),
       github: null,
     }).request('/internal/report', {

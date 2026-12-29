@@ -14,7 +14,6 @@ import {
 } from '../src/k8s.ts';
 import type {OnPrepareFailed} from '../src/prepare-store.ts';
 import {ScheduleManager} from '../src/schedule-manager.ts';
-import type {OnTriggerPaused} from '../src/trigger-failures.ts';
 import {WorkspaceManager} from '../src/workspace-manager.ts';
 import {
   type PodManifest,
@@ -24,7 +23,7 @@ import {
   START_VERSION_LABEL,
   WORKSPACE_ID_LABEL,
 } from '../src/workspace-manifests.ts';
-import type {OnWorkspaceFailed, OnWorkspaceWakeLimit} from '../src/workspace-store.ts';
+import type {OnWorkspaceFailed} from '../src/workspace-store.ts';
 import {RUNTIME, SELF} from './fixtures.ts';
 
 type Method = keyof WorkspaceCluster;
@@ -238,9 +237,7 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
-  onTriggerPaused?: OnTriggerPaused;
   onSleepActivity?: () => void;
-  onWorkspaceWakeLimit?: OnWorkspaceWakeLimit;
   onPrepareRevoked?: (runId: string) => void;
   onPrepareFailed?: OnPrepareFailed;
 }
@@ -255,12 +252,9 @@ export class TestManager extends WorkspaceManager {
     super(options);
     const {database, boss} = options;
     this.queues = boss;
-    this.schedules = new ScheduleManager({
-      database,
-      boss,
-      onWorkspaceQueued: () => this.requestSchedule(),
-    });
-    this.events = new EventRouter({database, workspaces: this, self: SELF});
+    const onWorkspaceQueued = () => this.requestSchedule();
+    this.schedules = new ScheduleManager({database, boss, onWorkspaceQueued});
+    this.events = new EventRouter({database, onWorkspaceQueued, self: SELF});
   }
 
   override async start(): Promise<void> {
@@ -281,9 +275,7 @@ export function createTestManager(
   {
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
-    onTriggerPaused = () => undefined,
     onSleepActivity,
-    onWorkspaceWakeLimit = () => undefined,
     onPrepareRevoked,
     onPrepareFailed = () => undefined,
   }: ManagerListeners = {},
@@ -295,9 +287,7 @@ export function createTestManager(
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
-    onTriggerPaused,
     onSleepActivity,
-    onWorkspaceWakeLimit,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
     onPrepareRevoked,
     onPrepareFailed,

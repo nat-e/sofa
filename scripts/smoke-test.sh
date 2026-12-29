@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the API's image like klabs does, with a read-only filesystem and an unprivileged user: migrates
-# the database of compose.yaml, starts the API, and checks it with the compiled CLI.
+# the database of compose.yaml, starts the API, and checks it with the compiled CLI, through a proxy that
+# says who the user is, like Tailscale Serve.
 # Usage: scripts/smoke-test.sh <image>
 set -euo pipefail
 
@@ -15,15 +16,32 @@ options=(
   --env SOFA_WEBHOOK_HOST=sofa.preview.example --env SOFA_METORIAL_WEBHOOK_SECRET="$webhook_secret"
   --env SOFA_TOKEN_ENCRYPTION_KEY="$(printf 'ab%.0s' {1..32})"
 )
-export SOFA_API_URL=http://localhost:8081
+api_url=http://localhost:8081
+export SOFA_API_URL=http://localhost:8083
 XDG_CACHE_HOME=$(mktemp -d)
 export XDG_CACHE_HOME
 trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
 
+node --eval '
+  const {createServer, request} = require("node:http");
+  const user = {"tailscale-user-login": "ada@example.com", "tailscale-user-name": "Ada"};
+  createServer((incoming, outgoing) => {
+    const {method, url, headers} = incoming;
+    const options = {method, headers: {...headers, ...user}};
+    const forwarded = request(process.argv[1] + url, options, response => {
+      outgoing.writeHead(response.statusCode, response.headers);
+      response.pipe(outgoing);
+    });
+    forwarded.on("error", () => outgoing.destroy());
+    incoming.pipe(forwarded);
+  }).listen(8083, "localhost");' "$api_url" &
+proxy=$!
+trap 'kill "$proxy"; rm -rf "$XDG_CACHE_HOME"' EXIT
+
 docker run --rm "${options[@]}" "$image" prisma db migrate --no-advance-ref
 
 docker run --detach --name "$container" "${options[@]}" "$image" >/dev/null
-trap 'docker logs "$container"; docker rm --force "$container" >/dev/null; rm -rf "$XDG_CACHE_HOME"' EXIT
+trap 'docker logs "$container"; docker rm --force "$container" >/dev/null; kill "$proxy"; rm -rf "$XDG_CACHE_HOME"' EXIT
 curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors "$SOFA_API_URL/readyz"
 echo
 
@@ -67,43 +85,45 @@ fi
 # Without a cluster, the workspace cannot start, but is stored and removed
 "$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
 "$sofa" ls | grep "^$project-hi "
-"$sofa" ls --tsv | grep --quiet "^$project-hi	$project	task	"
+[[ $("$sofa" ls --live --tsv | cut -f 1-2,6) == "$project-hi	$project	sofa/$project-hi" ]]
 
-# The desk, which is created once
-"$sofa" desk "$project" --no-attach | grep --quiet "^Branch:   main (app)$"
-desk=$("$sofa" desk "$project" --no-attach | awk '/^Desk /{print $2}')
-[[ $desk == "$project-desk" ]]
-"$sofa" ls --live --tsv | grep --quiet "^$desk	$project	desk	"
-[[ $("$sofa" urls "$desk") == "Workspace $desk has no previews." ]]
-"$sofa" rm "$desk"
+# Without the headers of Tailscale, nobody can own a workspace, a schedule or an event rule
+as_nobody() {
+  if output=$(SOFA_API_URL=$api_url "$sofa" "$@" 2>&1) ||
+    [[ $output != *"Tailscale did not say who you are"* ]]; then
+    echo "Nobody must not own anything: $output" >&2
+    exit 1
+  fi
+}
+as_nobody new "$project"
+as_nobody schedules new "$project" nightly --cron "0 3 * * *" --prompt "Look"
+as_nobody rules new "$project" --source custom --event a --prompt "Look"
+SOFA_API_URL=$api_url "$sofa" ls --live | grep --quiet "^$project-hi "
 
-# A schedule, and a job of it
+# A schedule, and a workspace that it starts
 "$sofa" schedules new "$project" morning --cron "0 9 * * 1-5" --tz Europe/Paris --prompt "Look"
 "$sofa" schedules pause "$project/morning"
-"$sofa" schedules --project "$project" | grep "^$project  morning  0 9 \* \* 1-5  Europe/Paris  0  *yes "
-job=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{print $3}')
-[[ $job =~ ^morning-[0-9a-f]{8}$ ]]
-"$sofa" ls --live --tsv | grep --quiet "^$job	$project	job	"
-"$sofa" rm "$job"
+"$sofa" schedules --project "$project" | grep "^$project  morning  0 9 \* \* 1-5  Europe/Paris  yes "
+started=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{print $3}')
+[[ $started =~ ^morning-[0-9a-f]{8}$ ]]
+"$sofa" ls --live --tsv | grep --quiet "^$started	$project	"
+"$sofa" rm "$started"
 "$sofa" schedules resume "$project/morning"
 "$sofa" schedules rm "$project/morning"
 [[ $("$sofa" schedules --project "$project") == "No schedules." ]]
 
-# An event rule, and the events of a script
+# An event rule, and the events of a script, which needs no user
 rule=$("$sofa" rules new "$project" --source custom --event backup.failed --label nas --prompt "Look" |
   awk '/^Created rule /{print $3}')
-"$sofa" rules --project "$project" | grep "^$rule  $project  custom  backup.failed  nas  *0  *no$"
+"$sofa" rules --project "$project" | grep "^$rule  $project  custom  backup.failed  nas  *no$"
 event=("$sofa" event custom backup.failed --title "The backup failed" --project "$project")
-triage=$("${event[@]}" --label NAS --id "$project" --link "$project" | awk '/^Queued triage /{print $3}')
-[[ $triage =~ ^triage-nas-[0-9a-f]{8}$ ]]
+started=$(SOFA_API_URL=$api_url "${event[@]}" --label NAS --id "$project" --link "$project" |
+  awk '/^Started workspace /{print $3}')
+[[ $started =~ ^nas-[0-9a-f]{8}$ ]]
 [[ $("${event[@]}" --label NAS --id "$project") == "Ignored (deduped)" ]]
-"$sofa" ls --live --tsv | grep --quiet "^$triage	$project	triage	"
-"$sofa" rm "$triage"
-[[ $("$sofa" proposals --project "$project") == "No proposals." ]]
-if "$sofa" approve "$project-hi" || "$sofa" dismiss "$project-hi"; then
-  echo "Only a proposed workspace can be approved or dismissed" >&2
-  exit 1
-fi
+[[ $("${event[@]}" --label NAS --link "$project") == "Messaged workspace $started" ]]
+"$sofa" ls --live --tsv | grep --quiet "^$started	$project	"
+"$sofa" rm "$started"
 "$sofa" rules pause "$rule"
 [[ $("${event[@]}" --label NAS) == "No open workspace or rule matches" ]]
 "$sofa" rules rm "$rule"

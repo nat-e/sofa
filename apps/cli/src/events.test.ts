@@ -87,14 +87,12 @@ describe('sofa event', () => {
   it.each<[Partial<IngestEventResponse>, string]>([
     [{outcome: 'woke_workspace', workspaceId: WORKSPACE.id}, 'Woke workspace taxes'],
     [{outcome: 'messaged_workspace', workspaceId: WORKSPACE.id}, 'Messaged workspace taxes'],
-    [
-      {outcome: 'messaged_workspace', workspaceId: WORKSPACE.id, reason: 'wake_limit'},
-      'Messaged workspace taxes (wake limit reached)',
-    ],
     // Whose name the API does not tell
     [{outcome: 'woke_workspace', workspaceId: 'missing'}, 'Woke workspace missing'],
-    [{outcome: 'queued_triage', workspaceId: WORKSPACE.id, ruleId: '1'}, 'Queued triage taxes'],
-    [{outcome: 'matched_rule', ruleId: '1'}, 'Matched rule 1'],
+    [
+      {outcome: 'started_workspace', workspaceId: WORKSPACE.id, ruleId: '1'},
+      'Started workspace taxes',
+    ],
     [{outcome: 'no_match'}, 'No open workspace or rule matches'],
     [{outcome: 'deduped'}, 'Ignored (deduped)'],
     [{outcome: 'ignored', reason: 'project_paused'}, 'Ignored (project_paused)'],

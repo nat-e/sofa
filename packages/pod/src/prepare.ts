@@ -1,10 +1,9 @@
 import {existsSync} from 'node:fs';
-import {mkdir, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {type PrepareConfig, PrepareConfigSchema} from '@sofa/contract';
 import {createControlPlaneClient} from './agent.ts';
 import {serveGitCredentials} from './credential-server.ts';
-import {STARTED_MARKER} from './markers.ts';
 import {removeTree} from './remove-tree.ts';
 import {checkOutLatest} from './repos.ts';
 import {requiredVariable} from './required-variable.ts';
@@ -84,9 +83,6 @@ async function prepareCopy(
   runner.stopped.throwIfAborted();
   // Each workspace has those of its own user
   await forgetDevTools(home);
-
-  // A workspace that finds it would not give its prompt to Pi
-  await rm(join(volume, STARTED_MARKER), {force: true});
 }
 
 /**

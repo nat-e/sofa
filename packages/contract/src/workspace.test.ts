@@ -1,20 +1,14 @@
 import {describe, expect, it} from 'vitest';
-import {
-  MAX_JOB_FAILURE_REASON_LENGTH,
-  MAX_LAST_OUTPUT_LENGTH,
-  MAX_WAITING_FOR_LENGTH,
-} from './limits.ts';
+import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {
   AgentStateSchema,
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
-  isAutonomousKind,
   SshEd25519PublicKeySchema,
   type Workspace,
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
-  WorkspaceKindSchema,
   WorkspaceListResponseSchema,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
@@ -95,7 +89,7 @@ describe('CreateWorkspaceRequestSchema', () => {
     {project: 'life', prompt: ' \n'},
     {project: 'life', prompt: 'a\0b'},
     {project: 'life', prompt: 'a'.repeat(32_769)},
-    {project: 'life', kind: 'desk'},
+    {project: 'life', other: 'a'},
     {project: 'life', links: [{source: 'github', externalId: 'INF-75'}]},
     {
       project: 'life',
@@ -112,20 +106,12 @@ describe('WorkspaceSchema', () => {
     name: 'taxes',
     project: 'life',
     user: {login: 'ada@example.com', name: 'Ada Lovelace'},
-    kind: 'task',
     state: 'running',
     agentState: 'waiting',
     waitingFor: 'Which year?',
-    prompt: null,
-    proposalSummary: null,
     failureReason: null,
     branches: [{repo: 'notes', branch: 'sofa/taxes'}],
-    scheduleId: null,
-    eventRuleId: null,
     links: [],
-    endedAt: null,
-    autoWakesInARow: 0,
-    autoWakeLimitedAt: null,
     lastActiveAt: '2026-12-25T10:00:00.000Z',
     createdAt: '2026-12-25T10:00:00.000Z',
     updatedAt: '2026-12-25T10:00:00.000Z',
@@ -141,35 +127,19 @@ describe('WorkspaceSchema', () => {
     expect(WorkspaceSchema.parse({...workspace, previewToken: 'secret'})).toEqual(workspace);
   });
 
-  // An older API, or the cache of an older CLI, does not have these
-  const {
-    proposalSummary: _proposalSummary,
-    scheduleId: _scheduleId,
-    eventRuleId: _eventRuleId,
-    links: _links,
-    endedAt: _endedAt,
-    autoWakesInARow: _autoWakesInARow,
-    autoWakeLimitedAt: _autoWakeLimitedAt,
-    ...required
-  } = workspace;
+  const {links: _links, ...required} = workspace;
 
   it.each(Object.keys(required))('requires %s', field => {
     expect(WorkspaceSchema.safeParse({...workspace, [field]: undefined}).success).toBe(false);
   });
 
-  it('has no proposal, no schedule, no end and no wakes by default', () => {
+  it('has no links by default', () => {
     expect(WorkspaceSchema.parse(required)).toEqual(workspace);
   });
 
   it.each(WorkspaceStateSchema.options)('can be %s', state => {
     expect(WorkspaceSchema.parse({...workspace, state}).state).toBe(state);
   });
-});
-
-it('knows the kinds that work without the user', () => {
-  const kinds = WorkspaceKindSchema.options.filter(kind => isAutonomousKind(kind));
-
-  expect(kinds).toEqual(['triage', 'job']);
 });
 
 describe('WorkspaceReportSchema', () => {
@@ -183,10 +153,8 @@ describe('WorkspaceReportSchema', () => {
       agentState: 'waiting',
       waitingFor: 'Deploy?',
       activity: false,
-      userActivity: true,
       lastOutput: 'Done.\nIt works.',
       sshHostPublicKey: PUBLIC_KEY,
-      jobResult: {status: 'succeeded'},
     };
 
     expect(WorkspaceReportSchema.parse(report)).toEqual(report);
@@ -212,14 +180,6 @@ describe('WorkspaceReportSchema', () => {
     })),
     {agentState: 'idle', sshHostPublicKey: null},
     {agentState: 'idle', sshHostPublicKey: `${PUBLIC_KEY} root@pod`},
-    {agentState: 'done', jobResult: {status: 'stopped'}},
-    {agentState: 'error', jobResult: {status: 'failed'}},
-    {agentState: 'error', jobResult: {status: 'failed', reason: ' \n'}},
-    {agentState: 'error', jobResult: {status: 'failed', reason: 'a\0'}},
-    {
-      agentState: 'error',
-      jobResult: {status: 'failed', reason: 'a'.repeat(MAX_JOB_FAILURE_REASON_LENGTH + 1)},
-    },
   ])('rejects %j', report => {
     expect(WorkspaceReportSchema.safeParse(report).success).toBe(false);
   });

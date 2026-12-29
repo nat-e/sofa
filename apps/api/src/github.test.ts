@@ -30,12 +30,12 @@ const ENV = {
   SOFA_GITHUB_CLIENT_SECRET: 'client-secret',
 };
 
-const WORKSPACE: GitHubCaller = {
+const WORKSPACE = {
   id: 'w1',
-  kind: 'task',
-  userId: null,
+  kind: 'workspace',
+  userId: 'u1',
   repos: [{url: 'https://github.com/nat-e/Watch_Club.git', access: 'write'}],
-};
+} satisfies GitHubCaller;
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -71,7 +71,7 @@ function tokenResponse(token: string): Response {
 }
 
 /** Returns the token for a path, or for all the repos without one. */
-async function getToken(path?: string, workspace = WORKSPACE): Promise<string> {
+async function getToken(path?: string, workspace: GitHubCaller = WORKSPACE): Promise<string> {
   return (await app.getCredential(workspace, {host: 'github.com', path})).password;
 }
 
@@ -96,11 +96,9 @@ function scope(repositories: string[], permission: 'read' | 'write') {
   };
 }
 
-function withRepos(repos: RepoSpec[], kind: GitHubCaller['kind'] = 'task'): GitHubCaller {
+function withRepos(repos: RepoSpec[]): GitHubCaller {
   return {
-    id: 'w1',
-    kind,
-    userId: null,
+    ...WORKSPACE,
     repos: repos.map(([name, access]) => ({url: `https://github.com/nat-e/${name}`, access})),
   };
 }
@@ -269,43 +267,35 @@ describe('the request to GitHub', () => {
 });
 
 describe('the scope of a token', () => {
-  it.each([
-    ['task', 'write', 'write'],
-    ['task', 'read', 'read'],
-    ['desk', 'write', 'write'],
-    ['desk', 'read', 'read'],
-    ['job', 'write', 'write'],
-    ['job', 'read', 'read'],
-    ['triage', 'read', 'read'],
-    ['triage', 'write', 'read'],
-  ] as const)('lets a %s with the access %s %s', async (kind, access, permission) => {
-    const workspace = withRepos([['app', access]], kind);
-
-    await getToken('nat-e/app', workspace);
-    expect(requestedScope()).toEqual(scope(['app'], permission));
-
-    app = createApp();
-    await getToken(undefined, workspace);
-    expect(requestedScope()).toEqual(scope(['app'], permission));
-  });
-
   it.each(['read', 'write'] as const)(
-    'only lets a prepare read files with the access %s',
+    'lets a workspace with the access %s do that',
     async access => {
-      const prepare = withRepos([['app', access]], 'prepare');
-      const readFiles = {
-        repositories: ['app'],
-        permissions: {contents: 'read', metadata: 'read'},
-      };
+      const workspace = withRepos([['app', access]]);
 
-      await getToken('nat-e/app', prepare);
-      expect(requestedScope()).toEqual(readFiles);
+      await getToken('nat-e/app', workspace);
+      expect(requestedScope()).toEqual(scope(['app'], access));
 
       app = createApp();
-      await getToken(undefined, prepare);
-      expect(requestedScope()).toEqual(readFiles);
+      await getToken(undefined, workspace);
+      expect(requestedScope()).toEqual(scope(['app'], access));
     },
   );
+
+  it('only lets a prepare read files', async () => {
+    const {repos} = withRepos([['app', 'write']]);
+    const prepare: GitHubCaller = {kind: 'prepare', id: 'r1', repos};
+    const readFiles = {
+      repositories: ['app'],
+      permissions: {contents: 'read', metadata: 'read'},
+    };
+
+    await getToken('nat-e/app', prepare);
+    expect(requestedScope()).toEqual(readFiles);
+
+    app = createApp();
+    await getToken(undefined, prepare);
+    expect(requestedScope()).toEqual(readFiles);
+  });
 
   it('only has the writable repos when no path is given', async () => {
     const repos: RepoSpec[] = [
@@ -316,9 +306,6 @@ describe('the scope of a token', () => {
 
     await getToken(undefined, withRepos(repos));
     expect(requestedScope()).toEqual(scope(['app', 'site'], 'write'));
-
-    await getToken(undefined, withRepos(repos, 'triage'));
-    expect(requestedScope()).toEqual(scope(['app', 'docs', 'site'], 'read'));
   });
 
   it.each([
@@ -490,9 +477,11 @@ describe('the cache', () => {
   });
 
   it('tells a workspace and a prepare with the same ID apart', async () => {
-    const prepare = withRepos([['Watch_Club', 'read']], 'prepare');
+    const {id, repos} = WORKSPACE;
+    const prepare: GitHubCaller = {kind: 'prepare', id, repos};
     await getToken();
     await getToken(undefined, prepare);
+    expect(requestedScope()).toMatchObject({permissions: {contents: 'read'}});
 
     app.clearPrepareCredentials('w1');
 
@@ -507,6 +496,9 @@ describe('the cache', () => {
     const answer = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(answer.promise);
     const late = getToken();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
 
     app.clearCredentials('w1');
     const next = getToken();

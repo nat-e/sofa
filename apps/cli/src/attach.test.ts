@@ -143,7 +143,6 @@ describe('sofa attach', () => {
   it.each([
     [{state: 'archived'}, 'Workspace taxes was removed'],
     [{state: 'failed', failureReason: 'No such image'}, 'Workspace taxes failed: No such image'],
-    [{state: 'proposed'}, 'Workspace taxes has not been approved yet'],
   ])('refuses a workspace that is %j', async (fields, message) => {
     api.answer = () => [200, {...WORKSPACE, ...fields}];
 

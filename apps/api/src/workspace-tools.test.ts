@@ -1,10 +1,10 @@
-import {WORKSPACE_TOOLS, type WorkspaceKind, type WorkspaceState} from '@sofa/contract';
+import {WORKSPACE_TOOLS, type WorkspaceState} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakeMetorial} from '../test/fake-metorial.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -13,8 +13,13 @@ import {PodCommandCoordinator} from './pod-commands.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {listSchedules} from './schedule-store.ts';
-import {TriageManager} from './triage-manager.ts';
-import {createWorkspace, findWorkspace, issueToken, listWorkspaces} from './workspace-store.ts';
+import {
+  createWorkspace,
+  findWorkspace,
+  issueToken,
+  listPendingMessages,
+  listWorkspaces,
+} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
 
 /** The start of the names that Metorial gives to the tools of the provider. */
@@ -27,7 +32,7 @@ let metorial: FakeMetorial;
 let manager: TestManager;
 let outpost: Outpost;
 let app: Hono;
-let deskId: string;
+let callerId: string;
 let token: string;
 let logs: string[];
 
@@ -45,7 +50,7 @@ beforeEach(async () => {
   manager = createTestManager(database, new FakeCluster());
   await startApi();
 
-  const deskToolsUrl = `${metorial.origin}/connect/magic/desk`;
+  const toolsUrl = `${metorial.origin}/connect/magic/watch-club`;
   await createProject(
     database,
     projectConfig({
@@ -55,12 +60,10 @@ beforeEach(async () => {
   );
   await createProject(database, projectConfig({name: 'life'}));
   // The config only takes https
-  await sql.query('UPDATE "Project" SET "deskToolsUrl" = $1', [deskToolsUrl]);
-  const desk = await manager.openDesk('watch_club', null);
-  deskId = desk?.workspace.id ?? '';
-  await setState('watch-club-desk', 'starting');
-  token = (await issueToken(database, {id: deskId, version: 1})) ?? '';
-  await setState('watch-club-desk', 'running');
+  await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [toolsUrl]);
+  callerId = await add('caller', {state: 'starting'});
+  token = (await issueToken(database, {id: callerId, version: 1})) ?? '';
+  await setState('caller', 'running');
 });
 
 afterEach(async () => {
@@ -75,16 +78,10 @@ afterEach(async () => {
 /** Starts the Outpost and the internal listener, as when the API starts. */
 async function startApi(): Promise<void> {
   const registry = new PrivateToolRegistry();
-  const triages = new TriageManager({
-    database,
-    onWorkspaceQueued: () => Promise.resolve(),
-    onWorkspaceProposed: () => undefined,
-  });
   registerWorkspaceTools(registry, {
     database,
     workspaces: manager,
     schedules: manager.schedules,
-    triages,
   });
   const created = createOutpost(metorial.env, registry);
   if (!created) {
@@ -93,7 +90,6 @@ async function startApi(): Promise<void> {
   outpost = created;
   app = createInternalApp({
     database,
-    workspaces: manager,
     podCommands: new PodCommandCoordinator(),
     github: null,
     outpost,
@@ -112,14 +108,13 @@ async function setState(name: string, state: WorkspaceState): Promise<void> {
 /** Creates a workspace in this state, and returns its ID. */
 async function add(
   name: string,
-  {
-    project = 'watch_club',
-    kind = 'task',
-    state = 'asleep',
-  }: {project?: string; kind?: WorkspaceKind; state?: WorkspaceState} = {},
+  {project = 'watch_club', state = 'asleep'}: {project?: string; state?: WorkspaceState} = {},
 ): Promise<string> {
-  const workspace = await createWorkspace(database, {project, name, prompt: `Do ${name}`});
-  await sql.query('UPDATE "Workspace" SET kind = $2 WHERE name = $1', [name, kind]);
+  const workspace = await createWorkspace(
+    database,
+    {project, name, prompt: `Do ${name}`},
+    await adaId(database),
+  );
   await setState(name, state);
   return workspace?.id ?? '';
 }
@@ -128,7 +123,7 @@ async function stateOf(name: string): Promise<WorkspaceState | undefined> {
   return (await findWorkspace(database, name))?.state;
 }
 
-/** Calls a tool as the desk of Watch Club, and returns the answer of the API. */
+/** Calls a tool as the workspace `caller` of Watch Club, and returns the answer of the API. */
 async function request(name: string, args: object = {}): Promise<Response> {
   const message = {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}};
   return app.request('/internal/mcp', {
@@ -138,7 +133,7 @@ async function request(name: string, args: object = {}): Promise<Response> {
   });
 }
 
-/** Calls a tool as the desk of Watch Club, and returns its text. That of a refusal starts with `!`. */
+/** Calls a tool as the workspace `caller` of Watch Club, and returns its text. That of a refusal starts with `!`. */
 async function call(name: string, args: object = {}): Promise<string> {
   const response = await request(`${PREFIX}${name}`, args);
   const {result} = await response.json();
@@ -171,7 +166,7 @@ describe('the Outpost', () => {
     await outpost.close();
     await startApi();
 
-    expect(await call('workspace_list')).toContain('watch-club-desk');
+    expect(await call('workspace_list')).toContain('caller');
     expect(metorial.requestsOf('tools/call')).toEqual([]);
   });
 
@@ -186,8 +181,8 @@ describe('the Outpost', () => {
     expect(await listWorkspaces(database, {includeArchived: true})).toHaveLength(1);
   });
 
-  it.each(['sleeping', 'archived'] as const)('refuses a desk that is %s', async state => {
-    await setState('watch-club-desk', state);
+  it.each(['sleeping', 'archived'] as const)('refuses a workspace that is %s', async state => {
+    await setState('caller', state);
 
     expect((await request(`${PREFIX}workspace_list`)).status).toBe(401);
   });
@@ -197,8 +192,7 @@ describe('the Outpost', () => {
     await sql.query(`UPDATE "Workspace" SET "lastOutput" = 'secret-output'`);
     await call('workspace_read', {workspace: 'fix'});
     expect(lastCall()).toMatchObject({
-      workspaceId: deskId,
-      kind: 'desk',
+      workspaceId: callerId,
       projectId: expect.any(String),
       tool: 'workspace_read',
       targetWorkspaceId: id,
@@ -232,16 +226,17 @@ describe('workspace_list', () => {
 
     const text = await call('workspace_list');
 
-    expect(text.match(/^\S+: \w+, .*$/gm)).toEqual([
-      'broken: task, failed',
-      'fix: task, running, its agent is waiting',
-      'watch-club-desk: desk, running, its agent is idle',
+    const names = ['broken', 'fix', 'caller', 'gone', 'taxes'].join('|');
+    expect(text.match(new RegExp(`^(${names}): .*$`, 'gm'))).toEqual([
+      'broken: failed',
+      'fix: running, its agent is waiting',
+      'caller: running, its agent is idle',
     ]);
     expect(text).toContain('newest first (3)');
     expect(text).toContain('Waits for an answer to: Deploy?');
     expect(text).toContain('Failed: Out of memory');
     expect(text).toContain('Branch: sofa/fix (app)');
-    expect(await call('workspace_list', {includeArchived: true})).toContain('gone: task, archived');
+    expect(await call('workspace_list', {includeArchived: true})).toContain('gone: archived');
   });
 
   it('says how many there are when it does not show them all', async () => {
@@ -252,12 +247,12 @@ describe('workspace_list', () => {
 
     expect(text).toContain('newest first (1 of 2)');
     expect(text).toContain('fix: ');
-    expect(text).not.toContain('watch-club-desk');
+    expect(text).not.toContain('caller');
   });
 });
 
 describe('workspace_read', () => {
-  it('shows the prompt, the last answer and the messages', async () => {
+  it('shows the last answer and the messages, with the prompt as the first one', async () => {
     const id = await add('fix');
     await sql.query(`UPDATE "Workspace" SET "lastOutput" = 'It works now' WHERE name = 'fix'`);
     await call('workspace_message', {workspace: 'fix', text: 'And test it'});
@@ -266,10 +261,11 @@ describe('workspace_read', () => {
 
     const text = await call('workspace_read', {workspace: id});
 
-    expect(text).toContain('# Opening prompt\n\nDo fix\n');
     expect(text).toContain('# Last answer of its agent\n\nIt works now\n');
     expect(text).toContain('(all, oldest first)');
-    expect(text).toMatch(/, delivered\]\nAnd test it\n\n\[.*, not delivered yet\]\nThen merge it$/);
+    expect(text).toMatch(
+      /, delivered\]\nDo fix\n\n\[.*, delivered\]\nAnd test it\n\n\[.*, not delivered yet\]\nThen merge it$/,
+    );
   });
 
   it('shows the 20 latest messages, oldest first', async () => {
@@ -286,20 +282,17 @@ describe('workspace_read', () => {
 
     const expected = Array.from({length: 20}, (_, index) => `message-${index + 6}`);
     expect(text.match(/message-\d+/g)).toEqual(expected);
-    expect(text).toContain('(latest 20 of 25, oldest first)');
+    expect(text).toContain('(latest 20 of 26, oldest first)');
   });
 
   it('cuts long texts, and says so', async () => {
     const id = await add('fix');
-    await sql.query('UPDATE "Workspace" SET prompt = $1, "lastOutput" = $2', [
-      '🙂'.repeat(1_000),
-      'a'.repeat(4_000),
-    ]);
+    await sql.query('UPDATE "Workspace" SET "lastOutput" = $1', ['a'.repeat(4_000)]);
     for (let index = 1; index <= 20; index++) {
       await sql.query(
         `INSERT INTO "Message" (id, "workspaceId", text, "createdAt")
          VALUES (gen_random_uuid(), $1, $2, now() + $3 * interval '1 second')`,
-        [id, `${index} ${'b'.repeat(2_000)}`, index],
+        [id, index === 19 ? '🙂'.repeat(1_000) : `${index} ${'b'.repeat(2_000)}`, index],
       );
     }
 
@@ -309,35 +302,25 @@ describe('workspace_read', () => {
     expect(text.isWellFormed()).toBe(true);
     expect(text).toContain('🙂… [cut, 2000 characters in all]');
     expect(text).toContain('a'.repeat(4_000));
-    expect(text).toMatch(/\(latest \d+ of 20, oldest first\)/);
+    expect(text).toMatch(/\(latest \d+ of 21, oldest first\)/);
     // The latest one comes last
     expect(text).toMatch(/\n20 b+… \[cut, 2003 characters in all\]$/);
-  });
-
-  it.each(['job', 'triage'] as const)('says that a %s has no last answer', async kind => {
-    await add('look', {kind, state: 'running'});
-
-    expect(await call('workspace_read', {workspace: 'look'})).toContain(
-      `None, as this is a ${kind}`,
-    );
   });
 });
 
 describe('workspace_start', () => {
-  it('creates a task in the project of the caller', async () => {
+  it('creates a workspace in the project of the caller', async () => {
     const text = await call('workspace_start', {prompt: 'Fix the login', name: 'login'});
 
-    expect(text).toContain('login: task, queued');
+    expect(text).toContain('login: queued');
     expect(await findWorkspace(database, 'login')).toMatchObject({
       project: 'watch_club',
-      kind: 'task',
       state: 'queued',
-      prompt: 'Fix the login',
       branches: [{repo: 'app', branch: 'sofa/login'}],
     });
   });
 
-  it.each(['project', 'kind'])('refuses a %s', async field => {
+  it.each(['project', 'user'])('refuses a %s', async field => {
     expect(await call('workspace_start', {prompt: 'Fix it', [field]: 'life'})).toBe(
       `!VALIDATION_ERROR: ${field}: Unknown field`,
     );
@@ -359,36 +342,6 @@ describe('workspace_start', () => {
       '!PROJECT_PAUSED: Project watch_club is paused',
     );
   });
-
-  it('refuses an 11th open task, until one is removed', async () => {
-    for (let index = 1; index <= 8; index++) {
-      await add(`task-${index}`, {state: index % 2 === 0 ? 'failed' : 'asleep'});
-    }
-    await add('job', {kind: 'job'});
-    await add('gone', {state: 'archived'});
-    await add('taxes', {project: 'life'});
-
-    const answers = await Promise.all(
-      Array.from({length: 4}, () => call('workspace_start', {prompt: 'Fix it'})),
-    );
-    const refused = answers.filter(answer => answer.startsWith('!DESK_TASK_LIMIT_REACHED: '));
-    expect(refused).toHaveLength(2);
-
-    await manager.remove('task-1');
-    expect(await call('workspace_start', {prompt: 'Fix it'})).toContain('Created a task');
-    // The user has no such limit
-    await expect(manager.create({project: 'watch_club'})).resolves.not.toBeNull();
-  });
-
-  it('creates none in a project other than that of the scope', async () => {
-    const {rows} = await sql.query(`SELECT id FROM "Project" WHERE name = 'watch_club'`);
-    const scope = {projectId: String(rows[0].id)};
-
-    expect(await manager.create({project: 'life'}, scope)).toBeNull();
-    expect(await manager.create({project: 'watch_club'}, scope)).toMatchObject({
-      project: 'watch_club',
-    });
-  });
 });
 
 describe('workspace_message', () => {
@@ -400,22 +353,22 @@ describe('workspace_message', () => {
     );
 
     expect(await stateOf('fix')).toBe('queued');
-    const {rows} = await sql.query('SELECT "workspaceId", text, "deliveredAt" FROM "Message"');
-    expect(rows).toEqual([{workspaceId: id, text: 'And test it', deliveredAt: null}]);
+    const messages = await listPendingMessages(database, id);
+    expect(messages.map(({text}) => text)).toEqual(['Do fix', 'And test it']);
   });
 
   it('refuses to wake it while the project is paused', async () => {
-    await add('fix');
+    const id = await add('fix');
     await setProjectPaused(database, 'watch_club', /* paused= */ true);
 
     expect(await call('workspace_message', {workspace: 'fix', text: 'Hi'})).toMatch(
       /^!PROJECT_PAUSED: /,
     );
-    expect((await sql.query('SELECT FROM "Message"')).rowCount).toBe(0);
+    expect(await listPendingMessages(database, id)).toHaveLength(1);
   });
 
   it('refuses to message the caller itself', async () => {
-    for (const workspace of ['watch-club-desk', deskId]) {
+    for (const workspace of ['caller', callerId]) {
       expect(await call('workspace_message', {workspace, text: 'Hi'})).toMatch(
         /^!CANNOT_MESSAGE_SELF: /,
       );
@@ -426,21 +379,14 @@ describe('workspace_message', () => {
 it('wakes a workspace without a message', async () => {
   await add('fix');
 
-  expect(await call('workspace_wake', {workspace: 'fix'})).toContain('fix: task, queued');
+  expect(await call('workspace_wake', {workspace: 'fix'})).toContain('fix: queued');
   expect(await stateOf('fix')).toBe('queued');
 });
 
-it.each([
-  ['job', 'asleep'],
-  ['triage', 'asleep'],
-  ['job', 'running'],
-  ['task', 'failed'],
-  ['task', 'archived'],
-  ['task', 'proposed'],
-] as const)(
-  'refuses to message or wake a %s that is %s, even before a pause',
-  async (kind, state) => {
-    await add('other', {kind, state});
+it.each(['failed', 'archived'] as const)(
+  'refuses to message or wake a workspace that is %s, even before a pause',
+  async state => {
+    await add('other', {state});
     await setProjectPaused(database, 'watch_club', /* paused= */ true);
 
     expect(await call('workspace_message', {workspace: 'other', text: 'Hi'})).toMatch(
@@ -499,14 +445,8 @@ describe('the schedule tools', () => {
       'Next run: none, as it is paused',
     );
     const run = await call('schedule_control', {schedule: 'morning', action: 'run'});
-    expect(run).toMatch(/\nmorning-[0-9a-f]{8}: job, /);
-    expect(lastCall()).toMatchObject({
-      targetScheduleId: expect.any(String),
-      targetWorkspaceId: expect.any(String),
-    });
-    expect(await call('schedule_control', {schedule: 'morning', action: 'run'})).toMatch(
-      /^!SCHEDULE_ALREADY_RUNNING: /,
-    );
+    expect(run).toMatch(/\nmorning-[0-9a-f]{8}: queued\n/);
+    expect(lastCall()).toMatchObject({targetWorkspaceId: expect.any(String)});
     const [schedule] = await listSchedules(database);
     expect(schedule).toMatchObject({project: 'watch_club', ...morning, ...changes, paused: true});
     expect(await call('schedule_control', {schedule: schedule?.id, action: 'resume'})).toMatch(
@@ -538,7 +478,10 @@ describe('the schedule tools', () => {
   });
 
   it("do not see another project's schedules", async () => {
-    const other = await manager.schedules.create({...morning, project: 'life', timeZone: 'UTC'});
+    const other = await manager.schedules.create(
+      {...morning, project: 'life', timeZone: 'UTC'},
+      await adaId(database),
+    );
 
     expect(await call('schedule_list')).toBe('The schedules of this project (0)');
     for (const schedule of ['morning', other?.id]) {

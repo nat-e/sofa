@@ -119,7 +119,7 @@ export const CreateScheduleRequestSchema = z.strictObject({
   timeZone: TimeZoneSchema.default('UTC'),
   prompt: SchedulePromptSchema,
 });
-/** The schedule to create: its project, its times, and the prompt of its jobs. */
+/** The schedule to create: its project, its times, and the prompt of its workspaces. */
 export type CreateScheduleRequest = z.infer<typeof CreateScheduleRequestSchema>;
 
 /** The body of `PUT /v1/schedules/:id`. What it leaves out stays as it is. */
@@ -147,9 +147,7 @@ export const ScheduleSchema = z.object({
   timeZone: z.string(),
   prompt: z.string(),
   paused: z.boolean(),
-  /** The jobs that failed since the last one that succeeded. */
-  failuresInARow: z.number().int(),
-  /** The time at which its last job was created, or null if it never had one. */
+  /** The time at which it last started a workspace, or null if it never did. */
   lastRunAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

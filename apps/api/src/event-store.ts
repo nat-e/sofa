@@ -1,9 +1,10 @@
-import type {EventSource, WorkspaceLinkInput} from '@sofa/contract';
+import type {WorkspaceLinkInput} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import type {NormalizedEvent} from './event-normalizer.ts';
 import {parseRepoUrl} from './github.ts';
-import {closeLinkTx, findOpenLinkTx, insertLinkIfOpenTx} from './workspace-links.ts';
-import {isMessageable, lockWorkspaceTx} from './workspace-store.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
+import {closeLinkTx, findOpenLinkTx, insertLinksTx} from './workspace-links.ts';
+import {canRun, lockWorkspaceTx} from './workspace-store.ts';
 
 /**
  * Stores that an event is handled, unless it was before. Returns whether it is new. Another transaction
@@ -62,6 +63,10 @@ export async function closeOpenLinkTx(
 /**
  * Links the workspace that works on the branch of an event to a pull request, unless a workspace is
  * linked to it already.
+ *
+ * @throws {WorkspaceRefusalError} If another transaction has just stopped the workspace, or linked one to
+ *     the pull request. The transaction must then be undone: it holds the lock of the workspace, so it must
+ *     not lock a project to create another one.
  */
 export async function linkWorkspaceOfBranchTx(
   tx: Transaction,
@@ -73,11 +78,17 @@ export async function linkWorkspaceOfBranchTx(
     return;
   }
   const workspaceId = await findWorkspaceOfBranchTx(tx, event);
-  const locked = workspaceId === null ? null : await lockWorkspaceTx(tx, workspaceId);
-  // It may have been removed before the lock
-  if (locked && isMessageable(locked)) {
-    await insertLinkIfOpenTx(tx, locked.id, link);
+  if (workspaceId === null) {
+    return;
   }
+  const locked = await lockWorkspaceTx(tx, workspaceId);
+  if (!locked || !canRun(locked.state)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_RUNNING',
+      `Workspace ${workspaceId} can no longer run`,
+    );
+  }
+  await insertLinksTx(tx, workspaceId, [link]);
 }
 
 /**
@@ -99,10 +110,10 @@ export async function findWorkspaceOfBranchTx(
   for (const {projectId, name} of repos.filter(({url}) => isRepo(url, repoFullName))) {
     const workspaces = await tx.orm.public.Workspace.where({projectId})
       .where(({branches}) => branches.some({repo: name, branch: headBranch}))
-      .select('id', 'kind', 'state')
+      .select('id', 'state')
       .orderBy([workspace => workspace.createdAt.desc(), workspace => workspace.id.desc()])
       .all();
-    const workspace = workspaces.find(candidate => isMessageable(candidate));
+    const workspace = workspaces.find(({state}) => canRun(state));
     if (workspace) {
       return workspace.id;
     }
@@ -111,11 +122,11 @@ export async function findWorkspaceOfBranchTx(
 }
 
 /** An event rule that matches an event. */
-export interface MatchedRule {
+interface MatchedRule {
   id: string;
-  projectId: string;
-  source: EventSource;
-  eventType: string;
+  /** The name of its project. */
+  project: string;
+  userId: string;
   label: string | null;
   prompt: string;
 }
@@ -137,12 +148,12 @@ export async function matchEventRulesTx(
     .include('eventRules', rules =>
       rules
         .where({source, eventType, paused: false})
-        .select('id', 'projectId', 'source', 'eventType', 'label', 'prompt')
+        .select('id', 'userId', 'label', 'prompt')
         .orderBy(rule => rule.id.asc()),
     )
     .orderBy(({name}) => name.asc())
     .all();
-  return projects.flatMap(({repos, eventRules}) => {
+  return projects.flatMap(({name: project, repos, eventRules}) => {
     // The user's own script can name the project of an event that is about another repo
     const isConcerned =
       projectHint !== null ||
@@ -154,7 +165,8 @@ export async function matchEventRulesTx(
     const labeled = eventRules.find(
       ({label}) => label !== null && labels.includes(label.toLowerCase()),
     );
-    return labeled ?? eventRules.find(({label}) => label === null) ?? [];
+    const rule = labeled ?? eventRules.find(({label}) => label === null);
+    return rule ? {...rule, project} : [];
   });
 }
 

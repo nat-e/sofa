@@ -328,11 +328,3 @@ exec '${realGit}' "$@"
     expect(JSON.parse(read('repos/app/out') ?? '')).toMatchObject({ok: false, code: 'FORBIDDEN'});
   });
 });
-
-it('lets Pi get the prompt of the workspaces that clone the copy', async () => {
-  const started = join(paths.volume, 'home/.local/state/sofa/started');
-
-  await prepare({setupCommand: `mkdir -p '${join(started, '..')}' && touch '${started}'`});
-
-  expect(existsSync(started)).toBe(false);
-});

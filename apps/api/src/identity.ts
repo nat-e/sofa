@@ -41,7 +41,8 @@ export function requestIdentity(database: Database): MiddlewareHandler<IdentityE
 }
 
 /** Rejects the requests of nobody, for what belongs to a user. */
-export const requireUser = defineMiddleware<IdentityEnv>(async (c, next) => {
+export const requireUser = defineMiddleware<UserEnv>(async (c, next) => {
+  // `requestIdentity` can have set it to null
   if (!c.get('user')) {
     const message = 'Tailscale did not say who you are, and this belongs to a user';
     return c.json(errorEnvelope('USER_REQUIRED', message), 403);

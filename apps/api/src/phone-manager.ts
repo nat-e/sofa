@@ -206,8 +206,7 @@ export class PhoneManager {
 
   /**
    * Lends a phone to a workspace, or puts the workspace in line and returns its place after a while. The
-   * workspace then gets a message once the phone is ready, or cannot start. A job must ask again, as it
-   * can get no message.
+   * workspace then gets a message once the phone is ready, or cannot start.
    *
    * @throws {WorkspaceRefusalError} If the workspace cannot borrow this phone, or it did not start.
    * @throws {DatabaseUnavailableError}
@@ -664,14 +663,14 @@ export class PhoneManager {
 
     const isAnswered = this.waiters.notify(loanId);
     try {
-      if (settlement.delivery) {
-        await workspaces.finishDelivery(settlement.delivery);
+      if (settlement.hasMessage) {
+        await workspaces.requestSchedule();
       } else if (isAwaited && !isAnswered) {
         // The call has just stopped waiting
-        await workspaces.sendMessage(workspaceId, text, {source: 'event'});
+        await workspaces.sendMessage(workspaceId, text);
       }
     } catch (error) {
-      // A job can get none, and asks again
+      // It can have failed or been removed meanwhile
       if (!(error instanceof WorkspaceRefusalError)) {
         log.error('Workspace not told about a phone', {loanId, error});
       }

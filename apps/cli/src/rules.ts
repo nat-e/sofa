@@ -19,14 +19,13 @@ export function formatEventRules({eventRules}: EventRuleListResponse): string {
     return 'No event rules.';
   }
   return formatTable([
-    ['ID', 'PROJECT', 'SOURCE', 'EVENT', 'LABEL', 'FAILURES', 'PAUSED'],
-    ...eventRules.map(({id, project, source, eventType, label, failuresInARow, paused}) => [
+    ['ID', 'PROJECT', 'SOURCE', 'EVENT', 'LABEL', 'PAUSED'],
+    ...eventRules.map(({id, project, source, eventType, label, paused}) => [
       id,
       project,
       source,
       eventType,
       label ?? '-',
-      `${failuresInARow}`,
       paused ? 'yes' : 'no',
     ]),
   ]);

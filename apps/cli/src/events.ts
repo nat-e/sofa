@@ -20,19 +20,15 @@ export function readLinkOption(ref: string): WorkspaceLinkInput {
 /** Returns what became of an event, as a line. */
 export async function describeEventResult(
   apiUrl: string,
-  {outcome, workspaceId, ruleId, reason}: IngestEventResponse,
+  {outcome, workspaceId, reason}: IngestEventResponse,
 ): Promise<string> {
   switch (outcome) {
     case 'woke_workspace':
       return `Woke workspace ${await nameOf(apiUrl, workspaceId)}`;
-    case 'messaged_workspace': {
-      const hint = reason === 'wake_limit' ? ' (wake limit reached)' : '';
-      return `Messaged workspace ${await nameOf(apiUrl, workspaceId)}${hint}`;
-    }
-    case 'queued_triage':
-      return `Queued triage ${await nameOf(apiUrl, workspaceId)}`;
-    case 'matched_rule':
-      return `Matched rule ${ruleId}`;
+    case 'messaged_workspace':
+      return `Messaged workspace ${await nameOf(apiUrl, workspaceId)}`;
+    case 'started_workspace':
+      return `Started workspace ${await nameOf(apiUrl, workspaceId)}`;
     case 'no_match':
       return 'No open workspace or rule matches';
     case 'deduped':

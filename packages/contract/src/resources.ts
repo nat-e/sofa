@@ -38,21 +38,6 @@ const BytesSchema = z
     'Must be a whole number above 0 with Mi, Gi or Ti, such as 512Mi',
   );
 
-/**
- * Returns whether a pod that needs these resources also works with those of `available`: whether its
- * memory limit and its disk are at most as large. An invalid quantity never fits.
- */
-export function fitsResources(needed: Resources, available: Resources): boolean {
-  const quantities = [
-    [needed.limits.memory, available.limits.memory],
-    [needed.storage, available.storage],
-  ] as const;
-  return quantities.every(([need, limit]) => {
-    const [neededBytes, availableBytes] = [parseBytes(need), parseBytes(limit)];
-    return neededBytes !== null && availableBytes !== null && neededBytes <= availableBytes;
-  });
-}
-
 /** The resources of each workspace of a project, as the user writes them. */
 export const ResourcesConfigSchema = z
   .strictObject({

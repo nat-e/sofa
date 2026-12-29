@@ -11,7 +11,6 @@ const WAITING: InboxItem = {
   id: '0197f3a0-0000-7000-8000-000000000000',
   name: 'taxes',
   project: 'life',
-  workspaceKind: 'task',
   detail: 'Which year?',
   since: '2026-12-25T10:00:00.000Z',
 };
@@ -20,7 +19,6 @@ const LOGIN: InboxItem = {
   id: 'openai',
   name: 'openai',
   project: null,
-  workspaceKind: null,
   detail: null,
   since: '2026-12-25T10:00:00.000Z',
 };
@@ -40,8 +38,7 @@ describe('InboxItemSchema', () => {
 
   it.each([
     // Only an alert, not an item
-    {kind: 'workspace_wake_limit'},
-    {workspaceKind: 'robot'},
+    {kind: 'mac_away'},
     {since: 'yesterday'},
   ])('refuses %j', fields => {
     expect(InboxItemSchema.safeParse({...WAITING, ...fields}).success).toBe(false);

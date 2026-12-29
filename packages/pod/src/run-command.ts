@@ -13,16 +13,6 @@ export class CommandError extends Error {
   }
 }
 
-/** Something that runs commands. */
-export interface CommandLauncher {
-  /**
-   * Runs a command until it ends.
-   *
-   * @throws {CommandError} If it fails or is stopped.
-   */
-  run(command: string, args: readonly string[], options: {cwd: string}): Promise<void>;
-}
-
 /** Throws a `CommandError` unless a command ended well, as the `exit` event of its process says. */
 export function checkExit(command: string, code: unknown, signal: unknown): void {
   if (code !== 0) {
@@ -37,7 +27,7 @@ export function checkExit(command: string, code: unknown, signal: unknown): void
  * A runner of commands, one after the other, with the output of this process and without an input.
  * This process stays free to do other work meanwhile, such as answering the commands' requests.
  */
-export class CommandRunner implements CommandLauncher {
+export class CommandRunner {
   private child?: ChildProcess;
   private readonly stopping = new AbortController();
 
@@ -46,6 +36,11 @@ export class CommandRunner implements CommandLauncher {
     return this.stopping.signal;
   }
 
+  /**
+   * Runs a command until it ends.
+   *
+   * @throws {CommandError} If it fails or is stopped.
+   */
   async run(command: string, args: readonly string[], {cwd}: {cwd: string}): Promise<void> {
     this.stopped.throwIfAborted();
     this.child = spawn(command, args, {cwd, stdio: ['ignore', 'inherit', 'inherit']});

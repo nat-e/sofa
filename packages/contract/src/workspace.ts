@@ -1,33 +1,12 @@
 import {z} from 'zod';
 import {WorkspaceLinkInputSchema, WorkspaceLinkSchema} from './events.ts';
-import {
-  MAX_JOB_FAILURE_REASON_LENGTH,
-  MAX_LAST_OUTPUT_LENGTH,
-  MAX_WAITING_FOR_LENGTH,
-} from './limits.ts';
+import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from './limits.ts';
 import {ProjectNameSchema, TextSchema} from './project.ts';
 import {UserSchema} from './settings.ts';
-
-/** The kinds of workspaces. */
-export const WorkspaceKindSchema = z.enum(['task', 'desk', 'triage', 'job']);
-/** The purpose of a workspace: a task, a project's desk, the triage of an event or a scheduled job. */
-export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
-
-/** The kind of a workspace that works without the user, for a limited time. */
-export type AutonomousKind = 'job' | 'triage';
-
-/**
- * Returns whether workspaces of this kind work without the user. Such a workspace runs once and ends by
- * itself: it never falls asleep, and nobody connects to it.
- */
-export function isAutonomousKind(kind: WorkspaceKind): kind is AutonomousKind {
-  return kind === 'job' || kind === 'triage';
-}
 
 /** The states of a workspace. */
 export const WorkspaceStateSchema = z.enum([
   'queued',
-  'proposed',
   'starting',
   'running',
   'sleeping',
@@ -87,7 +66,7 @@ export const CreateWorkspaceRequestSchema = z.strictObject({
   /** The pull requests, issues and alerts that it is about, whose events then go to it. */
   links: NewWorkspaceLinksSchema.optional(),
 });
-/** The workspace to create: its project, and its first message to Pi. */
+/** The workspace to create: its project, its name, its first message to Pi, and what it is about. */
 export type CreateWorkspaceRequest = z.infer<typeof CreateWorkspaceRequestSchema>;
 
 /** A repo of a workspace, and the branch it works on there. */
@@ -101,31 +80,17 @@ export const WorkspaceSchema = z.object({
   name: z.string(),
   /** The project's name. */
   project: z.string(),
-  /** The one who started or approved it, or null if Sofa itself did. */
-  user: UserSchema.nullable(),
-  kind: WorkspaceKindSchema,
+  /** The one who started it, or whose schedule or event rule did. */
+  user: UserSchema,
   state: WorkspaceStateSchema,
   agentState: AgentStateSchema,
   /** The question Pi waits for an answer to, when it has a title. */
   waitingFor: z.string().nullable(),
-  prompt: z.string().nullable(),
-  /** The line that says what a proposed workspace is for, or null if nothing proposed it. */
-  proposalSummary: z.string().nullable().default(null),
   failureReason: z.string().nullable(),
   /** The branches, in the order of the project's repos. */
   branches: z.array(WorkspaceBranchSchema),
-  /** The ID of the schedule that started it, or null if there is none or it was deleted. */
-  scheduleId: z.string().nullable().default(null),
-  /** The ID of the event rule that started it, or null if there is none or it was deleted. */
-  eventRuleId: z.string().nullable().default(null),
   /** The open links to what it is about, oldest first. */
   links: z.array(WorkspaceLinkSchema).default([]),
-  /** The time at which it failed or was removed, or null while it can still run. */
-  endedAt: z.iso.datetime().nullable().default(null),
-  /** The times that events woke it since the user last used it. */
-  autoWakesInARow: z.number().int().default(0),
-  /** The time from which events no longer wake it, or null while they can. */
-  autoWakeLimitedAt: z.iso.datetime().nullable().default(null),
   lastActiveAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -180,17 +145,6 @@ export const WorkspaceUrlsResponseSchema = z.object({
 /** The previews of a workspace, ordered by name. They only open while it is `running`. */
 export type WorkspaceUrlsResponse = z.infer<typeof WorkspaceUrlsResponseSchema>;
 
-/** The end of a scheduled job or a triage. */
-export const JobResultSchema = z.discriminatedUnion('status', [
-  z.object({status: z.literal('succeeded')}),
-  z.object({
-    status: z.literal('failed'),
-    reason: TextSchema.trim().min(1).max(MAX_JOB_FAILURE_REASON_LENGTH),
-  }),
-]);
-/** The success of a job or a triage, or the reason why it failed. */
-export type JobResult = z.infer<typeof JobResultSchema>;
-
 /** The body of `POST /internal/report`, which a workspace's pod sends. */
 export const WorkspaceReportSchema = z.strictObject({
   /** Whether the pod finished setting itself up. */
@@ -205,16 +159,12 @@ export const WorkspaceReportSchema = z.strictObject({
     .refine(value => !/\p{Cc}/u.test(value), 'Must not contain control characters')
     .nullable()
     .optional(),
-  /** Whether Pi is at work, which keeps the workspace active. */
+  /** Whether Pi is at work, or the user pressed a key since the last report. Keeps the workspace active. */
   activity: z.boolean().optional(),
-  /** Whether the user pressed a key since the last report, which also keeps the workspace active. */
-  userActivity: z.boolean().optional(),
   /** The start of Pi's last answer, only when it is new. */
   lastOutput: TextSchema.trim().min(1).max(MAX_LAST_OUTPUT_LENGTH).optional(),
   /** The host key of the pod's SSH server, new each time the pod starts. */
   sshHostPublicKey: SshEd25519PublicKeySchema.optional(),
-  /** The end of the work, in the last report. Only a workspace of the kind `job` or `triage` has one. */
-  jobResult: JobResultSchema.optional(),
 });
 /** The state of a workspace, as its pod reports it. */
 export type WorkspaceReport = z.infer<typeof WorkspaceReportSchema>;

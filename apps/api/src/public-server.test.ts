@@ -14,7 +14,7 @@ import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {
-  NO_LISTENERS,
+  adaId,
   PREVIEW_TOKEN,
   PROJECT,
   projectConfig,
@@ -110,7 +110,9 @@ beforeEach(async () => {
     {name: 'admin-api', port: podPort === 5173 ? 5174 : 5173},
   ];
   await createProject(database, projectConfig({name: 'life', previews}));
-  id = (await createWorkspace(database, {project: 'life', name: 'taxes'}))?.id ?? '';
+  id =
+    (await createWorkspace(database, {project: 'life', name: 'taxes'}, await adaId(database)))
+      ?.id ?? '';
   await fillSlots(database, async () => undefined);
   previewToken = (await findWorkspacePreviews(database, id))?.previewToken ?? '';
   host = `web-${previewToken}.${DOMAIN}`;
@@ -167,6 +169,7 @@ function addPod(changes: Partial<ClusterPod> = {}): void {
     token: 'token',
     previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
+    settings: {},
   };
   cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), {
     podIp: '127.0.0.1',
@@ -629,7 +632,7 @@ describe('finding the pod', () => {
     expect(podLookups()).toBe(0);
   });
 
-  it.each(['queued', 'proposed', 'starting', 'sleeping', 'asleep', 'failed'])(
+  it.each(['queued', 'starting', 'sleeping', 'asleep', 'failed'])(
     'answers with 503 while the workspace is %s',
     async state => {
       await setState(state);
@@ -1046,11 +1049,9 @@ describe('WebSockets', () => {
       },
     });
     const failing = await openWebSocket();
-    await markWorkspaceFailed(database, {id, version: 3, state: 'running'}, 'Out of memory', {
-      ...NO_LISTENERS,
-      onWorkspaceFailed({workspaceId}) {
-        publicServer.revokeWorkspace(workspaceId);
-      },
+    const running = {id, version: 3, state: 'running'} as const;
+    await markWorkspaceFailed(database, running, 'Out of memory', ({workspaceId}) => {
+      publicServer.revokeWorkspace(workspaceId);
     });
     await readAll(failing);
     await expect.poll(() => podSockets.size).toBe(0);

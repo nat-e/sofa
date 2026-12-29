@@ -97,12 +97,7 @@ async function waitUntilRunning(
       }
       // One that is falling asleep remembers the first request
       if (state === 'asleep' || (state === 'sleeping' && !hasWoken)) {
-        if (!(await wake(apiUrl, name))) {
-          return {
-            problem: `Workspace ${name} is asleep, and this Sofa cannot wake it`,
-            isFailure: true,
-          };
-        }
+        await wakeWorkspace(apiUrl, name);
         hasWoken = true;
       }
       await sleep(pollMs);
@@ -112,19 +107,6 @@ async function waitUntilRunning(
       throw error;
     }
     return {problem: error.message, retryAction: 'reconnect', isFailure: true};
-  }
-}
-
-/** Asks for a workspace to wake up. Returns false if the API cannot do so yet. */
-async function wake(apiUrl: string, name: string): Promise<boolean> {
-  try {
-    await wakeWorkspace(apiUrl, name);
-    return true;
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-      return false;
-    }
-    throw error;
   }
 }
 

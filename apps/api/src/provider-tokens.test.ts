@@ -11,7 +11,7 @@ import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {FakeOAuth} from '../test/fake-oauth.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -76,7 +76,6 @@ function serve(providerTokens: ProviderTokenManager | null): void {
     github: null,
     providerTokens,
     podCommands,
-    workspaces,
   });
 }
 
@@ -100,7 +99,7 @@ beforeEach(async () => {
   useManager({});
 
   await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
-  const workspace = await createWorkspace(database, {project: 'life'});
+  const workspace = await createWorkspace(database, {project: 'life'}, await adaId(database));
   await fillSlots(database, async () => undefined);
   workspaceId = workspace?.id ?? '';
   token = (await issueToken(database, {id: workspaceId, version: 2})) ?? '';
@@ -118,7 +117,7 @@ afterEach(async () => {
 async function call(method: string, path = '', body?: object) {
   const response = await privateApp.request(`/v1/providers${path}`, {
     method,
-    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+    headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     body: body && JSON.stringify(body),
   });
   return {status: response.status, body: await response.json()};
@@ -540,7 +539,7 @@ describe('a refused refresh', () => {
     expect(alerts).toEqual(['openai']);
     expect(oauth.requests).toHaveLength(1);
     const inbox = await privateApp.request('/v1/inbox', {
-      headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+      headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     });
     expect(await inbox.json()).toEqual({
       items: [
@@ -549,7 +548,6 @@ describe('a refused refresh', () => {
           id: 'openai',
           name: 'openai',
           project: null,
-          workspaceKind: null,
           detail: 'Refresh refused: HTTP 400, invalid_grant',
           since: (await readRow('openai')).updatedAt.toISOString(),
         },
@@ -571,7 +569,7 @@ describe('a refused refresh', () => {
     expect(answer.body.providers.openai.access).toBe('old-access-2');
     expect((await call('GET')).body.providers[1]).toMatchObject({status: 'ready', lastError: null});
     const inbox = await privateApp.request('/v1/inbox', {
-      headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+      headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     });
     expect(await inbox.json()).toEqual({items: []});
   });
