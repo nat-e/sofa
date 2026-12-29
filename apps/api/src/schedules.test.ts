@@ -21,7 +21,6 @@ import {createProject, replaceProject} from './project-store.ts';
 import {findSchedule, listSchedules, spawnScheduledWorkspace} from './schedule-store.ts';
 import {findWorkspace, listPendingMessages} from './workspace-store.ts';
 
-const MINUTE = 60_000;
 const UNKNOWN_ID = '0197f3a0-0000-7000-8000-00000000000f';
 
 const MEDIA = projectConfig({
