@@ -422,7 +422,7 @@ export async function runCli(
       return runProjectCommand(rest, values, terminal);
     case 'secrets':
       allowOptions(values, 'json');
-      return runSecrets(await loadApiUrl(), rest, values.json ? 'json' : 'text', terminal);
+      return runSecrets(rest, values.json ? 'json' : 'text', terminal);
     case 'schedules':
       return runSchedulesCommand(rest, values, terminal);
     case 'rules':

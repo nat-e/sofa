@@ -138,3 +138,17 @@ it.each([
   expect(String(error)).not.toMatch(/made-up/i);
   expect(api.requests).toEqual([]);
 });
+
+it.each([
+  [['ls'], 'Give the name of a project'],
+  [['set', 'life'], 'Give the name of a secret'],
+  [['rm', 'life'], 'Give the name of a secret'],
+  [['list'], 'Choose secrets ls, secrets set or secrets rm'],
+  // The user is not asked for a value that cannot be sent
+  [['set', 'life', 'API_KEY'], 'Set SOFA_API_URL'],
+])('says what is wrong with %j without a URL of the API', async (args, message) => {
+  vi.stubEnv('SOFA_API_URL', '');
+  vi.stubEnv('XDG_CONFIG_HOME', '/missing');
+
+  await expect(runCli(['secrets', ...args], TERMINAL)).rejects.toThrow(message);
+});

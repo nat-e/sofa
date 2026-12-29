@@ -7,6 +7,7 @@ import {
 import type {z} from 'zod';
 import {deleteSecret, fetchSecrets, setSecret} from './api.ts';
 import {CliError} from './cli-error.ts';
+import {loadApiUrl} from './config.ts';
 import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
@@ -22,7 +23,6 @@ const CHANGE_HINT =
  *     refuses. Its message repeats no argument that is not valid, as it can be the value of a secret.
  */
 export async function runSecrets(
-  apiUrl: string,
   [action, ...args]: string[],
   format: 'text' | 'json',
   terminal: Terminal,
@@ -35,17 +35,18 @@ export async function runSecrets(
       const [project, ...rest] = args;
       rejectMoreArguments(rest);
       const name = requireValidName('project', ProjectNameSchema, project);
-      const secrets = await fetchSecrets(apiUrl, name);
+      const secrets = await fetchSecrets(await loadApiUrl(), name);
       return print(secrets, formatSecrets(secrets));
     }
     case 'set': {
       const {project, name} = parseSecretArguments(args);
+      const apiUrl = await loadApiUrl();
       const secret = await setSecret(apiUrl, project, name, await readSecretValue(name, terminal));
       return print(secret, `Set secret ${name} of ${project}. ${CHANGE_HINT}`);
     }
     case 'rm': {
       const {project, name} = parseSecretArguments(args);
-      const secret = await deleteSecret(apiUrl, project, name);
+      const secret = await deleteSecret(await loadApiUrl(), project, name);
       return print(secret, `Removed secret ${name} of ${project}. ${CHANGE_HINT}`);
     }
     default:
