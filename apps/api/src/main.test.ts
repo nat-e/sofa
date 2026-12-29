@@ -17,7 +17,6 @@ import {createEventRule} from './event-rule-store.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import {encryptCredential} from './provider-crypto.ts';
-import {identifyUser} from './user-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 /** A valid key for the provider logins. */
@@ -186,7 +185,7 @@ async function createWorkspaceOfSignedInUser(): Promise<string> {
   const sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   try {
-    const {id} = await identifyUser(database, {login: 'ada@example.com', name: 'Ada'});
+    const id = await adaId(database);
     const tokens = {accessToken: 'secret-access', refreshToken: 'secret-refresh'};
     const key = Buffer.from(ENCRYPTION_KEY, 'hex');
     await sql.query(

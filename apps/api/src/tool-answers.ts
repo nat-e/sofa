@@ -50,7 +50,7 @@ export async function answerCall<Input extends z.ZodType>(
 }
 
 /** Returns the answer to a call that is refused, for the reason with this code. */
-export function refuse(code: string, reason: string): PrivateToolResult {
+function refuse(code: string, reason: string): PrivateToolResult {
   return {
     content: [{type: 'text', text: truncate(`${code}: ${reason}`, MAX_ANSWER_LENGTH)}],
     isError: true,

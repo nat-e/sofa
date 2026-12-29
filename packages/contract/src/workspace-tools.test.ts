@@ -43,7 +43,7 @@ describe.each(INPUTS)('the input of %s', (key, input) => {
     }
   });
 
-  it.each(['project', 'kind', 'links'])('refuses a %s', field => {
+  it.each(['project', 'user', 'links'])('refuses a %s', field => {
     expect(schema.safeParse({...input, [field]: 'other'}).success).toBe(false);
   });
 

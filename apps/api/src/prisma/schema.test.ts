@@ -379,7 +379,7 @@ it('gives projects the resources of their size, and does not change when they we
 });
 
 describe('the migration to one kind of workspace', () => {
-  const LAST_MIGRATION = '20261228T1520_add_github_logins';
+  const lastMigration = '20261228T1520_add_github_logins';
 
   /** Stores a workspace before the migration, with a message. */
   async function addOldWorkspace(
@@ -427,7 +427,7 @@ describe('the migration to one kind of workspace', () => {
   }
 
   it('only deletes the archived workspaces without a user, and keeps the tools', async () => {
-    await withOldDatabase(LAST_MIGRATION, async (old, migrate) => {
+    await withOldDatabase(lastMigration, async (old, migrate) => {
       await fillOldDatabase(old);
 
       migrate();
@@ -467,7 +467,7 @@ describe('the migration to one kind of workspace', () => {
         ),
     ],
   ])('fails and changes nothing if %s has no user', async (_name, add) => {
-    await withOldDatabase(LAST_MIGRATION, async (old, migrate) => {
+    await withOldDatabase(lastMigration, async (old, migrate) => {
       await fillOldDatabase(old);
       await add(old);
       const read = async () => (await old.query('SELECT * FROM "Workspace" ORDER BY id')).rows;

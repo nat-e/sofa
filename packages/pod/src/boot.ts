@@ -105,10 +105,8 @@ async function checkOutRepos(repos: BootRepo[], paths: WorkspacePaths): Promise<
 }
 
 /** Starts the tmux session `main` in the first repo, with a window for Pi and one for the project. */
-function startTmux(
-  {repos: [startRepo], setupCommand, devCommand}: BootConfig,
-  paths: WorkspacePaths,
-): void {
+function startTmux({repos, setupCommand, devCommand}: BootConfig, paths: WorkspacePaths): void {
+  const [startRepo] = repos;
   const folder = startRepo ? join(paths.repos, startRepo.name) : paths.home;
 
   /** Writes a text to a file, as tmux refuses long commands. Returns its path, or '' without a text. */

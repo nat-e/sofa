@@ -320,7 +320,7 @@ describe('workspace_start', () => {
     });
   });
 
-  it.each(['project', 'kind'])('refuses a %s', async field => {
+  it.each(['project', 'user'])('refuses a %s', async field => {
     expect(await call('workspace_start', {prompt: 'Fix it', [field]: 'life'})).toBe(
       `!VALIDATION_ERROR: ${field}: Unknown field`,
     );
