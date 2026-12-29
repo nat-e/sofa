@@ -35,10 +35,6 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
   const subagents = new Set<string>();
   const unsubscribe: Array<() => void> = [];
 
-  function connect(): void {
-    connection = new AgentConnection(socketPath, tabState, {onMessage: deliver});
-  }
-
   /** Reports the state, or that Pi waits for the user if it asks something. */
   function report(state: AgentState): void {
     tabState = withPrimary(isPrompting ? {state: 'waiting', waitingFor: question} : {state});
@@ -114,7 +110,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
           }
           // Its result can make Pi continue at once, so let that start first
           setImmediate(() => {
-            if (connection && !isBusy && context?.isIdle()) {
+            if (!isBusy && context?.isIdle()) {
               report(settledState());
             }
           });
@@ -123,16 +119,16 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
   });
 
-  // The last event of the start, whose handlers add skills. `setUpPi` makes this handler the last of them,
-  // so that Pi knows all skills once a message comes
+  // The last event of the start, whose handlers add skills. `setUpPi` makes this handler the last of them.
+  // Pi then adds the skills to its prompt before it reads from any socket, so before a message can come
   pi.on('resources_discover', () => {
     if (context) {
-      connect();
+      connection ??= new AgentConnection(socketPath, tabState, {onMessage: deliver});
     }
   });
 
   pi.on('before_agent_start', ({systemPromptOptions: {sections}}) => {
-    if (!connection) {
+    if (!context) {
       return;
     }
     isBusy = true;

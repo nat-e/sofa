@@ -400,6 +400,20 @@ it('only connects once Pi knows the skills of all extensions', async () => {
 
   pi.emit('resources_discover');
   await expect.poll(() => states).toEqual(['idle']);
+
+  pi.emit('resources_discover');
+  await sleep(50);
+  expect(connectionCount).toBe(1);
+});
+
+it('follows a run that starts before it connects, with the instructions', async () => {
+  writeFileSync(instructionsPath, 'Be brief.');
+  pi.emit('session_start');
+
+  expect(startRun()).toEqual({project_instructions: 'Be brief.'});
+  pi.emit('resources_discover');
+
+  await expect.poll(() => states).toEqual(['working']);
 });
 
 describe('a message', () => {

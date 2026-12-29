@@ -61,8 +61,8 @@ function wireMcpConfig(home: string, mcpUrl: string | null): void {
 }
 
 /**
- * Makes Pi use the packages of the image, in place of those of an earlier image, then `pi-bridge`, which
- * must load last, and the user's settings. Only logs an error, as Pi works without.
+ * Makes Pi use the packages of the image, in place of those of an earlier image, then `pi-bridge`, and the
+ * user's settings. Only logs an error, as Pi works without.
  */
 function wireBakedPiRuntime(
   home: string,
@@ -81,6 +81,8 @@ function wireBakedPiRuntime(
     writeJson(join(agentPath, 'settings.json'), {
       ...DEFAULT_SETTINGS,
       ...userSettings,
+      // In the order in which Pi calls them. `pi-bridge` connects when the others have added their skills, so
+      // that Pi knows all of them once the first message comes
       packages: [...packages, PI_BRIDGE_PATH],
     });
     updateJson(join(agentPath, 'subagents.json'), settings => {
