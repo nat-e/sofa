@@ -2,18 +2,23 @@ import {
   type Schedule,
   type ToolDefinition,
   WORKSPACE_TOOLS,
-  WORKSPACE_TOOLS_PROVIDER,
   type Workspace,
   type WorkspaceMessage,
 } from '@sofa/contract';
 import type {z} from 'zod';
 import type {Database} from './database.ts';
-import type {PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {InvalidCronError, type ScheduleManager} from './schedule-manager.ts';
 import {listSchedules} from './schedule-store.ts';
 import {toSingleLine} from './single-line.ts';
-import {type Answer, answerCall, MAX_ANSWER_LENGTH, truncate} from './tool-answers.ts';
+import {
+  type Answer,
+  createTool,
+  MAX_ANSWER_LENGTH,
+  type Tool,
+  type ToolCaller,
+  truncate,
+} from './tool-answers.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   findProjectWorkspaceDetail,
@@ -36,23 +41,21 @@ interface WorkspaceToolsOptions {
 }
 
 /**
- * Makes a registry answer `WORKSPACE_TOOLS`. They only see and change the project of the workspace that
- * calls them: another project's workspace or schedule is like one that does not exist.
+ * Returns `WORKSPACE_TOOLS`. They only see and change the project of the workspace that calls them:
+ * another project's workspace or schedule is like one that does not exist.
+ *
+ * Nothing calls them yet: INF-95 will serve them to Metorial over MCP.
  */
-export function registerWorkspaceTools(
-  registry: PrivateToolRegistry,
-  {database, workspaces, schedules}: WorkspaceToolsOptions,
-): void {
-  function register<Input extends z.ZodType>(
-    {name, input}: ToolDefinition<Input>,
-    answer: (value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
-  ): void {
-    registry.register({
-      name,
-      providerSlug: WORKSPACE_TOOLS_PROVIDER,
-      execute: (args, caller) =>
-        answerCall(input, args, value => answer(value, caller), refusalCode),
-    });
+export function createWorkspaceTools({
+  database,
+  workspaces,
+  schedules,
+}: WorkspaceToolsOptions): Tool[] {
+  function create<Input extends z.ZodType>(
+    definition: ToolDefinition<Input>,
+    answer: (value: z.infer<Input>, caller: ToolCaller) => Promise<Answer>,
+  ): Tool {
+    return createTool(definition, answer, refusalCode);
   }
 
   /** Returns the answer about a schedule that a call has just changed. */
@@ -63,93 +66,97 @@ export function registerWorkspaceTools(
     };
   }
 
-  register(WORKSPACE_TOOLS.workspaceList, async (options, {projectId}) => {
-    const {workspaces: listed, total} = await listProjectWorkspaces(database, projectId, options);
-    const count = listed.length < total ? `${listed.length} of ${total}` : `${total}`;
-    const header = `The workspaces of this project, newest first (${count})`;
-    return {text: [header, ...listed.map(workspace => formatWorkspace(workspace))].join('\n\n')};
-  });
+  return [
+    create(WORKSPACE_TOOLS.workspaceList, async (options, {projectId}) => {
+      const {workspaces: listed, total} = await listProjectWorkspaces(database, projectId, options);
+      const count = listed.length < total ? `${listed.length} of ${total}` : `${total}`;
+      const header = `The workspaces of this project, newest first (${count})`;
+      return {
+        text: [header, ...listed.map(workspace => formatWorkspace(workspace))].join('\n\n'),
+      };
+    }),
 
-  register(WORKSPACE_TOOLS.workspaceRead, async ({workspace: ref}, {projectId}) => {
-    const detail = found(
-      await findProjectWorkspaceDetail(database, projectId, ref),
-      `Workspace ${ref}`,
-    );
-    return {
-      text: formatDetail(detail),
-      logFields: {targetWorkspaceId: detail.workspace.id},
-    };
-  });
-
-  register(WORKSPACE_TOOLS.workspaceStart, async (fields, {userId, projectName}) => {
-    const workspace = found(
-      await workspaces.create({...fields, project: projectName}, userId),
-      `Project ${projectName}`,
-    );
-    return {
-      text: `Created a workspace. It starts once there is a free slot.\n\n${formatWorkspace(workspace)}`,
-      logFields: {targetWorkspaceId: workspace.id},
-    };
-  });
-
-  register(
-    WORKSPACE_TOOLS.workspaceMessage,
-    async ({workspace: ref, text}, {projectId, workspaceId: senderWorkspaceId}) => {
-      const message = found(
-        await workspaces.sendMessage(ref, text, {projectId, senderWorkspaceId}),
+    create(WORKSPACE_TOOLS.workspaceRead, async ({workspace: ref}, {projectId}) => {
+      const detail = found(
+        await findProjectWorkspaceDetail(database, projectId, ref),
         `Workspace ${ref}`,
       );
       return {
-        text: `Stored the message. The agent of ${ref} gets it as soon as its workspace runs.`,
-        logFields: {targetWorkspaceId: message.workspaceId},
+        text: formatDetail(detail),
+        logFields: {targetWorkspaceId: detail.workspace.id},
       };
-    },
-  );
+    }),
 
-  register(WORKSPACE_TOOLS.workspaceWake, async ({workspace: ref}, {projectId}) => {
-    const workspace = found(await workspaces.wake(ref, {projectId}), `Workspace ${ref}`);
-    return {
-      text: formatWorkspace(workspace),
-      logFields: {targetWorkspaceId: workspace.id},
-    };
-  });
-
-  register(WORKSPACE_TOOLS.scheduleList, async (_input, {projectId}) => {
-    const listed = await listSchedules(database, {projectId});
-    const texts = listed.map(schedule => formatSchedule(schedule, schedules.nextRunAt(schedule)));
-    return {text: [`The schedules of this project (${listed.length})`, ...texts].join('\n\n')};
-  });
-
-  register(WORKSPACE_TOOLS.scheduleCreate, async (fields, {userId, projectName}) => {
-    const schedule = found(
-      await schedules.create({...fields, project: projectName}, userId),
-      `Project ${projectName}`,
-    );
-    return answerWithSchedule('Created a schedule.', schedule);
-  });
-
-  register(WORKSPACE_TOOLS.scheduleUpdate, async ({schedule: ref, ...changes}, {projectId}) => {
-    const schedule = found(await schedules.update(ref, changes, {projectId}), `Schedule ${ref}`);
-    return answerWithSchedule('Changed the schedule.', schedule);
-  });
-
-  register(WORKSPACE_TOOLS.scheduleControl, async ({schedule: ref, action}, {projectId}) => {
-    if (action === 'run') {
-      const workspace = found(await schedules.runNow(ref, {projectId}), `Schedule ${ref}`);
+    create(WORKSPACE_TOOLS.workspaceStart, async (fields, {userId, projectName}) => {
+      const workspace = found(
+        await workspaces.create({...fields, project: projectName}, userId),
+        `Project ${projectName}`,
+      );
       return {
-        text: `Ran the schedule, in a new workspace.\n\n${formatWorkspace(workspace)}`,
+        text: `Created a workspace. It starts once there is a free slot.\n\n${formatWorkspace(workspace)}`,
         logFields: {targetWorkspaceId: workspace.id},
       };
-    }
-    const schedule = found(await schedules[action](ref, {projectId}), `Schedule ${ref}`);
-    const outcome = action === 'pause' ? 'Paused the schedule.' : 'Resumed the schedule.';
-    return answerWithSchedule(outcome, schedule);
-  });
+    }),
 
-  register(WORKSPACE_TOOLS.scheduleDelete, async ({schedule: ref}, {projectId}) => {
-    const {id, name} = found(await schedules.remove(ref, {projectId}), `Schedule ${ref}`);
-    return {text: `Deleted the schedule ${name}.`, logFields: {targetScheduleId: id}};
-  });
+    create(
+      WORKSPACE_TOOLS.workspaceMessage,
+      async ({workspace: ref, text}, {projectId, workspaceId: senderWorkspaceId}) => {
+        const message = found(
+          await workspaces.sendMessage(ref, text, {projectId, senderWorkspaceId}),
+          `Workspace ${ref}`,
+        );
+        return {
+          text: `Stored the message. The agent of ${ref} gets it as soon as its workspace runs.`,
+          logFields: {targetWorkspaceId: message.workspaceId},
+        };
+      },
+    ),
+
+    create(WORKSPACE_TOOLS.workspaceWake, async ({workspace: ref}, {projectId}) => {
+      const workspace = found(await workspaces.wake(ref, {projectId}), `Workspace ${ref}`);
+      return {
+        text: formatWorkspace(workspace),
+        logFields: {targetWorkspaceId: workspace.id},
+      };
+    }),
+
+    create(WORKSPACE_TOOLS.scheduleList, async (_input, {projectId}) => {
+      const listed = await listSchedules(database, {projectId});
+      const texts = listed.map(schedule => formatSchedule(schedule, schedules.nextRunAt(schedule)));
+      return {text: [`The schedules of this project (${listed.length})`, ...texts].join('\n\n')};
+    }),
+
+    create(WORKSPACE_TOOLS.scheduleCreate, async (fields, {userId, projectName}) => {
+      const schedule = found(
+        await schedules.create({...fields, project: projectName}, userId),
+        `Project ${projectName}`,
+      );
+      return answerWithSchedule('Created a schedule.', schedule);
+    }),
+
+    create(WORKSPACE_TOOLS.scheduleUpdate, async ({schedule: ref, ...changes}, {projectId}) => {
+      const schedule = found(await schedules.update(ref, changes, {projectId}), `Schedule ${ref}`);
+      return answerWithSchedule('Changed the schedule.', schedule);
+    }),
+
+    create(WORKSPACE_TOOLS.scheduleControl, async ({schedule: ref, action}, {projectId}) => {
+      if (action === 'run') {
+        const workspace = found(await schedules.runNow(ref, {projectId}), `Schedule ${ref}`);
+        return {
+          text: `Ran the schedule, in a new workspace.\n\n${formatWorkspace(workspace)}`,
+          logFields: {targetWorkspaceId: workspace.id},
+        };
+      }
+      const schedule = found(await schedules[action](ref, {projectId}), `Schedule ${ref}`);
+      const outcome = action === 'pause' ? 'Paused the schedule.' : 'Resumed the schedule.';
+      return answerWithSchedule(outcome, schedule);
+    }),
+
+    create(WORKSPACE_TOOLS.scheduleDelete, async ({schedule: ref}, {projectId}) => {
+      const {id, name} = found(await schedules.remove(ref, {projectId}), `Schedule ${ref}`);
+      return {text: `Deleted the schedule ${name}.`, logFields: {targetScheduleId: id}};
+    }),
+  ];
 }
 
 /** Returns a value that exists, or throws a `NotFoundError` about `subject`, such as `Workspace a`. */

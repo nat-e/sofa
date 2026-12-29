@@ -17,15 +17,13 @@ import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
-import {createOutpost} from './outpost.ts';
+import {createMetorialTools} from './metorial-tools.ts';
 import {createPhoneDriver} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
-import {registerPhoneTools} from './phone-tools.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain, parseWebhookHost} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
-import {PrivateToolRegistry} from './private-tools.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
@@ -34,7 +32,6 @@ import {parseSelfIdentity} from './self-actor.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
-import {registerWorkspaceTools} from './workspace-tools.ts';
 
 /** The time a refresh of a provider's login has to end when the API stops. */
 const PROVIDER_REFRESH_STOP_MS = 15_000;
@@ -129,8 +126,7 @@ if (webhookSecret !== null && githubConfig !== null && selfIdentity.githubAppSlu
   throw new Error('SOFA_METORIAL_WEBHOOK_SECRET and the GitHub App need SOFA_GITHUB_APP_SLUG');
 }
 const alerter = createAlerter(process.env);
-const privateTools = new PrivateToolRegistry();
-const outpost = createOutpost(process.env, privateTools);
+const metorial = createMetorialTools(process.env);
 const phoneDriver = createPhoneDriver(process.env);
 const gatewaySshPublicKey = parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY);
 const encryptionKey = parseEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
@@ -178,7 +174,6 @@ const github = githubLogins && new GitHubApp(githubConfig.app, githubLogins);
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
-  outpost?.revokeWorkspace(workspaceId);
   podCommands.revokeWorkspace(workspaceId);
   providerTokens.revokeWorkspace(workspaceId);
   phones?.revokeWorkspace(workspaceId);
@@ -262,8 +257,6 @@ const builds = new BuildManager({
   onWorkspaceQueued,
   onMacAway,
 });
-registerPhoneTools(privateTools, {phones, builds});
-registerWorkspaceTools(privateTools, {database, workspaces, schedules});
 const reconciler = new Reconciler({
   database,
   cluster,
@@ -295,7 +288,7 @@ const internalServer = createAppServer(
     database,
     builds,
     github,
-    outpost,
+    metorial,
     encryptionKey,
     providerTokens,
     podCommands,
@@ -312,7 +305,6 @@ const internalServer = createAppServer(
 listen('public', publicServer.server, PUBLIC_PORT);
 listen('private', privateServer, PRIVATE_PORT);
 listen('internal', internalServer, INTERNAL_PORT);
-outpost?.start();
 
 let isShuttingDown = false;
 
@@ -333,10 +325,9 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   podCommands.close();
   builds.close();
   providerTokens.close();
-  const outpostClosed = outpost?.close();
+  metorial?.close();
   try {
     await Promise.all([
-      outpostClosed,
       publicServer.close(),
       closeServer(privateServer),
       closeServer(internalServer),

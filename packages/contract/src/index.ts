@@ -80,7 +80,6 @@ export {
 } from './inbox.ts';
 export {
   PHONE_TOOLS,
-  PHONE_TOOLS_PROVIDER,
   type ScrollDirection,
 } from './phone-tools.ts';
 export {
@@ -219,7 +218,6 @@ export {
 export {
   type ToolDefinition,
   WORKSPACE_TOOLS,
-  WORKSPACE_TOOLS_PROVIDER,
 } from './workspace-tools.ts';
 
 /** The request header that carries the CLI's version. */

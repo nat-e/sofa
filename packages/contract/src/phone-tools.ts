@@ -3,9 +3,6 @@ import {BuildCommandSchema, BuildIdSchema, PhonePlatformSchema, RepoPathSchema} 
 import {isAllowedPreviewPort, RepoNameSchema, TextSchema, WORKSPACE_SSH_PORT} from './project.ts';
 import type {ToolDefinition} from './workspace-tools.ts';
 
-/** The slug of the custom provider in Metorial that has `PHONE_TOOLS`. */
-export const PHONE_TOOLS_PROVIDER = 'sofa-phones';
-
 /** The most ports of a workspace that a phone reaches. Simlock allows no more. */
 const MAX_PHONE_PORTS = 8;
 

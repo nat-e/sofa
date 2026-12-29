@@ -8,16 +8,13 @@ import {
 } from './schedule.ts';
 import {WorkspaceNameSchema, WorkspaceRefSchema} from './workspace.ts';
 
-/** A tool as Metorial lists it to agents. The API checks the input of each call again. */
+/** A tool as agents see it. The API checks the input of each call. */
 export interface ToolDefinition<Input extends z.ZodType = z.ZodType> {
   name: string;
   /** The text from which agents decide when and how to call it. */
   description: string;
   input: Input;
 }
-
-/** The slug of the custom provider in Metorial that has `WORKSPACE_TOOLS`. */
-export const WORKSPACE_TOOLS_PROVIDER = 'sofa-workspaces';
 
 const LongTextSchema = TextSchema.trim().min(1).max(32_768);
 const WorkspaceInputSchema = z.strictObject({

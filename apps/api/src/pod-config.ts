@@ -15,7 +15,7 @@ interface WorkspaceConfigOptions {
   /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
   previewDomain?: string;
   /** Whether workspaces can use the tools of Metorial. */
-  hasOutpost: boolean;
+  hasMetorial: boolean;
 }
 
 /**
@@ -27,7 +27,7 @@ interface WorkspaceConfigOptions {
 export async function findWorkspaceConfig(
   database: Database,
   {id, workspaceName, userId, projectId, projectName, toolsUrl}: AuthenticatedWorkspace,
-  {encryptionKey, gatewaySshPublicKey, previewDomain, hasOutpost}: WorkspaceConfigOptions,
+  {encryptionKey, gatewaySshPublicKey, previewDomain, hasMetorial}: WorkspaceConfigOptions,
 ): Promise<WorkspaceConfig | null> {
   const [setup, settings, secrets] = await Promise.all([
     findWorkspaceSetup(database, id),
@@ -62,7 +62,7 @@ export async function findWorkspaceConfig(
       SOFA_PROJECT_NAME: projectName,
       ...Object.fromEntries(previewUrls.map(({name, url}) => [previewVariableName(name), url])),
     },
-    hasTools: hasOutpost && toolsUrl !== null,
+    hasTools: hasMetorial && toolsUrl !== null,
     gatewaySshPublicKey: gatewaySshPublicKey ?? null,
   };
 }

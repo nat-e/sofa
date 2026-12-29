@@ -1,9 +1,34 @@
-import {validationDetails} from '@sofa/contract';
+import {type ToolDefinition, validationDetails} from '@sofa/contract';
 import type {z} from 'zod';
-import type {PrivateToolResult} from './private-tools.ts';
 
 /** The most characters of an answer. */
 export const MAX_ANSWER_LENGTH = 16_000;
+
+/** The workspace that calls a tool. */
+export interface ToolCaller {
+  workspaceId: string;
+  workspaceName: string;
+  /** The ID of the workspace's user. */
+  userId: string;
+  projectId: string;
+  projectName: string;
+  /** The signal that aborts once nobody waits for the answer. */
+  signal: AbortSignal;
+}
+
+/** The result of a call, as MCP defines it, with what the log can say about it. */
+export interface ToolResult {
+  content: Array<{type: 'text'; text: string} | {type: 'image'; data: string; mimeType: string}>;
+  isError?: boolean;
+  /** IDs and codes to log, which the caller does not get. Never what the agent wrote or gets. */
+  logFields: {[field: string]: string};
+}
+
+/** A tool that agents can call. */
+export interface Tool extends ToolDefinition {
+  /** Answers a call, whose arguments are as the agent wrote them. Only rejects if the API fails. */
+  execute: (args: unknown, caller: ToolCaller) => Promise<ToolResult>;
+}
 
 /** The answer of a tool to the agent. */
 export interface Answer {
@@ -15,42 +40,46 @@ export interface Answer {
 }
 
 /**
- * Returns what `answer` says to a call, or why the call is refused: its arguments are invalid, or
+ * Returns a tool that says what `answer` returns, or why a call is refused: its arguments are invalid, or
  * `answer` throws an error for which `refusalCode` returns a code, as the agent can act on it.
  */
-export async function answerCall<Input extends z.ZodType>(
-  input: Input,
-  args: Record<string, unknown>,
-  answer: (value: z.infer<Input>) => Promise<Answer>,
+export function createTool<Input extends z.ZodType>(
+  definition: ToolDefinition<Input>,
+  answer: (value: z.infer<Input>, caller: ToolCaller) => Promise<Answer>,
   refusalCode: (error: unknown) => string | null,
-): Promise<PrivateToolResult> {
-  const parsed = input.safeParse(args);
-  if (!parsed.success) {
-    const problems = validationDetails(parsed.error).map(({path, message}) =>
-      path === '' ? message : `${path}: ${message}`,
-    );
-    return refuse('VALIDATION_ERROR', problems.join('\n'));
-  }
-  try {
-    const {text, picture, logFields} = await answer(parsed.data);
-    return {
-      content: [
-        {type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)},
-        ...(picture ? [{type: 'image' as const, ...picture}] : []),
-      ],
-      logFields: {...logFields, outcome: 'OK'},
-    };
-  } catch (error) {
-    const code = refusalCode(error);
-    if (code === null || !(error instanceof Error)) {
-      throw error;
-    }
-    return refuse(code, error.message);
-  }
+): Tool {
+  return {
+    ...definition,
+    async execute(args, caller) {
+      const parsed = definition.input.safeParse(args);
+      if (!parsed.success) {
+        const problems = validationDetails(parsed.error).map(({path, message}) =>
+          path === '' ? message : `${path}: ${message}`,
+        );
+        return refuse('VALIDATION_ERROR', problems.join('\n'));
+      }
+      try {
+        const {text, picture, logFields} = await answer(parsed.data, caller);
+        return {
+          content: [
+            {type: 'text', text: truncate(text, MAX_ANSWER_LENGTH)},
+            ...(picture ? [{type: 'image' as const, ...picture}] : []),
+          ],
+          logFields: {...logFields, outcome: 'OK'},
+        };
+      } catch (error) {
+        const code = refusalCode(error);
+        if (code === null || !(error instanceof Error)) {
+          throw error;
+        }
+        return refuse(code, error.message);
+      }
+    },
+  };
 }
 
 /** Returns the answer to a call that is refused, for the reason with this code. */
-function refuse(code: string, reason: string): PrivateToolResult {
+function refuse(code: string, reason: string): ToolResult {
   return {
     content: [{type: 'text', text: truncate(`${code}: ${reason}`, MAX_ANSWER_LENGTH)}],
     isError: true,

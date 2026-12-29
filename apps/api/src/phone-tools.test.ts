@@ -4,7 +4,6 @@ import {join} from 'node:path';
 import {PHONE_TOOLS} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {z} from 'zod';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakePhoneDriver} from '../test/fake-phones.ts';
 import {adaId, projectConfig} from '../test/fixtures.ts';
@@ -13,15 +12,12 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {PhoneError} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
-import {registerPhoneTools} from './phone-tools.ts';
+import {createPhoneTools} from './phone-tools.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
-import {type MetorialLink, PrivateToolRegistry, type ToolSession} from './private-tools.ts';
 import {createProject} from './project-store.ts';
+import type {Tool, ToolResult} from './tool-answers.ts';
 import {createWorkspace} from './workspace-store.ts';
 
-/** The start of the names that Metorial gives to the tools of the provider. */
-const PREFIX = 'sofa_phones_';
-const TOOL_NAMES = Object.values(PHONE_TOOLS).map(({name}) => name);
 /** The arguments of a valid call of each tool that uses a phone. */
 const USES = [
   {
@@ -45,24 +41,17 @@ const USES = [
   {tool: 'phone_logs', args: {}, call: 'readLogs'},
 ];
 
-const ResultSchema = z.object({
-  content: z.array(z.object({text: z.string().optional()})),
-  isError: z.boolean().optional(),
-});
-
 let database: Database;
 let sql: Client;
 let workspaces: TestManager;
 let driver: FakePhoneDriver;
 let phones: PhoneManager;
-let registry: PrivateToolRegistry;
+let tools: Tool[];
 let builds: BuildManager;
 let sourcesFolder: string;
 let workspaceId: string;
 let projectId: string;
 let logs: string[];
-/** The messages that Metorial got. */
-let forwarded: unknown[];
 
 beforeEach(async () => {
   logs = [];
@@ -106,9 +95,7 @@ beforeEach(async () => {
     timings: {statusWaitMs: 200},
   });
   await builds.start();
-  registry = new PrivateToolRegistry();
-  registerPhoneTools(registry, {phones, builds});
-  forwarded = [];
+  tools = createPhoneTools({phones, builds});
 });
 
 afterEach(async () => {
@@ -121,61 +108,41 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Calls a tool as the workspace, through the registry, and returns the result. */
-async function callTool(name: string, args: object) {
-  const link: MetorialLink = {
-    async forward(message) {
-      forwarded.push(message);
-      return null;
-    },
-    async request() {
-      const tools = TOOL_NAMES.map(tool => ({name: `${PREFIX}${tool}`}));
-      return {jsonrpc: '2.0', id: 1, result: {tools}};
-    },
-  };
-  const session: ToolSession = {
-    caller: {
-      ...{workspaceId, workspaceName: 'a', userId: 'u', projectId, projectName: 'life'},
-      signal: new AbortController().signal,
-    },
-    endpointUrl: 'https://api.metorial.com/connect/magic/life',
-    sessionId: 's',
-  };
+/** Calls a tool as the workspace, and returns the result. */
+async function callTool(name: string, args: object): Promise<ToolResult> {
   const platform = name === 'app_build_status' ? {} : {platform: 'ios'};
-  const params = {name: `${PREFIX}${name}`, arguments: {...platform, ...args}};
-  const reply = await registry.handleMessage(
-    {jsonrpc: '2.0', id: 1, method: 'tools/call', params},
-    link,
-    session,
-  );
-  if (!reply || !('result' in reply)) {
-    throw new Error('There is no result');
+  const result = await tools
+    .find(tool => tool.name === name)
+    ?.execute(
+      {...platform, ...args},
+      {
+        ...{workspaceId, workspaceName: 'a', userId: 'u', projectId, projectName: 'life'},
+        signal: new AbortController().signal,
+      },
+    );
+  if (!result) {
+    throw new Error(`There is no tool ${name}`);
   }
-  return reply.result;
+  return result;
 }
 
 /** Calls a tool, and returns its text. That of a refusal starts with `!`. */
 async function call(name: string, args: object = {}): Promise<string> {
-  const {content, isError = false} = ResultSchema.parse(await callTool(name, args));
-  return `${isError ? '!' : ''}${content[0]?.text}`;
+  const {content, isError} = await callTool(name, args);
+  const text = content.map(block => (block.type === 'text' ? block.text : '')).join('');
+  return `${isError ? '!' : ''}${text}`;
 }
 
-it('answers all the tools itself', async () => {
-  for (const name of TOOL_NAMES) {
-    await callTool(name, {});
-  }
-  expect(forwarded).toEqual([]);
-  expect(logs.filter(line => line.includes('"Private tool call"'))).toHaveLength(TOOL_NAMES.length);
+it('has all the tools of the contract', () => {
+  expect(tools).toMatchObject(Object.values(PHONE_TOOLS));
 });
 
-it('refuses all calls without phones, and forwards none', async () => {
-  registry = new PrivateToolRegistry();
-  registerPhoneTools(registry, {phones: null, builds});
+it('refuses all calls without phones', async () => {
+  tools = createPhoneTools({phones: null, builds});
 
   for (const {tool, args} of [{tool: 'phone_borrow', args: {}}, ...USES]) {
     expect(await call(tool, args)).toBe('!PHONES_NOT_CONFIGURED: Sofa has no phones to lend');
   }
-  expect(forwarded).toEqual([]);
 });
 
 describe('phone_borrow', () => {
@@ -291,12 +258,10 @@ it("does not reach another workspace's phone", async () => {
 it('adds a picture to the elements of the screen', async () => {
   await call('phone_borrow');
 
-  expect(await callTool('phone_look', {picture: true})).toEqual({
-    content: [
-      {type: 'text', text: expect.any(String)},
-      {type: 'image', data: 'cGljdHVyZQ==', mimeType: 'image/png'},
-    ],
-  });
+  expect((await callTool('phone_look', {picture: true})).content).toEqual([
+    {type: 'text', text: expect.any(String)},
+    {type: 'image', data: 'cGljdHVyZQ==', mimeType: 'image/png'},
+  ]);
 });
 
 describe('builds', () => {
@@ -395,7 +360,8 @@ describe('builds', () => {
     const build = await addBuild({state: 'failed'});
 
     expect(await call('app_build_status', {build})).toMatch(/The end of its log:\nsecret-log$/);
-    expect(logs.join('')).toContain(build);
+    const {logFields} = await callTool('app_build_status', {build});
+    expect(logFields).toEqual({buildId: build, outcome: 'OK'});
     expect(logs.join('')).not.toContain('secret-log');
   });
 });
@@ -414,6 +380,7 @@ it('tells the agent why a phone failed, but not the log', async () => {
 
   expect(await call('phone_tap', {element: '@e1'})).toBe('!PHONE_FAILED: secret-screen is covered');
 
-  expect(logs.join('')).toContain('"outcome":"PHONE_FAILED"');
+  const {logFields} = await callTool('phone_tap', {element: '@e1'});
+  expect(logFields).toEqual({outcome: 'PHONE_FAILED'});
   expect(logs.join('')).not.toContain('secret-');
 });
