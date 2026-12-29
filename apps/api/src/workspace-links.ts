@@ -44,20 +44,6 @@ function inLockOrder(links: readonly WorkspaceLinkInput[]): WorkspaceLinkInput[]
   return [...byRef.entries()].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([, link]) => link);
 }
 
-/**
- * Links a workspace to a thing, unless a workspace has an open link to it. The caller must have locked
- * the workspace, as for `insertLinksTx`.
- */
-export async function insertLinkIfOpenTx(
-  tx: Transaction,
-  workspaceId: string,
-  {source, externalId}: WorkspaceLinkInput,
-): Promise<void> {
-  await tx.orm.public.WorkspaceLink.createAndCount([{workspaceId, source, externalId}], {
-    onConflict: 'skip',
-  });
-}
-
 /** Returns the IDs of the open link to a thing and of its workspace, or null if there is none. */
 export function findOpenLinkTx(
   tx: Transaction,

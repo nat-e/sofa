@@ -49,7 +49,6 @@ export interface NormalizedEvent {
   title: string;
   body: string | null;
   url: string | null;
-  occurredAt: Date;
 }
 
 /** The parts of a `NormalizedEvent` that a kind of event says. What it leaves out is null, false or empty. */
@@ -90,7 +89,6 @@ class IgnoredEventError extends Error {
 
 const EnvelopeSchema = z.object({
   type: z.literal('callback.triggered'),
-  created_at: z.iso.datetime({offset: true}).optional(),
   data: z.object({
     provider: z.string().min(1),
     /** The name that the provider gives the event, such as `issue_comment`. */
@@ -129,7 +127,7 @@ export function normalizeMetorialEvent(eventId: string, body: unknown): Normaliz
   if (!envelope.success) {
     return {ok: false, ignoredReason: 'unsupported_event'};
   }
-  const {created_at: createdAt, data} = envelope.data;
+  const {data} = envelope.data;
   const provider = PROVIDERS.get(data.provider.toLowerCase());
   if (!provider) {
     return {ok: false, ignoredReason: 'unsupported_event'};
@@ -154,7 +152,6 @@ export function normalizeMetorialEvent(eventId: string, body: unknown): Normaliz
     event: toEvent(content, {
       source: provider.source,
       dedupKey: `metorial:${eventId}`,
-      occurredAt: createdAt === undefined ? new Date() : new Date(createdAt),
     }),
   };
 }
@@ -182,13 +179,12 @@ export function normalizePrivateEvent({
     body,
     url,
   };
-  return toEvent(content, {source, dedupKey: `private:${eventId}`, occurredAt: new Date()});
+  return toEvent(content, {source, dedupKey: `private:${eventId}`});
 }
 
 interface EventOrigin {
   source: EventSource;
   dedupKey: string;
-  occurredAt: Date;
 }
 
 function toEvent(content: EventContent, origin: EventOrigin): NormalizedEvent {

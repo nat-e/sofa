@@ -45,7 +45,6 @@ function envelope(provider: string, trigger: string, payload: object, headers?: 
   return {
     id: 'evt_1',
     type: 'callback.triggered',
-    created_at: '2026-12-26T10:00:00Z',
     data: {callback_id: 'cb_1', provider, trigger, headers, payload},
   };
 }
@@ -93,7 +92,6 @@ describe('an event of GitHub', () => {
       title: 'Comment on PR #42: Fix the login',
       body: 'Why?',
       url: COMMENT.html_url,
-      occurredAt: new Date('2026-12-26T10:00:00Z'),
     });
   });
 

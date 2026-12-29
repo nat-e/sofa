@@ -11,7 +11,7 @@ import {
   recordEventTx,
 } from './event-store.ts';
 import {log} from './log.ts';
-import {WorkspaceRefusalError} from './refusal.ts';
+import {type WorkspaceRefusalCode, WorkspaceRefusalError} from './refusal.ts';
 import {isSelf, type SelfIdentity} from './self-actor.ts';
 import {
   createMessageTx,
@@ -20,6 +20,18 @@ import {
   lockWorkspaceTx,
   randomWorkspaceName,
 } from './workspace-store.ts';
+
+/**
+ * The refusals that only another transaction causes, once it has committed. Each ends by itself: the next
+ * try finds the open link, leaves out the paused project and the workspace that stopped, and makes another
+ * name.
+ */
+const CONFLICTS: ReadonlySet<WorkspaceRefusalCode> = new Set([
+  'PROJECT_PAUSED',
+  'WORKSPACE_ALREADY_EXISTS',
+  'WORKSPACE_LINK_ALREADY_OPEN',
+  'WORKSPACE_NOT_RUNNING',
+]);
 
 /** An error thrown when an event names a project that does not exist. */
 export class EventProjectNotFoundError extends Error {
@@ -98,16 +110,15 @@ export class EventRouter {
   }
 
   /**
-   * Routes an event, all or nothing. Starts over if a new workspace is refused, as something has changed
-   * since the event was matched: most often, another event about the same thing has just started a
-   * workspace, which this one then finds.
+   * Routes an event, all or nothing. Starts over if something has changed meanwhile: most often, another
+   * event about the same thing has just started a workspace, which this one then finds.
    */
   private async routeInTransaction(event: NormalizedEvent): Promise<Routing> {
     while (true) {
       try {
         return await this.database.run(client => client.transaction(tx => this.route(tx, event)));
       } catch (error) {
-        if (!(error instanceof WorkspaceRefusalError)) {
+        if (!(error instanceof WorkspaceRefusalError && CONFLICTS.has(error.code))) {
           throw error;
         }
       }
@@ -178,10 +189,8 @@ async function sendToWorkspace(
  * answer only has room for one.
  */
 async function startWorkspaces(tx: Transaction, event: NormalizedEvent): Promise<Routing> {
-  const matchedRules = await matchEventRulesTx(tx, event);
-  const rules = event.links.length > 0 ? matchedRules.slice(0, 1) : matchedRules;
-  const routings: Routing[] = [];
-  for (const {id: ruleId, project, userId, label, prompt} of rules) {
+  let started: Routing | undefined;
+  for (const {id: ruleId, project, userId, label, prompt} of await matchEventRulesTx(tx, event)) {
     const workspace = await createWorkspaceTx(
       tx,
       {
@@ -192,11 +201,15 @@ async function startWorkspaces(tx: Transaction, event: NormalizedEvent): Promise
       },
       userId,
     );
+    // Null if the project was just deleted
     if (workspace) {
-      routings.push({outcome: 'started_workspace', workspaceId: workspace.id, ruleId});
+      started ??= {outcome: 'started_workspace', workspaceId: workspace.id, ruleId};
+      if (event.links.length > 0) {
+        break;
+      }
     }
   }
-  return routings[0] ?? {outcome: 'no_match'};
+  return started ?? {outcome: 'no_match'};
 }
 
 /** Returns the code of the reason why a workspace cannot get an event, or null for another error. */

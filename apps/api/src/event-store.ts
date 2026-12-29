@@ -2,7 +2,8 @@ import type {WorkspaceLinkInput} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import type {NormalizedEvent} from './event-normalizer.ts';
 import {parseRepoUrl} from './github.ts';
-import {closeLinkTx, findOpenLinkTx, insertLinkIfOpenTx} from './workspace-links.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
+import {closeLinkTx, findOpenLinkTx, insertLinksTx} from './workspace-links.ts';
 import {canRun, lockWorkspaceTx} from './workspace-store.ts';
 
 /**
@@ -62,6 +63,10 @@ export async function closeOpenLinkTx(
 /**
  * Links the workspace that works on the branch of an event to a pull request, unless a workspace is
  * linked to it already.
+ *
+ * @throws {WorkspaceRefusalError} If another transaction has just stopped the workspace, or linked one to
+ *     the pull request. The transaction must then be undone: it holds the lock of the workspace, so it must
+ *     not lock a project to create another one.
  */
 export async function linkWorkspaceOfBranchTx(
   tx: Transaction,
@@ -73,11 +78,17 @@ export async function linkWorkspaceOfBranchTx(
     return;
   }
   const workspaceId = await findWorkspaceOfBranchTx(tx, event);
-  const locked = workspaceId === null ? null : await lockWorkspaceTx(tx, workspaceId);
-  // It may have been removed before the lock
-  if (locked && canRun(locked.state)) {
-    await insertLinkIfOpenTx(tx, locked.id, link);
+  if (workspaceId === null) {
+    return;
   }
+  const locked = await lockWorkspaceTx(tx, workspaceId);
+  if (!locked || !canRun(locked.state)) {
+    throw new WorkspaceRefusalError(
+      'WORKSPACE_NOT_RUNNING',
+      `Workspace ${workspaceId} can no longer run`,
+    );
+  }
+  await insertLinksTx(tx, workspaceId, [link]);
 }
 
 /**
@@ -111,7 +122,7 @@ export async function findWorkspaceOfBranchTx(
 }
 
 /** An event rule that matches an event. */
-export interface MatchedRule {
+interface MatchedRule {
   id: string;
   /** The name of its project. */
   project: string;
