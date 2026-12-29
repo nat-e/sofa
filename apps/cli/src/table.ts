@@ -34,11 +34,6 @@ export function stripControls(text: string): string {
   return stripVTControlCharacters(text).replaceAll(/\p{Cc}+/gu, ' ');
 }
 
-/** Returns a text of several lines without the escape sequences and characters that command terminals. */
-export function stripTerminalCommands(text: string): string {
-  return stripVTControlCharacters(text).replaceAll(/(?![\n\t])\p{Cc}/gu, '');
-}
-
 /** Returns a text for a cell, or only its start, with an ellipsis, if it is long. */
 export function formatExcerpt(text: string): string {
   const line = stripControls(text);
