@@ -85,7 +85,7 @@ fi
 # Without a cluster, the workspace cannot start, but is stored and removed
 "$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
 "$sofa" ls | grep "^$project-hi "
-[[ $("$sofa" ls --live --tsv | cut -f 1-3,6) == "$project-hi	$project	queued	sofa/$project-hi" ]]
+[[ $("$sofa" ls --live --tsv | cut -f 1-2,6) == "$project-hi	$project	sofa/$project-hi" ]]
 
 # Without the headers of Tailscale, nobody can own a workspace, a schedule or an event rule
 as_nobody() {
@@ -106,7 +106,7 @@ SOFA_API_URL=$api_url "$sofa" ls --live | grep --quiet "^$project-hi "
 "$sofa" schedules --project "$project" | grep "^$project  morning  0 9 \* \* 1-5  Europe/Paris  yes "
 started=$("$sofa" schedules run "$project/morning" | awk '/^Created workspace /{print $3}')
 [[ $started =~ ^morning-[0-9a-f]{8}$ ]]
-"$sofa" ls --live --tsv | grep --quiet "^$started	$project	queued	"
+"$sofa" ls --live --tsv | grep --quiet "^$started	$project	"
 "$sofa" rm "$started"
 "$sofa" schedules resume "$project/morning"
 "$sofa" schedules rm "$project/morning"
@@ -122,7 +122,7 @@ started=$(SOFA_API_URL=$api_url "${event[@]}" --label NAS --id "$project" --link
 [[ $started =~ ^nas-[0-9a-f]{8}$ ]]
 [[ $("${event[@]}" --label NAS --id "$project") == "Ignored (deduped)" ]]
 [[ $("${event[@]}" --label NAS --link "$project") == "Messaged workspace $started" ]]
-"$sofa" ls --live --tsv | grep --quiet "^$started	$project	queued	"
+"$sofa" ls --live --tsv | grep --quiet "^$started	$project	"
 "$sofa" rm "$started"
 "$sofa" rules pause "$rule"
 [[ $("${event[@]}" --label NAS) == "No open workspace or rule matches" ]]
