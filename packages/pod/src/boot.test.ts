@@ -250,7 +250,6 @@ describe('a prepared copy', () => {
     writeFileSync(join(origin, '.gitignore'), 'target\n');
     commit('removed-later', '');
     await setUp({repos: [repo('trunk')]});
-    rmSync(join(paths.home, '.local'), {recursive: true});
     writeFileSync(marker(), '');
 
     mkdirSync(join(app(), 'target'));
@@ -263,7 +262,7 @@ describe('a prepared copy', () => {
   it('gets the latest commit on the branch, and keeps the built files', async () => {
     await clonePreparedCopy();
 
-    await setUp({repos: [repo()], prompt: 'Fix it'});
+    await setUp({repos: [repo()]});
 
     expect(git(app(), 'branch', '--show-current')).toBe('sofa/fix');
     expect(git(app(), 'rev-parse', 'HEAD')).toBe(git(origin, 'rev-parse', 'HEAD'));
@@ -272,8 +271,6 @@ describe('a prepared copy', () => {
     expect(existsSync(join(app(), 'removed-later'))).toBe(false);
     expect(readFileSync(join(app(), 'target/binary'), 'utf8')).toBe('built');
     expect(existsSync(marker())).toBe(false);
-    // Pi has not started before
-    expect(tmuxArguments()).toContain('SOFA_INITIAL_PROMPT=1');
   });
 
   it('follows a repo that moved, and gets one that the copy lacks', async () => {
@@ -302,7 +299,6 @@ describe('a prepared copy', () => {
 
     await setUp({repos: [repo()]});
 
-    expect(existsSync(join(paths.home, '.local/state/sofa/started'))).toBe(true);
     expect(git(app(), 'rev-parse', 'HEAD')).toBe(head);
     expect(readFileSync(join(app(), 'README'), 'utf8')).toBe('not committed');
   });
@@ -326,22 +322,20 @@ describe('a prepared copy', () => {
 });
 
 describe('tmux', () => {
-  /** Returns the words after the script that bash runs in a window. */
-  function scriptArguments(window: 'pi' | 'dev'): string[] {
+  /** Returns the words after the script of the second window. */
+  function scriptArguments(): string[] {
     const words = tmuxArguments();
-    const start = words.lastIndexOf(window);
-    const end = words.indexOf(';', start);
-    return words.slice(start + 1, end === -1 ? undefined : end);
+    return words.slice(words.lastIndexOf('dev') + 1);
   }
 
-  it('starts Pi in the first repo', async () => {
+  it('starts Pi in the first repo, with its last session if there is one', async () => {
     await setUp({repos: [repo(), {...repo(), name: 'docs'}]});
 
     const app = join(paths.repos, 'app');
     expect(tmuxArguments()).toEqual([
       ...['new-session', '-d', '-s', 'main', '-n', 'pi', '-c', app],
       ...['env', 'SOFA_PRIMARY_TAB=1'],
-      ...['bash', '-lc', expect.stringContaining('exec pi'), 'pi', ''],
+      ...['bash', '-lc', 'exec pi --continue'],
     ]);
   });
 
@@ -355,14 +349,14 @@ describe('tmux', () => {
   it('passes the commands to a second window in files', async () => {
     await setUp({setupCommand: `echo ${TRICKY}`, devCommand: 'pnpm dev'});
 
-    const [setupPath = '', devPath = ''] = scriptArguments('dev');
+    const [setupPath = '', devPath = ''] = scriptArguments();
     expect(readFileSync(setupPath, 'utf8')).toBe(`echo ${TRICKY}`);
     expect(readFileSync(devPath, 'utf8')).toBe('pnpm dev');
   });
 
   it('keeps long texts out of the command, which tmux limits to 16 KiB', async () => {
     const text = 'a'.repeat(20_000);
-    await setUp({setupCommand: text, devCommand: text, prompt: text});
+    await setUp({setupCommand: text, devCommand: text});
 
     expect(tmuxArguments().join(' ').length).toBeLessThan(2_000);
   });
@@ -373,37 +367,7 @@ describe('tmux', () => {
   ])('opens the window for %j', async (fields, files) => {
     await setUp(fields);
 
-    expect(scriptArguments('dev')).toEqual(files.map(file => file && join(paths.tmp, file)));
-  });
-
-  it('gives Pi the prompt in a file, but not again after a restart', async () => {
-    await setUp({prompt: TRICKY});
-    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
-    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(TRICKY);
-
-    expect(tmuxArguments()).toContain('SOFA_INITIAL_PROMPT=1');
-
-    await setUp({prompt: TRICKY});
-    expect(scriptArguments('pi')).toEqual(['']);
-    expect(tmuxArguments()).not.toContain('SOFA_INITIAL_PROMPT=1');
-    expect(tmuxArguments()).toContain('SOFA_PRIMARY_TAB=1');
-  });
-
-  it('gives Pi the prompt again if tmux did not start', async () => {
-    fakeCommand(bin, 'tmux', 'exit 1');
-    await expect(setUp({prompt: 'Fix it'})).rejects.toThrow();
-
-    fakeCommand(bin, 'tmux');
-    await setUp({prompt: 'Fix it'});
-    expect(scriptArguments('pi')).toEqual([join(paths.tmp, 'sofa-prompt.md')]);
-  });
-
-  it('keeps Pi from reading a prompt as the name of a file', async () => {
-    await setUp({prompt: '@someone asked for this'});
-
-    expect(readFileSync(join(paths.tmp, 'sofa-prompt.md'), 'utf8')).toBe(
-      ' @someone asked for this',
-    );
+    expect(scriptArguments()).toEqual(files.map(file => file && join(paths.tmp, file)));
   });
 });
 
@@ -416,13 +380,11 @@ it("writes the user's settings before tmux starts", async () => {
   expect(readFileSync(join(directory, 'seen'), 'utf8')).toBe(TRICKY);
 });
 
-describe('the scripts', () => {
-  // Runs the script of a window like tmux does, with a fake Pi
-  function run(window: 'pi' | 'dev'): {output: string; status: number} {
+describe('the script of the second window', () => {
+  /** Runs the script like tmux does. */
+  function run(): {output: string; status: number} {
     const words = tmuxArguments().map(word => word.replace(/\\;$/, ';'));
-    const start = words.lastIndexOf(window);
-    const command = words.slice(start - 3, start + 3).filter(word => word !== undefined);
-    const [bash = '', ...args] = command.slice(0, window === 'pi' ? 5 : 6);
+    const [bash = '', ...args] = words.slice(words.lastIndexOf('dev') - 3);
     // Without -l, which would read the profile of the user who runs the tests
     args[0] = '-c';
     try {
@@ -436,27 +398,16 @@ describe('the scripts', () => {
     }
   }
 
-  it('starts Pi with exactly the prompt', async () => {
-    const piCalls = fakeCommand(bin, 'pi');
-    await setUp({prompt: TRICKY});
-    run('pi');
-
-    await setUp({prompt: TRICKY});
-    run('pi');
-    expect(piCalls()).toEqual([['--', TRICKY], ['--continue']]);
-    expect(existsSync(join(directory, 'pwned'))).toBe(false);
-  });
-
   it('runs the setup command, then the dev command', async () => {
     await setUp({setupCommand: 'echo "a;b"', devCommand: 'echo dev;'});
 
-    expect(run('dev')).toEqual({output: 'a;b\ndev\n', status: 0});
+    expect(run()).toEqual({output: 'a;b\ndev\n', status: 0});
   });
 
   it('does not run the dev command when the setup fails', async () => {
     await setUp({setupCommand: 'exit 3', devCommand: 'echo dev'});
 
-    expect(run('dev')).toEqual({output: '', status: 3});
+    expect(run()).toEqual({output: '', status: 3});
   });
 });
 

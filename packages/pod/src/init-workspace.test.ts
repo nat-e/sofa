@@ -26,7 +26,6 @@ beforeEach(() => {
   mkdirSync(volume);
   write('prepared/repos/app/README', 'prepared');
   write('prepared/services/db/data', 'seeded');
-  write('prepared/home/.local/state/sofa/started');
 });
 
 afterEach(async () => {
@@ -76,7 +75,6 @@ describe('a workspace', () => {
 
     expect(read('repos/app/README')).toBe('prepared');
     expect(read('services/db/data')).toBe('seeded');
-    expect(read('home/.local/state/sofa/started')).toBeNull();
     expect(markers()).toEqual(['.sofa-from-prepared', '.sofa-initialized']);
   });
 

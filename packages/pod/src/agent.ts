@@ -12,8 +12,6 @@ import {
   GitCredentialRequestSchema,
   type GitCredentialResponse,
   GitCredentialResponseSchema,
-  type JobResult,
-  JobResultSchema,
   SshEd25519PublicKeySchema,
   type WorkspaceMessage,
   WorkspaceMessageListResponseSchema,
@@ -27,7 +25,6 @@ import {
   type DeliveryRequest,
   encodeMessage,
   type GitCredentialReply,
-  type JobResultReply,
   type MessageAck,
   parseJson,
   type Readiness,
@@ -79,7 +76,6 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({type: z.literal('git-credential'), ...GitCredentialRequestSchema.shape}),
   z.object({type: z.literal('sync-tokens')}),
-  z.object({type: z.literal('job-result'), result: JobResultSchema}),
 ]) satisfies z.ZodType<AgentMessage>;
 
 /** The states of a tab, from the one that needs the user most. */
@@ -122,7 +118,7 @@ interface AgentOptions {
   controlPlane: ControlPlaneClient;
   /**
    * Returns the time of the last key press in any tab, in seconds since 1970, or null if it is not
-   * known. Before any key press, this is the time at which tmux started.
+   * known.
    */
   readActivitySec?: () => number | null;
   /** The listener for the end of the workspace's setup. Called once. */
@@ -150,8 +146,6 @@ interface AgentOptions {
  * Gives the messages from the control plane to the first tab, or else to the one that has been
  * connected longest, in order and at least once.
  *
- * Gives the control plane the result of a scheduled job, which is the last report.
- *
  * Also gets Git credentials and the provider tokens for the pod's other processes, which do not have the
  * workspace's token.
  */
@@ -166,14 +160,10 @@ export class Agent {
   private reported: Summary = {state: 'idle', hasActiveTab: false};
   /** The last answer of Pi's last run, until the control plane has it. */
   private unreportedOutput?: string;
-  /** The time of the last key press seen, or null until tmux has answered. */
-  private lastInputSec: number | null = null;
-  /** The time up to which key presses were reported, or came before the first answer of tmux. */
+  /** The time of the last key press seen, and of the last one that was reported. */
+  private lastInputSec = 0;
   private reportedInputSec = 0;
-  /** Whether the reports have begun. */
-  private isReporting = false;
-  /** The end of the job, with the process that waits until the control plane knows. */
-  private finishedJob?: {socket: Socket; result: JobResult};
+  private isReady = false;
   private isClosed = false;
   private pollTimer?: NodeJS.Timeout;
   private isDelivering = false;
@@ -276,15 +266,10 @@ export class Agent {
       void answerCredentialRequest(socket, this.options.controlPlane, {host, path});
     } else if (message.type === 'sync-tokens') {
       void this.answerSyncTokens(socket);
-    } else if (message.type === 'job-result') {
-      this.finishedJob = {socket, result: message.result};
-      this.wait.abort();
-      // A job can fail before the workspace is ready
-      this.startReports({});
-    } else if (!this.isReporting) {
+    } else if (!this.isReady) {
+      this.isReady = true;
       this.options.onReady();
-      this.checkInput();
-      this.startReports(message);
+      void this.reportForever(message);
     }
   }
 
@@ -320,16 +305,8 @@ export class Agent {
 
   /** Reports soon if there were key presses since the last report. */
   private checkInput(): void {
-    const inputSec = this.options.readActivitySec();
     // Without an answer, the last known time stays: a later one must not seem new again
-    if (inputSec === null) {
-      return;
-    }
-    // The first time can be that of the session's creation, when nobody has pressed a key
-    if (this.lastInputSec === null) {
-      this.reportedInputSec = inputSec;
-    }
-    this.lastInputSec = Math.max(this.lastInputSec ?? 0, inputSec);
+    this.lastInputSec = Math.max(this.lastInputSec, this.options.readActivitySec() ?? 0);
     if (this.lastInputSec > this.reportedInputSec) {
       this.wait.abort();
     }
@@ -400,29 +377,14 @@ export class Agent {
     }
   }
 
-  private startReports(readiness: Readiness): void {
-    if (!this.isReporting) {
-      this.isReporting = true;
-      void this.reportForever(readiness);
-    }
-  }
-
-  /**
-   * Reports one state after the other, so that an older one never arrives last. The result of a job
-   * waits for its turn too, and ends the reports.
-   */
+  /** Reports one state after the other, so that an older one never arrives last. */
   private async reportForever({sshHostPublicKey}: Readiness): Promise<void> {
     const {controlPlane, debounceMs, heartbeatMs, retryMs} = this.options;
     while (!this.isClosed) {
       this.wait = new AbortController();
-      if (this.finishedJob) {
-        await this.reportJobResult(this.finishedJob);
-        return;
-      }
       this.reported = this.summarizeTabs();
       const {state, waitingFor, hasActiveTab} = this.reported;
-      const inputSec = this.lastInputSec ?? 0;
-      const hasInput = inputSec > this.reportedInputSec;
+      const inputSec = this.lastInputSec;
       const lastOutput = this.unreportedOutput;
       let delayMs = heartbeatMs;
       try {
@@ -431,15 +393,11 @@ export class Agent {
           ready: true,
           agentState: state,
           waitingFor: waitingFor ?? null,
-          activity: hasActiveTab || hasInput,
-          ...(hasInput ? {userActivity: true} : {}),
+          activity: hasActiveTab || inputSec > this.reportedInputSec,
           ...(lastOutput === undefined ? {} : {lastOutput}),
           sshHostPublicKey,
         });
-        // Otherwise, the first answer of tmux may have come during the report
-        if (hasInput) {
-          this.reportedInputSec = inputSec;
-        }
+        this.reportedInputSec = inputSec;
         this.forgetOutput(lastOutput);
       } catch (error) {
         console.error('Could not report', error);
@@ -464,35 +422,6 @@ export class Agent {
       this.unreportedOutput = undefined;
     }
   }
-
-  /** Reports the result of a job until the control plane answers, and tells the process that waits. */
-  private async reportJobResult({
-    socket,
-    result,
-  }: {
-    socket: Socket;
-    result: JobResult;
-  }): Promise<void> {
-    const {controlPlane, retryMs} = this.options;
-    const agentState = result.status === 'succeeded' ? 'done' : 'error';
-    while (!this.isClosed) {
-      try {
-        await controlPlane.sendReport({ready: true, agentState, jobResult: result});
-        send(socket, {ok: true});
-        return;
-      } catch (error) {
-        console.error('Could not report the result of the job', error);
-        const status = error instanceof ControlPlaneError ? error.status : null;
-        if (status !== null && status >= 400 && status < 500) {
-          // The job has ended for the control plane if the token is revoked, such as when the answer
-          // to an earlier try was lost. Any other refusal would come again
-          send(socket, status === 401 ? {ok: true} : toAgentError(error));
-          return;
-        }
-      }
-      await sleep(retryMs);
-    }
-  }
 }
 
 /** Answers a credential request without rejecting, as the process that asks gets the error. */
@@ -513,7 +442,7 @@ export async function answerCredentialRequest(
 /** Sends a message to a process, unless it is gone. */
 function send(
   socket: Socket,
-  message: GitCredentialReply | SyncTokensReply | JobResultReply | DeliveryRequest,
+  message: GitCredentialReply | SyncTokensReply | DeliveryRequest,
 ): void {
   if (socket.writable) {
     socket.write(encodeMessage(message));

@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readFileSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {createServer} from 'node:net';
@@ -84,22 +83,11 @@ it('leaves out what belongs to one workspace, and nothing else', async () => {
     // Not at the top, so it is a file of the project
     write(`repos/app/.sofa-${name}`);
   }
-  write('home/.local/state/sofa/started');
-  write('home/.local/state/sofa/other');
-  write('home/.local/state/other/started');
-  utimesSync(join(source, 'home/.local/state/sofa'), LONG_AGO, LONG_AGO);
 
   await clonePrepared(source, target);
 
   const files = Object.keys(readTree(target)).filter(path => existsSync(join(target, path)));
-  expect(files).toEqual(
-    Object.keys(readTree(source)).filter(
-      path => !/^\.sofa-/.test(path) && path !== 'home/.local/state/sofa/started',
-    ),
-  );
-  expect(readTree(target)['home/.local/state/sofa']).toEqual(
-    readTree(source)['home/.local/state/sofa'],
-  );
+  expect(files).toEqual(Object.keys(readTree(source)).filter(path => !path.startsWith('.sofa-')));
 });
 
 it('leaves out sockets and FIFOs', async () => {

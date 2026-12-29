@@ -3,22 +3,10 @@ import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-age
 import type {AgentState} from '@sofa/contract';
 import {MAX_LAST_OUTPUT_LENGTH, MAX_WAITING_FOR_LENGTH} from '@sofa/contract/limits';
 import {AgentConnection} from './agent-connection.ts';
-import {
-  INITIAL_PROMPT_VARIABLE,
-  PRIMARY_TAB_VARIABLE,
-  type TabOutput,
-  type TabState,
-} from './protocol.ts';
+import {PRIMARY_TAB_VARIABLE, type TabOutput, type TabState} from './protocol.ts';
 
 const SUBAGENT_START_CHANNELS = ['subagents:created', 'subagents:started', 'subagents:resuming'];
 const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subagents:resumed'];
-
-// Pi does not tell when the prompt it was opened with fails, such as without credentials, or is only a
-// command. These limit how long messages wait for its run
-/** The time Pi has to submit that prompt. */
-const OPENING_PROMPT_TIMEOUT_MS = 30_000;
-/** The time Pi then has to start its run. */
-const RUN_START_TIMEOUT_MS = 10_000;
 
 interface BridgeOptions {
   socketPath: string;
@@ -27,20 +15,15 @@ interface BridgeOptions {
 
 /**
  * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, and adds the project's instructions
- * to its prompt, and that this is the project's desk if it is. Does nothing in a Pi that is not a tab, such
- * as that of a job or a subagent.
+ * to its prompt. Does nothing in a Pi that is not a tab, such as that of a subagent.
  */
 export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
   let connection: AgentConnection | undefined;
   let context: ExtensionContext | undefined;
   let isPrimary = false;
-  /** The time until which Pi may still start the prompt it was opened with, or 0 if it cannot. */
-  let openingPromptDeadline = 0;
   /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
   const deliveredIds = new Set<string>();
   let instructions: string | undefined;
-  /** The part of the prompt about its workspace, if that is a desk. */
-  let deskPrompt: string | undefined;
   let isBusy = false;
   let isPrompting = false;
   let question: string | undefined;
@@ -72,10 +55,6 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     if (deliveredIds.has(id)) {
       return true;
     }
-    // Pi would lose its first prompt if another one ran before it
-    if (Date.now() < openingPromptDeadline) {
-      return false;
-    }
     try {
       // Without a model or while it compacts, which is when it is neither idle nor in a run, Pi would
       // lose this message
@@ -100,7 +79,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     return subagents.size > 0 ? 'background' : 'done';
   }
 
-  pi.on('session_start', (event, ctx) => {
+  pi.on('session_start', (_event, ctx) => {
     // Subagents in this process have another mode. Pi started by one of Pi's tools has the variable
     const {env} = process;
     if (ctx.mode !== 'tui' || env.PI_SESSION_ID) {
@@ -108,16 +87,10 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
     context = ctx;
     isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
-    // Without a model, Pi refuses the prompt at once
-    const hasOpeningPrompt =
-      env[INITIAL_PROMPT_VARIABLE] === '1' && event.reason === 'startup' && ctx.model !== undefined;
-    openingPromptDeadline = hasOpeningPrompt ? Date.now() + OPENING_PROMPT_TIMEOUT_MS : 0;
     lastAnswer = undefined;
     tabState = withPrimary({state: 'idle'});
     connect();
     instructions = readOptionalFile(instructionsPath);
-    deskPrompt =
-      env.SOFA_WORKSPACE_KIND === 'desk' ? describeDesk(env.SOFA_PROJECT_NAME) : undefined;
 
     for (const channel of SUBAGENT_START_CHANNELS) {
       unsubscribe.push(
@@ -151,25 +124,16 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     }
   });
 
-  pi.on('input', event => {
-    if (event.source === 'interactive') {
-      openingPromptDeadline = Math.min(openingPromptDeadline, Date.now() + RUN_START_TIMEOUT_MS);
-    }
-  });
   pi.on('before_agent_start', ({systemPromptOptions: {sections}}) => {
     if (!connection) {
       return;
     }
     isBusy = true;
-    openingPromptDeadline = 0;
     hasFailed = false;
     lastAnswer = undefined;
     report('working');
     if (instructions !== undefined) {
       sections.project_instructions = instructions;
-    }
-    if (deskPrompt !== undefined) {
-      sections.sofa_desk = deskPrompt;
     }
   });
   pi.on('agent_start', () => {
@@ -225,11 +189,6 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     connection?.close();
     connection = undefined;
   });
-}
-
-/** Returns what Pi knows about the desk that it runs in. */
-function describeDesk(projectName = ''): string {
-  return `This workspace is the desk of the project ${projectName}. The user keeps it open to ask questions, to plan, and to follow the work in the project's other workspaces. Its repos are on their default branches.`;
 }
 
 /** Returns a question on one line, short enough for the control plane, or undefined if it is blank. */

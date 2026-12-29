@@ -1,9 +1,4 @@
-import type {
-  AgentState,
-  GitCredentialRequest,
-  GitCredentialResponse,
-  JobResult,
-} from '@sofa/contract';
+import type {AgentState, GitCredentialRequest, GitCredentialResponse} from '@sofa/contract';
 
 /** The Unix socket of `sofa-agent`, which the other processes of the pod connect to. */
 export const SOCKET_PATH = '/tmp/sofa-agent.sock';
@@ -14,8 +9,6 @@ export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
 
 /** The variable that is `1` in the workspace's first tab. */
 export const PRIMARY_TAB_VARIABLE = 'SOFA_PRIMARY_TAB';
-/** The variable that is `1` in a tab whose Pi was opened with a prompt. */
-export const INITIAL_PROMPT_VARIABLE = 'SOFA_INITIAL_PROMPT';
 
 /** The state of a Pi tab. It lasts until the tab sends another one or disconnects. */
 export interface TabState {
@@ -57,9 +50,9 @@ export interface MessageAck {
 
 /**
  * A message to `sofa-agent`: the state of a Pi tab, its answer to a `DeliveryRequest`, what its Pi said at
- * the end of a run, that the workspace is set up, a request for a Git credential, a request to wait for the provider tokens, or the end of a
- * scheduled job. Only the last three have an answer: a `GitCredentialReply`, a `SyncTokensReply` once
- * `auth.json` has the tokens, and a `JobResultReply` once the control plane has the result.
+ * the end of a run, that the workspace is set up, a request for a Git credential, or one to wait for the
+ * provider tokens. Only the last two have an answer: a `GitCredentialReply`, and a `SyncTokensReply` once
+ * `auth.json` has the tokens.
  */
 export type AgentMessage =
   | ({type: 'state'} & TabState)
@@ -67,8 +60,7 @@ export type AgentMessage =
   | ({type: 'output'} & TabOutput)
   | ({type: 'ready'} & Readiness)
   | ({type: 'git-credential'} & GitCredentialRequest)
-  | {type: 'sync-tokens'}
-  | {type: 'job-result'; result: JobResult};
+  | {type: 'sync-tokens'};
 
 /** A failed request, with the control plane's error or one of `sofa-agent`'s own. */
 export interface AgentError {
@@ -83,12 +75,9 @@ export type GitCredentialReply = {ok: true; credential: GitCredentialResponse} |
 /** The answer of `sofa-agent` to a request to wait for the provider tokens. */
 export type SyncTokensReply = {ok: true} | AgentError;
 
-/** The answer of `sofa-agent` to the result of a job. */
-export type JobResultReply = {ok: true} | AgentError;
-
 /** Returns the line that carries a message or its answer. */
 export function encodeMessage(
-  message: AgentMessage | GitCredentialReply | SyncTokensReply | JobResultReply | DeliveryRequest,
+  message: AgentMessage | GitCredentialReply | SyncTokensReply | DeliveryRequest,
 ): string {
   // Node's readline also ends a line at these two, which JSON leaves as they are
   const json = JSON.stringify(message)

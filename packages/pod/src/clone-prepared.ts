@@ -3,12 +3,7 @@ import type {Dirent, Stats} from 'node:fs';
 import {chmod, lstat, mkdir, readdir, utimes} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {
-  CLONING_MARKER,
-  FROM_PREPARED_MARKER,
-  INITIALIZED_MARKER,
-  STARTED_MARKER,
-} from './markers.ts';
+import {CLONING_MARKER, FROM_PREPARED_MARKER, INITIALIZED_MARKER} from './markers.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,12 +16,11 @@ const MIN_SPLIT_ENTRIES = 16;
 /** The most entries that one process copies. */
 const BATCH_SIZE = 16;
 
-/** The paths that belong to one workspace, and that no clone gets. */
+/** The files at the top of a volume that belong to one workspace, and that no clone gets. */
 const EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   INITIALIZED_MARKER,
   CLONING_MARKER,
   FROM_PREPARED_MARKER,
-  STARTED_MARKER,
 ]);
 
 /** The entries of a folder that one `cp` copies. */
@@ -105,11 +99,6 @@ async function planFolder(
 
 /** Returns whether a folder must be copied entry by entry, rather than by one process. */
 async function mustSplit(source: string, path: string, depth: number): Promise<boolean> {
-  for (const excluded of EXCLUDED_PATHS) {
-    if (excluded.startsWith(`${path}/`)) {
-      return true;
-    }
-  }
   if (depth > MAX_SPLIT_DEPTH) {
     return false;
   }
