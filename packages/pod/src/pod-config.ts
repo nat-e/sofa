@@ -10,7 +10,7 @@ interface FetchOptions {
   token: string;
   /** The signal to stop, whose reason is then thrown. */
   signal?: AbortSignal;
-  /** The time to try for. */
+  /** The time after which no other try begins. */
   timeoutMs?: number;
   /** The time to wait after a failure. */
   retryMs?: number;
@@ -25,20 +25,20 @@ interface FetchOptions {
  */
 export async function fetchPodConfig<Schema extends z.ZodType>(
   schema: Schema,
-  {apiUrl, token, signal: stop, timeoutMs = 120_000, retryMs = 1_000}: FetchOptions,
+  {apiUrl, token, signal, timeoutMs = 120_000, retryMs = 1_000}: FetchOptions,
 ): Promise<z.infer<Schema>> {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
       return await requestConfig(schema, apiUrl, token, signal);
     } catch (error) {
-      await sleep(retryMs, undefined, {signal}).catch(() => undefined);
-      stop?.throwIfAborted();
-      if (timeout.aborted) {
+      signal?.throwIfAborted();
+      if (Date.now() > deadline) {
         throw new Error('The control plane gave no config in time', {cause: error});
       }
     }
+    // The next try fails at once if the signal ends this
+    await sleep(retryMs, undefined, {signal}).catch(() => undefined);
   }
 }
 
@@ -46,7 +46,7 @@ async function requestConfig<Schema extends z.ZodType>(
   schema: Schema,
   apiUrl: string,
   token: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<z.infer<Schema>> {
   const response = await fetchAsWorkspace(`${apiUrl}/internal/config`, token, {
     method: 'GET',
