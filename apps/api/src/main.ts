@@ -225,12 +225,9 @@ const workspaces = new WorkspaceManager({
   onPrepareRevoked,
   onPrepareFailed,
 });
-const schedules = new ScheduleManager({
-  database,
-  boss,
-  onWorkspaceQueued: () => workspaces.requestSchedule(),
-});
-const events = new EventRouter({database, workspaces, self: selfIdentity});
+const onWorkspaceQueued = () => workspaces.requestSchedule();
+const schedules = new ScheduleManager({database, boss, onWorkspaceQueued});
+const events = new EventRouter({database, onWorkspaceQueued, self: selfIdentity});
 // Here, as the server must exist before the manager of workspaces, which the events need
 publicApp.route('/webhooks', createWebhookRoutes({secret: webhookSecret, events}));
 
@@ -263,9 +260,9 @@ const phones =
   });
 const builds = new BuildManager({
   database,
-  workspaces,
   commands: podCommands,
   sourcesFolder: join(tmpdir(), 'sofa-build-sources'),
+  onWorkspaceQueued,
   onMacAway,
 });
 registerPhoneTools(privateTools, {phones, builds});

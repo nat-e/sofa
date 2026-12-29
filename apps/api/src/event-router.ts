@@ -13,7 +13,6 @@ import {
 import {log} from './log.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
 import {isSelf, type SelfIdentity} from './self-actor.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   createMessageTx,
   createWorkspaceTx,
@@ -29,7 +28,8 @@ export class EventProjectNotFoundError extends Error {
 
 interface EventRouterOptions {
   database: Database;
-  workspaces: WorkspaceManager;
+  /** The listener for each workspace that now waits for a slot. */
+  onWorkspaceQueued: () => Promise<void>;
   /** The names of Sofa, whose own events are dropped. */
   self: SelfIdentity;
 }
@@ -51,12 +51,12 @@ interface Routing {
  */
 export class EventRouter {
   private readonly database: Database;
-  private readonly workspaces: WorkspaceManager;
+  private readonly onWorkspaceQueued: () => Promise<void>;
   private readonly self: SelfIdentity;
 
-  constructor({database, workspaces, self}: EventRouterOptions) {
+  constructor({database, onWorkspaceQueued, self}: EventRouterOptions) {
     this.database = database;
-    this.workspaces = workspaces;
+    this.onWorkspaceQueued = onWorkspaceQueued;
     this.self = self;
   }
 
@@ -81,7 +81,7 @@ export class EventRouter {
       reason = null,
     } = await this.routeInTransaction(event);
     if (outcome === 'started_workspace' || outcome === 'woke_workspace') {
-      await this.workspaces.requestSchedule();
+      await this.onWorkspaceQueued();
     }
 
     // Never the texts of the event, which are those of strangers

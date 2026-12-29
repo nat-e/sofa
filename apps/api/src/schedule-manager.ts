@@ -42,10 +42,7 @@ interface ScheduleManagerOptions {
   database: Database;
   /** The queues, which must have started before the manager does. */
   boss: PgBoss;
-  /**
-   * The listener for each workspace that now waits for a slot. Must not fail, or pg-boss would run the
-   * schedule again.
-   */
+  /** The listener for each workspace that now waits for a slot. */
   onWorkspaceQueued: () => Promise<void>;
 }
 
@@ -227,7 +224,12 @@ export class ScheduleManager {
       return;
     }
     if (workspace) {
-      await this.onWorkspaceQueued();
+      try {
+        await this.onWorkspaceQueued();
+      } catch (error) {
+        // Or pg-boss would run the schedule again
+        log.error('Queued workspace not announced', {workspaceId: workspace.id, error});
+      }
     }
   }
 

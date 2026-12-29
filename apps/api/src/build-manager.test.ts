@@ -83,9 +83,9 @@ async function startBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {
   commands = new PodCommandCoordinator();
   builds = new BuildManager({
     database,
-    workspaces,
     commands,
     sourcesFolder,
+    onWorkspaceQueued: () => workspaces.requestSchedule(),
     onMacAway() {
       macAlerts++;
     },

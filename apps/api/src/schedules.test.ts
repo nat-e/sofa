@@ -515,6 +515,16 @@ describe('a run of a schedule', () => {
     expect(await workspaceCount()).toBe(1);
   });
 
+  it('is not repeated when nobody can be told of its workspace', async () => {
+    const {id} = await create();
+    vi.spyOn(manager, 'requestSchedule').mockRejectedValue(new Error('No connection'));
+
+    // Fails unless the job of pg-boss is completed
+    await trigger(id);
+
+    expect(await workspaceCount()).toBe(1);
+  });
+
   it('starts nothing while its project is paused', async () => {
     const {id} = await create();
     await sql.query('UPDATE "Project" SET paused = true');

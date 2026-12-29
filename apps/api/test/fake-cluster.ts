@@ -252,12 +252,9 @@ export class TestManager extends WorkspaceManager {
     super(options);
     const {database, boss} = options;
     this.queues = boss;
-    this.schedules = new ScheduleManager({
-      database,
-      boss,
-      onWorkspaceQueued: () => this.requestSchedule(),
-    });
-    this.events = new EventRouter({database, workspaces: this, self: SELF});
+    const onWorkspaceQueued = () => this.requestSchedule();
+    this.schedules = new ScheduleManager({database, boss, onWorkspaceQueued});
+    this.events = new EventRouter({database, onWorkspaceQueued, self: SELF});
   }
 
   override async start(): Promise<void> {

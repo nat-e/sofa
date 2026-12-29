@@ -99,9 +99,9 @@ beforeEach(async () => {
   sourcesFolder = await mkdtemp(join(tmpdir(), 'sofa-sources-'));
   builds = new BuildManager({
     database,
-    workspaces,
     commands: new PodCommandCoordinator(),
     sourcesFolder,
+    onWorkspaceQueued: () => workspaces.requestSchedule(),
     onMacAway: () => undefined,
     timings: {statusWaitMs: 200},
   });
