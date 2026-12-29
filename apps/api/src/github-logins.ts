@@ -6,13 +6,9 @@ import type {
 import {accessTokenExpiry, GITHUB_TOKEN_URL} from '@sofa/contract/oauth';
 import {z} from 'zod';
 import type {Database} from './database.ts';
+import {DecryptionError, decrypt, encrypt} from './encryption.ts';
 import {GitHubApiError, isReusable, RepoForbiddenError, toCredential} from './github.ts';
 import {describeError, log} from './log.ts';
-import {
-  CredentialDecryptionError,
-  decryptCredential,
-  encryptCredential,
-} from './provider-crypto.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const REFRESH_TIMEOUT_MS = 15_000;
@@ -50,7 +46,7 @@ export interface GitHubClient {
 }
 
 /** The repos of an account that a token is for, and its rights there. */
-interface NarrowScope {
+export interface NarrowScope {
   owner: string;
   repos: readonly string[];
   permissions: {[name: string]: 'read' | 'write'};
@@ -58,7 +54,7 @@ interface NarrowScope {
 
 interface GitHubLoginsOptions {
   database: Database;
-  /** The key of `parseTokenEncryptionKey`. */
+  /** The key of `parseEncryptionKey`. */
   encryptionKey: Buffer;
   client: GitHubClient;
   /** The listener for a login that GitHub refuses. Called once for each login. */
@@ -190,7 +186,7 @@ export class GitHubLogins {
         this.narrowed.set(userId, narrowed.set(key, credential));
         return credential;
       } catch (error) {
-        if (error instanceof CredentialDecryptionError) {
+        if (error instanceof DecryptionError) {
           log.error('GitHub login unreadable', {userId, reason: error.message});
           return null;
         }
@@ -239,12 +235,12 @@ export class GitHubLogins {
   /**
    * Returns the access token of a login, after a refresh if it is about to expire.
    *
-   * @throws {CredentialDecryptionError}
+   * @throws {DecryptionError}
    * @throws {LoginRefusedError}
    * @throws {GitHubApiError}
    */
   private async freshAccessToken({userId, encryptedTokens, expiresAt}: LoginRow): Promise<string> {
-    const {accessToken, refreshToken} = decryptCredential(
+    const {accessToken, refreshToken} = decrypt(
       this.encryptionKey,
       rowName(userId),
       encryptedTokens,
@@ -340,7 +336,7 @@ export class GitHubLogins {
   }
 
   private encrypt(userId: string, tokens: z.infer<typeof StoredTokensSchema>): string {
-    return encryptCredential(this.encryptionKey, rowName(userId), tokens);
+    return encrypt(this.encryptionKey, rowName(userId), tokens);
   }
 }
 

@@ -9,6 +9,7 @@ import {
 } from '../test/fake-cluster.ts';
 import {
   adaId,
+  encryptionOptions,
   PREVIEW_TOKEN,
   PROJECT,
   projectConfig,
@@ -870,6 +871,7 @@ describe('with the jobs', () => {
   async function report(token: string): Promise<number> {
     const response = await createInternalApp({
       database,
+      ...encryptionOptions(database),
       podCommands: new PodCommandCoordinator(),
       github: null,
     }).request('/internal/report', {

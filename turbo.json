@@ -11,7 +11,15 @@
     },
     "test": {
       "dependsOn": ["transit"],
-      "passThroughEnv": ["DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD"]
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "SOFA_TOKEN_ENCRYPTION_KEY",
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD"
+      ]
     },
     "transit": {
       "description": "Runs nothing: makes the tasks above miss the cache when a workspace package they import changes",

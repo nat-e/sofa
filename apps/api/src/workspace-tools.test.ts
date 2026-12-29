@@ -4,7 +4,7 @@ import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakeMetorial} from '../test/fake-metorial.ts';
-import {adaId, projectConfig} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -90,6 +90,7 @@ async function startApi(): Promise<void> {
   outpost = created;
   app = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github: null,
     outpost,

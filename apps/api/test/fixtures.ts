@@ -6,6 +6,7 @@ import {
   type Workspace,
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
+import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
 import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
@@ -101,6 +102,21 @@ export const SELF: SelfIdentity = {
   githubAppSlug: 'sofa-klabs',
   actors: new Set(['sofa@example.com']),
 };
+
+const ENCRYPTION_KEY = Buffer.alloc(32, 1);
+
+/** Returns the options of the apps about what Sofa stores encrypted. */
+export function encryptionOptions(database: Database): {providerTokens: ProviderTokenManager} {
+  const providerTokens = new ProviderTokenManager({
+    database,
+    encryptionKey: ENCRYPTION_KEY,
+    onProviderLoginNeeded: () => undefined,
+  });
+  return {providerTokens};
+}
+
+/** The source of the GitHub credentials of users who have not signed in. */
+export const NO_GITHUB_LOGINS = {getCredential: () => Promise.resolve(null)};
 
 /** The headers with which Tailscale Serve says that Ada sends a request. */
 export const USER_HEADERS = {

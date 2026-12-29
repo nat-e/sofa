@@ -59,8 +59,8 @@ interface InternalAppOptions {
   github: GitHubApp | null;
   /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
   outpost?: Outpost | null;
-  /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
-  providerTokens?: ProviderTokenManager | null;
+  /** The logins of the model subscriptions. */
+  providerTokens: ProviderTokenManager;
   podCommands: PodCommandCoordinator;
   /** Does nothing by default. */
   onWorkspaceWaiting?: OnWorkspaceWaiting;
@@ -72,7 +72,7 @@ export function createInternalApp({
   builds = null,
   github,
   outpost = null,
-  providerTokens = null,
+  providerTokens,
   podCommands,
   onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
@@ -202,10 +202,6 @@ export function createInternalApp({
   });
 
   routes.get('/provider-tokens', async c => {
-    if (!providerTokens) {
-      const message = 'Sofa has no key for provider logins';
-      return c.json(errorEnvelope('PROVIDER_TOKENS_NOT_CONFIGURED', message), 503);
-    }
     const answer = await providerTokens.getPodTokens(c.get('workspace').id, {
       knownEtag: c.req.header('if-none-match'),
       wait: c.req.query('wait') === '1',

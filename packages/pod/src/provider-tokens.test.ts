@@ -21,10 +21,6 @@ type Answer = [status: number, body?: unknown, etag?: string];
 
 const FIRST = '/internal/provider-tokens Bearer secret';
 const WAIT = '/internal/provider-tokens?wait=1 Bearer secret';
-const NOT_CONFIGURED: Answer = [
-  503,
-  {error: {code: 'PROVIDER_TOKENS_NOT_CONFIGURED', message: 'No key'}},
-];
 
 let home: string;
 let folder: string;
@@ -164,19 +160,6 @@ describe('sync', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('leaves the file as it is when the control plane keeps no logins', async () => {
-    mkdirSync(folder, {recursive: true});
-    writeFileSync(path, '{"openai": 1}');
-    answers = [NOT_CONFIGURED];
-    const follower = createFollower();
-
-    await follower.sync();
-    await follower.sync();
-
-    expect(requests).toHaveLength(1);
-    expect(readFileSync(path, 'utf8')).toBe('{"openai": 1}');
-  });
-
   it.each<[string, Answer]>([
     ['an error', [500]],
     ['an invalid answer', [200, {providers: {openai: {access: 'secret-access'}}}]],
@@ -252,7 +235,7 @@ describe('follow', () => {
   it('keeps the tokens while the control plane fails, and logs each failure once', async () => {
     const tokens = {providers: {openai: credential('1')}};
     answers = [
-      ...[[200, tokens, '"1"'] satisfies Answer, NOT_CONFIGURED, NOT_CONFIGURED, NOT_CONFIGURED],
+      ...([[200, tokens, '"1"'], [503], [503], [503]] satisfies Answer[]),
       ...[[502] satisfies Answer, [502] satisfies Answer, [304] satisfies Answer],
       [401],
     ];

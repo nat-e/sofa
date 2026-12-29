@@ -231,7 +231,7 @@ model GitHubLogin {
   /// The name and ID of their account on GitHub.
   login           String
   githubId        String
-  /// The access and the refresh token as JSON, encrypted by `provider-crypto.ts`.
+  /// The access and the refresh token as JSON, encrypted by `encryption.ts`.
   encryptedTokens String
   /// When the access token expires, a minute early in case the clocks differ.
   expiresAt       DateTime
@@ -497,7 +497,7 @@ model LastMac {
 model ProviderToken {
   /// `anthropic`, `openai` or `google`.
   provider      String             @id
-  /// The credentials as JSON, encrypted by `provider-crypto.ts`.
+  /// The credentials as JSON, encrypted by `encryption.ts`.
   encryptedBlob String
   /// When the access token expires, a minute early in case the clocks differ.
   expiresAt     DateTime

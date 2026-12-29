@@ -3,7 +3,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {adaId, projectConfig} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, NO_GITHUB_LOGINS, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubApp} from './github.ts';
@@ -39,14 +39,18 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  const github = new GitHubApp({
-    appId: '1',
-    installationId: '2',
-    owner: 'Nat-E',
-    privateKey: PRIVATE_KEY,
-  });
+  const github = new GitHubApp(
+    {
+      appId: '1',
+      installationId: '2',
+      owner: 'Nat-E',
+      privateKey: PRIVATE_KEY,
+    },
+    NO_GITHUB_LOGINS,
+  );
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github,
   });
@@ -157,6 +161,7 @@ describe('the order of the checks', () => {
       '{',
       createInternalApp({
         database,
+        ...encryptionOptions(database),
         podCommands: new PodCommandCoordinator(),
         github: null,
       }),
@@ -167,6 +172,7 @@ describe('the order of the checks', () => {
   it('checks the token first, then the app, the body and the scope', async () => {
     const unconfigured = createInternalApp({
       database,
+      ...encryptionOptions(database),
       podCommands: new PodCommandCoordinator(),
       github: null,
     });

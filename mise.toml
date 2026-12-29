@@ -11,3 +11,5 @@ lockfile = true
 [env]
 # The Postgres of compose.yaml, for the API and its tests
 DATABASE_URL = "postgres://postgres:postgres@localhost:5454/sofa"
+# Encrypts what a local API stores. Everyone can read it here, so it protects nothing
+SOFA_TOKEN_ENCRYPTION_KEY = "5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f"

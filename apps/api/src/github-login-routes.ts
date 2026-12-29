@@ -11,8 +11,7 @@ export function createGitHubLoginRoutes(logins: GitHubLogins | null): Hono<UserE
   const app = new Hono<UserEnv>();
   if (!logins) {
     app.all('*', c => {
-      const message = 'Sofa has no GitHub App, or no key for logins (SOFA_TOKEN_ENCRYPTION_KEY)';
-      return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', message), 503);
+      return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
     });
     return app;
   }

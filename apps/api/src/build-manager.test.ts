@@ -8,7 +8,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {adaId, projectConfig} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {BuildManager, type BuildStatus, type BuildTimings} from './build-manager.ts';
 import type {BuildWish} from './build-store.ts';
 import {Database} from './database.ts';
@@ -95,10 +95,12 @@ async function startBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {
   const {schedules, events} = workspaces;
   privateApp = createPrivateApp({
     ...{database, workspaces, schedules, events, builds},
+    ...encryptionOptions(database),
     version: 'dev',
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: commands,
     github: null,
     builds,

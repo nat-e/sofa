@@ -3,7 +3,6 @@ import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:f
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {
-  ErrorEnvelopeSchema,
   type PodProviderTokensResponse,
   PodProviderTokensResponseSchema,
   ProviderIdSchema,
@@ -26,11 +25,6 @@ const FIRST_SYNC_TRIES = 2;
 const FIRST_SYNC_RETRY_MS = 500;
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
-
-/** An error thrown when the control plane keeps no logins, as it has no key to encrypt them. */
-class NoProviderLoginsError extends Error {
-  override readonly name = 'NoProviderLoginsError';
-}
 
 interface FollowerOptions extends FollowOptions {
   apiUrl: string;
@@ -56,7 +50,7 @@ export class ProviderTokenFollower {
   }
 
   /**
-   * Waits until the file has the tokens of this start, or the control plane has none.
+   * Waits until the file has the tokens of this start.
    *
    * @throws {Error} If the control plane does not give them in time. Another call or `follow` tries again.
    */
@@ -92,9 +86,6 @@ export class ProviderTokenFollower {
         await this.update('', FIRST_SYNC_TRY_TIMEOUT_MS, signal);
         return;
       } catch (error) {
-        if (error instanceof NoProviderLoginsError) {
-          return;
-        }
         if (error instanceof RevokedTokenError || tryCount === FIRST_SYNC_TRIES) {
           throw error;
         }
@@ -112,20 +103,16 @@ export class ProviderTokenFollower {
       timeoutMs,
       signal,
     });
-    const answer = parseJson(await response.text());
+    const text = await response.text();
     if (response.status === 304) {
       return;
     }
     if (!response.ok) {
-      const code = ErrorEnvelopeSchema.safeParse(answer).data?.error.code;
-      if (code === 'PROVIDER_TOKENS_NOT_CONFIGURED') {
-        throw new NoProviderLoginsError('The control plane has no key for provider logins');
-      }
       const message = `The control plane answered HTTP ${response.status}`;
       throw response.status === 401 ? new RevokedTokenError(message) : new Error(message);
     }
 
-    const tokens = PodProviderTokensResponseSchema.safeParse(answer).data;
+    const tokens = PodProviderTokensResponseSchema.safeParse(parseJson(text)).data;
     if (!tokens) {
       throw new Error('The control plane answered without valid provider tokens');
     }

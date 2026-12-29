@@ -7,7 +7,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, type MockInstance, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -48,6 +48,7 @@ afterEach(async () => {
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   return createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,

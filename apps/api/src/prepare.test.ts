@@ -11,6 +11,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {
   adaId,
+  encryptionOptions,
+  NO_GITHUB_LOGINS,
   PREVIEW_TOKEN,
   PROJECT,
   projectConfig,
@@ -73,12 +75,15 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   cluster = new FakeCluster();
-  github = new GitHubApp({
-    appId: '1',
-    installationId: '2',
-    owner: 'nat-e',
-    privateKey: PRIVATE_KEY,
-  });
+  github = new GitHubApp(
+    {
+      appId: '1',
+      installationId: '2',
+      owner: 'nat-e',
+      privateKey: PRIVATE_KEY,
+    },
+    NO_GITHUB_LOGINS,
+  );
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 60 * MINUTE).toISOString();
     return Response.json({token: 'ghs_secret', expires_at: expiresAt}, {status: 201});
@@ -120,6 +125,7 @@ afterEach(async () => {
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -675,7 +681,12 @@ async function requestInternal(
   body?: unknown,
 ): Promise<Response> {
   const podCommands = new PodCommandCoordinator();
-  return createInternalApp({database, github, podCommands}).request(`/internal/${path}`, {
+  return createInternalApp({
+    database,
+    ...encryptionOptions(database),
+    github,
+    podCommands,
+  }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},
     body: JSON.stringify(body),

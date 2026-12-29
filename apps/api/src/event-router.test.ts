@@ -8,7 +8,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database, DatabaseUnavailableError} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -825,6 +825,7 @@ describe('POST /v1/events', () => {
   async function send(body: unknown): Promise<Response> {
     const app = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
@@ -893,6 +894,7 @@ describe('POST /v1/events', () => {
   it('is only on the private listener, like the event rules', async () => {
     const internalApp = createInternalApp({
       database,
+      ...encryptionOptions(database),
       github: null,
       podCommands: new PodCommandCoordinator(),
     });

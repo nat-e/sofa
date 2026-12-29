@@ -9,7 +9,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {encryptionOptions, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -29,6 +29,7 @@ beforeEach(async () => {
   const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,

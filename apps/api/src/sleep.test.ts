@@ -11,7 +11,13 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {adaId, PUBLIC_KEY, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {
+  adaId,
+  encryptionOptions,
+  PUBLIC_KEY,
+  projectConfig,
+  USER_HEADERS,
+} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -84,6 +90,7 @@ afterEach(async () => {
 async function post(path: string, body?: unknown): Promise<Response> {
   const app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -112,6 +119,7 @@ async function requestAsPod(
 ): Promise<Response> {
   return createInternalApp({
     database,
+    ...encryptionOptions(database),
     github: null,
     podCommands,
   }).request(`/internal/${path}`, {

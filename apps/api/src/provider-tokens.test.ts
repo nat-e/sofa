@@ -14,12 +14,12 @@ import {FakeOAuth} from '../test/fake-oauth.ts';
 import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {decrypt} from './encryption.ts';
 import {createInternalApp} from './internal-app.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {decryptCredential} from './provider-crypto.ts';
 import {StoredProviderCredentialSchema} from './provider-refresh.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
 import {hashToken} from './token.ts';
@@ -28,7 +28,6 @@ import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 const KEY = randomBytes(32);
 const MINUTE_MS = 60_000;
 const DIRECT_SCOPE = 'chatgpt.tokens.use.direct';
-const NOT_CONFIGURED = {status: 503, body: {error: {code: 'PROVIDER_TOKENS_NOT_CONFIGURED'}}};
 
 let database: Database;
 let sql: Client;
@@ -60,7 +59,7 @@ function createManager(options: ManagerTimings = {}): ProviderTokenManager {
 }
 
 /** Makes the apps use this manager. */
-function serve(providerTokens: ProviderTokenManager | null): void {
+function serve(providerTokens: ProviderTokenManager): void {
   const workspaces = createTestManager(database, new FakeCluster());
   const podCommands = new PodCommandCoordinator();
   privateApp = createPrivateApp({
@@ -167,7 +166,7 @@ async function readCredential(provider: ProviderId) {
   const {encryptedBlob} = await readRow(provider);
   // Another name would lose the logins that are stored already
   const row = `provider-token:v1:${provider}`;
-  return decryptCredential(KEY, row, encryptedBlob, StoredProviderCredentialSchema);
+  return decrypt(KEY, row, encryptedBlob, StoredProviderCredentialSchema);
 }
 
 interface PodRequest {
@@ -337,15 +336,6 @@ describe('/v1/providers', () => {
       status: 404,
       body: {error: {code: 'NOT_FOUND'}},
     });
-  });
-
-  it('says that there is no key', async () => {
-    serve(null);
-
-    expect(await call('GET')).toMatchObject(NOT_CONFIGURED);
-    expect(await call('PUT', '/openai', login('openai'))).toMatchObject(NOT_CONFIGURED);
-    expect(await call('DELETE', '/openai')).toMatchObject(NOT_CONFIGURED);
-    expect(await poll()).toMatchObject(NOT_CONFIGURED);
   });
 });
 

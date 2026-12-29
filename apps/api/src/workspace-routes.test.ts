@@ -17,6 +17,7 @@ import {
   type TestManager,
 } from '../test/fake-cluster.ts';
 import {
+  encryptionOptions,
   PREVIEW_TOKEN,
   PROJECT,
   PUBLIC_KEY,
@@ -64,6 +65,7 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster);
   app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -71,6 +73,7 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github: null,
   });
@@ -356,6 +359,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
   const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
   app = createPrivateApp({
     database: unreachable,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -826,6 +830,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
     [{previewToken}] = rows;
     app = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
@@ -867,6 +872,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
   it('answers with 503 without a preview domain, whether or not the workspace exists', async () => {
     app = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,

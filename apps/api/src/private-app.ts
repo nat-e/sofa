@@ -32,10 +32,10 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
-  /** The logins to GitHub, or null, the default, without a GitHub App or a key to encrypt them. */
+  /** The logins to GitHub, or null, the default, without a GitHub App. */
   githubLogins?: GitHubLogins | null;
-  /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
-  providerTokens?: ProviderTokenManager | null;
+  /** The logins of the model subscriptions. */
+  providerTokens: ProviderTokenManager;
   /** The phones that a Mac lends, or null, the default, without any. */
   phones?: PhoneManager | null;
   /** The manager of the builds that a Mac runs, or null, the default, without any. */
@@ -53,7 +53,7 @@ export function createPrivateApp({
   schedules,
   events,
   githubLogins = null,
-  providerTokens = null,
+  providerTokens,
   phones = null,
   builds = null,
   previewDomain,

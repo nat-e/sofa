@@ -10,7 +10,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {encryptionOptions, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubApp} from './github.ts';
@@ -105,6 +105,7 @@ beforeEach(async () => {
   const workspaces = createTestManager(database, new FakeCluster());
   privateApp = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces,
     schedules: workspaces.schedules,
     events: workspaces.events,
@@ -113,6 +114,7 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github: new GitHubApp(
       {appId: '1', installationId: '2', owner: 'nat-e', privateKey: PRIVATE_KEY},
@@ -273,10 +275,11 @@ describe('the login of a user', () => {
     });
   });
 
-  it('needs a GitHub App and an encryption key', async () => {
+  it('needs a GitHub App', async () => {
     const workspaces = createTestManager(database, new FakeCluster());
     privateApp = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces,
       schedules: workspaces.schedules,
       events: workspaces.events,
