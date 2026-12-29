@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {type PrepareConfig, PrepareConfigSchema} from '@sofa/contract';
 import {createControlPlaneClient} from './agent.ts';
 import {serveGitCredentials} from './credential-server.ts';
+import {fetchPodConfig, prepareEnvironment} from './pod-config.ts';
 import {removeTree} from './remove-tree.ts';
 import {checkOutLatest} from './repos.ts';
 import {requiredVariable} from './required-variable.ts';
@@ -24,30 +25,34 @@ export interface PreparePaths {
 }
 
 /**
- * Prepares a project's copy, as the variables of this process describe it: puts its repos on their
- * default branch and runs its setup command, which gets Git credentials meanwhile, and installs the
- * dev tools of the users. Returns the exit code for this process, and prints why it failed.
+ * Prepares a project's copy, as the control plane describes it: puts its repos on their default branch
+ * and runs its setup command, which gets Git credentials meanwhile, and installs the dev tools of the
+ * users. Returns the exit code for this process, and prints why it failed.
  */
 export async function runPrepare(paths: PreparePaths, runner: CommandRunner): Promise<number> {
-  const config = PrepareConfigSchema.parse(JSON.parse(requiredVariable('SOFA_PREPARE_CONFIG')));
-  const controlPlane = createControlPlaneClient(
-    requiredVariable('SOFA_API_INTERNAL_URL'),
-    requiredVariable('SOFA_PREPARE_TOKEN'),
-  );
-  // The commands inherit the others
-  const {env} = process;
-  delete env.SOFA_PREPARE_TOKEN;
-  delete env.SOFA_PREPARE_CONFIG;
-
-  const credentials = await serveGitCredentials(paths.socket, controlPlane);
+  const apiUrl = requiredVariable('SOFA_API_INTERNAL_URL');
+  const token = requiredVariable('SOFA_PREPARE_TOKEN');
   try {
-    await prepareCopy(config, paths, runner);
+    const config = await fetchPodConfig(PrepareConfigSchema, {
+      apiUrl,
+      token,
+      signal: runner.stopped,
+    });
+    prepareEnvironment(config.environment, 'SOFA_PREPARE_TOKEN');
+
+    const credentials = await serveGitCredentials(
+      paths.socket,
+      createControlPlaneClient(apiUrl, token),
+    );
+    try {
+      await prepareCopy(config, paths, runner);
+    } finally {
+      credentials.close();
+    }
     return 0;
   } catch (error) {
     console.error('Could not prepare the copy', error);
     return error instanceof CommandError ? (error.exitCode ?? 1) : 1;
-  } finally {
-    credentials.close();
   }
 }
 

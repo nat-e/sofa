@@ -180,14 +180,13 @@ function parsePrivateKey(pem: string): KeyObject {
  */
 export class GitHubApp {
   private readonly config: GitHubAppConfig;
-  private readonly logins: GitHubLogins | null;
+  private readonly logins: Pick<GitHubLogins, 'getCredential'>;
   /** The credentials of the app by workspace, permission and repos, oldest first. */
   private readonly cached = new Map<string, GitCredentialResponse>();
   /** The requests to GitHub that run, by the same keys. */
   private readonly pending = new Map<string, Promise<GitCredentialResponse>>();
 
-  /** Without `logins`, all credentials are of the app. */
-  constructor(config: GitHubAppConfig, logins: GitHubLogins | null = null) {
+  constructor(config: GitHubAppConfig, logins: Pick<GitHubLogins, 'getCredential'>) {
     this.config = config;
     this.logins = logins;
   }
@@ -210,7 +209,7 @@ export class GitHubApp {
     const userCredential =
       caller.kind === 'prepare'
         ? null
-        : await this.logins?.getCredential(caller.userId, {
+        : await this.logins.getCredential(caller.userId, {
             owner: this.config.owner,
             repos: scope.repos,
             permissions: GITHUB_PERMISSIONS[scope.permission],

@@ -20,7 +20,9 @@ import {
 import {log} from './log.ts';
 import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
 import type {PodCommandCoordinator} from './pod-commands.ts';
-import {authenticatePrepare} from './prepare-store.ts';
+import {findPrepareConfig, findWorkspaceConfig} from './pod-config.ts';
+import {type AuthenticatedPrepare, authenticatePrepare} from './prepare-store.ts';
+import {SecretUnreadableError} from './project-secrets.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
@@ -38,6 +40,11 @@ interface WorkspaceEnv {
     workspace: AuthenticatedWorkspace;
   };
 }
+
+/** The workspace or the prepare whose pod sent a request. */
+type AuthenticatedPod =
+  | {kind: 'workspace'; workspace: AuthenticatedWorkspace}
+  | {kind: 'prepare'; prepare: AuthenticatedPrepare};
 
 /** The HTTP status of each refusal of a request for tools. */
 const TOOLS_REFUSAL_STATUS = {
@@ -59,9 +66,15 @@ interface InternalAppOptions {
   github: GitHubApp | null;
   /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
   outpost?: Outpost | null;
-  /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
-  providerTokens?: ProviderTokenManager | null;
+  /** The key that the secrets of projects are encrypted with. */
+  encryptionKey: Buffer;
+  /** The logins of the model subscriptions. */
+  providerTokens: ProviderTokenManager;
   podCommands: PodCommandCoordinator;
+  /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
+  gatewaySshPublicKey?: string;
+  /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
+  previewDomain?: string;
   /** Does nothing by default. */
   onWorkspaceWaiting?: OnWorkspaceWaiting;
 }
@@ -72,19 +85,48 @@ export function createInternalApp({
   builds = null,
   github,
   outpost = null,
-  providerTokens = null,
+  encryptionKey,
+  providerTokens,
   podCommands,
+  gatewaySshPublicKey,
+  previewDomain,
   onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
 
-  // Comes before the check of all other routes, which only workspaces pass
-  routes.post('/git-credential', async c => {
-    const token = bearerToken(c);
-    const caller = token === null ? null : await findGitHubCaller(database, token);
-    if (!caller) {
+  // These two come before the check of all other routes, which only workspaces pass
+  routes.get('/config', async c => {
+    const pod = await authenticatePod(database, c);
+    if (!pod) {
       return unauthorized(c);
     }
+    try {
+      const config =
+        pod.kind === 'workspace'
+          ? await findWorkspaceConfig(database, pod.workspace, {
+              encryptionKey,
+              gatewaySshPublicKey,
+              previewDomain,
+              hasOutpost: outpost !== null,
+            })
+          : await findPrepareConfig(database, pod.prepare, encryptionKey);
+      c.header('Cache-Control', 'no-store');
+      return config ? c.json(config) : unauthorized(c);
+    } catch (error) {
+      if (!(error instanceof SecretUnreadableError)) {
+        throw error;
+      }
+      log.error('No config for a pod', {podKind: pod.kind, reason: error.message});
+      return c.json(errorEnvelope('SECRET_UNREADABLE', error.message), 500);
+    }
+  });
+
+  routes.post('/git-credential', async c => {
+    const pod = await authenticatePod(database, c);
+    if (!pod) {
+      return unauthorized(c);
+    }
+    const caller = toGitHubCaller(pod);
     if (!github) {
       return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
     }
@@ -202,10 +244,6 @@ export function createInternalApp({
   });
 
   routes.get('/provider-tokens', async c => {
-    if (!providerTokens) {
-      const message = 'Sofa has no key for provider logins';
-      return c.json(errorEnvelope('PROVIDER_TOKENS_NOT_CONFIGURED', message), 503);
-    }
     const answer = await providerTokens.getPodTokens(c.get('workspace').id, {
       knownEtag: c.req.header('if-none-match'),
       wait: c.req.query('wait') === '1',
@@ -254,15 +292,27 @@ function bearerToken(c: Context): string | null {
   return /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? null;
 }
 
-/** Returns the workspace or else the prepare that a token belongs to, or null for neither. */
-async function findGitHubCaller(database: Database, token: string): Promise<GitHubCaller | null> {
+/** Returns the workspace or else the prepare that the request's token belongs to, or null for neither. */
+async function authenticatePod(database: Database, c: Context): Promise<AuthenticatedPod | null> {
+  const token = bearerToken(c);
+  if (token === null) {
+    return null;
+  }
   const workspace = await authenticateWorkspace(database, token);
   if (workspace) {
-    const {id, userId, repos} = workspace;
-    return {kind: 'workspace', id, userId, repos};
+    return {kind: 'workspace', workspace};
   }
   const prepare = await authenticatePrepare(database, token);
-  return prepare && {kind: 'prepare', id: prepare.runId, repos: prepare.repos};
+  return prepare && {kind: 'prepare', prepare};
+}
+
+function toGitHubCaller(pod: AuthenticatedPod): GitHubCaller {
+  if (pod.kind === 'prepare') {
+    const {runId, repos} = pod.prepare;
+    return {kind: 'prepare', id: runId, repos};
+  }
+  const {id, userId, repos} = pod.workspace;
+  return {kind: 'workspace', id, userId, repos};
 }
 
 function unauthorized(c: Context) {

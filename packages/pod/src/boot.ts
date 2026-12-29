@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import type {BootConfig, UserSettings} from '@sofa/contract';
+import type {WorkspaceConfig} from '@sofa/contract';
 import {ensureProviderTokens} from './agent-connection.ts';
 import {FROM_PREPARED_MARKER} from './markers.ts';
 import {setUpPi} from './pi-setup.ts';
@@ -10,7 +10,7 @@ import {checkOutLatest, isCheckedOut} from './repos.ts';
 import {CommandRunner} from './run-command.ts';
 import {writeUserSettings} from './user-settings.ts';
 
-type BootRepo = BootConfig['repos'][number];
+type BootRepo = WorkspaceConfig['repos'][number];
 
 /** The script that runs the file `$1`, then the file `$2` if that succeeds. Both can be empty. */
 const DEV_SCRIPT =
@@ -40,8 +40,6 @@ export const POD_PATHS: WorkspacePaths = {
 };
 
 interface SetUpOptions {
-  /** The settings of the workspace's user. None by default. */
-  settings?: UserSettings;
   /** The URL of the MCP server with the project's tools, if it has any. */
   mcpUrl?: string | null;
   paths?: WorkspacePaths;
@@ -52,14 +50,15 @@ interface SetUpOptions {
 /**
  * Checks out the repos, writes the user's settings, sets up Pi, and starts it and the project's commands
  * in tmux. Keeps the changes of an earlier start, and continues Pi's last session. No text of the config
- * or the settings is ever part of a shell script.
+ * is ever part of a shell script.
  *
  * @throws {Error} If a repo cannot be checked out, or tmux does not start.
  */
 export async function setUpWorkspace(
-  config: BootConfig,
-  {settings = {}, mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
+  config: WorkspaceConfig,
+  {mcpUrl, paths = POD_PATHS, socketPath}: SetUpOptions = {},
 ): Promise<void> {
+  const {settings} = config;
   await checkOutRepos(config.repos, paths);
   await writeUserSettings(settings, paths.home);
   setUpPi({
@@ -105,7 +104,10 @@ async function checkOutRepos(repos: BootRepo[], paths: WorkspacePaths): Promise<
 }
 
 /** Starts the tmux session `main` in the first repo, with a window for Pi and one for the project. */
-function startTmux({repos, setupCommand, devCommand}: BootConfig, paths: WorkspacePaths): void {
+function startTmux(
+  {repos, setupCommand, devCommand}: WorkspaceConfig,
+  paths: WorkspacePaths,
+): void {
   const [startRepo] = repos;
   const folder = startRepo ? join(paths.repos, startRepo.name) : paths.home;
 

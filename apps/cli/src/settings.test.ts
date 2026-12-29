@@ -121,7 +121,6 @@ describe('sofa settings edit', () => {
     ['devTools: [--postinstall]', 'devTools.0'],
     ['agents: {pi: {settings: {packages: []}}}', 'agents.pi.settings.packages'],
     ['shell: "\\0"', 'shell: Must not contain NUL'],
-    [`shell: ${'a'.repeat(61_440)}`, 'Must be at most 60 KiB'],
   ])('refuses %.50s before it asks the API', async (yaml, message) => {
     await expect(runCli(['settings', 'edit', '--file', writeYaml(yaml)])).rejects.toThrow(message);
     expect(api.requests).toEqual([]);

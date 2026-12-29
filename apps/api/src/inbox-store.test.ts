@@ -9,7 +9,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {adaId, projectConfig} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -32,6 +32,7 @@ beforeEach(async () => {
   const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -201,6 +202,7 @@ it('is only for CLIs that are recent enough, on the private listener', async () 
 
   const internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     github: null,
     podCommands: new PodCommandCoordinator(),
   });

@@ -82,6 +82,21 @@ if "$sofa" project new --file - <<<"$yaml"; then
   exit 1
 fi
 
+# The secrets of the project, whose values nothing shows
+printf 'made-up\nvalue\n' | "$sofa" secrets set "$project" API_KEY
+"$sofa" secrets set "$project" OTHER <<<made-up
+"$sofa" secrets ls "$project" | grep "^API_KEY  "
+"$sofa" secrets rm "$project" OTHER
+[[ $("$sofa" secrets ls "$project" --json) != *OTHER* ]]
+if output=$("$sofa" secrets rm "$project" OTHER 2>&1) || [[ $output != *"has no secret OTHER" ]]; then
+  echo "A missing secret must not be deleted: $output" >&2
+  exit 1
+fi
+if output=$("$sofa" secrets set "$project" API_KEY made-up 2>&1) || [[ $output == *made-up* ]]; then
+  echo "A value must not be an argument: $output" >&2
+  exit 1
+fi
+
 # Without a cluster, the workspace cannot start, but is stored and removed
 "$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
 "$sofa" ls | grep "^$project-hi "
@@ -176,6 +191,11 @@ projects=$("$sofa" projects)
 [[ $projects != *"$project"* ]]
 workspaces=$("$sofa" ls --all)
 [[ $workspaces != *"$project-hi"* ]]
+
+if [[ $(docker logs "$container" 2>&1) == *made-up* ]]; then
+  echo "The API logged the value of a secret" >&2
+  exit 1
+fi
 
 docker stop "$container" >/dev/null
 if [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") != 0 ]]; then

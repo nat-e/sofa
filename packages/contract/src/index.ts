@@ -1,6 +1,5 @@
 import {z} from 'zod';
 
-export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
   BuildIdSchema,
   type BuildLogAnswer,
@@ -94,6 +93,10 @@ export {
 export {
   type PrepareConfig,
   PrepareConfigSchema,
+  type WorkspaceConfig,
+  WorkspaceConfigSchema,
+} from './pod-config.ts';
+export {
   type PrepareProjectRequest,
   PrepareProjectRequestSchema,
   type PrepareState,
@@ -118,8 +121,17 @@ export {
   type RepoAccess,
   RepoAccessSchema,
   RepoNameSchema,
+  VariableNameSchema,
   WORKSPACE_SSH_PORT,
 } from './project.ts';
+export {
+  type ProjectSecret,
+  type ProjectSecretListResponse,
+  ProjectSecretListResponseSchema,
+  ProjectSecretSchema,
+  type SetProjectSecretRequest,
+  SetProjectSecretRequestSchema,
+} from './project-secret.ts';
 export {
   formatProjectYaml,
   parseProjectYaml,
@@ -164,7 +176,6 @@ export {
 export {
   formatSettingsYaml,
   parseSettingsYaml,
-  ReplaceUserSettingsRequestSchema,
   renderSettingsTemplate,
   type User,
   type UserSettings,
@@ -215,7 +226,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.7.0';
+export const MIN_CLI_VERSION = '0.8.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

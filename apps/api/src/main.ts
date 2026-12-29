@@ -9,6 +9,7 @@ import {createApp} from './app.ts';
 import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {parseEncryptionKey} from './encryption.ts';
 import {EventRouter} from './event-router.ts';
 import {GitHubApp, parseGitHubConfig} from './github.ts';
 import {GitHubLogins} from './github-logins.ts';
@@ -25,7 +26,6 @@ import {logPrepareFailure, type OnPrepareFailed} from './prepare-store.ts';
 import {parsePreviewDomain, parseWebhookHost} from './preview-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
-import {parseTokenEncryptionKey} from './provider-crypto.ts';
 import {ProviderTokenManager} from './provider-tokens.ts';
 import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
@@ -132,7 +132,8 @@ const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);
 const phoneDriver = createPhoneDriver(process.env);
-const encryptionKey = parseTokenEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
+const gatewaySshPublicKey = parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY);
+const encryptionKey = parseEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
   SOFA_PROVIDER_REFRESH_INTERVAL_MS,
@@ -154,35 +155,32 @@ const publicServer = createPublicServer({
   fallbackApp: publicApp,
 });
 const podCommands = new PodCommandCoordinator();
-const providerTokens =
-  encryptionKey &&
-  new ProviderTokenManager({
+const providerTokens = new ProviderTokenManager({
+  database,
+  encryptionKey,
+  intervalMs: providerRefreshIntervalMs,
+  onProviderLoginNeeded({provider}) {
+    alerter.notify({kind: 'provider_login', provider});
+  },
+});
+const githubLogins =
+  githubConfig &&
+  new GitHubLogins({
     database,
     encryptionKey,
-    intervalMs: providerRefreshIntervalMs,
-    onProviderLoginNeeded({provider}) {
-      alerter.notify({kind: 'provider_login', provider});
+    client: githubConfig.client,
+    onLoginNeeded() {
+      alerter.notify({kind: 'provider_login', provider: 'github'});
     },
   });
-const githubLogins =
-  githubConfig && encryptionKey
-    ? new GitHubLogins({
-        database,
-        encryptionKey,
-        client: githubConfig.client,
-        onLoginNeeded() {
-          alerter.notify({kind: 'provider_login', provider: 'github'});
-        },
-      })
-    : null;
-const github = githubConfig && new GitHubApp(githubConfig.app, githubLogins);
+const github = githubLogins && new GitHubApp(githubConfig.app, githubLogins);
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
   github?.clearCredentials(workspaceId);
   outpost?.revokeWorkspace(workspaceId);
   podCommands.revokeWorkspace(workspaceId);
-  providerTokens?.revokeWorkspace(workspaceId);
+  providerTokens.revokeWorkspace(workspaceId);
   phones?.revokeWorkspace(workspaceId);
   builds.onWorkspaceStopped();
   publicServer.revokeWorkspace(workspaceId);
@@ -212,9 +210,6 @@ const workspaces = new WorkspaceManager({
     storageClass: SOFA_STORAGE_CLASS,
     priorityClass: SOFA_PRIORITY_CLASS,
     internalApiUrl: SOFA_API_INTERNAL_URL,
-    gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
-    previewDomain,
-    outpostEnabled: outpost !== null,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
@@ -287,6 +282,7 @@ const privateServer = createAppServer(
     schedules,
     events,
     githubLogins,
+    encryptionKey,
     providerTokens,
     phones,
     builds,
@@ -300,8 +296,11 @@ const internalServer = createAppServer(
     builds,
     github,
     outpost,
+    encryptionKey,
     providerTokens,
     podCommands,
+    gatewaySshPublicKey,
+    previewDomain,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;
       alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});
@@ -333,7 +332,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   // open
   podCommands.close();
   builds.close();
-  providerTokens?.close();
+  providerTokens.close();
   const outpostClosed = outpost?.close();
   try {
     await Promise.all([
@@ -347,7 +346,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await builds.stop();
     await stopJobQueue(boss);
     // Only the answer of a provider or GitHub has the new refresh token
-    await providerTokens?.drain(PROVIDER_REFRESH_STOP_MS);
+    await providerTokens.drain(PROVIDER_REFRESH_STOP_MS);
     await githubLogins?.drain();
     // Comes after all that can send alerts
     await alerter.drain();
@@ -361,7 +360,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
 /** Starts what works in the background, once Postgres answers. */
 async function startJobs(): Promise<void> {
   await startJobQueue(boss);
-  providerTokens?.start();
+  providerTokens.start();
   await workspaces.start();
   await schedules.start();
   await phones?.start();

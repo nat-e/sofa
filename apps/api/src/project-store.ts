@@ -214,7 +214,7 @@ export async function setProjectPaused(
 }
 
 /**
- * Deletes a project with its config, schedules, event rules and removed workspaces. Returns the IDs of
+ * Deletes a project with its config, secrets, schedules, event rules and removed workspaces. Returns the IDs of
  * these schedules, which must no longer be triggered, or null if there is no project with this name. The
  * reconciler then deletes its prepared copy.
  *
@@ -273,7 +273,6 @@ function editableColumns(config: ProjectConfig) {
     setupCommand: config.setupCommand,
     devCommand: config.devCommand,
     instructions: config.instructions,
-    secretName: config.secretName,
     toolsUrl: config.toolsUrl,
     maxWorkspaces: config.maxWorkspaces,
     paused: config.paused,
@@ -333,7 +332,6 @@ export async function readProject(
       'setupCommand',
       'devCommand',
       'instructions',
-      'secretName',
       'toolsUrl',
       'maxWorkspaces',
       'paused',
@@ -374,7 +372,6 @@ export async function readProject(
     setupCommand: row.setupCommand,
     devCommand: row.devCommand,
     instructions: row.instructions,
-    secretName: row.secretName,
     toolsUrl: row.toolsUrl,
     maxWorkspaces: row.maxWorkspaces,
     paused: row.paused,

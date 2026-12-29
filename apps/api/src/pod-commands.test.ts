@@ -13,7 +13,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {adaId, projectConfig} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -58,6 +58,7 @@ function useTimeouts(timeouts: ConstructorParameters<typeof PodCommandCoordinato
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     github: null,
     podCommands,
   });

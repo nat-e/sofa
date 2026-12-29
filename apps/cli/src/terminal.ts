@@ -1,6 +1,7 @@
 import {closeSync, openSync, readSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
+import {Writable} from 'node:stream';
 import {text} from 'node:stream/consumers';
 import {CliError} from './cli-error.ts';
 
@@ -16,6 +17,11 @@ export interface Terminal {
   readonly canPrompt: boolean;
   /** Reads the standard input until its end. */
   readInput(): Promise<string>;
+  /**
+   * Reads a secret: a line that the user types without seeing it, or the whole standard input if that is
+   * not a terminal. Returns null if the user leaves, such as with Ctrl+C.
+   */
+  readSecret(message: string): Promise<string | null>;
   /** Asks a question whose default answer is yes. Leaving, such as with Ctrl+C, means no. */
   confirm(question: string): Promise<boolean>;
   /**
@@ -39,6 +45,30 @@ export const processTerminal: Terminal = {
 
   readInput() {
     return text(process.stdin);
+  },
+
+  readSecret(message) {
+    if (!process.stdin.isTTY) {
+      return processTerminal.readInput();
+    }
+    // The prompt turns off the echo of the terminal, and this drops its own
+    const output = new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    });
+    const prompt = createInterface({input: process.stdin, output, terminal: true});
+    process.stderr.write(message);
+    return new Promise(resolve => {
+      prompt.once('close', () => {
+        process.stderr.write('\n');
+        resolve(null);
+      });
+      prompt.once('line', line => {
+        resolve(line);
+        prompt.close();
+      });
+    });
   },
 
   confirm(question) {

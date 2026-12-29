@@ -7,20 +7,17 @@ const KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
 const IV_LENGTH = 12;
 const TAG_LENGTH = 16;
 
-/** An error thrown when a stored credential cannot be decrypted. Never has any part of it. */
-export class CredentialDecryptionError extends Error {
-  override readonly name = 'CredentialDecryptionError';
+/** An error thrown when a stored value cannot be decrypted. Never has any part of it. */
+export class DecryptionError extends Error {
+  override readonly name = 'DecryptionError';
 }
 
 /**
- * Returns the key in `SOFA_TOKEN_ENCRYPTION_KEY`, or null if it is not set.
+ * Returns the key in `SOFA_TOKEN_ENCRYPTION_KEY`.
  *
- * @throws {Error} If it is not valid. The message never contains it.
+ * @throws {Error} If it is missing or not valid. The message never contains it.
  */
-export function parseTokenEncryptionKey(value = ''): Buffer | null {
-  if (value === '') {
-    return null;
-  }
+export function parseEncryptionKey(value = ''): Buffer {
   if (!KEY_PATTERN.test(value)) {
     throw new Error(
       'Invalid SOFA_TOKEN_ENCRYPTION_KEY: it must be 64 hexadecimal characters (32 bytes)',
@@ -30,27 +27,24 @@ export function parseTokenEncryptionKey(value = ''): Buffer | null {
 }
 
 /**
- * Encrypts a credential as JSON, so that it can only be decrypted as that of the same row. `row` is a
- * name that no other row shares, in any table.
+ * Encrypts a value as JSON, so that it can only be decrypted as that of the same row. `row` is a name
+ * that no other row shares, in any table.
  */
-export function encryptCredential(key: Buffer, row: string, credential: object): string {
+export function encrypt(key: Buffer, row: string, value: object | string): string {
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, key, iv, {authTagLength: TAG_LENGTH});
   cipher.setAAD(additionalData(row));
-  const ciphertext = Buffer.concat([
-    cipher.update(JSON.stringify(credential), 'utf8'),
-    cipher.final(),
-  ]);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
   const parts = [iv, cipher.getAuthTag(), ciphertext].map(part => part.toString('base64url'));
   return [VERSION, ...parts].join(':');
 }
 
 /**
- * Decrypts what `encryptCredential` returned, which `schema` describes.
+ * Decrypts what `encrypt` returned, which `schema` describes.
  *
- * @throws {CredentialDecryptionError} If the key or row is another one, or anything was changed.
+ * @throws {DecryptionError} If the key or row is another one, or anything was changed.
  */
-export function decryptCredential<Schema extends z.ZodType>(
+export function decrypt<Schema extends z.ZodType>(
   key: Buffer,
   row: string,
   encrypted: string,
@@ -65,7 +59,7 @@ export function decryptCredential<Schema extends z.ZodType>(
     tag?.length !== TAG_LENGTH ||
     !ciphertext
   ) {
-    throw new CredentialDecryptionError('The stored credential has an unknown format');
+    throw new DecryptionError('The stored value has an unknown format');
   }
 
   const decipher = createDecipheriv(ALGORITHM, key, iv, {authTagLength: TAG_LENGTH});
@@ -75,8 +69,8 @@ export function decryptCredential<Schema extends z.ZodType>(
     const json = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
     return schema.parse(JSON.parse(json));
   } catch {
-    // Without the cause, which could quote the credential
-    throw new CredentialDecryptionError('The stored credential cannot be decrypted');
+    // Without the cause, which could quote the value
+    throw new DecryptionError('The stored value cannot be decrypted');
   }
 }
 

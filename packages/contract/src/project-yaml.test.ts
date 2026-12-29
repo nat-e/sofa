@@ -13,7 +13,6 @@ resources:
   storage: 25Gi
 setupCommand: ./scripts/workspace/setup.sh
 devCommand: mise exec -- process-compose up --use-uds
-secretName: sofa-project-watch-club
 repos:
   - name: watch_club
     url: https://github.com/nat-e/watch_club.git

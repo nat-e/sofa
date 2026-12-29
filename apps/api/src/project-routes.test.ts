@@ -9,7 +9,13 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {adaId, projectConfig, RESOURCES, USER_HEADERS} from '../test/fixtures.ts';
+import {
+  adaId,
+  encryptionOptions,
+  projectConfig,
+  RESOURCES,
+  USER_HEADERS,
+} from '../test/fixtures.ts';
 import {createApp} from './app.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -26,7 +32,6 @@ const WATCH_CLUB: ProjectConfig = {
   setupCommand: './scripts/sofa-setup.sh',
   devCommand: 'process-compose up',
   instructions: 'Two\nlines\n',
-  secretName: 'sofa-project-watch-club',
   toolsUrl: 'https://metorial.example/tools',
   maxWorkspaces: 3,
   paused: true,
@@ -66,6 +71,7 @@ beforeEach(async () => {
   const manager = createTestManager(database, new FakeCluster());
   app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,

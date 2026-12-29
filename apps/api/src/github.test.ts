@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import type {GitCredentialRequest, RepoAccess} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {NO_GITHUB_LOGINS} from '../test/fixtures.ts';
 import {
   GitHubApiError,
   GitHubApp,
@@ -62,7 +63,7 @@ function createApp(env: NodeJS.ProcessEnv = {}): GitHubApp {
   if (!config) {
     throw new Error('The GitHub App is not configured');
   }
-  return new GitHubApp(config.app);
+  return new GitHubApp(config.app, NO_GITHUB_LOGINS);
 }
 
 function tokenResponse(token: string): Response {

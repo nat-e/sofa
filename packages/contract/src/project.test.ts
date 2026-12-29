@@ -37,7 +37,6 @@ it('fills in the defaults of a project with only a name and resources', () => {
     setupCommand: null,
     devCommand: null,
     instructions: null,
-    secretName: null,
     toolsUrl: null,
     maxWorkspaces: null,
     paused: false,
@@ -66,8 +65,6 @@ describe('project fields', () => {
     {name: '1'},
     {name: 'a'.repeat(63)},
     {setupCommand: null},
-    {secretName: 'sofa-project-life'},
-    {secretName: 'a.b-c.d'},
     {toolsUrl: 'https://metorial.example/life?key=1'},
     {maxWorkspaces: 1},
     {paused: true},
@@ -85,10 +82,7 @@ describe('project fields', () => {
     ['setupCommand', ['', ' \n', 'a\0b', 1]],
     ['devCommand', ['', '\t']],
     ['instructions', ['', '\n']],
-    [
-      'secretName',
-      ['', 'Secret', 'a_b', '-a', 'a-', 'a..b', '.a', 'a.', 'a'.repeat(64), 'a.'.repeat(127)],
-    ],
+    ['secretName', ['sofa-project-life', null]],
     [
       'toolsUrl',
       ['', 'example.com', 'http://example.com', 'https://', 'https://user:pass@example.com'],

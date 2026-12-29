@@ -1,16 +1,4 @@
-import {
-  type BootConfig,
-  type PrepareConfig,
-  type Project,
-  type Resources,
-  type UserSettings,
-  WORKSPACE_SSH_PORT,
-  type Workspace,
-} from '@sofa/contract';
-import {buildPreviewUrls} from './preview-url.ts';
-
-/** The most bytes of each config of a pod: half of what Linux allows a variable, for the escaping. */
-const MAX_CONFIG_BYTES = 64 * 1024;
+import {type Project, type Resources, WORKSPACE_SSH_PORT, type Workspace} from '@sofa/contract';
 
 /** The time a prepare can take, from the start of its pod. */
 const PREPARE_DEADLINE_SECONDS = 1_800;
@@ -48,11 +36,6 @@ const MAIN_VOLUME_MOUNTS: VolumeMount[] = [
   {name: 'dshm', mountPath: '/dev/shm'},
 ];
 
-/** An error thrown when repos, commands and texts are too long for the pod that needs them. */
-export class BootConfigTooLargeError extends Error {
-  override readonly name = 'BootConfigTooLargeError';
-}
-
 /** The settings that the pods and volumes of all workspaces share. */
 export interface WorkspaceRuntime {
   /** The image of the workspace's own container. */
@@ -61,12 +44,6 @@ export interface WorkspaceRuntime {
   priorityClass: string;
   /** The URL at which pods reach the internal listener. */
   internalApiUrl: string;
-  /** The key the gateway connects to pods with. Without it, pods run no SSH server. */
-  gatewaySshPublicKey?: string;
-  /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
-  previewDomain?: string;
-  /** Whether the internal listener gives workspaces the tools of Metorial. */
-  outpostEnabled: boolean;
 }
 
 interface EnvironmentVariable {
@@ -87,12 +64,7 @@ interface Volume {
   emptyDir?: {medium: 'Memory'; sizeLimit: string};
 }
 
-/** The variables that a container gets from secrets. */
-interface SecretEnv {
-  envFrom?: Array<{secretRef: {name: string}}>;
-}
-
-interface Container extends SecretEnv {
+interface Container {
   name: string;
   image: string;
   imagePullPolicy?: 'Always';
@@ -116,24 +88,18 @@ interface WorkspaceStart {
   version: number;
   /** The token that the pod authenticates with. */
   token: string;
-  /** The token in the URLs of the workspace's previews, the same for all its starts. */
-  previewToken: string;
   /** The prepare whose copy fills the volume first, or null for an empty one. */
   preparedRunId: string | null;
-  /** The settings of the workspace's user. */
-  settings: UserSettings;
 }
 
 /** One prepare of a project's copy. */
 interface PrepareStart {
   /** The ID of the prepare, and of the copy it makes. */
   runId: string;
-  /** The token that the pod gets GitHub credentials with. */
+  /** The token that the pod authenticates with. */
   token: string;
   /** The prepare whose copy to start from, or null to start from nothing. */
   preparedRunId: string | null;
-  /** The tools to install for the terminals of all users. */
-  devTools: string[];
 }
 
 /** The volume claim of a workspace or a prepare, as the Kubernetes API takes it. */
@@ -186,13 +152,11 @@ function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: Wor
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
  * volume starts as a clone of the prepared copy, if there is one.
- *
- * @throws {BootConfigTooLargeError}
  */
 export function buildPod(
   workspace: Workspace,
   project: Project,
-  {version, token, previewToken, preparedRunId, settings}: WorkspaceStart,
+  {version, token, preparedRunId}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
   const workspaceContainer: Container = {
@@ -205,23 +169,10 @@ export function buildPod(
       // Git fails without a credential, instead of waiting for someone to type one
       GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
-      SOFA_WORKSPACE_ID: workspace.id,
-      SOFA_WORKSPACE_NAME: workspace.name,
-      SOFA_PROJECT_NAME: project.name,
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
-      SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
-      SOFA_USER_SETTINGS: toConfigJson(settings, "The user's settings"),
-      ...(runtime.gatewaySshPublicKey
-        ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
-        : {}),
-      ...(runtime.previewDomain
-        ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
-        : {}),
-      ...(runtime.outpostEnabled && project.toolsUrl !== null ? {SOFA_MCP_ENABLED: '1'} : {}),
     }),
     ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
-    ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
   };
@@ -246,12 +197,10 @@ export function buildPod(
 /**
  * Returns the pod that prepares a project's copy. It runs the project's setup command next to its
  * services, and succeeds once the command has and the services have stopped.
- *
- * @throws {BootConfigTooLargeError}
  */
 export function buildPreparePod(
   project: Project,
-  {runId, token, preparedRunId, devTools}: PrepareStart,
+  {runId, token, preparedRunId}: PrepareStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
   const prepareContainer: Container = {
@@ -266,9 +215,7 @@ export function buildPreparePod(
       SOFA_PREPARE: '1',
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_PREPARE_TOKEN: token,
-      SOFA_PREPARE_CONFIG: buildPrepareConfig(project, devTools),
     }),
-    ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
   };
@@ -413,7 +360,7 @@ function buildInitContainer(
   };
 }
 
-/** Returns a container for each of a project's services. None gets a token or a secret. */
+/** Returns a container for each of a project's services. None gets a token. */
 function buildServiceContainers(project: Project): Container[] {
   return project.services.map(({name, image, variables, mounts}) => ({
     name,
@@ -464,69 +411,6 @@ function buildPrepareMetadata({name}: Project, runId: string): Metadata {
       'sofa.k-labs.io/project': name,
     },
   };
-}
-
-/** Returns what the pod of a workspace sets itself up from, as JSON. */
-function buildBootConfig(workspace: Workspace, project: Project): string {
-  const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
-  const config: BootConfig = {
-    // A repo added to the project since then has no branch in this workspace
-    repos: project.repos.flatMap(({name, url, defaultBranch}) => {
-      const branch = branches.get(name);
-      return branch === undefined ? [] : [{name, url, defaultBranch, branch}];
-    }),
-    setupCommand: project.setupCommand,
-    devCommand: project.devCommand,
-    instructions: project.instructions,
-  };
-
-  return toConfigJson(config, "The project's instructions, commands and repos");
-}
-
-/** Returns what the pod of a prepare works from, as JSON. */
-function buildPrepareConfig({repos, setupCommand}: Project, devTools: string[]): string {
-  const config: PrepareConfig = {
-    repos: repos.map(({name, url, defaultBranch}) => ({name, url, defaultBranch})),
-    setupCommand,
-    devTools,
-  };
-  return toConfigJson(config, "The project's setup command and repos, and the dev tools of users");
-}
-
-/** Returns a config as JSON, or throws an error about its `contents` if a variable cannot have it. */
-function toConfigJson(config: BootConfig | PrepareConfig | UserSettings, contents: string): string {
-  const json = JSON.stringify(config);
-  const size = Buffer.byteLength(json);
-  if (size > MAX_CONFIG_BYTES) {
-    throw new BootConfigTooLargeError(
-      `${contents} are too long: ${size} bytes, more than ${MAX_CONFIG_BYTES}`,
-    );
-  }
-  return json;
-}
-
-/** Returns the variables of the project's secret, for the container that runs its commands. */
-function buildSecretEnv({secretName}: Project): SecretEnv {
-  return secretName ? {envFrom: [{secretRef: {name: secretName}}]} : {};
-}
-
-/** Returns the variables that tell a workspace the URLs of its previews. */
-function buildPreviewVariables(
-  {previews}: Project,
-  previewToken: string,
-  previewDomain: string,
-): Record<string, string> {
-  return Object.fromEntries(
-    buildPreviewUrls(previews, previewToken, previewDomain).map(({name, url}) => [
-      previewEnvName(name),
-      url,
-    ]),
-  );
-}
-
-/** Returns the name of the variable with the URL of a preview, such as `SOFA_PREVIEW_URL_WEB`. */
-function previewEnvName(previewName: string): string {
-  return `SOFA_PREVIEW_URL_${previewName.toUpperCase().replaceAll('-', '_')}`;
 }
 
 function buildEnv(variables: Record<string, string>): EnvironmentVariable[] {

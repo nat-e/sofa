@@ -9,7 +9,7 @@ import {
 } from '../test/fake-cluster.ts';
 import {
   adaId,
-  PREVIEW_TOKEN,
+  encryptionOptions,
   PROJECT,
   projectConfig,
   RUNTIME,
@@ -87,9 +87,7 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
   const start = {
     version: startVersion,
     token: `token-${id}`,
-    previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
-    settings: {},
   };
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }
@@ -870,6 +868,7 @@ describe('with the jobs', () => {
   async function report(token: string): Promise<number> {
     const response = await createInternalApp({
       database,
+      ...encryptionOptions(database),
       podCommands: new PodCommandCoordinator(),
       github: null,
     }).request('/internal/report', {

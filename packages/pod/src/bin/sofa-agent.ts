@@ -15,7 +15,7 @@ const {env} = process;
 // What this process runs, such as Git, must not inherit it
 delete env.SOFA_WORKSPACE_TOKEN;
 
-const mcpProxy = env.SOFA_MCP_ENABLED === '1' ? await startMcpProxy(apiUrl, token) : null;
+const mcpProxy = await startMcpProxy(apiUrl, token);
 const shutdown = new AbortController();
 const providerTokens = new ProviderTokenFollower({
   apiUrl,
@@ -44,15 +44,13 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     shutdown.abort();
     agent.close();
-    void Promise.resolve(mcpProxy?.close()).then(() => {
+    void mcpProxy.close().then(() => {
       // A report or a command can still run, which nobody waits for anymore
       process.exit();
     });
   });
 }
 
-if (mcpProxy) {
-  // Before the socket, whose creation tells `boot.ts` to read it
-  writeFileSync(MCP_URL_PATH, mcpProxy.url, {mode: 0o600});
-}
+// Before the socket, whose creation tells `boot.ts` to read it
+writeFileSync(MCP_URL_PATH, mcpProxy.url, {mode: 0o600});
 await agent.listen();

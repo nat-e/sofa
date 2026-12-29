@@ -1,9 +1,6 @@
 import {type User, type UserSettings, UserSettingsSchema} from '@sofa/contract';
 import type {Database} from './database.ts';
 
-/** The most dev tools to install in a prepared copy. */
-const MAX_PREPARED_DEV_TOOLS = 200;
-
 /** A user in the database. */
 export interface StoredUser extends User {
   id: string;
@@ -87,7 +84,7 @@ export async function replaceSettings(
 }
 
 /**
- * Returns the different dev tools of all users, 200 at most, those of the oldest users first.
+ * Returns the different dev tools of all users, those of the oldest users first.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -98,5 +95,5 @@ export async function listDevTools(database: Database): Promise<string[]> {
       .all(),
   );
   const tools = users.flatMap(({settings}) => UserSettingsSchema.parse(settings).devTools ?? []);
-  return [...new Set(tools)].slice(0, MAX_PREPARED_DEV_TOOLS);
+  return [...new Set(tools)];
 }

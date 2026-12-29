@@ -11,7 +11,7 @@ import {
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {BootConfig, UserSettings} from '@sofa/contract';
+import type {WorkspaceConfig} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {fakeCommand} from '../test/fake-command.ts';
 import {Agent, createControlPlaneClient} from './agent.ts';
@@ -77,19 +77,23 @@ function tmuxArguments(): string[] {
   return tmuxCalls().at(-1) ?? [];
 }
 
-async function setUp(fields: Partial<BootConfig> = {}, settings?: UserSettings): Promise<void> {
-  const config: BootConfig = {
-    repos: [],
-    setupCommand: null,
-    devCommand: null,
-    instructions: null,
+const CONFIG: WorkspaceConfig = {
+  name: 'fix',
+  repos: [],
+  setupCommand: null,
+  devCommand: null,
+  instructions: null,
+  settings: {},
+  environment: {},
+  hasTools: false,
+  gatewaySshPublicKey: null,
+};
 
-    ...fields,
-  };
-  await setUpWorkspace(config, {paths, settings});
+async function setUp(fields: Partial<WorkspaceConfig> = {}): Promise<void> {
+  await setUpWorkspace({...CONFIG, ...fields}, {paths});
 }
 
-function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
+function repo(branch = 'sofa/fix'): WorkspaceConfig['repos'][number] {
   const url = `file://${origin}`;
   return {name: 'app', url, defaultBranch: 'trunk', branch};
 }
@@ -97,14 +101,7 @@ function repo(branch = 'sofa/fix'): BootConfig['repos'][number] {
 it("gives Pi the project's tools before it starts", async () => {
   const mcpUrl = 'http://127.0.0.1:4000/mcp';
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${paths.home}/.pi/agent/mcp.json' '${directory}/seen'`);
-  const config: BootConfig = {
-    repos: [],
-    setupCommand: null,
-    devCommand: null,
-    instructions: null,
-  };
-
-  await setUpWorkspace(config, {paths, mcpUrl});
+  await setUpWorkspace(CONFIG, {paths, mcpUrl});
 
   expect(JSON.parse(readFileSync(join(directory, 'seen'), 'utf8'))).toEqual({
     mcpServers: {sofa: {url: mcpUrl}},
@@ -128,14 +125,7 @@ it('gives Pi the provider tokens before it starts', async () => {
     agent.close();
   });
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${auth}' '${directory}/seen'`);
-  const config: BootConfig = {
-    repos: [],
-    setupCommand: null,
-    devCommand: null,
-    instructions: null,
-  };
-
-  await setUpWorkspace(config, {paths, socketPath});
+  await setUpWorkspace(CONFIG, {paths, socketPath});
 
   expect(readFileSync(join(directory, 'seen'), 'utf8')).toBe('the tokens');
 });
@@ -370,7 +360,7 @@ it("writes the user's settings before tmux starts", async () => {
   const path = join(paths.home, '.config/sofa/tmux.conf');
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${path}' '${directory}/seen'`);
 
-  await setUp({}, {tmux: TRICKY});
+  await setUp({settings: {tmux: TRICKY}});
 
   expect(readFileSync(join(directory, 'seen'), 'utf8')).toBe(TRICKY);
 });
@@ -416,7 +406,7 @@ describe('Pi', () => {
       JSON.stringify({packages, uiOnlyPackages: []}),
     );
 
-    await setUp({}, {agents: {pi: {settings: {defaultModel: 'opus'}}}});
+    await setUp({settings: {agents: {pi: {settings: {defaultModel: 'opus'}}}}});
 
     expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({
       defaultThinkingLevel: 'high',

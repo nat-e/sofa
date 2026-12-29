@@ -6,6 +6,8 @@ import {
   type Workspace,
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
+import type {GitHubLogins} from '../src/github-logins.ts';
+import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
 import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
@@ -31,7 +33,6 @@ export const PROJECT: Project = {
     setupCommand: './setup.sh',
     devCommand: 'pnpm dev',
     instructions: 'Be brief.\n',
-    secretName: 'sofa-project-watch-club',
     repos: [
       {name: 'watch_club', url: 'https://github.com/nat-e/watch_club.git', defaultBranch: 'rust'},
       {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
@@ -92,7 +93,6 @@ export const RUNTIME: WorkspaceRuntime = {
   storageClass: 'sofa-workspace',
   priorityClass: 'sofa-workspace',
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
-  outpostEnabled: false,
 };
 
 /** The names of a Sofa with a GitHub App and another account. */
@@ -100,6 +100,26 @@ export const SELF: SelfIdentity = {
   githubAppId: '12345',
   githubAppSlug: 'sofa-klabs',
   actors: new Set(['sofa@example.com']),
+};
+
+const ENCRYPTION_KEY = Buffer.alloc(32, 1);
+
+/** Returns the options of the apps about what Sofa stores encrypted. */
+export function encryptionOptions(database: Database): {
+  encryptionKey: Buffer;
+  providerTokens: ProviderTokenManager;
+} {
+  const providerTokens = new ProviderTokenManager({
+    database,
+    encryptionKey: ENCRYPTION_KEY,
+    onProviderLoginNeeded: () => undefined,
+  });
+  return {encryptionKey: ENCRYPTION_KEY, providerTokens};
+}
+
+/** The source of the GitHub credentials of users who have not signed in. */
+export const NO_GITHUB_LOGINS: Pick<GitHubLogins, 'getCredential'> = {
+  getCredential: () => Promise.resolve(null),
 };
 
 /** The headers with which Tailscale Serve says that Ada sends a request. */

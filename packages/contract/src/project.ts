@@ -3,9 +3,7 @@ import {type ValidationDetail, validationDetails} from './error.ts';
 import {PrepareStateSchema} from './prepare.ts';
 import {ResourcesConfigSchema, ResourcesSchema} from './resources.ts';
 
-const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-const DNS_LABEL_PATTERN = new RegExp(`^${DNS_LABEL}$`);
-const DNS_SUBDOMAIN_PATTERN = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})*$`);
+const DNS_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 const HOST_LABEL = '[a-zA-Z0-9]+(?:-+[a-zA-Z0-9]+)*';
 // Without a dot, a port or `localhost`, the first segment belongs to the image's path
@@ -79,6 +77,14 @@ function uniqueBy<Field extends string>(field: Field) {
 /** Text without NUL characters, which Postgres cannot store. */
 export const TextSchema = z.string().refine(value => !value.includes('\0'), 'Must not contain NUL');
 
+/** The name of an environment variable. */
+export const VariableNameSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z_][A-Za-z0-9_]*$/,
+    'A variable name must only have letters, digits and _, and not start with a digit',
+  );
+
 /** A text field that is null when missing. */
 const OptionalTextSchema = TextSchema.refine(value => value.trim() !== '', 'Must not be blank')
   .nullable()
@@ -151,17 +157,7 @@ const ServiceConfigSchema = z.strictObject({
       isPinnedImage,
       'Must be an image pinned to a tag other than latest, such as postgres:18.3, or to a @sha256: digest',
     ),
-  variables: z
-    .record(
-      z
-        .string()
-        .regex(
-          /^[A-Za-z_][A-Za-z0-9_]*$/,
-          'A variable name must only have letters, digits and _, and not start with a digit',
-        ),
-      TextSchema,
-    )
-    .default({}),
+  variables: z.record(VariableNameSchema, TextSchema).default({}),
   mounts: z.array(MountConfigSchema).superRefine(uniqueBy('path')).default([]),
 });
 
@@ -204,12 +200,6 @@ export const ProjectConfigSchema = z.strictObject({
   setupCommand: OptionalTextSchema,
   devCommand: OptionalTextSchema,
   instructions: OptionalTextSchema,
-  secretName: z
-    .string()
-    .max(253, 'Must be at most 253 characters')
-    .regex(DNS_SUBDOMAIN_PATTERN, "Must be a Kubernetes secret's name, such as sofa-project-life")
-    .nullable()
-    .default(null),
   /** The Metorial endpoint with the tools of its workspaces, or null for none. */
   toolsUrl: z
     .string()
@@ -257,7 +247,6 @@ export const ProjectSchema = z.object({
   setupCommand: z.string().nullable(),
   devCommand: z.string().nullable(),
   instructions: z.string().nullable(),
-  secretName: z.string().nullable(),
   toolsUrl: z.string().nullable(),
   maxWorkspaces: z.number().nullable(),
   paused: z.boolean(),

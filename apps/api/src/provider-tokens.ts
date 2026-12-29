@@ -11,12 +11,8 @@ import {
 } from '@sofa/contract';
 import {OPENAI_DIRECT_SCOPE} from '@sofa/contract/oauth';
 import {type Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
+import {DecryptionError, decrypt, encrypt} from './encryption.ts';
 import {log} from './log.ts';
-import {
-  CredentialDecryptionError,
-  decryptCredential,
-  encryptCredential,
-} from './provider-crypto.ts';
 import {
   type RefreshOutcome,
   refreshCredential,
@@ -70,7 +66,7 @@ type WaiterWakeup = 'changed' | 'revoked' | 'closed' | 'timeout';
 
 interface ProviderTokenManagerOptions {
   database: Database;
-  /** The key of `parseTokenEncryptionKey`. */
+  /** The key of `parseEncryptionKey`. */
   encryptionKey: Buffer;
   onProviderLoginNeeded: OnProviderLoginNeeded;
   /** The time between two looks for tokens to refresh. */
@@ -209,7 +205,7 @@ export class ProviderTokenManager {
   ): Promise<ProviderStatus> {
     const credential = toStoredCredential(provider, login);
     const fields = {
-      encryptedBlob: encryptCredential(this.encryptionKey, rowName(provider), credential),
+      encryptedBlob: encrypt(this.encryptionKey, rowName(provider), credential),
       expiresAt: new Date(login.expiresAt),
       needsLogin: false,
       lastError: null,
@@ -443,11 +439,7 @@ export class ProviderTokenManager {
     switch (outcome.status) {
       case 'refreshed':
         return {
-          encryptedBlob: encryptCredential(
-            this.encryptionKey,
-            rowName(provider),
-            outcome.credential,
-          ),
+          encryptedBlob: encrypt(this.encryptionKey, rowName(provider), outcome.credential),
           expiresAt: outcome.expiresAt,
           lastError: null,
           revision: randomUUID(),
@@ -511,14 +503,14 @@ export class ProviderTokenManager {
   /** Returns the credential of a row, or null if it cannot be decrypted, which is only logged. */
   private decrypt({provider, encryptedBlob}: EncryptedTokenRow): StoredProviderCredential | null {
     try {
-      return decryptCredential(
+      return decrypt(
         this.encryptionKey,
         rowName(provider),
         encryptedBlob,
         StoredProviderCredentialSchema,
       );
     } catch (error) {
-      if (!(error instanceof CredentialDecryptionError)) {
+      if (!(error instanceof DecryptionError)) {
         throw error;
       }
       log.error('Provider login unreadable', {provider, reason: error.message});

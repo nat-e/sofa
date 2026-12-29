@@ -13,13 +13,13 @@ import {FakeSimlock} from '../test/fake-simlock.ts';
 import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {encrypt} from './encryption.ts';
 import {createEventRule} from './event-rule-store.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
-import {encryptCredential} from './provider-crypto.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
-/** A valid key for the provider logins. */
+/** The key of the API. */
 const ENCRYPTION_KEY = 'ab'.repeat(32);
 
 /** A module that makes every request of the API fail with a refusal of OAuth. */
@@ -70,7 +70,14 @@ function parseListening(line: string): {listener: string; port: number} | undefi
 /** Starts the API as a deploy does, on free ports, and waits until it listens on all three. */
 async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
   const child = spawn(process.execPath, ['src/main.ts'], {
-    env: {...process.env, PUBLIC_PORT: '0', PRIVATE_PORT: '0', INTERNAL_PORT: '0', ...env},
+    env: {
+      ...process.env,
+      SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY,
+      PUBLIC_PORT: '0',
+      PRIVATE_PORT: '0',
+      INTERNAL_PORT: '0',
+      ...env,
+    },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
 
@@ -172,7 +179,7 @@ async function createExpiredLogin(): Promise<void> {
     await sql.query(
       `INSERT INTO "ProviderToken" (provider, "encryptedBlob", "expiresAt", revision, "updatedAt")
        VALUES ('openai', $1, now(), gen_random_uuid(), now())`,
-      [encryptCredential(key, 'provider-token:v1:openai', credential)],
+      [encrypt(key, 'provider-token:v1:openai', credential)],
     );
   } finally {
     await sql.end();
@@ -192,7 +199,7 @@ async function createWorkspaceOfSignedInUser(): Promise<string> {
       `INSERT INTO "GitHubLogin"
          ("userId", login, "githubId", "encryptedTokens", "expiresAt", "updatedAt")
        VALUES ($1, 'ada-l', '42', $2, now(), now())`,
-      [id, encryptCredential(key, `github-login:v1:${id}`, tokens)],
+      [id, encrypt(key, `github-login:v1:${id}`, tokens)],
     );
     const repos = [{name: 'app', url: 'https://github.com/nat-e/app.git'}];
     await createProject(database, projectConfig({name: 'life', repos}));
@@ -324,6 +331,7 @@ describe('with Postgres', () => {
         '/v1/providers',
         '/v1/providers/openai',
         '/v1/github-login',
+        '/v1/projects/life/secrets',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
       ]) {
@@ -428,10 +436,7 @@ describe('with Postgres', () => {
 
   it('alerts the user to a provider that refuses its login, without a token', async () => {
     await createExpiredLogin();
-    api = await startApi({
-      SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY,
-      NODE_OPTIONS: `--import=${REFUSING_FETCH}`,
-    });
+    api = await startApi({NODE_OPTIONS: `--import=${REFUSING_FETCH}`});
 
     await expect.poll(loggedAlerts).toEqual([
       {
@@ -449,7 +454,6 @@ describe('with Postgres', () => {
     const token = await createWorkspaceOfSignedInUser();
     api = await startApi({
       ...gitHubAppEnv(),
-      SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY,
       NODE_OPTIONS: `--import=${REFUSING_FETCH}`,
     });
 
@@ -500,7 +504,7 @@ describe('with Postgres', () => {
   });
 
   it('exits at once although a pod waits for provider tokens', async () => {
-    api = await startApi({SOFA_TOKEN_ENCRYPTION_KEY: ENCRYPTION_KEY});
+    api = await startApi();
     const token = await createStartingWorkspace();
     const etag = (await api.pollProviderTokens(token)).headers.get('etag') ?? '';
     const waiting = api.pollProviderTokens(token, etag);
@@ -515,22 +519,6 @@ describe('with Postgres', () => {
     expect(await once(api.process, 'exit')).toEqual([0, null]);
     expect(performance.now() - startedAt).toBeLessThan(15_000);
     expect(api.logs.join('')).not.toContain(ENCRYPTION_KEY);
-  });
-
-  it('has no provider logins without a key', async () => {
-    api = await startApi({SOFA_TOKEN_ENCRYPTION_KEY: ''});
-    const token = await createStartingWorkspace();
-
-    const responses = [
-      await api.get('private', '/v1/providers'),
-      await api.pollProviderTokens(token),
-    ];
-    for (const response of responses) {
-      expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({
-        error: {code: 'PROVIDER_TOKENS_NOT_CONFIGURED'},
-      });
-    }
   });
 
   it('exits at once although pods use the tools of Metorial, without a home to write to', async () => {
@@ -617,6 +605,7 @@ it('exits cleanly without Postgres', async () => {
 it.each([
   '/internal/report',
   '/internal/messages',
+  '/internal/config',
   '/internal/git-credential',
   '/internal/commands',
   '/internal/mcp',
@@ -658,7 +647,7 @@ it.each([
   expect(stdout + stderr).not.toMatch(/secret[- ]t/);
 });
 
-it.each(['secret', 'secret'.repeat(11).slice(0, 64)])(
+it.each(['', 'secret', 'secret'.repeat(11).slice(0, 64)])(
   'refuses to start with the invalid encryption key "%s", without showing it',
   key => {
     const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {

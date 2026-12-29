@@ -11,7 +11,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {
   adaId,
-  PREVIEW_TOKEN,
+  encryptionOptions,
+  NO_GITHUB_LOGINS,
   PROJECT,
   projectConfig,
   RUNTIME,
@@ -73,12 +74,15 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   cluster = new FakeCluster();
-  github = new GitHubApp({
-    appId: '1',
-    installationId: '2',
-    owner: 'nat-e',
-    privateKey: PRIVATE_KEY,
-  });
+  github = new GitHubApp(
+    {
+      appId: '1',
+      installationId: '2',
+      owner: 'nat-e',
+      privateKey: PRIVATE_KEY,
+    },
+    NO_GITHUB_LOGINS,
+  );
   fetchMock.mockReset().mockImplementation(async () => {
     const expiresAt = new Date(Date.now() + 60 * MINUTE).toISOString();
     return Response.json({token: 'ghs_secret', expires_at: expiresAt}, {status: 201});
@@ -120,6 +124,7 @@ afterEach(async () => {
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -185,7 +190,7 @@ async function startPrepare(fresh = false): Promise<StartingPrepare> {
 }
 
 function addPrepareResources(runId: string, preparedRunId: string | null = null): void {
-  const start = {runId, token: 'token', preparedRunId, devTools: []};
+  const start = {runId, token: 'token', preparedRunId};
   cluster.addPod(buildPreparePod(PROJECT, start, RUNTIME), {createdAt: ago(5 * MINUTE)});
   addCopy(runId);
 }
@@ -675,7 +680,12 @@ async function requestInternal(
   body?: unknown,
 ): Promise<Response> {
   const podCommands = new PodCommandCoordinator();
-  return createInternalApp({database, github, podCommands}).request(`/internal/${path}`, {
+  return createInternalApp({
+    database,
+    ...encryptionOptions(database),
+    github,
+    podCommands,
+  }).request(`/internal/${path}`, {
     method,
     headers: {authorization: `Bearer ${token}`},
     body: JSON.stringify(body),
@@ -982,9 +992,7 @@ describe('the copies that were replaced', () => {
     const start = {
       version: 2,
       token: 'token',
-      previewToken: PREVIEW_TOKEN,
       preparedRunId: OLD_RUN_ID,
-      settings: {},
     };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
     cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME));

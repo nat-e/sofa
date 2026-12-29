@@ -17,7 +17,7 @@ import {
   type TestManager,
 } from '../test/fake-cluster.ts';
 import {
-  PREVIEW_TOKEN,
+  encryptionOptions,
   PROJECT,
   PUBLIC_KEY,
   projectConfig,
@@ -64,6 +64,7 @@ beforeEach(async () => {
   manager = createTestManager(database, cluster);
   app = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -71,6 +72,7 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github: null,
   });
@@ -356,6 +358,7 @@ it('answers like other routes when Postgres is unreachable', async () => {
   const unreachable = new Database('postgres://sofa:sofa@localhost:1/sofa');
   app = createPrivateApp({
     database: unreachable,
+    ...encryptionOptions(database),
     workspaces: manager,
     schedules: manager.schedules,
     events: manager.events,
@@ -503,9 +506,7 @@ describe('starting', () => {
         const start = {
           version: 2,
           token: staleToken,
-          previewToken: PREVIEW_TOKEN,
           preparedRunId: null,
-          settings: {},
         };
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
@@ -545,12 +546,7 @@ describe('starting', () => {
       let newerPod: ClusterPod | undefined;
       const addPod = (start: {version: number; token: string}) =>
         cluster.addPod(
-          buildPod(
-            {...WORKSPACE, id},
-            PROJECT,
-            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null, settings: {}},
-            RUNTIME,
-          ),
+          buildPod({...WORKSPACE, id}, PROJECT, {...start, preparedRunId: null}, RUNTIME),
         );
       cluster.before = async method => {
         if (newerPod) {
@@ -826,6 +822,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
     [{previewToken}] = rows;
     app = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,
@@ -867,6 +864,7 @@ describe('GET /v1/workspaces/:idOrName/urls', () => {
   it('answers with 503 without a preview domain, whether or not the workspace exists', async () => {
     app = createPrivateApp({
       database,
+      ...encryptionOptions(database),
       workspaces: manager,
       schedules: manager.schedules,
       events: manager.events,

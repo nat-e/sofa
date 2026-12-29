@@ -52,6 +52,7 @@ import {
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
+import {runSecrets} from './secrets.ts';
 import {editSettings} from './settings.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
@@ -81,6 +82,11 @@ Commands:
   project edit <name> [--file <path>]  Change a project in your editor
   project export <name>                Print a project as YAML
   project rm <name>                    Delete a project whose workspaces are all removed
+  secrets ls <project> [--json]        List the names of a project's secrets
+  secrets set <project> <name>         Set a secret of a project, which its workspaces then have as a
+      [--json]                         variable. Asks for the value, or reads it from stdin
+  secrets rm <project> <name>          Delete a secret of a project
+      [--json]
   prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
@@ -414,6 +420,9 @@ export async function runCli(
     }
     case 'project':
       return runProjectCommand(rest, values, terminal);
+    case 'secrets':
+      allowOptions(values, 'json');
+      return runSecrets(rest, values.json ? 'json' : 'text', terminal);
     case 'schedules':
       return runSchedulesCommand(rest, values, terminal);
     case 'rules':
@@ -766,8 +775,11 @@ function parseCliArgs(args: string[]) {
     if (!(error instanceof Error)) {
       throw error;
     }
-    // parseArgs only throws errors about the arguments, such as an unknown option
-    throw new CliError(`${error.message}. See sofa --help`);
+    // parseArgs only throws errors about the arguments, such as an unknown option. Those of `sofa secrets`
+    // are not repeated, as one can be the value of a secret
+    const command = args.find(arg => !arg.startsWith('-'));
+    const problem = command === 'secrets' ? 'Invalid options' : error.message;
+    throw new CliError(`${problem}. See sofa --help`);
   }
 }
 

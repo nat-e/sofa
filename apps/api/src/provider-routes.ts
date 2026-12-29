@@ -9,15 +9,8 @@ import {InvalidProviderCredentialError, type ProviderTokenManager} from './provi
 import {invalidBody, readBody} from './request-body.ts';
 
 /** Returns the routes that list, store and delete the logins of the model subscriptions. */
-export function createProviderRoutes(providerTokens: ProviderTokenManager | null): Hono {
+export function createProviderRoutes(providerTokens: ProviderTokenManager): Hono {
   const app = new Hono();
-  if (!providerTokens) {
-    app.all('*', c => {
-      const message = 'Sofa has no key for provider logins (SOFA_TOKEN_ENCRYPTION_KEY)';
-      return c.json(errorEnvelope('PROVIDER_TOKENS_NOT_CONFIGURED', message), 503);
-    });
-    return app;
-  }
 
   app.get('/', async c => {
     const list: ProviderListResponse = {providers: await providerTokens.listStatuses()};
