@@ -1,21 +1,15 @@
 import {stripVTControlCharacters} from 'node:util';
-import {
-  PHONE_TOOLS,
-  PHONE_TOOLS_PROVIDER,
-  type RealAndroidState,
-  type ToolDefinition,
-} from '@sofa/contract';
+import {PHONE_TOOLS, type RealAndroidState, type ToolDefinition} from '@sofa/contract';
 import type {z} from 'zod';
 import type {BuildManager, BuildStatus} from './build-manager.ts';
 import {isOpenBuild} from './build-store.ts';
 import {type Phone, PhoneError} from './phone-driver.ts';
 import type {BorrowResult, PhoneManager, PlaceInLine} from './phone-manager.ts';
 import type {PhoneChoice} from './phone-store.ts';
-import type {PrivateToolContext, PrivateToolRegistry} from './private-tools.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {type Answer, answerCall} from './tool-answers.ts';
+import {type Answer, createTool, type Tool, type ToolCaller} from './tool-answers.ts';
 
-/** The time that a call can take. The Outpost stops one after 30 seconds, without an answer of ours. */
+/** The time that a call can take, so that the agent gets an answer before its client gives up. */
 const CALL_TIMEOUT_MS = 25_000;
 /** The time that `phone_look` waits for a text. */
 const LOOK_WAIT_MS = 20_000;
@@ -27,25 +21,24 @@ interface PhoneToolsOptions {
 }
 
 /**
- * Makes a registry answer `PHONE_TOOLS`. A workspace only reaches its own phones, and the builds of its
- * project. Without phones, their tools refuse all calls, so that none goes to Metorial.
+ * Returns `PHONE_TOOLS`. A workspace only reaches its own phones, and the builds of its project. Without
+ * phones, their tools refuse all calls.
+ *
+ * Nothing calls them yet: INF-95 will serve them to Metorial over MCP.
  */
-export function registerPhoneTools(
-  registry: PrivateToolRegistry,
-  {phones, builds}: PhoneToolsOptions,
-): void {
-  function register<Input extends z.ZodType>(
-    {name, input}: ToolDefinition<Input>,
-    answer: (value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
-  ): void {
-    registry.register({
-      name,
-      providerSlug: PHONE_TOOLS_PROVIDER,
-      async execute(args, caller) {
+export function createPhoneTools({phones, builds}: PhoneToolsOptions): Tool[] {
+  function create<Input extends z.ZodType>(
+    definition: ToolDefinition<Input>,
+    answer: (value: z.infer<Input>, caller: ToolCaller) => Promise<Answer>,
+  ): Tool {
+    return createTool(
+      definition,
+      (value, caller) => {
         const signal = AbortSignal.any([caller.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
-        return answerCall(input, args, value => answer(value, {...caller, signal}), refusalCode);
+        return answer(value, {...caller, signal});
       },
-    });
+      refusalCode,
+    );
   }
 
   /** Returns the manager of the phones, or refuses the call without any. */
@@ -56,80 +49,85 @@ export function registerPhoneTools(
     return phones;
   }
 
-  /** Registers a tool that uses a phone which the workspace has borrowed. */
-  function registerUse<Input extends z.ZodType<PhoneChoice>>(
+  /** Returns a tool that uses a phone which the workspace has borrowed. */
+  function createUse<Input extends z.ZodType<PhoneChoice>>(
     definition: ToolDefinition<Input>,
-    use: (phone: Phone, value: z.infer<Input>, caller: PrivateToolContext) => Promise<Answer>,
-  ): void {
-    register(definition, (value, caller) =>
+    use: (phone: Phone, value: z.infer<Input>, caller: ToolCaller) => Promise<Answer>,
+  ): Tool {
+    return create(definition, (value, caller) =>
       requirePhones().usePhone(caller.workspaceId, value, phone => use(phone, value, caller)),
     );
   }
 
-  register(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, signal}) => {
-    const result = await requirePhones().borrow({workspaceId, ...wish}, signal);
-    return {text: formatBorrowed(result)};
-  });
+  return [
+    create(PHONE_TOOLS.phoneBorrow, async (wish, {workspaceId, signal}) => {
+      const result = await requirePhones().borrow({workspaceId, ...wish}, signal);
+      return {text: formatBorrowed(result)};
+    }),
 
-  register(PHONE_TOOLS.phoneReturn, async (choice, {workspaceId}) => {
-    const wasOpen = await requirePhones().giveBack(workspaceId, choice);
-    return {text: wasOpen ? 'Returned the phone.' : 'There was no phone to return.'};
-  });
+    create(PHONE_TOOLS.phoneReturn, async (choice, {workspaceId}) => {
+      const wasOpen = await requirePhones().giveBack(workspaceId, choice);
+      return {text: wasOpen ? 'Returned the phone.' : 'There was no phone to return.'};
+    }),
 
-  registerUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, real, build}, caller) => {
-    const path = await builds.findApp(caller, build, {platform, real, cpu: phone.cpu});
-    try {
-      await phone.install(path, caller.signal);
-    } catch (error) {
-      if (error instanceof PhoneError && error.code === 'BUILD_NOT_FOUND') {
-        await builds.forgetApp(build);
-        throw new PhoneError(error.code, `${error.message}. Build it again with app_build`, {
-          cause: error,
-        });
+    createUse(PHONE_TOOLS.phoneInstall, async (phone, {platform, real, build}, caller) => {
+      const path = await builds.findApp(caller, build, {platform, real, cpu: phone.cpu});
+      try {
+        await phone.install(path, caller.signal);
+      } catch (error) {
+        if (error instanceof PhoneError && error.code === 'BUILD_NOT_FOUND') {
+          await builds.forgetApp(build);
+          throw new PhoneError(error.code, `${error.message}. Build it again with app_build`, {
+            cause: error,
+          });
+        }
+        throw error;
       }
-      throw error;
-    }
-    return {text: `Installed the build ${build}. Open the app next.`, logFields: {buildId: build}};
-  });
+      return {
+        text: `Installed the build ${build}. Open the app next.`,
+        logFields: {buildId: build},
+      };
+    }),
 
-  registerUse(PHONE_TOOLS.phoneOpen, (phone, {app, url, restart}, {signal}) =>
-    phone.open({app, url, restart}, signal),
-  );
+    createUse(PHONE_TOOLS.phoneOpen, (phone, {app, url, restart}, {signal}) =>
+      phone.open({app, url, restart}, signal),
+    ),
 
-  registerUse(PHONE_TOOLS.phoneLook, (phone, {waitFor, picture}, {signal}) =>
-    phone.look({waitFor, waitMs: LOOK_WAIT_MS, picture}, signal),
-  );
+    createUse(PHONE_TOOLS.phoneLook, (phone, {waitFor, picture}, {signal}) =>
+      phone.look({waitFor, waitMs: LOOK_WAIT_MS, picture}, signal),
+    ),
 
-  registerUse(PHONE_TOOLS.phoneTap, async (phone, {element}, {signal}) => ({
-    text: await phone.tap(element, signal),
-  }));
+    createUse(PHONE_TOOLS.phoneTap, async (phone, {element}, {signal}) => ({
+      text: await phone.tap(element, signal),
+    })),
 
-  registerUse(PHONE_TOOLS.phoneType, async (phone, {text, element, clear, submit}, {signal}) => ({
-    text: await phone.type({text, element, clear, submit}, signal),
-  }));
+    createUse(PHONE_TOOLS.phoneType, async (phone, {text, element, clear, submit}, {signal}) => ({
+      text: await phone.type({text, element, clear, submit}, signal),
+    })),
 
-  registerUse(PHONE_TOOLS.phoneScroll, async (phone, {direction, element}, {signal}) => ({
-    text: await phone.scroll(direction, element, signal),
-  }));
+    createUse(PHONE_TOOLS.phoneScroll, async (phone, {direction, element}, {signal}) => ({
+      text: await phone.scroll(direction, element, signal),
+    })),
 
-  registerUse(PHONE_TOOLS.phoneBack, async (phone, _input, {signal}) => ({
-    text: await phone.back(signal),
-  }));
+    createUse(PHONE_TOOLS.phoneBack, async (phone, _input, {signal}) => ({
+      text: await phone.back(signal),
+    })),
 
-  registerUse(PHONE_TOOLS.phoneLogs, async (phone, _input, {signal}) => ({
-    text: await phone.readLogs(signal),
-  }));
+    createUse(PHONE_TOOLS.phoneLogs, async (phone, _input, {signal}) => ({
+      text: await phone.readLogs(signal),
+    })),
 
-  register(PHONE_TOOLS.appBuild, async (wish, caller) => {
-    const status = await builds.request(caller, wish);
-    return {text: formatBuild(status), logFields: {buildId: status.build.id}};
-  });
+    create(PHONE_TOOLS.appBuild, async (wish, caller) => {
+      const status = await builds.request(caller, wish);
+      return {text: formatBuild(status), logFields: {buildId: status.build.id}};
+    }),
 
-  register(PHONE_TOOLS.appBuildStatus, async ({build}, caller) => {
-    const status = await builds.waitForChange(caller, build, caller.signal);
-    const lines = [formatBuild(status), formatLog(status.build.logTail)];
-    return {text: lines.join('\n\n'), logFields: {buildId: build}};
-  });
+    create(PHONE_TOOLS.appBuildStatus, async ({build}, caller) => {
+      const status = await builds.waitForChange(caller, build, caller.signal);
+      const lines = [formatBuild(status), formatLog(status.build.logTail)];
+      return {text: lines.join('\n\n'), logFields: {buildId: build}};
+    }),
+  ];
 }
 
 /** Returns the code of an error that the agent can act on, or null for a failure of the API. */

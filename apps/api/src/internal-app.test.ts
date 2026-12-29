@@ -1,15 +1,14 @@
 import type {Hono} from 'hono';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {FakeMetorial} from '../test/fake-metorial.ts';
 import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
-import {createOutpost, type Outpost} from './outpost.ts';
+import {createMetorialTools, type MetorialTools} from './metorial-tools.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {requestPrepare} from './prepare-store.ts';
-import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
 import {hashToken} from './token.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
@@ -19,7 +18,7 @@ const LIST = {jsonrpc: '2.0', id: 1, method: 'tools/list'};
 let database: Database;
 let sql: Client;
 let metorial: FakeMetorial;
-let outpost: Outpost | null;
+let tools: MetorialTools | null;
 let app: Hono;
 let token: string;
 
@@ -28,8 +27,8 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   metorial = await FakeMetorial.start();
-  outpost = createOutpost(metorial.env, new PrivateToolRegistry());
-  app = createTestApp(outpost);
+  tools = createMetorialTools(metorial.env);
+  app = createTestApp(tools);
 
   await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
   await setToolsUrl(`${metorial.origin}/connect/magic/life`);
@@ -39,19 +38,19 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await outpost?.close();
+  tools?.close();
   metorial.close();
   await database.close();
   await sql.end();
 });
 
-function createTestApp(appOutpost: Outpost | null): Hono {
+function createTestApp(metorialTools: MetorialTools | null): Hono {
   return createInternalApp({
     database,
     ...encryptionOptions(database),
     podCommands: new PodCommandCoordinator(),
     github: null,
-    outpost: appOutpost,
+    metorial: metorialTools,
   });
 }
 
@@ -66,24 +65,14 @@ async function request(method = 'POST', bearer: string | null = token, target = 
     ...(method === 'POST' ? {body: JSON.stringify(LIST)} : {}),
   });
   const body = await response.json().catch(() => null);
-  return {status: response.status, code: body?.error?.code, headers: response.headers, body};
-}
-
-async function startOutpost(): Promise<void> {
-  outpost?.start();
-  await vi.waitFor(async () => {
-    expect((await request()).code).not.toBe('TOOLS_UNAVAILABLE');
-  });
+  return {status: response.status, code: body?.error?.code, body};
 }
 
 it("answers a workspace with its project's tools", async () => {
-  metorial.toolPages = [['github_search']];
-  await startOutpost();
-
-  expect(await request()).toMatchObject({
-    status: 200,
-    body: {id: 1, result: {tools: [{name: 'github_search'}]}},
-  });
+  expect(await request()).toMatchObject({status: 200, body: {}});
+  expect(metorial.requests).toMatchObject([
+    {url: '/connect/magic/life', body: JSON.stringify(LIST)},
+  ]);
   expect(JSON.stringify(metorial.requests)).not.toContain(token);
 });
 
@@ -124,28 +113,14 @@ it.each(['PUT', 'PATCH', 'OPTIONS'])('has no route for %s', async method => {
 });
 
 describe('a refusal', () => {
-  it('says that there is no Outpost', async () => {
+  it('says that there is no Metorial', async () => {
     expect(await request('POST', token, createTestApp(null))).toMatchObject({
       status: 503,
       code: 'METORIAL_NOT_CONFIGURED',
     });
   });
 
-  it('says that the Outpost is not registered yet', async () => {
-    const {status, code, headers} = await request();
-    expect([status, code, headers.get('connection')]).toEqual([503, 'TOOLS_UNAVAILABLE', null]);
-  });
-
-  it('closes the connection once the API stops', async () => {
-    await startOutpost();
-    await outpost?.close();
-
-    const {status, code, headers} = await request();
-    expect([status, code, headers.get('connection')]).toEqual([503, 'TOOLS_UNAVAILABLE', 'close']);
-  });
-
   it('says that the project has no tools', async () => {
-    await startOutpost();
     await setToolsUrl(null);
 
     expect(await request()).toMatchObject({status: 404, code: 'TOOLS_NOT_CONFIGURED'});
@@ -155,15 +130,13 @@ describe('a refusal', () => {
     expect(metorial.requests.at(-1)?.url).toBe('/connect/magic/other');
   });
 
-  it('says that the URL is not that of an endpoint', async () => {
-    await startOutpost();
+  it('says that the URL is not one of Metorial', async () => {
     await setToolsUrl('https://metorial.example/connect/magic/life');
 
     expect(await request()).toMatchObject({status: 422, code: 'INVALID_TOOLS_URL'});
   });
 
   it('says that Metorial failed', async () => {
-    await startOutpost();
     metorial.close();
 
     expect(await request('GET')).toMatchObject({status: 502, code: 'TOOLS_UPSTREAM_ERROR'});

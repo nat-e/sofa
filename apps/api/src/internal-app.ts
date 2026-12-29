@@ -18,7 +18,7 @@ import {
   RepoForbiddenError,
 } from './github.ts';
 import {log} from './log.ts';
-import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.ts';
+import {type MetorialTools, ToolsError} from './metorial-tools.ts';
 import type {PodCommandCoordinator} from './pod-commands.ts';
 import {findPrepareConfig, findWorkspaceConfig} from './pod-config.ts';
 import {type AuthenticatedPrepare, authenticatePrepare} from './prepare-store.ts';
@@ -46,26 +46,14 @@ type AuthenticatedPod =
   | {kind: 'workspace'; workspace: AuthenticatedWorkspace}
   | {kind: 'prepare'; prepare: AuthenticatedPrepare};
 
-/** The HTTP status of each refusal of a request for tools. */
-const TOOLS_REFUSAL_STATUS = {
-  FORBIDDEN: 403,
-  INVALID_TOOLS_URL: 422,
-  METORIAL_NOT_CONFIGURED: 503,
-  NOT_FOUND: 404,
-  TOOLS_NOT_CONFIGURED: 404,
-  TOOLS_UNAVAILABLE: 503,
-  TOOLS_UPSTREAM_ERROR: 502,
-  VALIDATION_ERROR: 400,
-} as const satisfies Record<ToolsRefusalCode, number>;
-
 interface InternalAppOptions {
   database: Database;
   /** The manager that takes the source of builds. Without it, the default, there are none. */
   builds?: BuildManager | null;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
-  /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
-  outpost?: Outpost | null;
+  /** The way to the tools of Metorial. Without it, the default, workspaces have none. */
+  metorial?: MetorialTools | null;
   /** The key that the secrets of projects are encrypted with. */
   encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
@@ -84,7 +72,7 @@ export function createInternalApp({
   database,
   builds = null,
   github,
-  outpost = null,
+  metorial = null,
   encryptionKey,
   providerTokens,
   podCommands,
@@ -107,7 +95,7 @@ export function createInternalApp({
               encryptionKey,
               gatewaySshPublicKey,
               previewDomain,
-              hasOutpost: outpost !== null,
+              hasMetorial: metorial !== null,
             })
           : await findPrepareConfig(database, pod.prepare, encryptionKey);
       c.header('Cache-Control', 'no-store');
@@ -265,19 +253,21 @@ export function createInternalApp({
   });
 
   routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
-    if (!outpost) {
-      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'Sofa has no Metorial Outpost'), 503);
+    if (!metorial) {
+      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'Sofa has no Metorial'), 503);
+    }
+    const {toolsUrl} = c.get('workspace');
+    if (toolsUrl === null) {
+      return c.json(errorEnvelope('TOOLS_NOT_CONFIGURED', 'The project has no tools'), 404);
     }
     try {
-      return await outpost.handleRequest(c.get('workspace'), c.req.raw);
+      return await metorial.forward(toolsUrl, c.req.raw);
     } catch (error) {
-      if (!(error instanceof ToolsRefusalError)) {
+      if (!(error instanceof ToolsError)) {
         throw error;
       }
-      if (outpost.isClosed) {
-        c.header('Connection', 'close');
-      }
-      return c.json(errorEnvelope(error.code, error.message), TOOLS_REFUSAL_STATUS[error.code]);
+      const status = error.code === 'INVALID_TOOLS_URL' ? 422 : 502;
+      return c.json(errorEnvelope(error.code, error.message), status);
     }
   });
 

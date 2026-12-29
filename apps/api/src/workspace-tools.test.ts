@@ -1,39 +1,27 @@
 import {WORKSPACE_TOOLS, type WorkspaceState} from '@sofa/contract';
-import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {FakeMetorial} from '../test/fake-metorial.ts';
-import {adaId, encryptionOptions, projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createInternalApp} from './internal-app.ts';
-import {createOutpost, type Outpost} from './outpost.ts';
-import {PodCommandCoordinator} from './pod-commands.ts';
-import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject, setProjectPaused} from './project-store.ts';
 import {listSchedules} from './schedule-store.ts';
+import type {Tool} from './tool-answers.ts';
 import {
   createWorkspace,
   findWorkspace,
-  issueToken,
   listPendingMessages,
   listWorkspaces,
 } from './workspace-store.ts';
-import {registerWorkspaceTools} from './workspace-tools.ts';
-
-/** The start of the names that Metorial gives to the tools of the provider. */
-const PREFIX = 'sofa_workspaces_';
-const TOOL_NAMES = Object.values(WORKSPACE_TOOLS).map(({name}) => name);
+import {createWorkspaceTools} from './workspace-tools.ts';
 
 let database: Database;
 let sql: Client;
-let metorial: FakeMetorial;
 let manager: TestManager;
-let outpost: Outpost;
-let app: Hono;
+let tools: Tool[];
 let callerId: string;
-let token: string;
+let projectId: string;
 let logs: string[];
 
 beforeEach(async () => {
@@ -45,62 +33,26 @@ beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
-  metorial = await FakeMetorial.start();
-  metorial.toolPages = [['github_search', ...TOOL_NAMES.map(name => `${PREFIX}${name}`)]];
   manager = createTestManager(database, new FakeCluster());
-  await startApi();
+  tools = createWorkspaceTools({database, workspaces: manager, schedules: manager.schedules});
 
-  const toolsUrl = `${metorial.origin}/connect/magic/watch-club`;
-  await createProject(
+  ({id: projectId} = await createProject(
     database,
     projectConfig({
       name: 'watch_club',
       repos: [{name: 'app', url: 'https://github.com/nat-e/app.git'}],
     }),
-  );
+  ));
   await createProject(database, projectConfig({name: 'life'}));
-  // The config only takes https
-  await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [toolsUrl]);
-  callerId = await add('caller', {state: 'starting'});
-  token = (await issueToken(database, {id: callerId, version: 1})) ?? '';
-  await setState('caller', 'running');
+  callerId = await add('caller', {state: 'running'});
 });
 
 afterEach(async () => {
-  await outpost.close();
-  metorial.close();
   await manager.stop();
   await database.close();
   await sql.end();
   vi.restoreAllMocks();
 });
-
-/** Starts the Outpost and the internal listener, as when the API starts. */
-async function startApi(): Promise<void> {
-  const registry = new PrivateToolRegistry();
-  registerWorkspaceTools(registry, {
-    database,
-    workspaces: manager,
-    schedules: manager.schedules,
-  });
-  const created = createOutpost(metorial.env, registry);
-  if (!created) {
-    throw new Error('There is no Outpost');
-  }
-  outpost = created;
-  app = createInternalApp({
-    database,
-    ...encryptionOptions(database),
-    podCommands: new PodCommandCoordinator(),
-    github: null,
-    outpost,
-  });
-  const registered = logs.length;
-  outpost.start();
-  await vi.waitFor(() => {
-    expect(logs.slice(registered).join('')).toContain('Outpost registered');
-  });
-}
 
 async function setState(name: string, state: WorkspaceState): Promise<void> {
   await sql.query('UPDATE "Workspace" SET state = $2 WHERE name = $1', [name, state]);
@@ -124,92 +76,38 @@ async function stateOf(name: string): Promise<WorkspaceState | undefined> {
   return (await findWorkspace(database, name))?.state;
 }
 
-/** Calls a tool as the workspace `caller` of Watch Club, and returns the answer of the API. */
-async function request(name: string, args: object = {}): Promise<Response> {
-  const message = {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}};
-  return app.request('/internal/mcp', {
-    method: 'POST',
-    headers: {authorization: `Bearer ${token}`},
-    body: JSON.stringify(message),
-  });
-}
-
-/** Calls a tool as the workspace `caller` of Watch Club, and returns its text. That of a refusal starts with `!`. */
+/**
+ * Calls a tool as the workspace `caller` of Watch Club, and returns its text. That of a refusal starts
+ * with `!`.
+ */
 async function call(name: string, args: object = {}): Promise<string> {
-  const response = await request(`${PREFIX}${name}`, args);
-  const {result} = await response.json();
-  const text = result.content.map((block: {text: string}) => block.text).join('');
+  const result = await tools
+    .find(tool => tool.name === name)
+    ?.execute(args, {
+      ...{workspaceId: callerId, workspaceName: 'caller', projectId, projectName: 'watch_club'},
+      userId: await adaId(database),
+      signal: new AbortController().signal,
+    });
+  if (!result) {
+    throw new Error(`There is no tool ${name}`);
+  }
+  const text = result.content.map(block => (block.type === 'text' ? block.text : '')).join('');
   return result.isError ? `!${text}` : text;
 }
 
-/** Returns the log of the last call. */
-function lastCall(): Record<string, unknown> {
-  const line = logs.findLast(entry => entry.includes('"Private tool call"')) ?? '{}';
-  return JSON.parse(line);
-}
+it('has all the tools of the contract', () => {
+  expect(tools).toMatchObject(Object.values(WORKSPACE_TOOLS));
+});
 
-describe('the Outpost', () => {
-  it('answers all the tools itself, under the names that Metorial lists', async () => {
-    await add('fix');
-    for (const name of TOOL_NAMES) {
-      const response = await request(`${PREFIX}${name}`, {workspace: 'fix'});
-      expect(await response.json()).toMatchObject({result: {content: [{type: 'text'}]}});
-    }
+it('gives the log the ID of the workspace, but not what was said', async () => {
+  const id = await add('fix');
 
-    expect(metorial.requestsOf('tools/call')).toEqual([]);
-    expect(logs.filter(line => line.includes('"Private tool call"'))).toHaveLength(
-      TOOL_NAMES.length,
-    );
-  });
+  await call('workspace_read', {workspace: 'fix'});
+  await call('workspace_read', {workspace: 'secret-name'});
+  await call('workspace_start', {prompt: 'Fix it', name: 'secret-Name'});
 
-  it('answers the first call after a restart of the API', async () => {
-    await call('workspace_list');
-    await outpost.close();
-    await startApi();
-
-    expect(await call('workspace_list')).toContain('caller');
-    expect(metorial.requestsOf('tools/call')).toEqual([]);
-  });
-
-  it('lets Metorial answer a tool that it did not list', async () => {
-    metorial.toolPages = [[`${PREFIX}workspace_list`]];
-
-    const response = await request(`${PREFIX}workspace_start`, {prompt: 'Fix it'});
-
-    expect(await response.json()).toMatchObject({
-      result: {content: [{text: `Metorial ran ${PREFIX}workspace_start`}]},
-    });
-    expect(await listWorkspaces(database, {includeArchived: true})).toHaveLength(1);
-  });
-
-  it.each(['sleeping', 'archived'] as const)('refuses a workspace that is %s', async state => {
-    await setState('caller', state);
-
-    expect((await request(`${PREFIX}workspace_list`)).status).toBe(401);
-  });
-
-  it('logs who called what, but not what was said', async () => {
-    const id = await add('fix');
-    await sql.query(`UPDATE "Workspace" SET "lastOutput" = 'secret-output'`);
-    await call('workspace_read', {workspace: 'fix'});
-    expect(lastCall()).toMatchObject({
-      workspaceId: callerId,
-      projectId: expect.any(String),
-      tool: 'workspace_read',
-      targetWorkspaceId: id,
-      outcome: 'OK',
-      ok: true,
-    });
-
-    await call('workspace_message', {workspace: 'fix', text: 'secret-message'});
-    await call('workspace_start', {prompt: 'secret-prompt', name: 'new'});
-    await call('workspace_start', {prompt: 'secret-prompt', name: 'secret-Name'});
-    await call('workspace_read', {workspace: 'secret-name'});
-
-    expect(lastCall()).toMatchObject({outcome: 'NOT_FOUND', ok: false});
-    expect(logs.join('')).not.toContain('secret-');
-    expect(logs.join('')).not.toContain(token);
-  });
+  expect(logs.join('')).toContain(`"targetWorkspaceId":"${id}"`);
+  expect(logs.join('')).not.toContain('secret-');
 });
 
 describe('workspace_list', () => {
@@ -445,9 +343,9 @@ describe('the schedule tools', () => {
     expect(await call('schedule_control', {schedule: 'morning', action: 'pause'})).toContain(
       'Next run: none, as it is paused',
     );
-    const run = await call('schedule_control', {schedule: 'morning', action: 'run'});
-    expect(run).toMatch(/\nmorning-[0-9a-f]{8}: queued\n/);
-    expect(lastCall()).toMatchObject({targetWorkspaceId: expect.any(String)});
+    expect(await call('schedule_control', {schedule: 'morning', action: 'run'})).toMatch(
+      /\nmorning-[0-9a-f]{8}: queued\n/,
+    );
     const [schedule] = await listSchedules(database);
     expect(schedule).toMatchObject({project: 'watch_club', ...morning, ...changes, paused: true});
     expect(await call('schedule_control', {schedule: schedule?.id, action: 'resume'})).toMatch(

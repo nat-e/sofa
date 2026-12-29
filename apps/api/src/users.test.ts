@@ -9,7 +9,7 @@ import {
 } from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
@@ -17,11 +17,10 @@ import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
-import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
 import {findWorkspaceSettings, identifyUser} from './user-store.ts';
 import {findWorkspace} from './workspace-store.ts';
-import {registerWorkspaceTools} from './workspace-tools.ts';
+import {createWorkspaceTools} from './workspace-tools.ts';
 
 const ADA: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
 const GRACE: User = {login: 'grace@example.com', name: 'Grace Hopper'};
@@ -235,11 +234,9 @@ describe('the user of a workspace', () => {
 
   it('is that of the workspace whose agent starts it', async () => {
     const {id: projectId} = (await sql.query('SELECT id FROM "Project"')).rows[0];
-    const registry = new PrivateToolRegistry();
-    const register = vi.spyOn(registry, 'register');
     const {schedules} = manager;
-    registerWorkspaceTools(registry, {database, workspaces: manager, schedules});
-    const tool = register.mock.calls.find(([{name}]) => name === 'workspace_start')?.[0];
+    const tools = createWorkspaceTools({database, workspaces: manager, schedules});
+    const tool = tools.find(({name}) => name === 'workspace_start');
     const caller = {
       ...{workspaceId: projectId, workspaceName: 'taxes', projectId, projectName: 'life'},
       signal: new AbortController().signal,

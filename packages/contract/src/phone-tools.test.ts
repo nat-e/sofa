@@ -50,7 +50,7 @@ describe.each(INPUTS)('the input of %s', (key, input) => {
     expect(schema.safeParse({...input, [field]: 'other'}).success).toBe(false);
   });
 
-  it('is an object that Metorial can describe to agents', () => {
+  it('is an object that MCP can describe to agents', () => {
     expect(z.toJSONSchema(schema, {io: 'input'})).toMatchObject({
       type: 'object',
       additionalProperties: false,

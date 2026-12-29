@@ -8,7 +8,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {API_VERSION_HEADER, MIN_CLI_VERSION, type WorkspaceReport} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {createCredential, FakeMetorial} from '../test/fake-metorial.ts';
+import {FakeMetorial} from '../test/fake-metorial.ts';
 import {FakeSimlock} from '../test/fake-simlock.ts';
 import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
@@ -521,19 +521,18 @@ describe('with Postgres', () => {
     expect(api.logs.join('')).not.toContain(ENCRYPTION_KEY);
   });
 
-  it('exits at once although pods use the tools of Metorial, without a home to write to', async () => {
+  it('exits at once although pods use the tools of Metorial', async () => {
     const metorial = await FakeMetorial.start();
     onTestFinished(() => {
       metorial.close();
     });
-    metorial.handler = (_request, response) => {
+    metorial.answer = response => {
       response.writeHead(200, {'content-type': 'text/event-stream'});
       response.write('data: {"jsonrpc":"2.0","method":"notifications/message"}\n\n');
     };
     const token = await createStartingWorkspace();
     await setToolsUrl(`${metorial.origin}/connect/magic/life`);
-    api = await startApi({...metorial.env, HOME: '/nonexistent'});
-    await expect.poll(() => api?.logs.join('')).toContain('Outpost registered');
+    api = await startApi(metorial.env);
     const body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a"}}';
     const streams = await Promise.all([
       api.requestTools(token),
@@ -544,27 +543,11 @@ describe('with Postgres', () => {
     const startedAt = performance.now();
     api.process.kill('SIGTERM');
 
-    await Promise.all(streams.map(stream => stream.text()));
+    await Promise.allSettled(streams.map(stream => stream.text()));
     expect(await once(api.process, 'exit')).toEqual([0, null]);
     expect(performance.now() - startedAt).toBeLessThan(10_000);
     expect(api.logs.join('')).not.toContain(token);
-    expect(api.logs.join('')).not.toContain('metorial_sk_default');
-  });
-
-  it('exits at once while Metorial is unreachable, and is ready meanwhile', async () => {
-    api = await startApi({
-      METORIAL_OUTPOST_CREDENTIAL: createCredential(),
-      METORIAL_MCP_TOKEN: 'metorial_sk_default',
-      SOFA_METORIAL_UPSTREAM_URL: 'http://127.0.0.1:1',
-    });
-    await expect.poll(() => api?.logs.join('')).toContain('Outpost not registered');
-    await expect
-      .poll(async () => (await api?.get('private', '/readyz', /* cliVersion= */ null))?.status)
-      .toBe(200);
-
-    api.process.kill('SIGTERM');
-
-    expect(await once(api.process, 'exit')).toEqual([0, null]);
+    expect(api.logs.join('')).not.toContain(FakeMetorial.TOKEN);
   });
 
   it('exits cleanly when both signals arrive', async () => {
@@ -663,12 +646,12 @@ it.each(['', 'secret', 'secret'.repeat(11).slice(0, 64)])(
 
 it('refuses to start with half of the Metorial settings, without showing them', () => {
   const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
-    env: {...process.env, METORIAL_MCP_TOKENS: '{"life":"secret-token"}'},
+    env: {...process.env, METORIAL_MCP_TOKEN: 'secret-token'},
     encoding: 'utf8',
   });
 
   expect(status).toBe(1);
-  expect(stderr).toContain('METORIAL_OUTPOST_CREDENTIAL');
+  expect(stderr).toContain('METORIAL_URL');
   expect(stdout + stderr).not.toContain('secret-token');
 });
 
