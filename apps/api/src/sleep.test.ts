@@ -343,7 +343,12 @@ describe('an idle workspace', () => {
     await reconciler.reconcileOnce();
     expect(await stateOf()).toBe('running');
 
+    // Pi has yet to report that it works
     await acknowledge(token, id);
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('running');
+
+    await age();
     await reconciler.reconcileOnce();
     expect(await stateOf()).toBe('sleeping');
   });

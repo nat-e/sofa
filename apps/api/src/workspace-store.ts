@@ -415,8 +415,8 @@ export async function createWorkspaceTx(
   {project: projectName, name, prompt, links = []}: NewWorkspace,
   userId: string,
 ): Promise<Workspace | null> {
-  // Keeps the project from being paused or deleted meanwhile. `forKeyShare` would not see a pause that it
-  // had to wait for
+  // Keeps the project from being paused or deleted meanwhile. `forKeyShare` would not wait for an update of
+  // `paused`, unless its transaction has locked the project with `forUpdate` first
   const project = await tx.orm.public.Project.where({name: projectName})
     .select('id', 'name', 'paused')
     .forShare()
@@ -734,9 +734,9 @@ export function listPendingMessages(
 }
 
 /**
- * Stores that Pi got a message, and keeps the time of the first call if it is repeated. Changes
- * nothing if the workspace's token was `revoked` since it authenticated, or if the message is
- * `missing`: it does not exist, or belongs to another workspace.
+ * Stores that Pi got a message, which makes the workspace active, and keeps the time of the first
+ * delivery if the call is repeated. Changes nothing if the workspace's token was `revoked` since it
+ * authenticated, or if the message is `missing`: it does not exist, or belongs to another workspace.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -764,7 +764,14 @@ export async function ackMessage(
           deliveredAt: fns.raw`COALESCE(${deliveredAt}, now())`.returns('pg/timestamptz-date@1'),
         }),
       );
-      return count > 0 ? 'acknowledged' : 'missing';
+      if (count === 0) {
+        return 'missing';
+      }
+      // Otherwise, it could fall asleep before Pi reports that it works
+      await tx.orm.public.Workspace.where({id: workspaceId}).updateAndCount({
+        lastActiveAt: new Date(),
+      });
+      return 'acknowledged';
     }),
   );
 }
@@ -1013,29 +1020,21 @@ export async function archiveWorkspace(
   database: Database,
   idOrName: string,
 ): Promise<{workspace: Workspace; isChanged: boolean} | null> {
-  const key = workspaceKey(idOrName);
-  if (!key) {
-    return null;
-  }
-  return database.run(client =>
-    client.transaction(async tx => {
-      const archived = await tx.orm.public.Workspace.where(key)
-        .where(({state}) => state.neq('archived'))
-        .select('id')
-        .updateFirst((workspace, {fns}) => ({
-          state: 'archived',
-          wakeRequested: false,
-          tokenHash: null,
-          sshHostPublicKey: null,
-          version: fns.raw`${workspace.version} + 1`.returns('pg/int4@1'),
-        }));
-      if (archived) {
-        await closeLinksOfTx(tx, archived.id);
-      }
-      const row = await selectWorkspaces(tx).where(key).first();
-      return row && {workspace: toWorkspace(row), isChanged: archived !== null};
-    }),
-  );
+  return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
+    const {id, state, version} = locked;
+    const isChanged = state !== 'archived';
+    if (isChanged) {
+      await updateLocked(tx, locked, {
+        state: 'archived',
+        wakeRequested: false,
+        tokenHash: null,
+        sshHostPublicKey: null,
+        version: version + 1,
+      });
+      await closeLinksOfTx(tx, id);
+    }
+    return {workspace: await readWorkspace(tx, id), isChanged};
+  });
 }
 
 /**
