@@ -132,6 +132,7 @@ const alerter = createAlerter(process.env);
 const privateTools = new PrivateToolRegistry();
 const outpost = createOutpost(process.env, privateTools);
 const phoneDriver = createPhoneDriver(process.env);
+const gatewaySshPublicKey = parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY);
 const encryptionKey = parseEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
@@ -209,9 +210,6 @@ const workspaces = new WorkspaceManager({
     storageClass: SOFA_STORAGE_CLASS,
     priorityClass: SOFA_PRIORITY_CLASS,
     internalApiUrl: SOFA_API_INTERNAL_URL,
-    gatewaySshPublicKey: parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY),
-    previewDomain,
-    outpostEnabled: outpost !== null,
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
@@ -299,6 +297,8 @@ const internalServer = createAppServer(
     outpost,
     providerTokens,
     podCommands,
+    gatewaySshPublicKey,
+    previewDomain,
     onWorkspaceWaiting(event) {
       const {workspaceName, projectName} = event;
       alerter.notify({kind: 'workspace_waiting', workspaceName, projectName});

@@ -137,7 +137,7 @@ export async function takePrepareSlot(tx: Transaction): Promise<StartingPrepare 
   return count > 0 ? {projectId, runId, fresh: prepareRequest === 'fresh'} : null;
 }
 
-/** The input from which a running prepare gets its pod. */
+/** The input from which a running prepare gets its pod and config. */
 interface PrepareInput {
   project: Project;
   /** The prepare that made the project's current copy, or null if it has none. */
@@ -190,8 +190,7 @@ export async function issuePrepareToken(
 }
 
 /** A prepare whose pod proved who it is with its token. */
-interface AuthenticatedPrepare {
-  runId: string;
+export interface AuthenticatedPrepare extends PrepareRun {
   /** The repos of its project. */
   repos: Array<{url: string}>;
 }
@@ -209,14 +208,14 @@ export async function authenticatePrepare(
   const hash = hashToken(token);
   const row = await database.run(client =>
     client.orm.public.Project.where({prepareTokenHash: hash})
-      .select('preparingRunId', 'prepareTokenHash')
+      .select('id', 'preparingRunId', 'prepareTokenHash')
       .include('repos', repos => repos.select('url').orderBy(repo => repo.position.asc()))
       .first(),
   );
   if (!row?.preparingRunId || !isSameToken(row.prepareTokenHash, hash)) {
     return null;
   }
-  return {runId: row.preparingRunId, repos: row.repos};
+  return {projectId: row.id, runId: row.preparingRunId, repos: row.repos};
 }
 
 /** The prepares of a project. */

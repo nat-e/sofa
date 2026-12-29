@@ -31,9 +31,7 @@ import {
 } from './prepare-store.ts';
 import {findProject, replaceProject, setProjectPaused} from './project-store.ts';
 import {WorkspaceRefusalError} from './refusal.ts';
-import {findWorkspaceSettings, listDevTools} from './user-store.ts';
 import {
-  BootConfigTooLargeError,
   buildPod,
   buildPreparePod,
   buildPreparePvc,
@@ -464,7 +462,7 @@ export class WorkspaceManager {
     try {
       await this.createResources(version);
     } catch (error) {
-      if (!(error instanceof Error) || !(isPermanent(error) || isLastAttempt)) {
+      if (!(error instanceof Error) || !(error instanceof ClusterRefusedError || isLastAttempt)) {
         throw error;
       }
       log.warn('Workspace could not start', {workspaceId: version.id, error});
@@ -488,14 +486,13 @@ export class WorkspaceManager {
     if (!project) {
       return;
     }
-    const {workspace, userId, previewToken, preparedRunId} = starting;
-    const settings = await findWorkspaceSettings(this.database, userId);
+    const {workspace, preparedRunId} = starting;
     // The pod of an earlier attempt then has a token that no longer works
     const token = await issueToken(this.database, version);
     if (token === null) {
       return;
     }
-    const start = {version: version.version, token, previewToken, preparedRunId, settings};
+    const start = {version: version.version, token, preparedRunId};
     const pod = buildPod(workspace, project, start, this.runtime);
     await this.cluster.createPvc(buildPvc(workspace, project, this.runtime));
     try {
@@ -530,7 +527,7 @@ export class WorkspaceManager {
     try {
       await this.createPrepareResources(prepare);
     } catch (error) {
-      if (!(error instanceof Error) || !(isPermanent(error) || isLastAttempt)) {
+      if (!(error instanceof Error) || !(error instanceof ClusterRefusedError || isLastAttempt)) {
         throw error;
       }
       log.warn('Prepare could not start', {projectId, runId, error});
@@ -562,12 +559,7 @@ export class WorkspaceManager {
     }
 
     const {project} = input;
-    const start = {
-      runId,
-      token,
-      preparedRunId: fresh ? null : input.preparedRunId,
-      devTools: await listDevTools(this.database),
-    };
+    const start = {runId, token, preparedRunId: fresh ? null : input.preparedRunId};
     const pod = buildPreparePod(project, start, this.runtime);
     await this.cluster.createPvc(buildPreparePvc(project, runId, this.runtime));
     try {
@@ -647,11 +639,6 @@ export class WorkspaceManager {
     }
     await Promise.all(deletions);
   }
-}
-
-/** Returns whether another attempt to create a pod would fail with the same error. */
-function isPermanent(error: Error): boolean {
-  return error instanceof ClusterRefusedError || error instanceof BootConfigTooLargeError;
 }
 
 /** Returns whether a pod stays and its workspace container runs, whatever its services do. */

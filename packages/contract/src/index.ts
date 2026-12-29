@@ -1,6 +1,5 @@
 import {z} from 'zod';
 
-export {type BootConfig, BootConfigSchema} from './boot-config.ts';
 export {
   BuildIdSchema,
   type BuildLogAnswer,
@@ -94,6 +93,10 @@ export {
 export {
   type PrepareConfig,
   PrepareConfigSchema,
+  type WorkspaceConfig,
+  WorkspaceConfigSchema,
+} from './pod-config.ts';
+export {
   type PrepareProjectRequest,
   PrepareProjectRequestSchema,
   type PrepareState,
@@ -164,7 +167,6 @@ export {
 export {
   formatSettingsYaml,
   parseSettingsYaml,
-  ReplaceUserSettingsRequestSchema,
   renderSettingsTemplate,
   type User,
   type UserSettings,

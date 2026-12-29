@@ -10,7 +10,6 @@ import {
 import {
   adaId,
   encryptionOptions,
-  PREVIEW_TOKEN,
   PROJECT,
   projectConfig,
   RUNTIME,
@@ -88,9 +87,7 @@ function addPod(id: string, startVersion: number, changes?: Partial<ClusterPod>)
   const start = {
     version: startVersion,
     token: `token-${id}`,
-    previewToken: PREVIEW_TOKEN,
     preparedRunId: null,
-    settings: {},
   };
   return cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME), changes);
 }

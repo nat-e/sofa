@@ -1,28 +1,9 @@
-import {
-  type BootConfig,
-  BootConfigSchema,
-  PrepareConfigSchema,
-  type Project,
-  type Resources,
-  type Workspace,
-} from '@sofa/contract';
+import type {Project, Resources} from '@sofa/contract';
 import {describe, expect, it} from 'vitest';
-import {PREVIEW_TOKEN, PROJECT, PUBLIC_KEY, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
-import {
-  BootConfigTooLargeError,
-  buildPod,
-  buildPreparePod,
-  buildPreparePvc,
-  buildPvc,
-} from './workspace-manifests.ts';
+import {PROJECT, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {buildPod, buildPreparePod, buildPreparePvc, buildPvc} from './workspace-manifests.ts';
 
-const START = {
-  version: 2,
-  token: 'token',
-  previewToken: PREVIEW_TOKEN,
-  preparedRunId: null,
-  settings: {shell: 'export A=1'},
-};
+const START = {version: 2, token: 'token', preparedRunId: null};
 const RUN_ID = '0197f3a0-0000-7000-8000-000000000003';
 const PREVIOUS_RUN_ID = '0197f3a0-0000-7000-8000-000000000004';
 const LABELS = {
@@ -36,8 +17,8 @@ const SECURITY = {allowPrivilegeEscalation: false, capabilities: {drop: ['ALL']}
 /** The words of text that a shell or Kubernetes could expand. */
 const TRICKY = 'a "b" \'c\' `d` $(SOFA_WORKSPACE_TOKEN) $HOME $$ ; rm -rf / $';
 
-function build(project: Partial<Project> = {}, workspace: Partial<Workspace> = {}) {
-  return buildPod({...WORKSPACE, ...workspace}, {...PROJECT, ...project}, START, RUNTIME).spec;
+function build(project: Partial<Project> = {}) {
+  return buildPod(WORKSPACE, {...PROJECT, ...project}, START, RUNTIME).spec;
 }
 
 /** Returns the pod of a prepare that starts from a previous copy, unless `preparedRunId` is null. */
@@ -45,7 +26,7 @@ function buildPrepare(
   project: Partial<Project> = {},
   preparedRunId: string | null = PREVIOUS_RUN_ID,
 ) {
-  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId, devTools: ['fzf']};
+  const start = {runId: RUN_ID, token: 'prepare-token', preparedRunId};
   return buildPreparePod({...PROJECT, ...project}, start, RUNTIME);
 }
 
@@ -53,10 +34,6 @@ function buildPrepare(
 function workspaceEnv(spec: ReturnType<typeof build>): Record<string, string> {
   const env = spec.containers[0]?.env ?? [];
   return Object.fromEntries(env.map(({name, value}) => [name, expand(value)]));
-}
-
-function bootConfig(spec: ReturnType<typeof build>): BootConfig {
-  return BootConfigSchema.parse(JSON.parse(workspaceEnv(spec).SOFA_BOOT_CONFIG ?? ''));
 }
 
 /** Expands text like Kubernetes: `$$` is a dollar, and `$(NAME)` a variable. */
@@ -197,110 +174,36 @@ describe('buildPod', () => {
     expect(build({secretName: null}).containers[0]).not.toHaveProperty('envFrom');
   });
 
-  it('describes the workspace to its own container', () => {
-    const spec = build();
-
-    expect(workspaceEnv(spec)).toEqual({
+  it('tells its own container only how to ask for the rest', () => {
+    expect(workspaceEnv(build())).toEqual({
       HOME: '/workspace/home',
       GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
-      SOFA_WORKSPACE_ID: WORKSPACE.id,
-      SOFA_WORKSPACE_NAME: 'fix-login',
-      SOFA_PROJECT_NAME: 'watch_club',
       SOFA_API_INTERNAL_URL: RUNTIME.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: 'token',
-      SOFA_BOOT_CONFIG: expect.any(String),
-      SOFA_USER_SETTINGS: JSON.stringify(START.settings),
-    });
-    expect(bootConfig(spec)).toEqual({
-      repos: [
-        {
-          name: 'watch_club',
-          url: 'https://github.com/nat-e/watch_club.git',
-          defaultBranch: 'rust',
-          branch: 'sofa/fix-login',
-        },
-        {
-          name: 'docs',
-          url: 'https://github.com/nat-e/docs.git',
-          defaultBranch: 'main',
-          branch: 'main',
-        },
-      ],
-      setupCommand: './setup.sh',
-      devCommand: 'pnpm dev',
-      instructions: 'Be brief.\n',
     });
   });
 
-  it('opens the port of SSH, and passes the key of the gateway when there is one', () => {
-    const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY};
-    const {spec} = buildPod(WORKSPACE, PROJECT, START, runtime);
-    const [workspace, ...services] = spec.containers;
+  it('opens the port of SSH', () => {
+    const [workspace, ...services] = build().containers;
 
     expect(workspace?.ports).toEqual([{name: 'ssh', containerPort: 2222}]);
-    expect(workspaceEnv(spec).SOFA_GATEWAY_SSH_PUBLIC_KEY).toBe(PUBLIC_KEY);
     for (const service of services) {
       expect(service).not.toHaveProperty('ports');
     }
   });
 
-  it('gives the URLs of the previews to the workspace only, when there is a domain', () => {
-    const previews = [
-      {name: 'web', port: 5173},
-      {name: 'admin-api', port: 8080},
-    ];
-    const project = {...PROJECT, previews};
-    const runtime = {...RUNTIME, previewDomain: 'preview.example'};
-    const {spec} = buildPod(WORKSPACE, project, START, runtime);
-
-    expect(workspaceEnv(spec)).toMatchObject({
-      SOFA_PREVIEW_URL_WEB: `https://web-${PREVIEW_TOKEN}.preview.example`,
-      SOFA_PREVIEW_URL_ADMIN_API: `https://admin-api-${PREVIEW_TOKEN}.preview.example`,
-    });
-    expect(JSON.stringify([spec.initContainers, spec.containers.slice(1)])).not.toContain(
-      PREVIEW_TOKEN,
-    );
-    expect(JSON.stringify(build({previews}))).not.toContain('SOFA_PREVIEW_URL');
-  });
-
-  it('has the tools of Metorial only if there are any, and never their URL', () => {
-    const toolsUrl = 'https://metorial.example/connect/magic/life';
-    const isEnabled = (project: Partial<Project>, outpostEnabled = true) => {
-      const runtime = {...RUNTIME, outpostEnabled};
-      const {spec} = buildPod(WORKSPACE, {...PROJECT, ...project}, START, runtime);
-      expect(JSON.stringify(spec)).not.toContain('metorial');
-      return workspaceEnv(spec).SOFA_MCP_ENABLED === '1';
-    };
-
-    expect(isEnabled({toolsUrl})).toBe(true);
-    expect(isEnabled({})).toBe(false);
-    expect(isEnabled({toolsUrl}, /* outpostEnabled= */ false)).toBe(false);
-  });
-
   it('keeps texts as they are, whatever Kubernetes could expand in them', () => {
     const services = [{name: 'a', image: 'a:1', variables: {TEXT: TRICKY}, mounts: []}];
-    const spec = build({services, instructions: TRICKY});
+    const spec = build({services});
 
-    expect(bootConfig(spec)).toMatchObject({instructions: TRICKY});
     expect(expand(spec.containers[1]?.env?.[0]?.value ?? '')).toBe(TRICKY);
   });
 
-  it('needs neither repos nor services', () => {
-    const spec = build({repos: [], services: []}, {branches: []});
+  it('needs no services', () => {
+    const spec = build({services: []});
 
     expect(spec.containers).toHaveLength(1);
-    expect(bootConfig(spec)).toMatchObject({repos: []});
-  });
-
-  it('refuses more than 64 KiB of repos, commands and texts', () => {
-    // 3 bytes each
-    const instructions = '€'.repeat(20_000);
-
-    expect(bootConfig(build({instructions})).instructions).toBe(instructions);
-    expect(() => {
-      build({instructions, setupCommand: 'a'.repeat(10_000)});
-    }).toThrow(BootConfigTooLargeError);
   });
 
   it('creates the folders of the volume and of the mounts first', () => {
@@ -348,38 +251,14 @@ describe('buildPod', () => {
   });
 });
 
-it('is the same for all workspaces, except for their IDs, names, branches and tokens', () => {
-  const other = {
-    id: '0197f3a0-0000-7000-8000-000000000005',
-    name: 'look',
-    branch: 'sofa/look',
-    token: 'secret',
-    previewToken: 'f'.repeat(32),
-  };
-  const project = {...PROJECT, previews: [{name: 'web', port: 5173}]};
-  const runtime = {...RUNTIME, gatewaySshPublicKey: PUBLIC_KEY, previewDomain: 'preview.example'};
-  const pod = JSON.stringify(buildPod(WORKSPACE, project, START, runtime));
-  const otherPod = JSON.stringify(
-    buildPod(
-      {
-        ...WORKSPACE,
-        id: other.id,
-        name: other.name,
-        branches: [
-          {repo: 'watch_club', branch: other.branch},
-          {repo: 'docs', branch: 'main'},
-        ],
-      },
-      project,
-      {...START, token: other.token, previewToken: other.previewToken},
-      runtime,
-    ),
-  );
+it('is the same for all workspaces, except for their IDs, names and tokens', () => {
+  const other = {...WORKSPACE, id: '0197f3a0-0000-7000-8000-000000000005', name: 'look'};
+  const pod = JSON.stringify(buildPod(WORKSPACE, PROJECT, START, RUNTIME));
+  const otherPod = JSON.stringify(buildPod(other, PROJECT, {...START, token: 'secret'}, RUNTIME));
 
   const expected = pod
     .replaceAll(WORKSPACE.id, other.id)
     .replaceAll(WORKSPACE.name, other.name)
-    .replaceAll(PREVIEW_TOKEN, other.previewToken)
     .replaceAll('"value":"token"', '"value":"secret"');
   expect(otherPod).toBe(expected);
 });
@@ -450,8 +329,8 @@ describe('a prepare', () => {
     expect(spec.containers.map(({name}) => name)).toEqual(['sofa-prepare']);
   });
 
-  it('prepares the default branches of the repos, in their order', () => {
-    const {spec} = buildPrepare({setupCommand: TRICKY});
+  it('tells the container that prepares only how to ask for the rest', () => {
+    const {spec} = buildPrepare();
     const [main] = spec.containers;
 
     expect(main).toMatchObject({
@@ -463,27 +342,13 @@ describe('a prepare', () => {
         {name: 'dshm', mountPath: '/dev/shm'},
       ],
     });
-    const env = workspaceEnv(spec);
-    expect(env).toEqual({
+    expect(workspaceEnv(spec)).toEqual({
       HOME: '/workspace/home',
       GIT_TERMINAL_PROMPT: '0',
       SOFA_WORKSPACE: '1',
       SOFA_PREPARE: '1',
       SOFA_API_INTERNAL_URL: RUNTIME.internalApiUrl,
       SOFA_PREPARE_TOKEN: 'prepare-token',
-      SOFA_PREPARE_CONFIG: expect.any(String),
-    });
-    expect(PrepareConfigSchema.strict().parse(JSON.parse(env.SOFA_PREPARE_CONFIG ?? ''))).toEqual({
-      repos: [
-        {
-          name: 'watch_club',
-          url: 'https://github.com/nat-e/watch_club.git',
-          defaultBranch: 'rust',
-        },
-        {name: 'docs', url: 'https://github.com/nat-e/docs.git', defaultBranch: 'main'},
-      ],
-      setupCommand: TRICKY,
-      devTools: ['fzf'],
     });
   });
 
@@ -524,11 +389,5 @@ describe('a prepare', () => {
     expect(fresh.volumes.map(({name}) => name)).toEqual(['workspace', 'runtime', 'dshm']);
     expect(fresh.initContainers[0]?.command).not.toContain('--prepared');
     expect(JSON.stringify(fresh)).not.toContain(PREVIOUS_RUN_ID);
-  });
-
-  it('refuses more than 64 KiB of repos and commands', () => {
-    expect(() => {
-      buildPrepare({setupCommand: 'a'.repeat(65_536)});
-    }).toThrow(BootConfigTooLargeError);
   });
 });

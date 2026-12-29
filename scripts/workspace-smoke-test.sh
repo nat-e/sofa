@@ -2,11 +2,12 @@
 # Runs the workspace's image like its pod does, as an unprivileged user with a volume, next to a fake
 # control plane, which is also Pi's model. Checks that it prepares a copy of a project, that a
 # workspace clones it and becomes ready, with a repo, Pi and the project's commands in tmux, that the
-# settings of its user work in Git, zsh, tmux and Pi, with and without a network, that Pi
-# gets the messages to it, that the gateway can attach to it, that Git and gh get their credentials,
-# that Pi gets the tokens of the model subscriptions, loads the extensions of the image, lists the
-# tools and the skills of the project, also in a subagent, and reports what it said, and that it stops
-# cleanly and starts again with its files, its chat and new settings.
+# settings of its user work in Git, zsh, tmux and Pi, with and without the internet, that all but
+# sofa-agent has the variables of the project, that Pi gets the messages to it, that the gateway can
+# attach to it, that Git and gh get their credentials, that Pi gets the tokens of the model
+# subscriptions, loads the extensions of the image, lists the tools and the skills of the project, also
+# in a subagent, and reports what it said, and that it stops cleanly and starts again with its files, its
+# chat and new settings.
 # Usage: scripts/workspace-smoke-test.sh <image>
 set -euo pipefail
 
@@ -24,7 +25,7 @@ cleanup() {
   docker rm --force "$name" "$name-api" "$name-client" "$name-offline" \
     >/dev/null 2>&1 || true
   docker volume rm "$name" "$name-client" "$name-copy" "$name-offline" >/dev/null || true
-  docker network rm "$name" >/dev/null || true
+  docker network rm "$name" "$name-offline" >/dev/null || true
 }
 trap cleanup EXIT
 # Most checks say nothing when they fail
@@ -101,12 +102,24 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     deliveredAt: null, createdAt: "2026-12-25T10:00:00Z"}));
   const {setTimeout: sleep} = require("node:timers/promises");
   let etag = "first";
+  // The configs of the pods by their token, which this script sets
+  const configs = new Map();
   createServer(async (request, response) => {
     const body = await Array.fromAsync(request);
+    if (request.method === "PUT") {
+      configs.set(`Bearer ${request.url.slice(1)}`, body.join(""));
+      response.end();
+      return;
+    }
     console.log(request.method, request.url, request.headers.authorization, body.join(""));
     if (request.url === "/internal/git-credential") {
       const expiresAt = "2100-01-01T00:00:00Z";
       response.end(JSON.stringify({username: "x-access-token", password: "ghs_fake", expiresAt}));
+      return;
+    }
+    if (request.url === "/internal/config") {
+      const config = configs.get(request.headers.authorization);
+      response.writeHead(config === undefined ? 503 : 200).end(config);
       return;
     }
     // The tokens of the subscriptions, which change once, long after the start
@@ -197,6 +210,13 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
     response.end(`${chunk({}, "stop")}data: [DONE]\n\n`);
   }).listen(8082);' >/dev/null
 
+# Makes the control plane give a config to the pod with this token
+set_config() {
+  docker exec "$name-api" node --eval '
+    const [token, body] = process.argv.slice(1);
+    fetch(`http://localhost:8082/${token}`, {method: "PUT", body});' "$1" "$2"
+}
+
 models='{"providers": {"fake": {
   "baseUrl": "http://'"$name"'-api:8082/v1", "api": "openai-completions", "apiKey": "none",
   "models": [{"id": "fake"}]
@@ -224,11 +244,13 @@ prepare_config='{
     "defaultBranch": "master"
   }],
   "devTools": ["sofa-unknown-tool", "fzf", "npm:semver"],
-  "setupCommand": "set -e; mkdir -p built/mod; echo \"token: [$SOFA_PREPARE_TOKEN]\" >built/out; echo changed >README; touch built/mod/file; chmod 555 built/mod; printf \"url=https://github.com/octocat/private.git\\n\\n\" | git credential fill | grep --quiet ^password=ghs_fake$"
+  "environment": {"API_KEY": "made-up", "SOFA_PREPARE_TOKEN": "mine"},
+  "setupCommand": "set -e; mkdir -p built/mod; echo \"token: [$SOFA_PREPARE_TOKEN], key: [$API_KEY]\" >built/out; echo changed >README; touch built/mod/file; chmod 555 built/mod; printf \"url=https://github.com/octocat/private.git\\n\\n\" | git credential fill | grep --quiet ^password=ghs_fake$"
 }'
+eventually set_config prepare-token "$prepare_config"
 run_like_pod --volume "$name-copy:/workspace" --env HOME=/workspace/home \
   --env GIT_TERMINAL_PROMPT=0 --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" \
-  --env SOFA_PREPARE_TOKEN=prepare-token --env "SOFA_PREPARE_CONFIG=$prepare_config" \
+  --env SOFA_PREPARE_TOKEN=prepare-token \
   --entrypoint tini "$image" -- node /opt/sofa/prepare.js
 reported 'git-credential Bearer prepare-token {"host":"github.com","path":"octocat/private.git"}'
 # It has the dev tools, except for the one that does not exist, but no config with them
@@ -245,27 +267,41 @@ for _ in 1 2; do
     bash --mode workspace --prepared /prepared "${init_folders[@]}"
 done
 
-boot_config='{
+# Text that a shell or Kubernetes could expand
+tricky_json='"a \"b\" $(HOME) `id` $HOME\\\n  second line"'
+# Prints the config of the workspace, with these settings of its user
+workspace_config() {
+  echo '{
+  "name": "smoke-test",
   "repos": [{
     "name": "hello",
     "url": "https://github.com/octocat/Hello-World.git",
     "defaultBranch": "master",
     "branch": "sofa/smoke-test"
   }],
-  "setupCommand": "echo set up > /tmp/setup; echo \"token: [$SOFA_WORKSPACE_TOKEN]\"",
+  "setupCommand": "echo set up > /tmp/setup; printenv API_KEY >/tmp/setup-key; echo \"token: [$SOFA_WORKSPACE_TOKEN]\"",
   "devCommand": "echo \"dev server\"; sleep infinity;",
-  "instructions": "Be brief."
+  "instructions": "Be brief.",
+  "settings": '"$1"',
+  "environment": {
+    "API_KEY": '"$tricky_json"',
+    "HOME": "/tmp",
+    "PATH": "/tmp",
+    "SOFA_WORKSPACE_TOKEN": "mine",
+    "SOFA_WORKSPACE_NAME": "smoke-test",
+    "SOFA_PROJECT_NAME": "smoke-project"
+  },
+  "hasTools": true,
+  "gatewaySshPublicKey": "'"$gateway_key"'"
 }'
-# Creates the container of the workspace, with these settings of its user
+}
+# Creates the container of the workspace
 start_workspace() {
   docker run --detach --name "$name" --network "$name" \
     --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
     --volume "$name:/workspace" --env HOME=/workspace/home --env SOFA_WORKSPACE=1 --env GIT_TERMINAL_PROMPT=0 \
-    --env SOFA_MCP_ENABLED=1 \
-    --env SOFA_WORKSPACE_NAME=smoke-test \
-    --env SOFA_PROJECT_NAME=smoke-project --env "SOFA_GATEWAY_SSH_PUBLIC_KEY=$gateway_key" \
     --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=secret-token \
-    --env "SOFA_BOOT_CONFIG=$boot_config" --env "SOFA_USER_SETTINGS=$1" "$image" >/dev/null
+    "$image" >/dev/null
 }
 pi_settings='{"defaultProvider": "fake", "defaultModel": "fake"}'
 settings='{
@@ -275,7 +311,10 @@ settings='{
   "tmux": "set -g @ada \"$(touch /tmp/pwned) `id`\"\nset -g history-limit 1234",
   "agents": {"pi": {"settings": '"$pi_settings"'}}
 }'
-start_workspace "$settings"
+# It waits for a control plane that does not give its config yet
+start_workspace
+eventually reported 'GET /internal/config Bearer secret-token'
+set_config secret-token "$(workspace_config "$settings")"
 
 eventually reported 'POST /internal/report Bearer secret-token {"ready":true,"agentState":"idle"'
 # The host keys the control plane got, one for each start
@@ -285,7 +324,7 @@ host_keys() {
 [[ $(host_keys | wc -l) -eq 1 ]]
 [[ $(in_workspace git -C /workspace/repos/hello branch --show-current) == sofa/smoke-test ]]
 # From the prepared copy
-[[ $(in_workspace cat /workspace/repos/hello/built/out) == "token: []" ]]
+[[ $(in_workspace cat /workspace/repos/hello/built/out) == "token: [], key: [made-up]" ]]
 [[ $(in_workspace stat -c %a /workspace/repos/hello/built/mod) == 555 ]]
 [[ $(in_workspace git -C /workspace/repos/hello status --porcelain) == "?? built/" ]]
 [[ $(in_workspace ls -A /workspace | grep '^\.sofa' | xargs) == .sofa-initialized ]]
@@ -337,7 +376,23 @@ environments=$(in_workspace bash -ec '
   pi=$(tmux display-message -p -t main:pi "#{pane_pid}")
   cat "/proc/$agent/environ" "/proc/$pi/environ" | tr "\0" "\n"')
 [[ $environments == *SOFA_PRIMARY_TAB=1* ]]
-[[ $environments != *SOFA_USER_SETTINGS* && $environments != *SOFA_BOOT_CONFIG* ]]
+[[ $environments != *SOFA_WORKSPACE_TOKEN* ]]
+
+# The commands, Pi and the tabs have the variables of the project exactly, and sofa-agent does not
+has_key() {
+  in_workspace node --eval '
+    const {equal} = require("node:assert/strict");
+    equal(require("node:fs").readFileSync(process.argv[2], "utf8"), `${JSON.parse(process.argv[1])}\n`);' \
+    "$tricky_json" "$1"
+}
+has_key /tmp/setup-key
+type_in_tab "$name" /workspace/home 'printenv API_KEY >/tmp/tab-key'
+has_key /tmp/tab-key
+in_workspace bash -ec '
+  pi=$(tmux display-message -p -t main:pi "#{pane_pid}")
+  grep --quiet --null-data "^API_KEY=" "/proc/$pi/environ"
+  agent=$(pgrep --full sofa-agent.js)
+  ! grep --quiet "API_KEY=" "/proc/$agent/environ"'
 
 # A new tab has the shell of the user and the dev tools that exist, also in a repo whose mise.toml
 # nobody trusts, which runs nothing
@@ -490,11 +545,12 @@ docker stop --time 30 "$name" >/dev/null
 # It then starts with the new settings of the user, even if tmux cannot read them. What they took out is
 # gone
 docker rm "$name" >/dev/null
-start_workspace '{
+set_config secret-token "$(workspace_config '{
   "devTools": ["npm:semver"],
   "tmux": "set -g @ada \"unclosed",
   "agents": {"pi": {"settings": '"$pi_settings"'}}
-}'
+}')"
+start_workspace
 is_ready() {
   docker logs "$1" 2>&1 | grep '^Workspace ready$'
 }
@@ -522,18 +578,22 @@ eventually in_workspace pgrep --full sshd_config
 in_workspace pkill --full sshd_config
 [[ $(docker wait "$name") == 1 ]]
 
-# Without a network, a workspace on another clone of the copy has the dev tools that this one has. Without
-# settings, it has Sofa's defaults, and zsh shows its prompt instead of questions
+# Without the internet, a workspace on another clone of the copy has the dev tools that this one has.
+# Without settings, it has Sofa's defaults, and zsh shows its prompt instead of questions
 docker volume create "$name-offline" >/dev/null
 run_like_pod --volume "$name-offline:/workspace" --volume "$name-copy:/prepared:ro" --entrypoint node \
   "$image" /opt/sofa/init-workspace.js --mode workspace --prepared /prepared "${init_folders[@]}"
+docker network create --internal "$name-offline" >/dev/null
+docker network connect "$name-offline" "$name-api"
 start_offline() {
+  set_config offline-token '{"name": "offline", "repos": [], "setupCommand": null, "devCommand": null,
+    "instructions": null, "settings": '"$1"', "environment": {}, "hasTools": false,
+    "gatewaySshPublicKey": null}'
   docker rm --force "$name-offline" >/dev/null 2>&1 || true
-  docker run --detach --name "$name-offline" --network none --user 1000:1000 --cap-drop ALL \
+  docker run --detach --name "$name-offline" --network "$name-offline" --user 1000:1000 --cap-drop ALL \
     --security-opt no-new-privileges --volume "$name-offline:/workspace" --env HOME=/workspace/home \
-    --env SOFA_API_INTERNAL_URL=http://localhost:8082 --env SOFA_WORKSPACE_TOKEN=offline-token \
-    --env 'SOFA_BOOT_CONFIG={"repos": [], "setupCommand": null, "devCommand": null,
-      "instructions": null}' --env "SOFA_USER_SETTINGS=$1" "$image" >/dev/null
+    --env "SOFA_API_INTERNAL_URL=http://$name-api:8082" --env SOFA_WORKSPACE_TOKEN=offline-token \
+    "$image" >/dev/null
   eventually is_ready "$name-offline"
 }
 start_offline '{}'

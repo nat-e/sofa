@@ -1,11 +1,10 @@
 import {
   API_VERSION_HEADER,
   MIN_CLI_VERSION,
-  PrepareConfigSchema,
   type User,
   type UserSettings,
-  UserSettingsSchema,
   type Workspace,
+  WorkspaceConfigSchema,
   WorkspaceSchema,
 } from '@sofa/contract';
 import type {Hono} from 'hono';
@@ -15,6 +14,8 @@ import {createTestManager, FakeCluster, type TestManager} from '../test/fake-clu
 import {encryptionOptions, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
+import {createInternalApp} from './internal-app.ts';
+import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
@@ -24,7 +25,7 @@ import {registerWorkspaceTools} from './workspace-tools.ts';
 
 const ADA: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
 const GRACE: User = {login: 'grace@example.com', name: 'Grace Hopper'};
-/** Text that a shell or Kubernetes could expand. */
+/** Text that a shell could expand. */
 const TRICKY = 'a "b" \'c\' `d` $(SOFA_WORKSPACE_TOKEN) $HOME \\\n\n  e\t\n';
 
 let database: Database;
@@ -286,28 +287,34 @@ describe('the user of a workspace', () => {
 });
 
 describe('the pods', () => {
-  /** Returns the variables of the only pod, as its container sees them. */
-  function podVariables(): Map<string, string> {
-    const [pod] = cluster.pods.values();
-    const variables = pod?.spec.containers[0]?.env ?? [];
-    return new Map(variables.map(({name, value}) => [name, value.replaceAll('$$', '$')]));
-  }
-
-  async function startPod(): Promise<Map<string, string>> {
+  /** Waits for the only pod, and returns the config that the control plane gives it. */
+  async function readConfig(): Promise<unknown> {
     await manager.start();
     await expect.poll(() => cluster.pods.size).toBe(1);
-    return podVariables();
+    const [pod] = cluster.pods.values();
+    const variables = pod?.spec.containers[0]?.env ?? [];
+    const token = variables.find(({name}) => name.endsWith('_TOKEN'))?.value;
+    const internalApp = createInternalApp({
+      database,
+      ...encryptionOptions(database),
+      github: null,
+      podCommands: new PodCommandCoordinator(),
+    });
+    const headers = {authorization: `Bearer ${token}`};
+    const response = await internalApp.request('/internal/config', {headers});
+    expect(response.status).toBe(200);
+    return response.json();
   }
 
-  function settingsOf(variables: Map<string, string>): UserSettings {
-    return UserSettingsSchema.parse(JSON.parse(variables.get('SOFA_USER_SETTINGS') ?? ''));
+  async function readSettings(): Promise<UserSettings> {
+    return WorkspaceConfigSchema.parse(await readConfig()).settings;
   }
 
   it('get the settings of their user, who is the author of commits by default', async () => {
     await request(ADA, 'PUT', 'settings', {shell: TRICKY, git: {email: 'ada@work.example'}});
     await request(ADA, 'POST', 'workspaces', {project: 'life'});
 
-    expect(settingsOf(await startPod())).toEqual({
+    expect(await readSettings()).toEqual({
       shell: TRICKY,
       git: {name: ADA.name, email: 'ada@work.example'},
     });
@@ -316,7 +323,7 @@ describe('the pods', () => {
   it('get who their user is without settings', async () => {
     await request(ADA, 'POST', 'workspaces', {project: 'life'});
 
-    expect(settingsOf(await startPod())).toEqual({git: {name: ADA.name, email: ADA.login}});
+    expect(await readSettings()).toEqual({git: {name: ADA.name, email: ADA.login}});
   });
 
   it('get the address of the account on GitHub for commits, unless the settings have one', async () => {
@@ -334,14 +341,12 @@ describe('the pods', () => {
     expect((await findWorkspaceSettings(database, id)).git?.email).toBe('ada@work.example');
   });
 
-  it('get the largest settings', async () => {
-    const git = {name: 'é'.repeat(256), email: 'é'.repeat(256)};
-    const user = {login: 'a'.repeat(256), name: encode(git.name)};
-    const response = await request(user, 'PUT', 'settings', {shell: 'a'.repeat(61_400)});
-    expect(response.status).toBe(200);
-    await request(user, 'POST', 'workspaces', {project: 'life'});
+  it('get long settings', async () => {
+    const shell = 'é'.repeat(200_000);
+    await request(ADA, 'PUT', 'settings', {shell});
+    await request(ADA, 'POST', 'workspaces', {project: 'life'});
 
-    expect(settingsOf(await startPod()).shell).toHaveLength(61_400);
+    expect((await readSettings()).shell).toBe(shell);
   });
 
   it('get the different dev tools of all users for a prepared copy', async () => {
@@ -349,18 +354,6 @@ describe('the pods', () => {
     await request(GRACE, 'PUT', 'settings', {devTools: ['fzf', 'fzf@0.77.0']});
     await request(null, 'POST', 'projects/life/prepare');
 
-    const config = (await startPod()).get('SOFA_PREPARE_CONFIG') ?? '';
-
-    expect(PrepareConfigSchema.parse(JSON.parse(config)).devTools).toEqual([
-      'neovim',
-      'fzf',
-      'fzf@0.77.0',
-    ]);
+    expect(await readConfig()).toMatchObject({devTools: ['neovim', 'fzf', 'fzf@0.77.0']});
   });
 });
-
-/** Returns text as Tailscale writes it in a header. */
-function encode(text: string): string {
-  const hex = Buffer.from(text).toString('hex').toUpperCase();
-  return `=?utf-8?q?${hex.replaceAll(/../g, '=$&')}?=`;
-}

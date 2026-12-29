@@ -604,6 +604,7 @@ it('exits cleanly without Postgres', async () => {
 it.each([
   '/internal/report',
   '/internal/messages',
+  '/internal/config',
   '/internal/git-credential',
   '/internal/commands',
   '/internal/mcp',

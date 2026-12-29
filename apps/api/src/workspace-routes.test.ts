@@ -18,7 +18,6 @@ import {
 } from '../test/fake-cluster.ts';
 import {
   encryptionOptions,
-  PREVIEW_TOKEN,
   PROJECT,
   PUBLIC_KEY,
   projectConfig,
@@ -507,9 +506,7 @@ describe('starting', () => {
         const start = {
           version: 2,
           token: staleToken,
-          previewToken: PREVIEW_TOKEN,
           preparedRunId: null,
-          settings: {},
         };
         cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
         throw new Error('Connection reset');
@@ -549,12 +546,7 @@ describe('starting', () => {
       let newerPod: ClusterPod | undefined;
       const addPod = (start: {version: number; token: string}) =>
         cluster.addPod(
-          buildPod(
-            {...WORKSPACE, id},
-            PROJECT,
-            {...start, previewToken: PREVIEW_TOKEN, preparedRunId: null, settings: {}},
-            RUNTIME,
-          ),
+          buildPod({...WORKSPACE, id}, PROJECT, {...start, preparedRunId: null}, RUNTIME),
         );
       cluster.before = async method => {
         if (newerPod) {

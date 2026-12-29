@@ -1095,13 +1095,9 @@ export async function fillSlots(
   );
 }
 
-/** A workspace that is `starting`, with what only its pod needs to know. */
+/** A workspace that is `starting`, with the copy for its volume. */
 interface StartingWorkspace {
   workspace: Workspace;
-  /** The ID of its user. */
-  userId: string;
-  /** The token of its previews. */
-  previewToken: string;
   /**
    * The prepare whose copy it starts from: the latest of its project, until the workspace has run
    * once. Null if it must keep its files, or if there is no copy.
@@ -1126,8 +1122,6 @@ export function findStartingWorkspace(
     }
     return {
       workspace: toWorkspace(row),
-      userId: row.userId,
-      previewToken: row.previewToken,
       preparedRunId: (row.firstStartedAt === null && row.project?.preparedRunId) || null,
     };
   });

@@ -3,9 +3,10 @@ import {once} from 'node:events';
 import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {BootConfigSchema, UserSettingsSchema} from '@sofa/contract';
+import {WorkspaceConfigSchema} from '@sofa/contract';
 import {sendReady} from '../agent-connection.ts';
 import {POD_PATHS, setUpWorkspace} from '../boot.ts';
+import {fetchPodConfig, prepareEnvironment} from '../pod-config.ts';
 import {MCP_URL_PATH, SOCKET_PATH} from '../protocol.ts';
 import {requiredVariable} from '../required-variable.ts';
 import {stopTmux} from '../shutdown.ts';
@@ -25,12 +26,10 @@ function exitAfter(name: string, reason: unknown): void {
   process.exit(1);
 }
 
-const {env} = process;
-const config = BootConfigSchema.parse(JSON.parse(requiredVariable('SOFA_BOOT_CONFIG')));
-const settings = UserSettingsSchema.parse(JSON.parse(requiredVariable('SOFA_USER_SETTINGS')));
-// Before any process starts. Not for secrecy: it keeps long texts out of logs that print the environment
-delete env.SOFA_BOOT_CONFIG;
-delete env.SOFA_USER_SETTINGS;
+const config = await fetchPodConfig(WorkspaceConfigSchema, {
+  apiUrl: requiredVariable('SOFA_API_INTERNAL_URL'),
+  token: requiredVariable('SOFA_WORKSPACE_TOKEN'),
+});
 
 // Left by a container that stopped, if the folder outlives it
 rmSync(SOCKET_PATH, {force: true});
@@ -70,11 +69,11 @@ while (!existsSync(SOCKET_PATH)) {
   await sleep(20);
 }
 
-// `sofa-agent` has it. Not for secrecy either
-delete env.SOFA_WORKSPACE_TOKEN;
-const mcpUrl = env.SOFA_MCP_ENABLED === '1' ? readFileSync(MCP_URL_PATH, 'utf8') : null;
+// Only now, as `sofa-agent` needs the token, and no secret of the project
+prepareEnvironment(config.environment, 'SOFA_WORKSPACE_TOKEN');
 
-await setUpWorkspace(config, {settings, mcpUrl, socketPath: SOCKET_PATH});
+const mcpUrl = config.hasTools ? readFileSync(MCP_URL_PATH, 'utf8') : null;
+await setUpWorkspace(config, {mcpUrl, socketPath: SOCKET_PATH});
 // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
@@ -82,10 +81,10 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
-if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
+if (config.gatewaySshPublicKey !== null) {
   sshServer = await startSshServer({
-    workspaceName: requiredVariable('SOFA_WORKSPACE_NAME'),
-    gatewayPublicKey: env.SOFA_GATEWAY_SSH_PUBLIC_KEY,
+    workspaceName: config.name,
+    gatewayPublicKey: config.gatewaySshPublicKey,
   });
   void sshServer.exited.then(reason => {
     exitAfter('sshd', reason);
@@ -94,7 +93,7 @@ if (env.SOFA_GATEWAY_SSH_PUBLIC_KEY) {
 await sendReady(SOCKET_PATH, {sshHostPublicKey: sshServer?.hostPublicKey});
 console.info('Workspace ready');
 // Last, as it can take minutes
-installation = installDevTools(settings.devTools ?? [], {
+installation = installDevTools(config.settings.devTools ?? [], {
   home: POD_PATHS.home,
   signal: stopping.signal,
 });

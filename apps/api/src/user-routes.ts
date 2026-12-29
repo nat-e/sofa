@@ -1,4 +1,4 @@
-import {ReplaceUserSettingsRequestSchema, type UserSettingsResponse} from '@sofa/contract';
+import {type UserSettingsResponse, UserSettingsSchema} from '@sofa/contract';
 import {Hono} from 'hono';
 import type {Database} from './database.ts';
 import {requireUser, type UserEnv} from './identity.ts';
@@ -17,7 +17,7 @@ export function createSettingsRoutes(database: Database): Hono<UserEnv> {
   });
 
   app.put('/', async c => {
-    const body = await readBody(c, ReplaceUserSettingsRequestSchema);
+    const body = await readBody(c, UserSettingsSchema);
     if (!body.ok) {
       return invalidBody(c, 'Invalid settings', body.errors);
     }

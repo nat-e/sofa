@@ -93,7 +93,6 @@ export const RUNTIME: WorkspaceRuntime = {
   storageClass: 'sofa-workspace',
   priorityClass: 'sofa-workspace',
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
-  outpostEnabled: false,
 };
 
 /** The names of a Sofa with a GitHub App and another account. */

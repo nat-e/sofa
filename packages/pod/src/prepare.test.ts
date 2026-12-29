@@ -22,10 +22,16 @@ import {type PreparePaths, runPrepare} from './prepare.ts';
 import {removeTree} from './remove-tree.ts';
 import {CommandRunner} from './run-command.ts';
 
+/** Text that a shell or Kubernetes could expand. */
+const TRICKY = 'a "b" \'c\' `d` $(HOME) $HOME $$ \\\n  é';
+
 let directory: string;
 let paths: PreparePaths;
 let origin: string;
 let server: Server;
+/** The config that the control plane gives. */
+let config: PrepareConfig;
+/** The requests for credentials so far. */
 let requests: unknown[];
 let runner: CommandRunner;
 
@@ -50,6 +56,11 @@ beforeEach(async () => {
   requests = [];
   server = createServer(async (request, response) => {
     const {method, url, headers} = request;
+    if (url === '/internal/config') {
+      expect(headers.authorization).toBe('Bearer prepare-token');
+      response.end(JSON.stringify(config));
+      return;
+    }
     requests.push({method, url, authorization: headers.authorization, body: await json(request)});
     const credential = {
       username: 'x-access-token',
@@ -87,15 +98,12 @@ function repo(name = 'app'): PrepareConfig['repos'][number] {
 }
 
 /** Runs a prepare like its pod does, and returns its exit code. */
-async function prepare(config: Partial<PrepareConfig> = {}): Promise<number> {
+async function prepare(fields: Partial<PrepareConfig> = {}): Promise<number> {
   // biome-ignore lint/nursery/noUnsafeTypeAssertion: a server that listens on a port has an AddressInfo
   const {port} = server.address() as AddressInfo;
   vi.stubEnv('SOFA_API_INTERNAL_URL', `http://localhost:${port}`);
   vi.stubEnv('SOFA_PREPARE_TOKEN', 'prepare-token');
-  vi.stubEnv(
-    'SOFA_PREPARE_CONFIG',
-    JSON.stringify({repos: [repo()], setupCommand: null, devTools: [], ...config}),
-  );
+  config = {repos: [repo()], setupCommand: null, devTools: [], environment: {}, ...fields};
   return runPrepare(paths, runner);
 }
 
@@ -194,15 +202,15 @@ describe('the setup command', () => {
     expect(existsSync(paths.socket)).toBe(false);
   });
 
-  it('does not see the token, but the other variables', async () => {
-    vi.stubEnv('PROJECT_SECRET', 'secret');
+  it('has the variables of the project, but not the token', async () => {
+    const environment = {API_KEY: `${TRICKY}\n`, HOME: '/tmp', SOFA_PREPARE_TOKEN: 'mine'};
 
-    await prepare({setupCommand: 'env > out'});
+    await prepare({setupCommand: 'env > out; printf "%s" "$API_KEY" > key', environment});
 
+    expect(read('repos/app/key')).toBe(environment.API_KEY);
     const output = read('repos/app/out');
-    expect(output).toContain('PROJECT_SECRET=secret');
+    expect(output).toContain(`HOME=${paths.volume}/home\n`);
     expect(output).not.toContain('SOFA_PREPARE_TOKEN');
-    expect(output).not.toContain('SOFA_PREPARE_CONFIG');
     expect(output).not.toContain('prepare-token');
   });
 
@@ -216,6 +224,18 @@ describe('the setup command', () => {
     // Never a success, even if the command ends as one
     expect(await exitCode).toBe(1);
     expect(read('repos/app/out')).toBe('stopped\n');
+  });
+
+  it('does not wait for a config after a signal', async () => {
+    // Stays open
+    server.removeAllListeners('request');
+    const requested = once(server, 'request');
+    const exitCode = prepare();
+    await requested;
+
+    runner.stop('SIGTERM');
+
+    expect(await exitCode).toBe(1);
   });
 
   it('does not start after a signal', async () => {
@@ -318,7 +338,11 @@ exec '${realGit}' "$@"
 
   it('say why there are none', async () => {
     server.removeAllListeners('request');
-    server.on('request', (_request, response) => {
+    server.on('request', (request, response) => {
+      if (request.url === '/internal/config') {
+        response.end(JSON.stringify(config));
+        return;
+      }
       const error = {code: 'FORBIDDEN', message: 'The project has no access to nat-e/app'};
       response.writeHead(403).end(JSON.stringify({error}));
     });

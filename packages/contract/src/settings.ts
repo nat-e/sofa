@@ -3,9 +3,6 @@ import {type ValidationDetail, validationDetails} from './error.ts';
 import {TextSchema} from './project.ts';
 import {formatYaml, readYaml} from './yaml.ts';
 
-/** The most bytes of a user's settings, as JSON: they must fit in a variable of a pod with the defaults. */
-const MAX_SETTINGS_BYTES = 60 * 1024;
-
 /** A person who uses Sofa, as Tailscale knows them. */
 export const UserSchema = z.object({
   /** Such as an email address, in lowercase. */
@@ -36,7 +33,7 @@ const PiSettingsSchema = z
     message: "Cannot be set, as the image decides Pi's packages",
   });
 
-/** The settings of a user, for the workspaces that they start. */
+/** The settings of a user, for the workspaces that they start. The body of `PUT /v1/settings`. */
 export const UserSettingsSchema = z.strictObject({
   /** The author of the commits. By default, the user, with their account on GitHub if they signed in to it. */
   git: z.strictObject({name: LineSchema.optional(), email: LineSchema.optional()}).optional(),
@@ -52,12 +49,6 @@ export const UserSettingsSchema = z.strictObject({
 });
 /** The settings of a user, for the workspaces that they start. */
 export type UserSettings = z.infer<typeof UserSettingsSchema>;
-
-/** The body of `PUT /v1/settings`, which replaces all the settings of the user. */
-export const ReplaceUserSettingsRequestSchema = UserSettingsSchema.refine(
-  settings => new TextEncoder().encode(JSON.stringify(settings)).length <= MAX_SETTINGS_BYTES,
-  `Must be at most ${MAX_SETTINGS_BYTES / 1024} KiB as JSON`,
-);
 
 /** The body of `GET /v1/settings`, and of a successful `PUT`. */
 export const UserSettingsResponseSchema = z.object({
@@ -77,7 +68,7 @@ export function parseSettingsYaml(source: string): ParseSettingsResult {
   if (!yaml.ok) {
     return yaml;
   }
-  const result = ReplaceUserSettingsRequestSchema.safeParse(yaml.value ?? {});
+  const result = UserSettingsSchema.safeParse(yaml.value ?? {});
   return result.success
     ? {ok: true, settings: result.data}
     : {ok: false, errors: validationDetails(result.error)};

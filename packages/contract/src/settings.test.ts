@@ -63,20 +63,14 @@ it.each([
   ['devTools: ["fzf\\nbat"]', 'devTools.0'],
   [`devTools: [${'a'.repeat(201)}]`, 'devTools.0'],
   [`devTools: [${Array.from({length: 51}, () => 'fzf').join()}]`, 'devTools'],
-  [`shell: ${'a'.repeat(61_440)}`, ''],
-  // 3 bytes each
-  [`tmux: ${'愛'.repeat(20_480)}`, ''],
   ['[]', ''],
   ['shell: a\nshell: b', ''],
 ])('refuses %.60s', (yaml, path) => {
   expect(parseSettingsYaml(yaml)).toMatchObject({ok: false, errors: [{path}]});
 });
 
-it('accepts the most that fits', () => {
-  const yaml = formatSettingsYaml({
-    devTools: Array.from({length: 50}, () => 'a'.repeat(200)),
-    shell: 'a'.repeat(50_000),
-  });
+it('accepts long texts', () => {
+  const settings = {shell: 'a'.repeat(200_000)};
 
-  expect(parseSettingsYaml(yaml)).toMatchObject({ok: true});
+  expect(parseSettingsYaml(formatSettingsYaml(settings))).toEqual({ok: true, settings});
 });

@@ -13,7 +13,6 @@ import {
   adaId,
   encryptionOptions,
   NO_GITHUB_LOGINS,
-  PREVIEW_TOKEN,
   PROJECT,
   projectConfig,
   RUNTIME,
@@ -191,7 +190,7 @@ async function startPrepare(fresh = false): Promise<StartingPrepare> {
 }
 
 function addPrepareResources(runId: string, preparedRunId: string | null = null): void {
-  const start = {runId, token: 'token', preparedRunId, devTools: []};
+  const start = {runId, token: 'token', preparedRunId};
   cluster.addPod(buildPreparePod(PROJECT, start, RUNTIME), {createdAt: ago(5 * MINUTE)});
   addCopy(runId);
 }
@@ -993,9 +992,7 @@ describe('the copies that were replaced', () => {
     const start = {
       version: 2,
       token: 'token',
-      previewToken: PREVIEW_TOKEN,
       preparedRunId: OLD_RUN_ID,
-      settings: {},
     };
     cluster.addPod(buildPod({...WORKSPACE, id}, PROJECT, start, RUNTIME));
     cluster.addPvc(buildPvc({...WORKSPACE, id}, PROJECT, RUNTIME));
