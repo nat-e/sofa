@@ -70,6 +70,7 @@ describe('prompts', () => {
       const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
       Object.assign(input, {isTTY: true});
       const answer = processTerminal.readSecret('Value: ');
+      // With a backspace after the X
       input.write('made-uX\u007fp é愛\r');
 
       expect(await answer).toBe('made-up é愛');
@@ -77,6 +78,7 @@ describe('prompts', () => {
       expect(stdout).not.toHaveBeenCalled();
     });
 
+    // Ctrl+C and Ctrl+D
     it.each(['\u0003', '\u0004'])('returns null when the user leaves with %j', async key => {
       Object.assign(input, {isTTY: true});
       const answer = processTerminal.readSecret('Value: ');

@@ -35,6 +35,7 @@ import {
   type ScheduleListResponse,
   ScheduleListResponseSchema,
   ScheduleSchema,
+  type SetProjectSecretRequest,
   type StatusResponse,
   StatusResponseSchema,
   type UpdateEventRuleRequest,
@@ -209,7 +210,8 @@ export function setSecret(
   name: string,
   value: string,
 ): Promise<ProjectSecret> {
-  return request(ProjectSecretSchema, 'PUT', secretUrl(apiUrl, project, name), {body: {value}});
+  const body: SetProjectSecretRequest = {value};
+  return request(ProjectSecretSchema, 'PUT', secretUrl(apiUrl, project, name), {body});
 }
 
 /**

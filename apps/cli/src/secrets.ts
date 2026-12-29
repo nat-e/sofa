@@ -5,33 +5,56 @@ import {
   VariableNameSchema,
 } from '@sofa/contract';
 import type {z} from 'zod';
+import {deleteSecret, fetchSecrets, setSecret} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
-/** The arguments that say which secret a command is about. */
-interface SecretRef {
-  project: string;
-  name: string;
-}
+/** The time at which a change of a secret applies. */
+const CHANGE_HINT =
+  'Workspaces get the change when they next start, such as with sofa sleep and sofa wake';
 
 /**
- * Returns the name of the project that is the only argument.
+ * Lists, sets or removes the secrets of a project, as the arguments of `sofa secrets` say. Returns what
+ * to print.
  *
- * @throws {CliError} If the arguments are not valid. Its message repeats none, as one can be the value of
- *     a secret.
+ * @throws {CliError} If the arguments are not valid, the user leaves, or the API is unreachable or
+ *     refuses. Its message repeats no argument that is not valid, as it can be the value of a secret.
  */
-export function parseProjectArgument([project, ...rest]: string[]): string {
-  rejectMoreArguments(rest);
-  return requireValidName('project', ProjectNameSchema, project);
+export async function runSecrets(
+  apiUrl: string,
+  [action, ...args]: string[],
+  format: 'text' | 'json',
+  terminal: Terminal,
+): Promise<string> {
+  const print = (value: object, text: string) =>
+    format === 'json' ? JSON.stringify(value, null, 2) : text;
+
+  switch (action) {
+    case 'ls': {
+      const [project, ...rest] = args;
+      rejectMoreArguments(rest);
+      const name = requireValidName('project', ProjectNameSchema, project);
+      const secrets = await fetchSecrets(apiUrl, name);
+      return print(secrets, formatSecrets(secrets));
+    }
+    case 'set': {
+      const {project, name} = parseSecretArguments(args);
+      const secret = await setSecret(apiUrl, project, name, await readSecretValue(name, terminal));
+      return print(secret, `Set secret ${name} of ${project}. ${CHANGE_HINT}`);
+    }
+    case 'rm': {
+      const {project, name} = parseSecretArguments(args);
+      const secret = await deleteSecret(apiUrl, project, name);
+      return print(secret, `Removed secret ${name} of ${project}. ${CHANGE_HINT}`);
+    }
+    default:
+      throw new CliError('Choose secrets ls, secrets set or secrets rm. See sofa --help');
+  }
 }
 
-/**
- * Returns the names of the project and the secret that are the only arguments.
- *
- * @throws {CliError} Like `parseProjectArgument`.
- */
-export function parseSecretArguments([project, name, ...rest]: string[]): SecretRef {
+/** Returns the names of the project and the secret that are the only arguments. */
+function parseSecretArguments([project, name, ...rest]: string[]) {
   rejectMoreArguments(rest);
   return {
     project: requireValidName('project', ProjectNameSchema, project),
@@ -57,10 +80,8 @@ function requireValidName(resource: 'project' | 'secret', schema: z.ZodString, n
 /**
  * Asks for the value of a secret without showing it, or reads it from the standard input if that is not
  * a terminal. Drops the line ends after it, which commands such as `echo` add.
- *
- * @throws {CliError} If the user leaves, or the value is not valid.
  */
-export async function readSecretValue(name: string, terminal: Terminal): Promise<string> {
+async function readSecretValue(name: string, terminal: Terminal): Promise<string> {
   const text = await terminal.readSecret(`Value of ${name} (one line, not shown): `);
   if (text === null) {
     throw new CliError('Cancelled; no secret set');
@@ -75,7 +96,7 @@ export async function readSecretValue(name: string, terminal: Terminal): Promise
 }
 
 /** Returns a table of secrets, with the time of their last change in UTC. */
-export function formatSecrets({secrets}: ProjectSecretListResponse): string {
+function formatSecrets({secrets}: ProjectSecretListResponse): string {
   if (secrets.length === 0) {
     return 'No secrets.';
   }

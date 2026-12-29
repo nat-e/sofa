@@ -10,14 +10,12 @@ import {
   deleteProject,
   deleteProviderLogin,
   deleteSchedule,
-  deleteSecret,
   fetchEventRules,
   fetchInbox,
   fetchProject,
   fetchProjects,
   fetchProviders,
   fetchSchedules,
-  fetchSecrets,
   fetchSettings,
   fetchWorkspaces,
   fetchWorkspaceUrls,
@@ -25,7 +23,6 @@ import {
   retryWorkspace,
   runSchedule,
   sendEvent,
-  setSecret,
   sleepWorkspace,
   wakeWorkspace,
 } from './api.ts';
@@ -55,12 +52,7 @@ import {
   resolveScheduleId,
   scheduleRef,
 } from './schedules.ts';
-import {
-  formatSecrets,
-  parseProjectArgument,
-  parseSecretArguments,
-  readSecretValue,
-} from './secrets.ts';
+import {runSecrets} from './secrets.ts';
 import {editSettings} from './settings.ts';
 import {processTerminal, type Terminal} from './terminal.ts';
 import {readText, readTextOptions} from './text-source.ts';
@@ -175,10 +167,6 @@ Options:
 The editor is $VISUAL, $EDITOR or vi. The API's URL comes from SOFA_API_URL, or from "apiUrl" in
 ~/.config/sofa/config.json. SOFA_SSH_HOST, SOFA_SSH_PORT, SOFA_SSH_USER and SOFA_SSH_IDENTITY_FILE,
 or "sshHost", "sshPort", "sshUser" and "sshIdentityFile" there, change how attach connects.`;
-
-/** The time at which a change of a secret applies. */
-const SECRET_CHANGE_HINT =
-  'Workspaces get the change when they next start, such as with sofa sleep and sofa wake';
 
 /**
  * Runs the command `args` describes, and returns what to print.
@@ -433,7 +421,8 @@ export async function runCli(
     case 'project':
       return runProjectCommand(rest, values, terminal);
     case 'secrets':
-      return runSecretsCommand(rest, values, terminal);
+      allowOptions(values, 'json');
+      return runSecrets(await loadApiUrl(), rest, values.json ? 'json' : 'text', terminal);
     case 'schedules':
       return runSchedulesCommand(rest, values, terminal);
     case 'rules':
@@ -482,39 +471,6 @@ async function runProjectCommand(
     }
     default:
       throw unknownCommand(action ? `project ${action}` : 'project');
-  }
-}
-
-/** Runs the `sofa secrets` command with this action and arguments, and returns what to print. */
-async function runSecretsCommand(
-  [action, ...args]: string[],
-  options: CliOptions,
-  terminal: Terminal,
-): Promise<string> {
-  const print = (value: object, text: string) =>
-    options.json ? JSON.stringify(value, null, 2) : text;
-
-  allowOptions(options, 'json');
-  switch (action) {
-    case 'ls': {
-      const project = parseProjectArgument(args);
-      const secrets = await fetchSecrets(await loadApiUrl(), project);
-      return print(secrets, formatSecrets(secrets));
-    }
-    case 'set': {
-      const {project, name} = parseSecretArguments(args);
-      const apiUrl = await loadApiUrl();
-      const secret = await setSecret(apiUrl, project, name, await readSecretValue(name, terminal));
-      return print(secret, `Set secret ${name} of ${project}. ${SECRET_CHANGE_HINT}`);
-    }
-    case 'rm': {
-      const {project, name} = parseSecretArguments(args);
-      const secret = await deleteSecret(await loadApiUrl(), project, name);
-      return print(secret, `Removed secret ${name} of ${project}. ${SECRET_CHANGE_HINT}`);
-    }
-    default:
-      // Without the action, which can be a value that was typed in the wrong place
-      throw new CliError('Choose secrets ls, secrets set or secrets rm. See sofa --help');
   }
 }
 
@@ -819,9 +775,10 @@ function parseCliArgs(args: string[]) {
     if (!(error instanceof Error)) {
       throw error;
     }
-    // parseArgs only throws errors about the arguments, such as an unknown option. Those of this command
+    // parseArgs only throws errors about the arguments, such as an unknown option. Those of `sofa secrets`
     // are not repeated, as one can be the value of a secret
-    const problem = args.includes('secrets') ? 'Invalid options' : error.message;
+    const command = args.find(arg => !arg.startsWith('-'));
+    const problem = command === 'secrets' ? 'Invalid options' : error.message;
     throw new CliError(`${problem}. See sofa --help`);
   }
 }
