@@ -936,20 +936,6 @@ describe('what Pi said at the end of a run', () => {
     await expect.poll(reportedOutputs).toEqual(['Old', 'New']);
   });
 
-  it('does not hold back the states when the control plane refuses it', async () => {
-    const tab = await openKnownTab();
-    sendReport = ({lastOutput}) =>
-      lastOutput === undefined
-        ? Promise.resolve()
-        : Promise.reject(new ControlPlaneError('VALIDATION_ERROR', 'Unknown field', 400));
-    tab.sendOutput({text: 'It works'});
-    tab.send({state: 'done'});
-
-    await expect.poll(lastReport).toMatchObject({agentState: 'done'});
-    await expect.poll(() => lastReport()?.lastOutput).toBeUndefined();
-    expect(reportedOutputs()).toEqual(['It works']);
-  });
-
   it.each(['', ' ', 'a\0b', 'a'.repeat(4_001)])('is ignored when it is %j', async text => {
     const tab = await openKnownTab();
     tab.sendOutput({text});

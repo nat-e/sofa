@@ -236,8 +236,7 @@ export function fetchWorkspaceUrls(apiUrl: string, name: string): Promise<Worksp
 /**
  * Wakes the workspace with this name or ID if it sleeps, and returns it.
  *
- * @throws {ApiError} If the API refuses the request, or is too old to wake workspaces.
- * @throws {CliError} If the API is unreachable or answers something else.
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/wake`);
@@ -276,23 +275,10 @@ export function removeWorkspace(apiUrl: string, name: string): Promise<Workspace
 /**
  * Puts the workspace with this name or ID to sleep, which keeps its files, and returns it.
  *
- * @throws {CliError} If the API is unreachable, refuses the request, answers something else or is too
- *     old to put workspaces to sleep.
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
-export async function sleepWorkspace(apiUrl: string, name: string): Promise<Workspace> {
-  const url = resourceUrl(apiUrl, 'workspaces', name);
-  try {
-    return await request(WorkspaceSchema, 'POST', `${url}/sleep`);
-  } catch (error) {
-    if (!(error instanceof ApiError) || ![404, 405, 501].includes(error.status)) {
-      throw error;
-    }
-    if (error.status === 404) {
-      // Either the workspace or the route is missing. This fails if it is the workspace
-      await request(WorkspaceSchema, 'GET', url);
-    }
-    throw new CliError('Sleep is not supported by this Sofa server yet', {cause: error});
-  }
+export function sleepWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/sleep`);
 }
 
 /**

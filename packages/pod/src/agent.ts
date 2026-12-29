@@ -45,13 +45,10 @@ const TMUX_TIMEOUT_MS = 2_000;
 export class ControlPlaneError extends Error {
   override readonly name = 'ControlPlaneError';
   readonly code: string;
-  /** The HTTP status of a refusal, or null for an invalid answer. */
-  readonly status: number | null;
 
-  constructor(code: string, message: string, status: number | null = null) {
+  constructor(code: string, message: string) {
     super(message);
     this.code = code;
-    this.status = status;
   }
 }
 
@@ -398,13 +395,12 @@ export class Agent {
           sshHostPublicKey,
         });
         this.reportedInputSec = inputSec;
-        this.forgetOutput(lastOutput);
+        // Unless a newer one has replaced it
+        if (this.unreportedOutput === lastOutput) {
+          this.unreportedOutput = undefined;
+        }
       } catch (error) {
         console.error('Could not report', error);
-        if (error instanceof ControlPlaneError && error.status === 400) {
-          // An older API refuses the field, which must not hold back the states
-          this.forgetOutput(lastOutput);
-        }
         delayMs = retryMs;
       }
 
@@ -413,13 +409,6 @@ export class Agent {
       if (signal.aborted) {
         await sleep(debounceMs);
       }
-    }
-  }
-
-  /** Leaves an output out of the next reports, unless a newer one has replaced it. */
-  private forgetOutput(output: string | undefined): void {
-    if (this.unreportedOutput === output) {
-      this.unreportedOutput = undefined;
     }
   }
 }
@@ -491,7 +480,6 @@ export function createControlPlaneClient(apiUrl: string, token: string): Control
       throw new ControlPlaneError(
         error?.code ?? 'CONTROL_PLANE_ERROR',
         error?.message ?? `The control plane answered HTTP ${response.status}`,
-        response.status,
       );
     }
     return answer;

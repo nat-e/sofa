@@ -264,17 +264,6 @@ describe('before it connects', () => {
     },
   );
 
-  it.each([404, 501])('closes when the API answers a wake with %i', async status => {
-    workspaces = [inState('asleep')];
-    wake = refusal(status, 'Not found');
-    keys = [true];
-
-    const problem = 'Workspace taxes is asleep, and this Sofa cannot wake it';
-    await expect(connect()).rejects.toThrow(problem);
-    expect(prompts).toEqual([[problem]]);
-    expect(wakeRequests()).toHaveLength(1);
-  });
-
   it.each([
     [
       inState('failed', 'No such image'),

@@ -329,11 +329,6 @@ describe('sofa ls', () => {
 
 describe('sofa sleep', () => {
   const sleepRoute = 'POST /v1/workspaces/fix-login/sleep';
-  const getRoute = 'GET /v1/workspaces/fix-login';
-  const notFound = {
-    status: 404,
-    body: {error: {code: 'NOT_FOUND', message: 'Workspace fix-login not found'}},
-  };
 
   beforeEach(() => {
     answer = {status: 500, body: {}};
@@ -370,43 +365,6 @@ describe('sofa sleep', () => {
       ...FIX,
       state: 'sleeping',
     });
-  });
-
-  it.each([405, 501])('says when the API answers %i, as it cannot do it yet', async status => {
-    routes[sleepRoute] = {status, body: {}};
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(
-      'Sleep is not supported by this Sofa server yet',
-    );
-    expect(requestedRoutes()).toEqual([sleepRoute]);
-  });
-
-  it.each([
-    [
-      'the workspace exists',
-      {status: 200, body: FIX},
-      'Sleep is not supported by this Sofa server yet',
-    ],
-    ['the workspace is missing', notFound, 'Workspace fix-login not found'],
-    ['the API fails', {status: 503, body: {}}, 'HTTP 503'],
-  ])('explains a 404 when %s', async (_reason, get, message) => {
-    routes[sleepRoute] = notFound;
-    routes[getRoute] = get;
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow(message);
-    expect(requestedRoutes()).toEqual([sleepRoute, getRoute]);
-  });
-
-  it('explains a 404 when the API can no longer be reached', async () => {
-    routes[sleepRoute] = notFound;
-    beforeAnswer = () => {
-      if (requests.length === 2) {
-        server.closeAllConnections();
-      }
-      return Promise.resolve();
-    };
-
-    await expect(runCli(['sleep', 'fix-login'])).rejects.toThrow('Cannot reach');
   });
 
   it('leaves the cache as it was when the API refuses', async () => {
