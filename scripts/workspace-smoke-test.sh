@@ -375,7 +375,7 @@ in_workspace node --eval '
   const settings = require("/workspace/home/.pi/agent/settings.json");
   const {defaultThinkingLevel, defaultProvider, defaultModel} = settings;
   deepEqual([defaultThinkingLevel, defaultProvider, defaultModel], ["high", "fake", "fake"]);
-  deepEqual(settings.packages, packages);'
+  deepEqual(settings.packages, [...packages, "/opt/sofa/pi-bridge/index.js"]);'
 [[ $(in_workspace pi --version) == $(in_workspace node --print 'require("/opt/pi/pi.json").piVersion') ]]
 in_workspace bash -c '
   coproc pi { exec pi --mode rpc --no-session 2>/tmp/pi-errors; }

@@ -13,6 +13,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {setUpPi} from './pi-setup.ts';
 
 const MCP_URL = 'http://127.0.0.1:4000/mcp';
+/** The extension of Sofa, which must load after all others. */
+const PI_BRIDGE = '/opt/sofa/pi-bridge/index.js';
 /** The packages of the image. */
 const PACKAGES = [
   'npm:@gotgenes/pi-subagents@26.0.2',
@@ -54,14 +56,6 @@ afterEach(() => {
 function read(name: string): unknown {
   return JSON.parse(readFileSync(join(agent, name), 'utf8'));
 }
-
-it('makes Pi load the extension of Sofa', () => {
-  setUpPi({home, bakedPiPath});
-
-  expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
-    '/opt/sofa/pi-bridge/index.js',
-  );
-});
 
 describe("the project's tools", () => {
   it("gives Pi the project's tools, next to the user's", () => {
@@ -123,7 +117,10 @@ describe('the packages of Pi', () => {
     setUpPi({home, bakedPiPath});
 
     expect(readlinkSync(join(agent, 'npm'))).toBe(join(bakedPiPath, 'npm'));
-    expect(read('settings.json')).toEqual({defaultThinkingLevel: 'high', packages: PACKAGES});
+    expect(read('settings.json')).toEqual({
+      defaultThinkingLevel: 'high',
+      packages: [...PACKAGES, PI_BRIDGE],
+    });
     expect(read('subagents.json')).toEqual({
       excludedExtensionPackages: ['npm:pi-tidy@0.13.1', 'npm:@plannotator/pi-extension@0.29.27'],
     });
@@ -135,7 +132,7 @@ describe('the packages of Pi', () => {
 
     setUpPi({home, bakedPiPath, settings});
 
-    expect(read('settings.json')).toEqual({...settings, packages: PACKAGES});
+    expect(read('settings.json')).toEqual({...settings, packages: [...PACKAGES, PI_BRIDGE]});
   });
 
   it('replaces the packages of an earlier image, and keeps the other settings of subagents', () => {

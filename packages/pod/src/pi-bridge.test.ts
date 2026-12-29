@@ -64,6 +64,12 @@ class FakePi {
     this.handlers.get(event)?.({type: event, ...fields}, ctx);
   }
 
+  /** Starts a session, until all extensions have added their skills. */
+  start(): void {
+    this.emit('session_start');
+    this.emit('resources_discover');
+  }
+
   subagent(event: string, id?: string): void {
     this.events.emit(`subagents:${event}`, {id});
   }
@@ -141,7 +147,7 @@ afterEach(() => {
 
 /** Starts the session of a tab, and waits until it is connected. */
 async function startSession(): Promise<void> {
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   await expect.poll(() => states).toEqual(['idle']);
   states.length = 0;
 }
@@ -166,7 +172,7 @@ describe('in a Pi that is not a tab', () => {
     writeFileSync(instructionsPath, 'Be brief.');
     pi.mode = mode;
 
-    pi.emit('session_start');
+    pi.start();
     const sections = startRun();
     pi.emit('ui_prompt_start', {title: 'Deploy?'});
     pi.subagent('created', 'a');
@@ -179,7 +185,7 @@ describe('in a Pi that is not a tab', () => {
   it('does nothing when one of the tools of Pi started it', async () => {
     vi.stubEnv('PI_SESSION_ID', 'parent');
 
-    pi.emit('session_start');
+    pi.start();
 
     await sleep(50);
     expect(connectionCount).toBe(0);
@@ -348,7 +354,7 @@ describe('in a tab', () => {
     await expect.poll(() => states).toEqual(['background', 'closed']);
     expect(pi.events.listenerCount('subagents:created')).toBe(0);
 
-    pi.emit('session_start');
+    pi.start();
     await expect.poll(() => states).toEqual(['background', 'closed', 'idle']);
   });
 
@@ -367,7 +373,7 @@ it('adds the instructions of the project to the prompt of each run', async () =>
 
 it('says with an answer that it comes from the first tab', async () => {
   vi.stubEnv('SOFA_PRIMARY_TAB', '1');
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   await expect.poll(() => states).toEqual(['idle (first tab)']);
   startRun();
   answer('Done');
@@ -379,12 +385,21 @@ it('says with an answer that it comes from the first tab', async () => {
 it('says in each state that it is the first tab', async () => {
   vi.stubEnv('SOFA_PRIMARY_TAB', '1');
 
-  pi.emit('session_start', {reason: 'startup'});
+  pi.start();
   startRun();
   pi.emit('ui_prompt_start', {title: 'Deploy?'});
 
   await expect.poll(() => states.at(-1)).toBe('waiting: Deploy? (first tab)');
   expect(states.every(state => state.endsWith(' (first tab)'))).toBe(true);
+});
+
+it('only connects once Pi knows the skills of all extensions', async () => {
+  pi.emit('session_start');
+  await sleep(50);
+  expect(connectionCount).toBe(0);
+
+  pi.emit('resources_discover');
+  await expect.poll(() => states).toEqual(['idle']);
 });
 
 describe('a message', () => {

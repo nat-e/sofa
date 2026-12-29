@@ -35,14 +35,8 @@ interface PiSetupOptions {
  * settings by those of the user, over Sofa's own.
  */
 export function setUpPi({home, bakedPiPath, mcpUrl = null, settings = {}}: PiSetupOptions): void {
-  linkPiBridge(home);
   wireMcpConfig(home, mcpUrl);
   wireBakedPiRuntime(home, bakedPiPath, settings);
-}
-
-/** Makes Pi load `pi-bridge`. */
-function linkPiBridge(home: string): void {
-  replaceWithLink(join(home, '.pi/agent/extensions/sofa-bridge.js'), PI_BRIDGE_PATH);
 }
 
 /**
@@ -67,8 +61,8 @@ function wireMcpConfig(home: string, mcpUrl: string | null): void {
 }
 
 /**
- * Makes Pi use the packages of the image, in place of those of an earlier image, and the user's settings.
- * Only logs an error, as Pi works without.
+ * Makes Pi use the packages of the image, in place of those of an earlier image, then `pi-bridge`, which
+ * must load last, and the user's settings. Only logs an error, as Pi works without.
  */
 function wireBakedPiRuntime(
   home: string,
@@ -84,7 +78,11 @@ function wireBakedPiRuntime(
       uiOnlyPackages.some(name => source === name || source.startsWith(`${name}@`));
     replaceWithLink(join(agentPath, 'npm'), join(bakedPath, 'npm'));
 
-    writeJson(join(agentPath, 'settings.json'), {...DEFAULT_SETTINGS, ...userSettings, packages});
+    writeJson(join(agentPath, 'settings.json'), {
+      ...DEFAULT_SETTINGS,
+      ...userSettings,
+      packages: [...packages, PI_BRIDGE_PATH],
+    });
     updateJson(join(agentPath, 'subagents.json'), settings => {
       const excluded = z.array(z.string()).catch([]).parse(settings.excludedExtensionPackages);
       return {

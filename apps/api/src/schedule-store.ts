@@ -169,8 +169,8 @@ interface SpawnOptions extends ScheduleScope {
 
 /**
  * Creates a workspace of the user of a schedule, with its prompt and a name that starts like its own.
- * Returns the workspace, or null if there is no schedule with this ID or name, or if its cron expression triggers it
- * while it is paused.
+ * Returns the workspace, or null if there is no schedule with this ID or name, or if its cron expression
+ * triggers it while it is paused.
  *
  * @throws {WorkspaceRefusalError} If its project is paused.
  * @throws {DatabaseUnavailableError}

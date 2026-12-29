@@ -4,7 +4,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -120,6 +119,7 @@ it('gives Pi the provider tokens before it starts', async () => {
     controlPlane: createControlPlaneClient('http://localhost:1', 'token'),
     async syncTokens() {
       await sleep(100);
+      mkdirSync(join(auth, '..'), {recursive: true});
       writeFileSync(auth, 'the tokens');
     },
   });
@@ -421,11 +421,8 @@ describe('Pi', () => {
     expect(JSON.parse(readFileSync(join(agent, 'settings.json'), 'utf8'))).toEqual({
       defaultThinkingLevel: 'high',
       defaultModel: 'opus',
-      packages,
+      packages: [...packages, '/opt/sofa/pi-bridge/index.js'],
     });
-    expect(readlinkSync(join(agent, 'extensions/sofa-bridge.js'))).toBe(
-      '/opt/sofa/pi-bridge/index.js',
-    );
   });
 
   it('gets the instructions of the project, outside of its repos', async () => {

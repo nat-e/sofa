@@ -89,7 +89,6 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
     lastAnswer = undefined;
     tabState = withPrimary({state: 'idle'});
-    connect();
     instructions = readOptionalFile(instructionsPath);
 
     for (const channel of SUBAGENT_START_CHANNELS) {
@@ -121,6 +120,14 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
           });
         }),
       );
+    }
+  });
+
+  // The last event of the start, whose handlers add skills. `setUpPi` makes this handler the last of them,
+  // so that Pi knows all skills once a message comes
+  pi.on('resources_discover', () => {
+    if (context) {
+      connect();
     }
   });
 
