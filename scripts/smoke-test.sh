@@ -192,7 +192,7 @@ projects=$("$sofa" projects)
 workspaces=$("$sofa" ls --all)
 [[ $workspaces != *"$project-hi"* ]]
 
-if [[ $(docker logs "$container") == *made-up* ]]; then
+if [[ $(docker logs "$container" 2>&1) == *made-up* ]]; then
   echo "The API logged the value of a secret" >&2
   exit 1
 fi

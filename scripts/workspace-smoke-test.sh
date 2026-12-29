@@ -371,12 +371,6 @@ tmux_option_is @ada '$(touch /tmp/pwned) `id`'
 tmux_option_is history-limit 1234
 tmux_option_is mouse on
 tmux_option_is remain-on-exit on
-environments=$(in_workspace bash -ec '
-  agent=$(pgrep --full sofa-agent.js)
-  pi=$(tmux display-message -p -t main:pi "#{pane_pid}")
-  cat "/proc/$agent/environ" "/proc/$pi/environ" | tr "\0" "\n"')
-[[ $environments == *SOFA_PRIMARY_TAB=1* ]]
-[[ $environments != *SOFA_WORKSPACE_TOKEN* ]]
 
 # The commands, Pi and the tabs have the variables of the project exactly, and sofa-agent does not
 has_key() {
@@ -388,11 +382,16 @@ has_key() {
 has_key /tmp/setup-key
 type_in_tab "$name" /workspace/home 'printenv API_KEY >/tmp/tab-key'
 has_key /tmp/tab-key
-in_workspace bash -ec '
-  pi=$(tmux display-message -p -t main:pi "#{pane_pid}")
-  grep --quiet --null-data "^API_KEY=" "/proc/$pi/environ"
-  agent=$(pgrep --full sofa-agent.js)
-  ! grep --quiet "API_KEY=" "/proc/$agent/environ"'
+# Prints the variables that the process with this ID started with, or fails
+environment_of() {
+  in_workspace cat "/proc/$1/environ" | tr '\0' '\n'
+}
+environment=$(environment_of "$(in_workspace tmux display-message -p -t main:pi '#{pane_pid}')")
+[[ $environment == *SOFA_PRIMARY_TAB=1* && $environment == *API_KEY=* ]]
+[[ $environment != *SOFA_WORKSPACE_TOKEN* ]]
+# Not in a shell of the container, whose own command line would match
+environment=$(environment_of "$(in_workspace pgrep --full sofa-agent.js)")
+[[ $environment == *SOFA_WORKSPACE_TOKEN=secret-token* && $environment != *API_KEY=* ]]
 
 # A new tab has the shell of the user and the dev tools that exist, also in a repo whose mise.toml
 # nobody trusts, which runs nothing
