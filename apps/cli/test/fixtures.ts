@@ -42,7 +42,7 @@ export const FIX: Workspace = {
 /** The status of a control plane that works. */
 export const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.7.0',
+  minCliVersion: '0.8.0',
   database: 'ok',
 };
 
@@ -51,6 +51,7 @@ export const TERMINAL: Terminal = {
   isInteractive: true,
   canPrompt: true,
   readInput: () => Promise.reject(new Error('Nothing to read')),
+  readSecret: () => Promise.reject(new Error('No secret to type')),
   confirm: () => Promise.reject(new Error('Nothing to confirm')),
   promptLine: () => Promise.reject(new Error('Nothing to type')),
   notify: () => undefined,

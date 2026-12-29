@@ -226,7 +226,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.7.0';
+export const MIN_CLI_VERSION = '0.8.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

@@ -50,7 +50,7 @@ describe.each([
   });
 });
 
-describe('promptLine', () => {
+describe('prompts', () => {
   let input: PassThrough;
   let output: string;
 
@@ -62,6 +62,37 @@ describe('promptLine', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(text => {
       output += String(text);
       return true;
+    });
+  });
+
+  describe('readSecret', () => {
+    it('returns the line without showing it', async () => {
+      const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+      Object.assign(input, {isTTY: true});
+      const answer = processTerminal.readSecret('Value: ');
+      input.write('made-uX\u007fp é愛\r');
+
+      expect(await answer).toBe('made-up é愛');
+      expect(output).toBe('Value: \n');
+      expect(stdout).not.toHaveBeenCalled();
+    });
+
+    it.each(['\u0003', '\u0004'])('returns null when the user leaves with %j', async key => {
+      Object.assign(input, {isTTY: true});
+      const answer = processTerminal.readSecret('Value: ');
+      input.write(key);
+
+      expect(await answer).toBeNull();
+      expect(output).toBe('Value: \n');
+    });
+
+    it('returns all of an input that is not a terminal, without asking', async () => {
+      const answer = processTerminal.readSecret('Value: ');
+      input.write('made-up\n');
+      input.end('second line\n');
+
+      expect(await answer).toBe('made-up\nsecond line\n');
+      expect(output).toBe('');
     });
   });
 

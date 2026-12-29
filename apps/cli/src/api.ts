@@ -21,6 +21,10 @@ import {
   type ProjectListResponse,
   ProjectListResponseSchema,
   ProjectSchema,
+  type ProjectSecret,
+  type ProjectSecretListResponse,
+  ProjectSecretListResponseSchema,
+  ProjectSecretSchema,
   type ProviderId,
   type ProviderListResponse,
   ProviderListResponseSchema,
@@ -182,6 +186,47 @@ export function prepareProject(
 ): Promise<Project> {
   const url = `${resourceUrl(apiUrl, 'projects', name)}/prepare`;
   return request(ProjectSchema, 'POST', url, {body: prepare});
+}
+
+/**
+ * Returns the secrets of the project called `project`, without their values.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function fetchSecrets(apiUrl: string, project: string): Promise<ProjectSecretListResponse> {
+  const url = `${resourceUrl(apiUrl, 'projects', project)}/secrets`;
+  return request(ProjectSecretListResponseSchema, 'GET', url);
+}
+
+/**
+ * Sets a secret of the project called `project`, in place of an earlier one with the same name.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function setSecret(
+  apiUrl: string,
+  project: string,
+  name: string,
+  value: string,
+): Promise<ProjectSecret> {
+  return request(ProjectSecretSchema, 'PUT', secretUrl(apiUrl, project, name), {body: {value}});
+}
+
+/**
+ * Deletes a secret of the project called `project`, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function deleteSecret(
+  apiUrl: string,
+  project: string,
+  name: string,
+): Promise<ProjectSecret> {
+  return request(ProjectSecretSchema, 'DELETE', secretUrl(apiUrl, project, name));
+}
+
+function secretUrl(apiUrl: string, project: string, name: string): string {
+  return `${resourceUrl(apiUrl, 'projects', project)}/secrets/${encodeURIComponent(name)}`;
 }
 
 interface FetchWorkspacesOptions {

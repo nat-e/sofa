@@ -105,6 +105,7 @@ beforeEach(async () => {
     isInteractive: true,
     canPrompt: true,
     readInput: () => Promise.reject(new Error('Nothing to read')),
+    readSecret: () => Promise.reject(new Error('No secret to type')),
     promptLine: () => Promise.reject(new Error('Nothing to type')),
     confirm(question) {
       questions.push(question);
