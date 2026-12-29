@@ -10,7 +10,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubApp} from './github.ts';
@@ -113,7 +113,6 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
-    workspaces,
     podCommands: new PodCommandCoordinator(),
     github: new GitHubApp(
       {appId: '1', installationId: '2', owner: 'nat-e', privateKey: PRIVATE_KEY},
@@ -199,7 +198,7 @@ async function signIn(user: User, minutes?: number): Promise<void> {
 /** Starts a workspace of a user, or of nobody, without a pod, and returns its token. */
 async function startWorkspace(user: User | null): Promise<string> {
   const userId = user && (await identifyUser(database, user)).id;
-  await createWorkspace(database, {project: 'life'}, {userId});
+  await createWorkspace(database, {project: 'life'}, userId);
   const started: WorkspaceVersion[] = [];
   await fillSlots(database, async (_transaction, workspace) => {
     started.push(workspace);
@@ -587,7 +586,7 @@ describe('a login that GitHub refuses', () => {
     await requestToken(token);
 
     const response = await privateApp.request('/v1/inbox', {
-      headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+      headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     });
 
     expect((await response.json()).items).toMatchObject([

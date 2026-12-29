@@ -1,13 +1,13 @@
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {PHONE_TOOLS, type WorkspaceKind} from '@sofa/contract';
+import {PHONE_TOOLS} from '@sofa/contract';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {z} from 'zod';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
 import {FakePhoneDriver} from '../test/fake-phones.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {BuildManager} from './build-manager.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
@@ -60,7 +60,6 @@ let builds: BuildManager;
 let sourcesFolder: string;
 let workspaceId: string;
 let projectId: string;
-let kind: WorkspaceKind;
 let logs: string[];
 /** The messages that Metorial got. */
 let forwarded: unknown[];
@@ -79,9 +78,12 @@ beforeEach(async () => {
     projectConfig({name: 'life', repos: [{name: 'app', url: 'https://github.com/nat-e/app.git'}]}),
   );
   projectId = project.id;
-  const workspace = await createWorkspace(database, {project: 'life', name: 'a'});
+  const workspace = await createWorkspace(
+    database,
+    {project: 'life', name: 'a'},
+    await adaId(database),
+  );
   workspaceId = workspace?.id ?? '';
-  kind = 'task';
   await sql.query(`UPDATE "Workspace" SET state = 'running'`);
   workspaces = createTestManager(database, new FakeCluster());
   driver = new FakePhoneDriver();
@@ -133,7 +135,7 @@ async function callTool(name: string, args: object) {
   };
   const session: ToolSession = {
     caller: {
-      ...{workspaceId, workspaceName: 'a', userId: null, projectId, projectName: 'life', kind},
+      ...{workspaceId, workspaceName: 'a', userId: null, projectId, projectName: 'life'},
       signal: new AbortController().signal,
     },
     endpointUrl: 'https://api.metorial.com/connect/magic/life',
@@ -196,7 +198,7 @@ describe('phone_borrow', () => {
     );
   });
 
-  it('promises a message, except to a job', async () => {
+  it('promises a message', async () => {
     driver.onStart = (_request, signal) =>
       new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => {
@@ -208,9 +210,6 @@ describe('phone_borrow', () => {
     expect(text).toContain('The phone is starting');
     expect(text).toContain('You are number 1 in line');
     expect(text).toContain('You get a message once the phone is ready');
-
-    kind = 'job';
-    expect(await call('phone_borrow')).toContain('Ask again to go on waiting');
   });
 
   it('says that there is no Mac', async () => {
@@ -276,7 +275,11 @@ it.each(USES)('uses the real phone with $tool', async ({tool, args, call: expect
 
 it("does not reach another workspace's phone", async () => {
   await call('phone_borrow');
-  const other = await createWorkspace(database, {project: 'life', name: 'b'});
+  const other = await createWorkspace(
+    database,
+    {project: 'life', name: 'b'},
+    await adaId(database),
+  );
   await sql.query(`UPDATE "Workspace" SET state = 'running'`);
   workspaceId = other?.id ?? '';
 
@@ -379,16 +382,13 @@ describe('builds', () => {
     expect(await call('app_build_status', {build})).toContain('is expired');
   });
 
-  it('says where a new one is, and promises a message, except to a job', async () => {
+  it('says where a new one is, and promises a message', async () => {
     expect(await call('app_build', WISH)).toMatch(/^!NO_MAC/);
     await builds.nextBuild('x86_64', 0, new AbortController().signal);
 
     const text = await call('app_build', WISH);
     expect(text).toContain('is number 1 in line, and its files are on the way');
     expect(text).toContain('You get a message once it ends');
-
-    kind = 'job';
-    expect(await call('app_build', WISH)).toContain('Ask app_build_status to go on waiting');
   });
 
   it('returns the end of the log without colors, but does not log it', async () => {

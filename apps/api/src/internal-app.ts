@@ -1,7 +1,6 @@
 import {
   BuildIdSchema,
   GitCredentialRequestSchema,
-  isAutonomousKind,
   PodCommandResultSchema,
   type WorkspaceMessageListResponse,
   WorkspaceReportSchema,
@@ -16,7 +15,6 @@ import {
   type GitHubApp,
   type GitHubCaller,
   InvalidRepoPathError,
-  prepareCaller,
   RepoForbiddenError,
 } from './github.ts';
 import {log} from './log.ts';
@@ -25,7 +23,6 @@ import type {PodCommandCoordinator} from './pod-commands.ts';
 import {authenticatePrepare} from './prepare-store.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import type {WorkspaceManager} from './workspace-manager.ts';
 import {
   type AuthenticatedWorkspace,
   ackMessage,
@@ -65,8 +62,6 @@ interface InternalAppOptions {
   /** The logins of the model subscriptions, or null, the default, without a key to encrypt them. */
   providerTokens?: ProviderTokenManager | null;
   podCommands: PodCommandCoordinator;
-  /** The manager that ends the scheduled jobs and triages. */
-  workspaces: WorkspaceManager;
   /** Does nothing by default. */
   onWorkspaceWaiting?: OnWorkspaceWaiting;
 }
@@ -79,7 +74,6 @@ export function createInternalApp({
   outpost = null,
   providerTokens = null,
   podCommands,
-  workspaces,
   onWorkspaceWaiting = () => undefined,
 }: InternalAppOptions): Hono {
   const routes = new Hono<WorkspaceEnv>();
@@ -134,17 +128,12 @@ export function createInternalApp({
     if (!body.ok) {
       return invalidBody(c, 'Invalid report', body.errors);
     }
-    const workspace = c.get('workspace');
-    const {jobResult} = body.value;
-    if (jobResult && !isAutonomousKind(workspace.kind)) {
-      const details = [
-        {path: 'jobResult', message: 'Only a scheduled job or a triage has a result'},
-      ];
-      return invalidBody(c, 'Invalid report', details);
-    }
-    const isRecorded = jobResult
-      ? await workspaces.finishJob(workspace, jobResult)
-      : await recordReport(database, workspace, body.value, onWorkspaceWaiting);
+    const isRecorded = await recordReport(
+      database,
+      c.get('workspace'),
+      body.value,
+      onWorkspaceWaiting,
+    );
     return isRecorded ? c.json({ok: true}) : unauthorized(c);
   });
 
@@ -269,10 +258,11 @@ function bearerToken(c: Context): string | null {
 async function findGitHubCaller(database: Database, token: string): Promise<GitHubCaller | null> {
   const workspace = await authenticateWorkspace(database, token);
   if (workspace) {
-    return workspace;
+    const {id, userId, repos} = workspace;
+    return {kind: 'workspace', id, userId, repos};
   }
   const prepare = await authenticatePrepare(database, token);
-  return prepare && prepareCaller(prepare.runId, prepare.repos);
+  return prepare && {kind: 'prepare', id: prepare.runId, repos: prepare.repos};
 }
 
 function unauthorized(c: Context) {

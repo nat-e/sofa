@@ -1,16 +1,12 @@
 import {
   CreateWorkspaceMessageRequestSchema,
   CreateWorkspaceRequestSchema,
-  ProjectNameSchema,
-  validationDetails,
   WorkspaceLinkInputSchema,
   type WorkspaceListResponse,
-  WorkspaceStateSchema,
   type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import type {ContentfulStatusCode} from 'hono/utils/http-status';
-import {z} from 'zod';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
 import type {IdentityEnv} from './identity.ts';
@@ -19,19 +15,12 @@ import {WorkspaceRefusalError} from './refusal.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {type WorkspaceManager, WorkspaceUnreachableError} from './workspace-manager.ts';
 import {
-  dismissWorkspace,
   findWorkspace,
   findWorkspacePreviews,
   linkWorkspace,
   listWorkspaces,
   unlinkWorkspace,
 } from './workspace-store.ts';
-
-/** The filters of `GET /v1/workspaces`. A `state` counts more than `includeArchived`. */
-const WorkspaceQuerySchema = z.object({
-  state: WorkspaceStateSchema.optional(),
-  project: ProjectNameSchema.optional(),
-});
 
 /**
  * Returns the routes that read workspaces, change their state, send them messages, link them to what they
@@ -56,12 +45,8 @@ export function createWorkspaceRoutes(
 
   app.get('/', async c => {
     const includeArchived = c.req.query('includeArchived') === 'true';
-    const query = WorkspaceQuerySchema.safeParse(c.req.query());
-    if (!query.success) {
-      return invalidBody(c, 'Invalid query', validationDetails(query.error));
-    }
     const workspaces: WorkspaceListResponse = {
-      workspaces: await listWorkspaces(database, {includeArchived, ...query.data}),
+      workspaces: await listWorkspaces(database, {includeArchived}),
     };
     return c.json(workspaces);
   });
@@ -72,7 +57,7 @@ export function createWorkspaceRoutes(
       return invalidBody(c, 'Invalid workspace', body.errors);
     }
 
-    const workspace = await manager.create(body.value, {userId: c.get('user')?.id});
+    const workspace = await manager.create(body.value, c.get('user')?.id ?? null);
     if (!workspace) {
       return c.json(errorEnvelope('NOT_FOUND', `Project ${body.value.project} not found`), 404);
     }
@@ -132,7 +117,7 @@ export function createWorkspaceRoutes(
       return invalidBody(c, 'Invalid message', body.errors);
     }
     const idOrName = c.req.param('idOrName');
-    const message = await manager.sendMessage(idOrName, body.value.text, {source: 'user'});
+    const message = await manager.sendMessage(idOrName, body.value.text);
     return message ? c.json(message, 201) : workspaceNotFound(c, idOrName);
   });
 
@@ -152,18 +137,6 @@ export function createWorkspaceRoutes(
     return link
       ? c.json(link)
       : c.json(errorEnvelope('NOT_FOUND', `Link ${linkId} of ${idOrName} not found`), 404);
-  });
-
-  app.post('/:idOrName/approve', async c => {
-    const idOrName = c.req.param('idOrName');
-    const workspace = await manager.approve(idOrName, c.get('user')?.id ?? null);
-    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
-  });
-
-  app.post('/:idOrName/dismiss', async c => {
-    const idOrName = c.req.param('idOrName');
-    const workspace = await dismissWorkspace(database, idOrName);
-    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
   });
 
   app.post('/:idOrName/retry', async c => {

@@ -93,7 +93,7 @@ Commands:
   wake <workspace> [--json]            Start a workspace that sleeps again
   retry <workspace> [--json]           Start a failed workspace again, with its files
   rm <workspace> [--json]              Remove a workspace, with its files
-  schedules [--project <name>]         List the schedules, whose prompts run regularly
+  schedules [--project <name>]         List the schedules, which start workspaces regularly
       [--json]
   schedules new <project> <name>       Create a schedule, with its prompt from your editor if missing
       --cron <expression> [--tz <zone>]
@@ -101,12 +101,13 @@ Commands:
   schedules edit <schedule>            Change a schedule, in your editor without options
       [--name <name>] [--cron <expression>] [--tz <zone>]
       [--prompt <text> | --file <path>] [--json]
-  schedules pause <schedule> [--json]  Keep a schedule from starting jobs
-  schedules resume <schedule>          Let a schedule start jobs again, and forget its failures
+  schedules pause <schedule> [--json]  Keep a schedule from running by itself
+  schedules resume <schedule>          Let a schedule run by itself again
       [--json]
   schedules rm <schedule> [--json]     Delete a schedule
-  schedules run <schedule> [--json]    Start a job of a schedule now
-  rules [--project <name>] [--json]    List the event rules, for events that no workspace is about
+  schedules run <schedule> [--json]    Run a schedule now, in a new workspace
+  rules [--project <name>] [--json]    List the event rules, which start a workspace for an event that
+                                       no other one is about
   rules new <project>                  Create an event rule, with its prompt from your editor if
       --source <source> --event <type> missing
       [--label <label>]
@@ -115,7 +116,7 @@ Commands:
       [--source <source>] [--event <type>] [--label <label> | --clear-label]
       [--prompt <text> | --file <path>] [--json]
   rules pause <rule> [--json]          Keep an event rule from matching events
-  rules resume <rule> [--json]         Let an event rule match again, and forget its failures
+  rules resume <rule> [--json]         Let an event rule match again
   rules rm <rule> [--json]             Delete an event rule
   event <source> <type>                Send an event, to the workspace with its link or to the rules
       --title <text> [--link <ID>]
@@ -134,9 +135,9 @@ it go to the workspace.
 
 Options:
       --name <name>     Name the workspace, instead of after its brief, or rename the schedule
-      --cron <expr>     Start a job at these times: 5 numeric fields, such as "0 9 * * 1-5"
+      --cron <expr>     Run it at these times: 5 numeric fields, such as "0 9 * * 1-5"
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
-      --prompt <text>   Give Pi this text in each job, or for each event
+      --prompt <text>   The first message to Pi in each workspace, before the event if there is one
       --project <name>  List only the schedules or rules of this project, or only use its rules
       --link <link>     Send the events about this to the workspace. Can be repeated
       --label <label>   Only match events with this label, or send one. An event can have several

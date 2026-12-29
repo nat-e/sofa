@@ -8,7 +8,6 @@ import {TERMINAL} from '../test/fixtures.ts';
 import {workspacesCache} from './cache.ts';
 import {runCli} from './cli.ts';
 import type {Terminal} from './terminal.ts';
-import {unattachableReason} from './workspaces.ts';
 
 const STUCK: Schedule = {
   id: '0197f3a0-0000-7000-8000-000000000001',
@@ -18,7 +17,6 @@ const STUCK: Schedule = {
   timeZone: 'Europe/Paris',
   prompt: 'Look for stuck downloads',
   paused: false,
-  failuresInARow: 0,
   lastRunAt: '2026-12-25T08:00:01.000Z',
   createdAt: '2026-12-24T10:00:00.000Z',
   updatedAt: '2026-12-25T08:00:01.000Z',
@@ -30,7 +28,6 @@ const TAXES: Schedule = {
   name: 'taxes',
   timeZone: 'UTC',
   paused: true,
-  failuresInARow: 3,
   lastRunAt: null,
 };
 const OTHER_STUCK: Schedule = {
@@ -38,7 +35,7 @@ const OTHER_STUCK: Schedule = {
   id: '0197f3a0-0000-7000-8000-000000000003',
   project: 'life',
 };
-const JOB: Workspace = {...WORKSPACE, name: 'stuck-0a1b2c3d', kind: 'job', state: 'queued'};
+const STARTED: Workspace = {...WORKSPACE, name: 'stuck-0a1b2c3d', state: 'queued'};
 const PATH = `/v1/schedules/${STUCK.id}`;
 
 let api: FakeApi;
@@ -62,7 +59,7 @@ beforeEach(async () => {
       return [200, {workspaces: []}];
     }
     if (request === `POST ${PATH}/run`) {
-      return [201, JOB];
+      return [201, STARTED];
     }
     return url === '/v1/schedules' || url.startsWith(PATH)
       ? [200, STUCK]
@@ -96,9 +93,9 @@ async function useEditor(text: string): Promise<() => Promise<string>> {
 describe('sofa schedules', () => {
   it.each([[], ['list']])('prints a table with the arguments %j', async (...args) => {
     expect(await run(...args)).toMatchInlineSnapshot(`
-      "PROJECT  NAME   CRON       TZ            FAILURES  PAUSED  LAST RUN
-      life     taxes  0 9 * * *  UTC           3         yes     -
-      media    stuck  0 9 * * *  Europe/Paris  0         no      2026-12-25 08:00"
+      "PROJECT  NAME   CRON       TZ            PAUSED  LAST RUN
+      life     taxes  0 9 * * *  UTC           yes     -
+      media    stuck  0 9 * * *  Europe/Paris  no      2026-12-25 08:00"
     `);
   });
 
@@ -282,23 +279,14 @@ describe('sofa schedules run', () => {
     expect(await run('run', 'stuck')).toBe(
       'Created workspace stuck-0a1b2c3d\nState:    queued\nProject:  life\nBranch:   sofa/taxes (notes)',
     );
-    expect(JSON.parse(await run('run', STUCK.id, '--json'))).toEqual(JOB);
+    expect(JSON.parse(await run('run', STUCK.id, '--json'))).toEqual(STARTED);
 
-    expect((await workspacesCache.read(api.url))?.workspaces).toEqual([JOB]);
+    expect((await workspacesCache.read(api.url))?.workspaces).toEqual([STARTED]);
   });
 
-  it('says why the job cannot start', async () => {
-    api.answer = () => refusal(409, 'Schedule stuck is already running');
+  it('says why the schedule cannot run', async () => {
+    api.answer = () => refusal(409, 'Project media is paused');
 
-    await expect(run('run', STUCK.id)).rejects.toThrow('Schedule stuck is already running');
+    await expect(run('run', STUCK.id)).rejects.toThrow('Project media is paused');
   });
-});
-
-it.each([
-  ['queued', 'Workspace stuck-0a1b2c3d is a scheduled job, which nobody can attach to'],
-  ['running', 'Workspace stuck-0a1b2c3d is a scheduled job, which nobody can attach to'],
-  ['failed', 'Workspace stuck-0a1b2c3d failed: Pi failed\nRemove it with "sofa rm stuck-0a1b2c3d"'],
-  ['archived', 'Workspace stuck-0a1b2c3d was removed'],
-] as const)('nobody can attach to a job that is %s', (state, reason) => {
-  expect(unattachableReason({...JOB, state, failureReason: 'Pi failed'})).toBe(reason);
 });

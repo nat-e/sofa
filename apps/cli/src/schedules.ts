@@ -12,19 +12,18 @@ import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 import {readText, requireInteractive, type TextSource} from './text-source.ts';
 
-/** Returns a table of schedules, with the times of their last jobs in UTC. */
+/** Returns a table of schedules, with the times of their last runs in UTC. */
 export function formatSchedules({schedules}: ScheduleListResponse): string {
   if (schedules.length === 0) {
     return 'No schedules.';
   }
   return formatTable([
-    ['PROJECT', 'NAME', 'CRON', 'TZ', 'FAILURES', 'PAUSED', 'LAST RUN'],
-    ...schedules.map(({project, name, cron, timeZone, failuresInARow, paused, lastRunAt}) => [
+    ['PROJECT', 'NAME', 'CRON', 'TZ', 'PAUSED', 'LAST RUN'],
+    ...schedules.map(({project, name, cron, timeZone, paused, lastRunAt}) => [
       project,
       name,
       cron,
       timeZone,
-      `${failuresInARow}`,
       paused ? 'yes' : 'no',
       lastRunAt?.slice(0, 16).replace('T', ' ') ?? '-',
     ]),

@@ -7,7 +7,6 @@ import {
   ScheduleNameSchema,
   type UpdateScheduleRequest,
   type Workspace,
-  type WorkspaceState,
 } from '@sofa/contract';
 import {
   type Database,
@@ -16,13 +15,10 @@ import {
   UNIQUE_VIOLATION,
 } from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {findPause, WorkspaceRefusalError} from './refusal.ts';
-import {createJobWorkspaceTx} from './workspace-store.ts';
+import {WorkspaceRefusalError} from './refusal.ts';
+import {createWorkspaceTx, randomWorkspaceName} from './workspace-store.ts';
 
 type Client = PostgresClient<Contract>;
-
-/** The states of a job that has not ended. */
-const UNFINISHED_STATES: WorkspaceState[] = ['queued', 'starting', 'running', 'sleeping'];
 
 /**
  * The schedules that a caller can see and change. All others are missing for it. With a project, the
@@ -132,8 +128,7 @@ export async function updateSchedule(
 }
 
 /**
- * Pauses a schedule, or ends its pause and forgets its failures. Returns it, or null if there is none
- * with this ID or name.
+ * Pauses a schedule, or ends its pause. Returns it, or null if there is none with this ID or name.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -143,13 +138,12 @@ export function setSchedulePaused(
   paused: boolean,
   scope: ScheduleScope = {},
 ): Promise<Schedule | null> {
-  const changes = paused ? {paused} : {paused, failuresInARow: 0};
-  return changeSchedule(database, idOrName, changes, scope);
+  return changeSchedule(database, idOrName, {paused}, scope);
 }
 
 /**
- * Deletes a schedule and returns it, or null if there is none with this ID or name. A job of it that
- * runs goes on.
+ * Deletes a schedule and returns it, or null if there is none with this ID or name. The workspaces that it
+ * started stay.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -173,16 +167,16 @@ export async function deleteSchedule(
 }
 
 interface SpawnOptions extends ScheduleScope {
-  /** The cause of the job. Only the user can run a schedule that is paused. */
+  /** The cause of the start. Only the user can run a schedule that is paused. */
   trigger: 'cron' | 'user';
 }
 
 /**
- * Stores a new job of a schedule, which waits for a slot, and returns its workspace. A schedule never
- * has two unfinished jobs. Returns null if there is no schedule with this ID or name, or if its cron
- * expression triggers it while it is paused.
+ * Creates a workspace with the prompt of a schedule, and a name that starts like that of the schedule.
+ * Returns it, or null if there is no schedule with this ID or name, or if its cron expression triggers it
+ * while it is paused.
  *
- * @throws {WorkspaceRefusalError} If its last job has not ended, or its project is paused.
+ * @throws {WorkspaceRefusalError} If its project is paused.
  * @throws {DatabaseUnavailableError}
  */
 export async function spawnScheduledWorkspace(
@@ -193,49 +187,17 @@ export async function spawnScheduledWorkspace(
   return database.run(client =>
     client.transaction(async tx => {
       const id = await resolveScheduleId(tx, idOrName, scope);
-      if (id === null) {
-        return null;
-      }
-      const found = await tx.orm.public.Schedule.where({id}).select('projectId').first();
-      // Locked first, like when it is deleted with its schedules
-      const project =
-        found &&
-        (await tx.orm.public.Project.where({id: found.projectId})
-          .select('id', 'name', 'paused')
-          .forKeyShare()
-          .first());
-      const schedule =
-        project &&
-        (await tx.orm.public.Schedule.where({id})
-          .select('name', 'prompt', 'paused')
-          .forUpdate()
-          .first());
+      const schedule = id === null ? null : await readSchedule(tx, id);
       if (!schedule || (schedule.paused && trigger === 'cron')) {
         return null;
       }
-
-      const pause = findPause(project);
-      if (pause) {
-        throw pause;
-      }
-      const unfinished = await tx.orm.public.Workspace.where({scheduleId: id})
-        .where(({state}) => state.in(UNFINISHED_STATES))
-        .select('name')
-        .first();
-      if (unfinished) {
-        throw new WorkspaceRefusalError(
-          'SCHEDULE_ALREADY_RUNNING',
-          `Schedule ${schedule.name} is already running, in workspace ${unfinished.name}`,
-        );
-      }
-
-      const workspace = await createJobWorkspaceTx(tx, {
-        projectId: project.id,
-        scheduleId: id,
-        scheduleName: schedule.name,
-        prompt: schedule.prompt,
-      });
-      await tx.orm.public.Schedule.where({id}).updateAndCount({lastRunAt: new Date()});
+      const {project, name, prompt} = schedule;
+      const workspace = await createWorkspaceTx(
+        tx,
+        {project, name: randomWorkspaceName(name), prompt},
+        null,
+      );
+      await tx.orm.public.Schedule.where({id: schedule.id}).updateAndCount({lastRunAt: new Date()});
       return workspace;
     }),
   );
@@ -275,7 +237,7 @@ async function resolveScheduleId(
 async function changeSchedule(
   database: Database,
   idOrName: string,
-  changes: UpdateScheduleRequest & {paused?: boolean; failuresInARow?: number},
+  changes: UpdateScheduleRequest & {paused?: boolean},
   scope: ScheduleScope,
 ): Promise<Schedule | null> {
   return database.run(client =>
@@ -319,7 +281,6 @@ interface ScheduleRow {
   timeZone: string;
   prompt: string;
   paused: boolean;
-  failuresInARow: number;
   lastRunAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -335,7 +296,6 @@ function toSchedule(row: ScheduleRow): Schedule {
     timeZone: row.timeZone,
     prompt: row.prompt,
     paused: row.paused,
-    failuresInARow: row.failuresInARow,
     lastRunAt: row.lastRunAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

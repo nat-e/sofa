@@ -126,8 +126,7 @@ export async function updateEventRule(
 }
 
 /**
- * Pauses an event rule, or ends its pause and forgets its failures. Returns it, or null if there is none
- * with this ID.
+ * Pauses an event rule, or ends its pause. Returns it, or null if there is none with this ID.
  *
  * @throws {DatabaseUnavailableError}
  */
@@ -137,8 +136,7 @@ export function setEventRulePaused(
   paused: boolean,
   scope: EventRuleScope = {},
 ): Promise<EventRule | null> {
-  const changes = paused ? {paused} : {paused, failuresInARow: 0};
-  return changeEventRule(database, id, changes, scope);
+  return changeEventRule(database, id, {paused}, scope);
 }
 
 /**
@@ -171,7 +169,7 @@ export async function deleteEventRule(
 async function changeEventRule(
   database: Database,
   id: string,
-  changes: UpdateEventRuleRequest & {paused?: boolean; failuresInARow?: number},
+  changes: UpdateEventRuleRequest & {paused?: boolean},
   scope: EventRuleScope,
 ): Promise<EventRule | null> {
   if (!isEventRuleId(id)) {
@@ -230,7 +228,6 @@ interface EventRuleRow {
   label: string | null;
   prompt: string;
   paused: boolean;
-  failuresInARow: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -245,7 +242,6 @@ function toEventRule(row: EventRuleRow): EventRule {
     label: row.label,
     prompt: row.prompt,
     paused: row.paused,
-    failuresInARow: row.failuresInARow,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

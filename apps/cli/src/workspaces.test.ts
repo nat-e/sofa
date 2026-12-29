@@ -148,9 +148,9 @@ describe('sofa ls', () => {
 
   it('prints a table', async () => {
     expect(await runCli(['ls'])).toMatchInlineSnapshot(`
-      "NAME       PROJECT     KIND  STATE    AGENT    BRANCH
-      fix-login  watch_club  task  running  working  sofa/fix-login
-      taxes      life        task  running  waiting  -"
+      "NAME       PROJECT     STATE    AGENT    BRANCH
+      fix-login  watch_club  running  working  sofa/fix-login
+      taxes      life        running  waiting  -"
     `);
     expect(requests).toEqual([{method: 'GET', url: '/v1/workspaces', body: ''}]);
   });
@@ -166,14 +166,14 @@ describe('sofa ls', () => {
     answer = {status: 200, body: {workspaces: [FIX, failed]}};
 
     expect(await runCli(['ls'])).toMatchInlineSnapshot(`
-      "NAME       PROJECT     KIND  STATE    AGENT    BRANCH          REASON
-      fix-login  watch_club  task  running  working  sofa/fix-login  -
-      taxes      life        task  failed   idle     -               Pod evicted: low on memory"
+      "NAME       PROJECT     STATE    AGENT    BRANCH          REASON
+      fix-login  watch_club  running  working  sofa/fix-login  -
+      taxes      life        failed   idle     -               Pod evicted: low on memory"
     `);
     const lines = (await runCli(['ls', '--tsv'])).split('\n').map(line => line.split('\t'));
     expect(lines).toEqual([
-      ['taxes', 'life', 'task', 'failed', 'idle', '', ''],
-      ['fix-login', 'watch_club', 'task', 'running', 'working', '', 'sofa/fix-login'],
+      ['taxes', 'life', 'failed', 'idle', '', ''],
+      ['fix-login', 'watch_club', 'running', 'working', '', 'sofa/fix-login'],
     ]);
     expect(JSON.parse(await runCli(['ls', '--json']))).toEqual(answer.body);
   });
@@ -198,8 +198,8 @@ describe('sofa ls', () => {
     const output = await runCli(['ls', '--tsv', '--live']);
 
     expect(output.split('\n').map(line => line.split('\t'))).toEqual([
-      ['taxes', 'life', 'task', 'running', 'waiting', 'Which year? This one?', ''],
-      ['fix-login', 'watch_club', 'task', 'running', 'working', '', 'sofa/fix-login'],
+      ['taxes', 'life', 'running', 'waiting', 'Which year? This one?', ''],
+      ['fix-login', 'watch_club', 'running', 'working', '', 'sofa/fix-login'],
     ]);
   });
 
@@ -214,7 +214,7 @@ describe('sofa ls', () => {
 
       const output = await runCli(['ls', '--tsv', '--live']);
 
-      expect(output.split('\t')[5]).toBe(cleaned);
+      expect(output.split('\t')[4]).toBe(cleaned);
     },
   );
 
@@ -228,7 +228,6 @@ describe('sofa ls', () => {
     }
     const workspaces: Workspace[] = [
       ...pair('archived', {state: 'archived'}),
-      ...pair('proposed', {state: 'proposed'}),
       // The agent of a workspace that does not run no longer waits
       ...pair('asleep', {state: 'asleep', agentState: 'waiting'}),
       ...pair('sleeping', {state: 'sleeping', agentState: 'done'}),
@@ -248,7 +247,7 @@ describe('sofa ls', () => {
 
     const pairs = [
       ...['done', 'working', 'background', 'idle'],
-      ...['starting', 'queued', 'sleeping', 'asleep', 'proposed', 'archived'],
+      ...['starting', 'queued', 'sleeping', 'asleep', 'archived'],
     ];
     expect(output.split('\n').map(line => line.split('\t')[0])).toEqual([
       ...['failed', 'waiting', 'error'],

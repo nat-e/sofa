@@ -1,10 +1,5 @@
 import {createPrivateKey, type KeyObject, sign} from 'node:crypto';
-import type {
-  GitCredentialRequest,
-  GitCredentialResponse,
-  RepoAccess,
-  WorkspaceKind,
-} from '@sofa/contract';
+import type {GitCredentialRequest, GitCredentialResponse, RepoAccess} from '@sofa/contract';
 import {z} from 'zod';
 import type {GitHubClient, GitHubLogins} from './github-logins.ts';
 
@@ -42,26 +37,25 @@ export class GitHubApiError extends Error {
   override readonly name = 'GitHubApiError';
 }
 
-/** The part of a workspace or a prepare that decides which repos it can use, and how. */
-export interface GitHubCaller {
-  /** The ID of the workspace, or of the prepare's run. */
+/** The workspace or the prepare that asks for a credential, which decides its repos and rights. */
+export type GitHubCaller = WorkspaceCaller | PrepareCaller;
+
+interface WorkspaceCaller {
+  kind: 'workspace';
   id: string;
-  /** A `prepare` only reads the files of its project's repos. */
-  kind: WorkspaceKind | 'prepare';
-  /** The ID of the person whose workspace it is, or null if it has none. */
+  /** The ID of its user, or null if it has none. */
   userId: string | null;
   /** The repos of its project. */
   repos: ReadonlyArray<{url: string; access: RepoAccess}>;
 }
 
-/** Returns the caller that stands for a prepare. */
-export function prepareCaller(runId: string, repos: ReadonlyArray<{url: string}>): GitHubCaller {
-  return {
-    id: runId,
-    kind: 'prepare',
-    userId: null,
-    repos: repos.map(({url}) => ({url, access: 'read'})),
-  };
+/** A prepare, which only reads the files of its repos, as the app. */
+interface PrepareCaller {
+  kind: 'prepare';
+  /** The ID of its run. */
+  id: string;
+  /** The repos of its project. */
+  repos: ReadonlyArray<{url: string}>;
 }
 
 /** The parts of the app that `GitHubApp` needs. */
@@ -213,11 +207,10 @@ export class GitHubApp {
       throw new RepoForbiddenError('Sofa only has credentials for github.com');
     }
     const scope = this.resolveScope(caller, path);
-    const {userId} = caller;
     const userCredential =
-      userId === null
+      caller.kind === 'prepare' || caller.userId === null
         ? null
-        : await this.logins?.getCredential(userId, {
+        : await this.logins?.getCredential(caller.userId, {
             owner: this.config.owner,
             repos: scope.repos,
             permissions: GITHUB_PERMISSIONS[scope.permission],
@@ -232,7 +225,7 @@ export class GitHubApp {
   ): Promise<GitCredentialResponse> {
     // Repos in the key, so that an edited project does not get the tokens of its old repos
     const repoKey = scope.repos.map(name => name.toLowerCase()).sort();
-    const prefix = cachePrefix(caller.kind === 'prepare' ? 'prepare' : 'workspace', caller.id);
+    const prefix = cachePrefix(caller.kind, caller.id);
     const key = `${prefix}${scope.permission}:${repoKey.join(',')}`;
     const cached = this.cached.get(key);
     if (cached && isReusable(cached)) {
@@ -309,11 +302,10 @@ export class GitHubApp {
   }
 
   /** Returns the repos a caller can use, by lowercase name. */
-  private allowedRepos({kind, repos}: GitHubCaller): Map<string, AllowedRepo> {
-    const canWrite = kind !== 'triage' && kind !== 'prepare';
+  private allowedRepos({repos}: GitHubCaller): Map<string, AllowedRepo> {
     const allowed = new Map<string, AllowedRepo>();
-    for (const {url, access} of repos) {
-      const repo = parseRepoUrl(url);
+    for (const projectRepo of repos) {
+      const repo = parseRepoUrl(projectRepo.url);
       const key = repo?.name.toLowerCase();
       if (!repo || !key || !this.isOwner(repo.owner)) {
         continue;
@@ -322,7 +314,10 @@ export class GitHubApp {
       allowed.set(key, {
         name: previous?.name ?? repo.name,
         // A project can list a repo twice: the least access wins
-        isWritable: canWrite && access !== 'read' && (previous?.isWritable ?? true),
+        isWritable:
+          'access' in projectRepo &&
+          projectRepo.access === 'write' &&
+          (previous?.isWritable ?? true),
       });
     }
     return allowed;
@@ -410,8 +405,8 @@ export class GitHubApp {
 }
 
 /** Returns the start of the keys of a caller's credentials, which no other caller shares. */
-function cachePrefix(owner: 'workspace' | 'prepare', id: string): string {
-  return `${owner}:${id}:`;
+function cachePrefix(kind: GitHubCaller['kind'], id: string): string {
+  return `${kind}:${id}:`;
 }
 
 /**

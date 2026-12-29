@@ -9,7 +9,6 @@ import {parseSseStream, SSE_CONTENT_TYPE} from '@metorial-outpost/mcp';
 import {OutpostMcpAdapter} from '@metorial-outpost/mcp-adapter';
 import {createOutpostProxy} from '@metorial-outpost/proxy';
 import {OutpostTokens} from '@metorial-outpost/tokens';
-import type {WorkspaceKind} from '@sofa/contract';
 import {Agent, type Dispatcher} from 'undici';
 import {z} from 'zod';
 import {BoundedMap} from './bounded-map.ts';
@@ -76,31 +75,6 @@ export class ToolsRefusalError extends Error {
   constructor(code: ToolsRefusalCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.code = code;
-  }
-}
-
-/** The Metorial endpoints of a project. */
-export interface ProjectToolsUrls {
-  readToolsUrl: string | null;
-  writeToolsUrl: string | null;
-  /** The endpoint for desks only. */
-  deskToolsUrl: string | null;
-}
-
-/** Returns the URL of the endpoint for a kind of workspace, or null if it has no tools. */
-export function selectToolsUrl(
-  {readToolsUrl, writeToolsUrl, deskToolsUrl}: ProjectToolsUrls,
-  kind: WorkspaceKind,
-): string | null {
-  switch (kind) {
-    case 'triage':
-      // Never the tools that write, as it reads what strangers wrote
-      return readToolsUrl;
-    case 'desk':
-      return deskToolsUrl ?? writeToolsUrl ?? readToolsUrl;
-    case 'task':
-    case 'job':
-      return writeToolsUrl ?? readToolsUrl;
   }
 }
 
@@ -485,7 +459,7 @@ export class Outpost {
 
   /** Returns the endpoint of a workspace. Never the token of another endpoint. */
   private resolveEndpoint(workspace: AuthenticatedWorkspace): Endpoint {
-    const toolsUrl = selectToolsUrl(workspace, workspace.kind);
+    const toolsUrl = workspace.writeToolsUrl ?? workspace.readToolsUrl;
     if (toolsUrl === null) {
       throw new ToolsRefusalError('TOOLS_NOT_CONFIGURED', 'The project has no tools');
     }
@@ -565,11 +539,11 @@ export class Outpost {
       body: body?.text,
     });
 
-    const {id: workspaceId, workspaceName, userId, projectId, projectName, kind} = workspace;
+    const {id: workspaceId, workspaceName, userId, projectId, projectName} = workspace;
     const events = new EventRelay();
     const outcome: RequestContext['outcome'] = {isSessionGone: false, refusalStatus: null};
     const context: RequestContext = {
-      caller: {workspaceId, workspaceName, userId, projectId, projectName, kind, signal},
+      caller: {workspaceId, workspaceName, userId, projectId, projectName, signal},
       endpointUrl: url.href,
       sessionId: sentHeaders.get(SESSION_HEADER),
       message: body?.message ?? null,

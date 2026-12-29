@@ -326,7 +326,7 @@ function normalizeGitHub({name, payload}: ProviderEvent): EventContent {
       fallbackToBranch: links.length === 0,
       // A workspace that pushes starts the CI, also as Sofa, and must know how it ends
       allowSelfActor: true,
-      // Or each run that passes would start a triage
+      // Or each run that passes would start a workspace
       skipsRules: run.conclusion === 'success',
     };
   };
@@ -673,7 +673,7 @@ export function formatEventMessage(event: NormalizedEvent): string {
 }
 
 /** Returns the start of a text as one line, so that it cannot add another field to a message. */
-export function toFieldLine(text: string): string {
+function toFieldLine(text: string): string {
   return text
     .replaceAll(/[\s\p{Cc}]+/gu, ' ')
     .trim()

@@ -16,7 +16,6 @@ const BUG: EventRule = {
   label: 'Bug',
   prompt: 'Look at it',
   paused: false,
-  failuresInARow: 0,
   createdAt: '2026-12-24T10:00:00.000Z',
   updatedAt: '2026-12-25T08:00:01.000Z',
 };
@@ -28,7 +27,6 @@ const ALERT: EventRule = {
   eventType: 'event_alert.triggered',
   label: null,
   paused: true,
-  failuresInARow: 3,
 };
 const PATH = `/v1/event-rules/${BUG.id}`;
 const REF = `rule ${BUG.id} (linear/issue.created with label Bug in life)`;
@@ -76,9 +74,9 @@ async function useEditor(text: string): Promise<() => Promise<string>> {
 describe('sofa rules', () => {
   it.each([[], ['list']])('prints a table with the arguments %j', async (...args) => {
     expect(await run(...args)).toMatchInlineSnapshot(`
-      "ID                                    PROJECT  SOURCE  EVENT                  LABEL  FAILURES  PAUSED
-      0197f3a0-0000-7000-8000-000000000001  life     linear  issue.created          Bug    0         no
-      0197f3a0-0000-7000-8000-000000000002  media    sentry  event_alert.triggered  -      3         yes"
+      "ID                                    PROJECT  SOURCE  EVENT                  LABEL  PAUSED
+      0197f3a0-0000-7000-8000-000000000001  life     linear  issue.created          Bug    no
+      0197f3a0-0000-7000-8000-000000000002  media    sentry  event_alert.triggered  -      yes"
     `);
   });
 

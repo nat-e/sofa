@@ -1,16 +1,12 @@
 import {
   type BootConfig,
-  fitsResources,
-  isAutonomousKind,
   type PrepareConfig,
   type Project,
   type Resources,
   type UserSettings,
   WORKSPACE_SSH_PORT,
   type Workspace,
-  type WorkspaceKind,
 } from '@sofa/contract';
-import {selectToolsUrl} from './outpost.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 
 /** The most bytes of each config of a pod: half of what Linux allows a variable, for the escaping. */
@@ -18,13 +14,6 @@ const MAX_CONFIG_BYTES = 64 * 1024;
 
 /** The time a prepare can take, from the start of its pod. */
 const PREPARE_DEADLINE_SECONDS = 1_800;
-
-/** The resources of every desk, whatever its project's resources, as it only runs Pi. */
-const DESK_RESOURCES: Resources = {
-  requests: {cpu: '100m', memory: '128Mi'},
-  limits: {cpu: null, memory: '1Gi'},
-  storage: '5Gi',
-};
 
 /** The folder where a pod sees the prepared copy to clone. */
 const PREPARED_PATH = '/prepared';
@@ -64,11 +53,6 @@ export class BootConfigTooLargeError extends Error {
   override readonly name = 'BootConfigTooLargeError';
 }
 
-/** An error thrown for a triage that could not propose anything, as it would have no tools. */
-export class TriageToolsNotConfiguredError extends Error {
-  override readonly name = 'TriageToolsNotConfiguredError';
-}
-
 /** The settings that the pods and volumes of all workspaces share. */
 export interface WorkspaceRuntime {
   /** The image of the workspace's own container. */
@@ -81,8 +65,6 @@ export interface WorkspaceRuntime {
   gatewaySshPublicKey?: string;
   /** The domain that previews are under. Without it, pods do not know their previews' URLs. */
   previewDomain?: string;
-  /** The time after which Kubernetes stops the pod of a scheduled job or a triage. */
-  jobTimeoutMs: number;
   /** Whether the internal listener gives workspaces the tools of Metorial. */
   outpostEnabled: boolean;
 }
@@ -170,49 +152,13 @@ export function prepareResourceName(runId: string): string {
   return `prep-${runId}`;
 }
 
-/**
- * Returns the parts of a project that a kind of workspace gets. A desk is small and starts fast, so it
- * has no services, dev command or previews, and only the setup command of a project that fits in it. A
- * triage reads what strangers wrote, so it gets nothing that it could leak or change: no secret, service,
- * command or preview, and only repos to read.
- */
-function projectOfKind(project: Project, kind: WorkspaceKind): Project {
-  switch (kind) {
-    case 'task':
-    case 'job':
-      return project;
-    case 'desk':
-      return {
-        ...project,
-        resources: DESK_RESOURCES,
-        setupCommand: fitsResources(project.resources, DESK_RESOURCES)
-          ? project.setupCommand
-          : null,
-        devCommand: null,
-        services: [],
-        previews: [],
-      };
-    case 'triage':
-      return {
-        ...project,
-        repos: project.repos.map(repo => ({...repo, access: 'read'})),
-        secretName: null,
-        setupCommand: null,
-        devCommand: null,
-        services: [],
-        previews: [],
-      };
-  }
-}
-
 /** Returns the volume claim of a workspace, which holds its repos, home and services' data. */
 export function buildPvc(
   workspace: Workspace,
   project: Project,
   runtime: WorkspaceRuntime,
 ): PvcManifest {
-  const {resources} = projectOfKind(project, workspace.kind);
-  return buildVolumeClaim(buildMetadata(workspace), resources, runtime);
+  return buildVolumeClaim(buildMetadata(workspace), project.resources, runtime);
 }
 
 /** Returns the volume claim that a prepare fills, and that new workspaces then clone. */
@@ -239,31 +185,16 @@ function buildVolumeClaim(metadata: Metadata, {storage}: Resources, runtime: Wor
 
 /**
  * Returns the pod of a workspace: its own container, and one for each of the project's services. Its
- * volume starts as a clone of the prepared copy, if there is one. The pod of a scheduled job or a triage
- * runs only once, for a limited time, and nobody can connect to it. Those of a desk and a triage only run
- * Pi.
+ * volume starts as a clone of the prepared copy, if there is one.
  *
  * @throws {BootConfigTooLargeError}
- * @throws {TriageToolsNotConfiguredError}
  */
 export function buildPod(
   workspace: Workspace,
-  fullProject: Project,
-  {version, token, previewToken, preparedRunId: givenRunId, settings}: WorkspaceStart,
+  project: Project,
+  {version, token, previewToken, preparedRunId, settings}: WorkspaceStart,
   runtime: WorkspaceRuntime,
 ): PodManifest {
-  const project = projectOfKind(fullProject, workspace.kind);
-  // A copy can be larger than the disk of a desk, and could tell a triage what the project's secret does
-  const preparedRunId =
-    workspace.kind === 'desk' || workspace.kind === 'triage' ? null : givenRunId;
-  const isAutonomous = isAutonomousKind(workspace.kind);
-  const hasTools = runtime.outpostEnabled && selectToolsUrl(project, workspace.kind) !== null;
-  // It would otherwise end without a proposal, as if it had decided to ignore the event
-  if (workspace.kind === 'triage' && !hasTools) {
-    throw new TriageToolsNotConfiguredError(
-      'Triage requires an active Metorial Outpost and a project readToolsUrl',
-    );
-  }
   const workspaceContainer: Container = {
     name: WORKSPACE_CONTAINER_NAME,
     image: runtime.image,
@@ -276,21 +207,22 @@ export function buildPod(
       SOFA_WORKSPACE: '1',
       SOFA_WORKSPACE_ID: workspace.id,
       SOFA_WORKSPACE_NAME: workspace.name,
-      SOFA_WORKSPACE_KIND: workspace.kind,
       SOFA_PROJECT_NAME: project.name,
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_WORKSPACE_TOKEN: token,
       SOFA_BOOT_CONFIG: buildBootConfig(workspace, project),
       ...(settings ? {SOFA_USER_SETTINGS: toConfigJson(settings, "The user's settings")} : {}),
-      ...(runtime.gatewaySshPublicKey && !isAutonomous
+      ...(runtime.gatewaySshPublicKey
         ? {SOFA_GATEWAY_SSH_PUBLIC_KEY: runtime.gatewaySshPublicKey}
         : {}),
       ...(runtime.previewDomain
         ? buildPreviewVariables(project, previewToken, runtime.previewDomain)
         : {}),
-      ...(hasTools ? {SOFA_MCP_ENABLED: '1'} : {}),
+      ...(runtime.outpostEnabled && (project.writeToolsUrl ?? project.readToolsUrl) !== null
+        ? {SOFA_MCP_ENABLED: '1'}
+        : {}),
     }),
-    ...(isAutonomous ? {} : {ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}]}),
+    ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
     ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
@@ -301,20 +233,14 @@ export function buildPod(
     resources: project.resources,
     preparedRunId,
     lifecycle: {
-      ...(isAutonomous
-        ? {
-            restartPolicy: 'Never',
-            activeDeadlineSeconds: Math.ceil(runtime.jobTimeoutMs / 1_000),
-          }
-        : {restartPolicy: 'Always'}),
+      restartPolicy: 'Always',
       // For Pi to store its session, and for databases to shut down
       terminationGracePeriodSeconds: 30,
     },
     initContainers: [
       buildInitContainer(INIT_CONTAINER_NAME, 'workspace', project, preparedRunId, runtime),
-      ...(isAutonomous ? buildServiceSidecars(project) : []),
     ],
-    containers: [workspaceContainer, ...(isAutonomous ? [] : buildServiceContainers(project))],
+    containers: [workspaceContainer, ...buildServiceContainers(project)],
     runtime,
   });
 }
@@ -516,7 +442,7 @@ function buildServiceSidecars(project: Project): Container[] {
 }
 
 function buildMetadata(
-  {id, name, kind, project}: Workspace,
+  {id, name, project}: Workspace,
   labels: Record<string, string> = {},
 ): Metadata {
   return {
@@ -525,7 +451,6 @@ function buildMetadata(
       [MANAGED_BY_LABEL]: 'sofa',
       [WORKSPACE_ID_LABEL]: id,
       'sofa.k-labs.io/workspace-name': name,
-      'sofa.k-labs.io/kind': kind,
       'sofa.k-labs.io/project': project,
       ...labels,
     },
@@ -547,7 +472,6 @@ function buildPrepareMetadata({name}: Project, runId: string): Metadata {
 function buildBootConfig(workspace: Workspace, project: Project): string {
   const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
   const config: BootConfig = {
-    kind: workspace.kind,
     // A repo added to the project since then has no branch in this workspace
     repos: project.repos.flatMap(({name, url, defaultBranch}) => {
       const branch = branches.get(name);
@@ -556,10 +480,9 @@ function buildBootConfig(workspace: Workspace, project: Project): string {
     setupCommand: project.setupCommand,
     devCommand: project.devCommand,
     instructions: project.instructions,
-    prompt: workspace.prompt,
   };
 
-  return toConfigJson(config, "The prompt and the project's instructions, commands and repos");
+  return toConfigJson(config, "The project's instructions, commands and repos");
 }
 
 /** Returns what the pod of a prepare works from, as JSON. */
@@ -613,7 +536,7 @@ function buildEnv(variables: Record<string, string>): EnvironmentVariable[] {
 }
 
 /**
- * Escapes text for Kubernetes, which replaces `$(NAME)` in variables and commands: a prompt could
+ * Escapes text for Kubernetes, which replaces `$(NAME)` in variables and commands: a text could
  * otherwise contain the workspace's token.
  */
 function escapeExpansions(text: string): string {

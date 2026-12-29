@@ -5,9 +5,10 @@ import {
   type Resources,
   type Workspace,
 } from '@sofa/contract';
+import type {Database} from '../src/database.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
+import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
-import type {FailureListeners} from '../src/workspace-store.ts';
 
 const DATES = {createdAt: '2026-12-25T10:00:00.000Z', updatedAt: '2026-12-25T10:00:00.000Z'};
 
@@ -65,23 +66,15 @@ export const WORKSPACE: Workspace = {
   name: 'fix-login',
   project: 'watch_club',
   user: null,
-  kind: 'task',
   state: 'starting',
   agentState: 'idle',
   waitingFor: null,
-  prompt: 'Fix the login',
-  proposalSummary: null,
   failureReason: null,
   branches: [
     {repo: 'watch_club', branch: 'sofa/fix-login'},
     {repo: 'docs', branch: 'main'},
   ],
-  scheduleId: null,
-  eventRuleId: null,
   links: [],
-  endedAt: null,
-  autoWakesInARow: 0,
-  autoWakeLimitedAt: null,
   lastActiveAt: DATES.createdAt,
   ...DATES,
 };
@@ -99,7 +92,6 @@ export const RUNTIME: WorkspaceRuntime = {
   storageClass: 'sofa-workspace',
   priorityClass: 'sofa-workspace',
   internalApiUrl: 'http://sofa-api-internal.sofa.svc.cluster.local:8082',
-  jobTimeoutMs: 7_200_000,
   outpostEnabled: false,
 };
 
@@ -110,8 +102,13 @@ export const SELF: SelfIdentity = {
   actors: new Set(['sofa@example.com']),
 };
 
-/** Listeners that ignore the failure of a workspace. */
-export const NO_LISTENERS: FailureListeners = {
-  onWorkspaceFailed: () => undefined,
-  onTriggerPaused: () => undefined,
+/** The headers with which Tailscale Serve says that Ada sends a request. */
+export const USER_HEADERS = {
+  'Tailscale-User-Login': 'ada@example.com',
+  'Tailscale-User-Name': 'Ada',
 };
+
+/** Returns the ID of Ada, who is stored if she is not yet. */
+export async function adaId(database: Database): Promise<string> {
+  return (await identifyUser(database, {login: 'ada@example.com', name: 'Ada'})).id;
+}

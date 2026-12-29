@@ -1,9 +1,8 @@
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {projectConfig} from '../test/fixtures.ts';
-import {Database, DatabaseUnavailableError, type Transaction, withSavepoint} from './database.ts';
+import {Database, DatabaseUnavailableError} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {createProject, listProjects} from './project-store.ts';
+import {listProjects} from './project-store.ts';
 
 const LOCK_KEY = 1234;
 
@@ -146,56 +145,6 @@ describe('tryWithAdvisoryLock', () => {
       DatabaseUnavailableError,
     );
     expect(task).not.toHaveBeenCalled();
-  });
-});
-
-describe('withSavepoint', () => {
-  beforeEach(async () => {
-    await createProject(database, projectConfig({name: 'life'}));
-  });
-
-  /** Changes the instructions of the project, then fails if asked to. */
-  async function write(tx: Transaction, instructions: string, fails = false): Promise<void> {
-    await tx.orm.public.Project.where({name: 'life'}).updateAndCount({instructions});
-    if (fails) {
-      throw new Error('Task failed');
-    }
-  }
-
-  async function readInstructions(): Promise<string | null> {
-    const {rows} = await sql.query(`SELECT instructions FROM "Project" WHERE name = 'life'`);
-    return rows[0]?.instructions;
-  }
-
-  it('returns the result, and undoes only a task that fails', async () => {
-    const result = await database.run(client =>
-      client.transaction(async tx => {
-        await write(tx, 'before');
-        await expect(
-          withSavepoint(tx, () => write(tx, 'failed', /* fails= */ true)),
-        ).rejects.toThrow('Task failed');
-        return withSavepoint(tx, async () => 'result');
-      }),
-    );
-
-    expect(result).toBe('result');
-    expect(await readInstructions()).toBe('before');
-  });
-
-  it.each([false, true])('undoes all of a task around another, which fails: %j', async fails => {
-    await database.run(client =>
-      client.transaction(async tx => {
-        await write(tx, 'before');
-        const outer = withSavepoint(tx, async () => {
-          await write(tx, 'outer');
-          await withSavepoint(tx, () => write(tx, 'inner', fails)).catch(() => undefined);
-          throw new Error('Outer task failed');
-        });
-        await expect(outer).rejects.toThrow('Outer task failed');
-      }),
-    );
-
-    expect(await readInstructions()).toBe('before');
   });
 });
 

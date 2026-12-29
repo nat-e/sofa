@@ -187,7 +187,7 @@ export class BuildManager {
 
   /**
    * Returns the build of a project with the label of a wish, or starts a new one. The workspace gets a
-   * message once it ends, except for a job, which cannot get any.
+   * message once it ends.
    *
    * @throws {WorkspaceRefusalError} If the workspace cannot build this.
    * @throws {DatabaseUnavailableError}
@@ -571,10 +571,8 @@ export class BuildManager {
       if (this.activeCalls.has(callKey(build.id, workspaceId))) {
         continue;
       }
-      const delivery = await tellBuildWaiter(database, waiter, formatEndMessage(build));
-      if (delivery) {
-        await workspaces.finishDelivery(delivery);
-      }
+      await tellBuildWaiter(database, waiter, formatEndMessage(build));
+      await workspaces.requestSchedule();
     }
   }
 }

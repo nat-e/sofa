@@ -10,14 +10,14 @@ import {
   type RpcMessage,
   sendJson,
 } from '../test/fake-metorial.ts';
-import {createOutpost, type Outpost, selectToolsUrl, ToolsRefusalError} from './outpost.ts';
+import {createOutpost, type Outpost, ToolsRefusalError} from './outpost.ts';
 import {type PrivateToolDefinition, PrivateToolRegistry} from './private-tools.ts';
 import {hashToken} from './token.ts';
 import type {AuthenticatedWorkspace} from './workspace-store.ts';
 
-const READ = 'https://api.metorial.com/connect/magic/read';
-const WRITE = 'https://api.metorial.com/connect/magic/write';
-const DESK = 'https://api.metorial.com/connect/magic/desk';
+const _READ = 'https://api.metorial.com/connect/magic/read';
+const _WRITE = 'https://api.metorial.com/connect/magic/write';
+const _DESK = 'https://api.metorial.com/connect/magic/desk';
 const LIST: RpcMessage = {jsonrpc: '2.0', id: 1, method: 'tools/list'};
 const CALL: RpcMessage = {
   jsonrpc: '2.0',
@@ -63,7 +63,6 @@ function createWorkspace(id: string, path = '/connect/magic/life'): Authenticate
   return {
     id,
     version: 1,
-    kind: 'task',
     state: 'running',
     tokenHash: hashToken(`workspace-token-${id}`),
     workspaceName: 'fix',
@@ -218,21 +217,6 @@ describe('the settings', () => {
   });
 });
 
-it.each([
-  [null, null, null, [null, null, null, null]],
-  [READ, null, null, [READ, READ, READ, READ]],
-  [null, WRITE, null, [null, WRITE, WRITE, WRITE]],
-  [READ, WRITE, null, [READ, WRITE, WRITE, WRITE]],
-  [null, null, DESK, [null, null, null, DESK]],
-  [READ, null, DESK, [READ, READ, READ, DESK]],
-  [null, WRITE, DESK, [null, WRITE, WRITE, DESK]],
-  [READ, WRITE, DESK, [READ, WRITE, WRITE, DESK]],
-])('selects the endpoint of each kind from %s, %s and %s', (read, write, desk, expected) => {
-  const urls = {readToolsUrl: read, writeToolsUrl: write, deskToolsUrl: desk};
-  const kinds = ['triage', 'task', 'job', 'desk'] as const;
-  expect(kinds.map(kind => selectToolsUrl(urls, kind))).toEqual(expected);
-});
-
 describe('the registration', () => {
   it('goes on until Metorial answers, and logs no secret', async () => {
     metorial.isDown = true;
@@ -331,12 +315,6 @@ describe('the endpoint', () => {
   it('is missing without a URL', async () => {
     const from = {...workspace, writeToolsUrl: null};
     expect(await refusalOf(send(LIST, {from}))).toBe('TOOLS_NOT_CONFIGURED');
-  });
-
-  it('never gives a triage the tools that write', async () => {
-    expect(await refusalOf(send(LIST, {from: {...workspace, kind: 'triage'}}))).toBe(
-      'TOOLS_NOT_CONFIGURED',
-    );
   });
 });
 
@@ -770,7 +748,6 @@ it('lets a private tool answer its call, and knows who called', async () => {
       userId: null,
       projectId: 'p',
       projectName: 'life',
-      kind: 'task',
     }),
   );
   expect(metorial.requestsOf('tools/list')).toHaveLength(1);

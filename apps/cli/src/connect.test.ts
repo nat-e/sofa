@@ -281,7 +281,6 @@ describe('before it connects', () => {
       'Workspace taxes failed: No such image\nStart it again with "sofa retry taxes", or remove it with "sofa rm taxes"',
     ],
     [inState('archived'), 'Workspace taxes was removed'],
-    [inState('proposed'), 'Workspace taxes has not been approved yet'],
     [refusal(404, 'Not found'), 'Workspace taxes was removed'],
   ])('shows why it cannot run before it closes: %j', async (answer, problem) => {
     workspaces = [inState('starting'), answer];

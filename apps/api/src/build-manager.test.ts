@@ -3,12 +3,12 @@ import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {serve} from '@hono/node-server';
-import type {PodCommand, WorkspaceKind, WorkspaceState} from '@sofa/contract';
+import type {PodCommand, WorkspaceState} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {BuildManager, type BuildStatus, type BuildTimings} from './build-manager.ts';
 import type {BuildWish} from './build-store.ts';
 import {Database} from './database.ts';
@@ -99,7 +99,6 @@ async function startBuilds(timings: Partial<BuildTimings> = {}): Promise<void> {
   });
   internalApp = createInternalApp({
     database,
-    workspaces,
     podCommands: commands,
     github: null,
     builds,
@@ -123,23 +122,22 @@ async function addProject(name: string): Promise<string> {
 /** Creates a workspace that runs. */
 async function add(
   name: string,
-  {project = 'life', kind = 'task'}: {project?: string; kind?: WorkspaceKind} = {},
+  {project = 'life'}: {project?: string} = {},
 ): Promise<TestWorkspace> {
-  const workspace = await createWorkspace(database, {project, name, prompt: 'Test'});
+  const workspace = await createWorkspace(database, {project, name}, await adaId(database));
   const workspaceId = workspace?.id ?? '';
   const token = `token-${name}`;
   const {rows} = await sql.query(
-    `UPDATE "Workspace" SET kind = $2, state = 'running', "tokenHash" = $3 WHERE id = $1
+    `UPDATE "Workspace" SET state = 'running', "tokenHash" = $2 WHERE id = $1
      RETURNING "projectId"`,
-    [workspaceId, kind, hashToken(token)],
+    [workspaceId, hashToken(token)],
   );
   return {workspaceId, workspaceName: name, projectId: rows[0].projectId, token};
 }
 
 async function setState({workspaceId}: TestWorkspace, state: WorkspaceState): Promise<void> {
-  const endedAt = state === 'failed' || state === 'archived' ? new Date() : null;
-  await sql.query('UPDATE "Workspace" SET state = $2, "endedAt" = $3 WHERE id = $1', [
-    ...[workspaceId, state, endedAt],
+  await sql.query('UPDATE "Workspace" SET state = $2, "updatedAt" = now() WHERE id = $1', [
+    ...[workspaceId, state],
   ]);
 }
 
@@ -568,7 +566,7 @@ describe('without a label', () => {
     await expect.poll(() => stateOf(id)).toMatchObject({state: 'expired'});
     // A phone may still install it
     expect(await (await mac('keep')).json()).toEqual({workspaces: [a.workspaceId], builds: [id]});
-    await sql.query(`UPDATE "Workspace" SET "endedAt" = now() - interval '2 hours'`);
+    await sql.query(`UPDATE "Workspace" SET "updatedAt" = now() - interval '2 hours'`);
     await sql.query(`UPDATE "Build" SET "updatedAt" = now() - interval '2 hours'`);
     expect(await (await mac('keep')).json()).toEqual({workspaces: [], builds: []});
   });
@@ -625,16 +623,6 @@ describe('waiting for a build', () => {
     await succeed(await run());
 
     expect(await messageOf(b)).toContain('has succeeded');
-  });
-
-  it('sends none to a job', async () => {
-    const a = await add('a', {kind: 'job'});
-    await queue(a);
-    await succeed(await run());
-    await pass();
-
-    expect(await messagesOf(a)).toEqual([]);
-    expect((await sql.query('SELECT 1 FROM "BuildWaiter"')).rows).toEqual([]);
   });
 });
 

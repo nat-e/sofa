@@ -11,12 +11,11 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {archiveFailedJob, completeAutonomousWorkspace} from './workspace-store.ts';
 
 const PULL_REQUEST: WorkspaceLinkInput = {source: 'github', externalId: 'nat-e/app#1'};
 const ISSUE: WorkspaceLinkInput = {source: 'linear', externalId: 'INF-75'};
@@ -55,7 +54,7 @@ async function request(
 ): Promise<unknown> {
   const response = await app.request(`/v1/workspaces${path}`, {
     method,
-    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+    headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     body: JSON.stringify(body),
   });
   expect(response.status).toBe(status);
@@ -73,10 +72,6 @@ async function link(name: string, input: WorkspaceLinkInput): Promise<WorkspaceL
 /** Returns the open links that the API shows for a workspace. */
 async function openLinks(name: string): Promise<WorkspaceLink[]> {
   return WorkspaceSchema.parse(await request('GET', `/${name}`, 200)).links;
-}
-
-async function setWorkspace(name: string, columns: string): Promise<void> {
-  await sql.query(`UPDATE "Workspace" SET ${columns} WHERE name = $1`, [name]);
 }
 
 describe('a new workspace', () => {
@@ -125,7 +120,7 @@ describe('a new workspace', () => {
         const links = index % 2 === 0 ? [ISSUE, PULL_REQUEST] : [PULL_REQUEST, ISSUE];
         const response = await app.request('/v1/workspaces', {
           method: 'POST',
-          headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+          headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
           body: JSON.stringify({project: 'life', name: `taxes-${index}`, links}),
         });
         return response.status;
@@ -166,17 +161,13 @@ describe('POST /v1/workspaces/:idOrName/links', () => {
     }
   });
 
-  it('refuses a workspace that was removed, a job and a triage', async () => {
+  it('refuses a workspace that was removed', async () => {
     await create('taxes');
+    await request('DELETE', '/taxes', 200);
 
-    for (const [columns, code] of [
-      [`kind = 'job'`, 'WORKSPACE_NOT_MESSAGEABLE'],
-      [`kind = 'triage'`, 'WORKSPACE_NOT_MESSAGEABLE'],
-      [`state = 'archived'`, 'WORKSPACE_ARCHIVED'],
-    ] as const) {
-      await setWorkspace('taxes', columns);
-      expect(await request('POST', '/taxes/links', 409, ISSUE)).toMatchObject({error: {code}});
-    }
+    expect(await request('POST', '/taxes/links', 409, ISSUE)).toMatchObject({
+      error: {code: 'WORKSPACE_ARCHIVED'},
+    });
   });
 
   it('refuses an ID that the source cannot have, and a missing workspace', async () => {
@@ -214,34 +205,10 @@ describe('DELETE /v1/workspaces/:idOrName/links/:linkId', () => {
   });
 });
 
-describe('the links of a workspace are closed', () => {
-  it('when it is removed', async () => {
-    await create('taxes', [ISSUE, PULL_REQUEST]);
+it('closes the links of a workspace when it is removed', async () => {
+  await create('taxes', [ISSUE, PULL_REQUEST]);
 
-    expect(await request('DELETE', '/taxes', 200)).toMatchObject({state: 'archived', links: []});
+  expect(await request('DELETE', '/taxes', 200)).toMatchObject({state: 'archived', links: []});
 
-    await create('other', [ISSUE, PULL_REQUEST]);
-  });
-
-  it('when it is a job that succeeds', async () => {
-    const {id} = await create('taxes', [ISSUE]);
-    await setWorkspace('taxes', `kind = 'job', state = 'running', "tokenHash" = 'hash'`);
-
-    expect(await completeAutonomousWorkspace(database, {id, tokenHash: 'other'})).toBe(false);
-    expect(await openLinks('taxes')).toHaveLength(1);
-    expect(await completeAutonomousWorkspace(database, {id, tokenHash: 'hash'})).toBe(true);
-
-    expect(await openLinks('taxes')).toEqual([]);
-  });
-
-  it('when it is a job that failed long ago', async () => {
-    const {id} = await create('taxes', [ISSUE]);
-    await setWorkspace('taxes', `kind = 'job', state = 'failed'`);
-
-    expect(await archiveFailedJob(database, {id, version: 2})).toBe(false);
-    expect(await openLinks('taxes')).toHaveLength(1);
-    expect(await archiveFailedJob(database, {id, version: 1})).toBe(true);
-
-    expect(await openLinks('taxes')).toEqual([]);
-  });
+  await create('other', [ISSUE, PULL_REQUEST]);
 });

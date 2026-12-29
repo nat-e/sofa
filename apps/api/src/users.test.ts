@@ -18,7 +18,6 @@ import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
 import {createProject} from './project-store.ts';
-import {TriageManager} from './triage-manager.ts';
 import {findWorkspaceSettings, identifyUser} from './user-store.ts';
 import {findWorkspace} from './workspace-store.ts';
 import {registerWorkspaceTools} from './workspace-tools.ts';
@@ -224,28 +223,15 @@ describe('the user of a workspace', () => {
     expect(await userAfter(null, 'GET', 'workspaces/taxes')).toEqual(ADA);
   });
 
-  it('is the one who first opens a desk', async () => {
-    expect(await userAfter(ADA, 'POST', 'projects/life/desk')).toEqual(ADA);
-    expect(await userAfter(GRACE, 'POST', 'projects/life/desk')).toEqual(ADA);
-    await setState('life-desk', 'asleep');
-    expect(await userAfter(GRACE, 'POST', 'projects/life/desk')).toEqual(ADA);
-  });
-
   it('is that of the workspace whose agent starts it', async () => {
     const {id: projectId} = (await sql.query('SELECT id FROM "Project"')).rows[0];
     const registry = new PrivateToolRegistry();
     const register = vi.spyOn(registry, 'register');
-    const triages = new TriageManager({
-      database,
-      onWorkspaceQueued: () => Promise.resolve(),
-      onWorkspaceProposed: () => undefined,
-    });
     const {schedules} = manager;
-    registerWorkspaceTools(registry, {database, workspaces: manager, schedules, triages});
+    registerWorkspaceTools(registry, {database, workspaces: manager, schedules});
     const tool = register.mock.calls.find(([{name}]) => name === 'workspace_start')?.[0];
     const caller = {
-      ...{workspaceId: projectId, workspaceName: 'life-desk', projectId, projectName: 'life'},
-      kind: 'desk',
+      ...{workspaceId: projectId, workspaceName: 'taxes', projectId, projectName: 'life'},
       signal: new AbortController().signal,
     } as const;
     const {id: userId} = await identifyUser(database, ADA);
@@ -257,15 +243,11 @@ describe('the user of a workspace', () => {
     expect((await findWorkspace(database, 'nobodys'))?.user).toBeNull();
   });
 
-  it('is nobody for a schedule, and the one who approves a proposal', async () => {
+  it('is nobody for a schedule', async () => {
     const schedule = {project: 'life', name: 'daily', cron: '0 9 * * *', prompt: 'Look'};
     const created = await request(ADA, 'POST', 'schedules', schedule);
     const {id} = await created.json();
     expect(await userAfter(ADA, 'POST', `schedules/${id}/run`)).toBeNull();
-
-    await userAfter(null, 'POST', 'workspaces', {project: 'life', name: 'proposal'});
-    await setState('proposal', 'proposed');
-    expect(await userAfter(GRACE, 'POST', 'workspaces/proposal/approve')).toEqual(GRACE);
   });
 
   it('is nobody once the user is deleted', async () => {

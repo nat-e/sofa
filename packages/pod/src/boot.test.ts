@@ -80,12 +80,11 @@ function tmuxArguments(): string[] {
 
 async function setUp(fields: Partial<BootConfig> = {}, settings?: UserSettings): Promise<void> {
   const config: BootConfig = {
-    kind: 'task',
     repos: [],
     setupCommand: null,
     devCommand: null,
     instructions: null,
-    prompt: null,
+
     ...fields,
   };
   await setUpWorkspace(config, {paths, settings});
@@ -100,12 +99,10 @@ it("gives Pi the project's tools before it starts", async () => {
   const mcpUrl = 'http://127.0.0.1:4000/mcp';
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${paths.home}/.pi/agent/mcp.json' '${directory}/seen'`);
   const config: BootConfig = {
-    kind: 'task',
     repos: [],
     setupCommand: null,
     devCommand: null,
     instructions: null,
-    prompt: null,
   };
 
   await setUpWorkspace(config, {paths, mcpUrl});
@@ -132,12 +129,10 @@ it('gives Pi the provider tokens before it starts', async () => {
   });
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${auth}' '${directory}/seen'`);
   const config: BootConfig = {
-    kind: 'task',
     repos: [],
     setupCommand: null,
     devCommand: null,
     instructions: null,
-    prompt: null,
   };
 
   await setUpWorkspace(config, {paths, socketPath});

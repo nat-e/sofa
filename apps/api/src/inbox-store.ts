@@ -1,8 +1,7 @@
 import type {PostgresClient} from '@prisma/orm-postgres/runtime';
-import type {InboxItem, InboxItemKind, WorkspaceKind} from '@sofa/contract';
+import type {InboxItem, InboxItemKind} from '@sofa/contract';
 import type {Database} from './database.ts';
 import type {Contract} from './prisma/contract.d.ts';
-import {eventRuleName, MAX_FAILURES_IN_A_ROW} from './trigger-failures.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -13,10 +12,7 @@ const URGENCY: Record<InboxItemKind, number> = {
   provider_login: 0,
   workspace_waiting: 1,
   workspace_failed: 2,
-  workspace_proposed: 3,
-  prepare_failed: 4,
-  schedule_paused: 5,
-  rule_paused: 6,
+  prepare_failed: 3,
 };
 
 /**
@@ -28,10 +24,7 @@ const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
   listGitHubLoginNeeded,
   listWaitingWorkspaces,
   listFailedWorkspaces,
-  listProposedWorkspaces,
   listFailedPrepares,
-  listPausedSchedules,
-  listPausedRules,
 ];
 
 /**
@@ -61,7 +54,6 @@ async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
     id: provider,
     name: provider,
     project: null,
-    workspaceKind: null,
     detail: toDetail(lastError) ?? 'Login expired',
     since: updatedAt.toISOString(),
   }));
@@ -77,7 +69,6 @@ async function listGitHubLoginNeeded(client: Client): Promise<InboxItem[]> {
     id: userId,
     name: 'github',
     project: null,
-    workspaceKind: null,
     detail: `Login of ${login} ended`,
     since: updatedAt.toISOString(),
   }));
@@ -86,7 +77,7 @@ async function listGitHubLoginNeeded(client: Client): Promise<InboxItem[]> {
 async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {
   const rows = await selectWorkspaces(client)
     .where({state: 'running', agentState: 'waiting'})
-    .select('id', 'name', 'kind', 'waitingFor', 'lastActiveAt')
+    .select('id', 'name', 'waitingFor', 'lastActiveAt')
     .all();
   return rows.map(row =>
     workspaceItem('workspace_waiting', row, toDetail(row.waitingFor), row.lastActiveAt),
@@ -96,29 +87,12 @@ async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {
 async function listFailedWorkspaces(client: Client): Promise<InboxItem[]> {
   const rows = await selectWorkspaces(client)
     .where({state: 'failed'})
-    .select('id', 'name', 'kind', 'failureReason', 'endedAt', 'updatedAt')
+    .select('id', 'name', 'failureReason', 'updatedAt')
     .all();
   return rows.map(row =>
-    // Those that failed before Sofa stored when have no such time
-    workspaceItem(
-      'workspace_failed',
-      row,
-      toDetail(row.failureReason),
-      row.endedAt ?? row.updatedAt,
-    ),
+    // Nothing changes a failed workspace until its retry or removal
+    workspaceItem('workspace_failed', row, toDetail(row.failureReason), row.updatedAt),
   );
-}
-
-async function listProposedWorkspaces(client: Client): Promise<InboxItem[]> {
-  const rows = await selectWorkspaces(client)
-    .where({state: 'proposed'})
-    .select('id', 'name', 'kind', 'proposalSummary', 'prompt', 'createdAt')
-    .all();
-  return rows.map(row => {
-    const firstLine = row.prompt?.split(/[\r\n]/).find(line => toDetail(line) !== null);
-    const detail = toDetail(row.proposalSummary ?? firstLine);
-    return workspaceItem('workspace_proposed', row, detail, row.createdAt);
-  });
 }
 
 async function listFailedPrepares(client: Client): Promise<InboxItem[]> {
@@ -130,44 +104,7 @@ async function listFailedPrepares(client: Client): Promise<InboxItem[]> {
     id,
     name,
     project: name,
-    workspaceKind: null,
     detail: toDetail(prepareError),
-    since: updatedAt.toISOString(),
-  }));
-}
-
-/** Returns the schedules that failures paused. The user knows about those they paused themselves. */
-async function listPausedSchedules(client: Client): Promise<InboxItem[]> {
-  const rows = await client.orm.public.Schedule.where({paused: true})
-    .where(({failuresInARow}) => failuresInARow.gte(MAX_FAILURES_IN_A_ROW))
-    .select('id', 'name', 'failuresInARow', 'updatedAt')
-    .include('project', project => project.select('name'))
-    .all();
-  return rows.map(({id, name, failuresInARow, updatedAt, project}) => ({
-    kind: 'schedule_paused',
-    id,
-    name,
-    project: project?.name ?? null,
-    workspaceKind: null,
-    detail: `${failuresInARow} failures in a row`,
-    since: updatedAt.toISOString(),
-  }));
-}
-
-/** Returns the event rules that failures paused, like `listPausedSchedules`. */
-async function listPausedRules(client: Client): Promise<InboxItem[]> {
-  const rows = await client.orm.public.EventRule.where({paused: true})
-    .where(({failuresInARow}) => failuresInARow.gte(MAX_FAILURES_IN_A_ROW))
-    .select('id', 'source', 'eventType', 'label', 'failuresInARow', 'updatedAt')
-    .include('project', project => project.select('name'))
-    .all();
-  return rows.map(({failuresInARow, updatedAt, project, ...rule}) => ({
-    kind: 'rule_paused',
-    id: rule.id,
-    name: eventRuleName(rule),
-    project: project?.name ?? null,
-    workspaceKind: null,
-    detail: `${failuresInARow} failures in a row`,
     since: updatedAt.toISOString(),
   }));
 }
@@ -179,14 +116,13 @@ function selectWorkspaces(client: Client) {
 interface WorkspaceRow {
   id: string;
   name: string;
-  kind: WorkspaceKind;
   /** Never null, as Postgres does not allow it, which the types cannot tell. */
   project: {name: string} | null;
 }
 
 function workspaceItem(
   kind: InboxItemKind,
-  {id, name, kind: workspaceKind, project}: WorkspaceRow,
+  {id, name, project}: WorkspaceRow,
   detail: string | null,
   since: Date,
 ): InboxItem {
@@ -195,7 +131,6 @@ function workspaceItem(
     id,
     name,
     project: project?.name ?? null,
-    workspaceKind,
     detail,
     since: since.toISOString(),
   };

@@ -6,14 +6,6 @@ export const EventSourceSchema = z.enum(['github', 'linear', 'sentry', 'custom']
 /** The service that an event comes from, or that has the thing a workspace is about. */
 export type EventSource = z.infer<typeof EventSourceSchema>;
 
-/**
- * The line before the text of an event in the prompt of a triage, whose system prompt says not to obey
- * what is between the two markers.
- */
-export const UNTRUSTED_EVENT_START = '<<<UNTRUSTED_EXTERNAL_EVENT>>>';
-/** The line after the text of an event in the prompt of a triage. */
-export const UNTRUSTED_EVENT_END = '<<<END_UNTRUSTED_EXTERNAL_EVENT>>>';
-
 /** The ID of an event rule. */
 export const EventRuleIdSchema = z.uuid();
 
@@ -186,12 +178,10 @@ export const EventRuleSchema = z.object({
   label: z.string().nullable(),
   prompt: z.string(),
   paused: z.boolean(),
-  /** The workspaces of the rule that failed since the last one that succeeded. */
-  failuresInARow: z.number().int(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
-/** The events that a project reacts to when no open workspace is about them, and the prompt for that. */
+/** The events for which a project starts a workspace when no open one is about them, and its prompt. */
 export type EventRule = z.infer<typeof EventRuleSchema>;
 
 /** The body of `GET /v1/event-rules`. */
@@ -240,15 +230,14 @@ export const IngestEventResponseSchema = z.object({
     'ignored',
     'woke_workspace',
     'messaged_workspace',
-    'queued_triage',
-    'matched_rule',
+    'started_workspace',
     'no_match',
   ]),
   /** The workspace that the event is about or started, or null. */
   workspaceId: z.string().nullable().default(null),
-  /** The rule that matched, or null. */
+  /** The rule that started the workspace, or null. */
   ruleId: z.string().nullable().default(null),
-  /** The code of the reason for the outcome, such as `wake_limit`, or null. */
+  /** The code of the reason for the outcome, such as `project_paused`, or null. */
   reason: z.string().nullable().default(null),
 });
 /** The result of an event. */

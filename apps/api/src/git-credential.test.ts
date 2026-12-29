@@ -3,7 +3,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubApp} from './github.ts';
@@ -47,7 +47,6 @@ beforeEach(async () => {
   });
   internalApp = createInternalApp({
     database,
-    workspaces: createTestManager(database, new FakeCluster()),
     podCommands: new PodCommandCoordinator(),
     github,
   });
@@ -70,7 +69,7 @@ afterEach(async () => {
 
 /** Starts a workspace without a pod, and returns its token. */
 async function startWorkspace(project: string): Promise<string> {
-  await createWorkspace(database, {project});
+  await createWorkspace(database, {project}, await adaId(database));
   const started: WorkspaceVersion[] = [];
   await fillSlots(database, async (_transaction, workspace) => {
     started.push(workspace);
@@ -147,7 +146,6 @@ describe('the order of the checks', () => {
     ['running', 200],
     ['sleeping', 401],
     ['queued', 401],
-    ['proposed', 401],
     ['asleep', 401],
     ['failed', 401],
     ['archived', 401],
@@ -159,7 +157,6 @@ describe('the order of the checks', () => {
       '{',
       createInternalApp({
         database,
-        workspaces: createTestManager(database, new FakeCluster()),
         podCommands: new PodCommandCoordinator(),
         github: null,
       }),
@@ -170,7 +167,6 @@ describe('the order of the checks', () => {
   it('checks the token first, then the app, the body and the scope', async () => {
     const unconfigured = createInternalApp({
       database,
-      workspaces: createTestManager(database, new FakeCluster()),
       podCommands: new PodCommandCoordinator(),
       github: null,
     });
@@ -207,8 +203,7 @@ describe('the order of the checks', () => {
 });
 
 describe('the scope', () => {
-  it.each(['task', 'desk', 'job'])('gives a %s the rights its project has', async kind => {
-    await sql.query('UPDATE "Workspace" SET kind = $1', [kind]);
+  it('has the rights that the project has', async () => {
     const scopes: Record<string, unknown> = {};
 
     for (const name of ['watch_club', 'site', 'docs', 'TWICE']) {
@@ -225,15 +220,6 @@ describe('the scope', () => {
     });
     expect((await requestCredential()).status).toBe(200);
     expect(requestedScope()).toEqual([['watch_club', 'site'], 'write']);
-  });
-
-  it('only lets a triage read', async () => {
-    await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
-
-    await requestCredential({host: 'github.com', path: 'nat-e/site'});
-    expect(requestedScope()).toEqual([['site'], 'read']);
-    await requestCredential();
-    expect(requestedScope()).toEqual([['watch_club', 'site', 'docs', 'Twice'], 'read']);
   });
 
   it.each(['nat-e/watch_club.git/info/lfs', 'nat-e/watch_club.git/info/lfs/objects/batch'])(
@@ -324,7 +310,7 @@ describe('the end of a workspace', () => {
     onTestFinished(() => manager.stop());
     await manager.start();
 
-    const workspace = await manager.create({project: 'life'});
+    const workspace = await manager.create({project: 'life'}, await adaId(database));
 
     await expect.poll(() => revoked).toEqual([workspace?.id]);
   });

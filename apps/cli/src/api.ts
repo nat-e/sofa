@@ -359,7 +359,7 @@ export function deleteSchedule(apiUrl: string, id: string): Promise<Schedule> {
 }
 
 /**
- * Starts a job of the schedule with this ID now, and returns its workspace.
+ * Runs the schedule with this ID now, and returns the new workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
@@ -409,7 +409,7 @@ export function updateEventRule(
 }
 
 /**
- * Pauses the event rule with this ID, or ends its pause and forgets its failures, and returns it.
+ * Pauses the event rule with this ID, or ends its pause, and returns it.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */

@@ -1,9 +1,8 @@
 import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {FakeMetorial} from '../test/fake-metorial.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {adaId, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -34,7 +33,7 @@ beforeEach(async () => {
 
   await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
   await setToolsUrl('writeToolsUrl', `${metorial.origin}/connect/magic/life`);
-  const workspace = await createWorkspace(database, {project: 'life'});
+  const workspace = await createWorkspace(database, {project: 'life'}, await adaId(database));
   await fillSlots(database, async () => undefined);
   token = (workspace && (await issueToken(database, {id: workspace.id, version: 2}))) ?? '';
 });
@@ -49,7 +48,6 @@ afterEach(async () => {
 function createTestApp(appOutpost: Outpost | null): Hono {
   return createInternalApp({
     database,
-    workspaces: createTestManager(database, new FakeCluster()),
     podCommands: new PodCommandCoordinator(),
     github: null,
     outpost: appOutpost,
@@ -145,9 +143,9 @@ describe('a refusal', () => {
     expect([status, code, headers.get('connection')]).toEqual([503, 'TOOLS_UNAVAILABLE', 'close']);
   });
 
-  it('says that the project has no tools for this kind of workspace', async () => {
+  it('says that the project has no tools', async () => {
     await startOutpost();
-    await sql.query(`UPDATE "Workspace" SET kind = 'triage'`);
+    await setToolsUrl('writeToolsUrl', null);
 
     expect(await request()).toMatchObject({status: 404, code: 'TOOLS_NOT_CONFIGURED'});
 

@@ -9,10 +9,18 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {PREVIEW_TOKEN, PROJECT, projectConfig, RUNTIME, WORKSPACE} from '../test/fixtures.ts';
+import {
+  adaId,
+  PREVIEW_TOKEN,
+  PROJECT,
+  projectConfig,
+  RUNTIME,
+  USER_HEADERS,
+  WORKSPACE,
+} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
-import {GitHubApp, prepareCaller} from './github.ts';
+import {GitHubApp} from './github.ts';
 import {createInternalApp} from './internal-app.ts';
 import {ClusterRefusedError} from './k8s.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
@@ -89,14 +97,12 @@ beforeEach(async () => {
     database,
     cluster,
     onWorkspaceFailed: () => undefined,
-    onTriggerPaused: () => undefined,
     onWorkspaceRevoked: () => undefined,
     onPrepareRevoked,
     onPrepareFailed,
     onSlotsFreed,
     intervalMs: 30 * SECOND,
     idleSleepMs: 30 * MINUTE,
-    jobTimeoutMs: 120 * MINUTE,
   });
   await createProject(database, WATCH_CLUB);
   await createProject(database, LIFE);
@@ -121,7 +127,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
   });
   return app.request(`/v1/projects/${path}`, {
     method,
-    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+    headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
@@ -504,7 +510,7 @@ describe('the slots', () => {
   it('go to every workspace and a prepare next to them', async () => {
     await requestPrepare(database, 'watch_club', {fresh: false});
     for (const name of ['a', 'b', 'c', 'd', 'e']) {
-      await createWorkspace(database, {project: 'watch_club', name});
+      await createWorkspace(database, {project: 'watch_club', name}, await adaId(database));
     }
 
     const {prepares, workspaceCount} = await fill();
@@ -669,14 +675,11 @@ async function requestInternal(
   body?: unknown,
 ): Promise<Response> {
   const podCommands = new PodCommandCoordinator();
-  return createInternalApp({database, github, podCommands, workspaces: manager}).request(
-    `/internal/${path}`,
-    {
-      method,
-      headers: {authorization: `Bearer ${token}`},
-      body: JSON.stringify(body),
-    },
-  );
+  return createInternalApp({database, github, podCommands}).request(`/internal/${path}`, {
+    method,
+    headers: {authorization: `Bearer ${token}`},
+    body: JSON.stringify(body),
+  });
 }
 
 describe('the token of a prepare', () => {
@@ -745,10 +748,13 @@ describe('the token of a prepare', () => {
       expect(revoked).toEqual([prepare.runId]);
       expect(await issuePrepareToken(database, prepare)).toBeNull();
       // As it asks GitHub again
-      await github.getCredential(prepareCaller(prepare.runId, REPOS), {
-        host: 'github.com',
-        path: 'nat-e/watch_club',
-      });
+      await github.getCredential(
+        {kind: 'prepare', id: prepare.runId, repos: REPOS},
+        {
+          host: 'github.com',
+          path: 'nat-e/watch_club',
+        },
+      );
       expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );
@@ -965,7 +971,11 @@ describe('the copies that were replaced', () => {
   });
 
   it('stay while a workspace that cloned them has its pod', async () => {
-    const workspace = await createWorkspace(database, {project: 'watch_club', name: 'taxes'});
+    const workspace = await createWorkspace(
+      database,
+      {project: 'watch_club', name: 'taxes'},
+      await adaId(database),
+    );
     const id = workspace?.id ?? '';
     await sql.query(
       `UPDATE "Workspace" SET state = 'running', version = 3, "agentState" = 'working'`,
@@ -1052,7 +1062,10 @@ it('prepares, then clones the copy into a new workspace, then prepares from it a
     persistentVolumeClaim: {claimName: `prep-${first.runId}`, readOnly: true},
   });
 
-  const workspace = await manager.create({project: 'watch_club', name: 'login'});
+  const workspace = await manager.create(
+    {project: 'watch_club', name: 'login'},
+    await adaId(database),
+  );
   await expect.poll(() => cluster.pods.has(`ws-${workspace?.id}`)).toBe(true);
   expect(cluster.pods.get(`ws-${workspace?.id}`)?.spec.volumes).toContainEqual({
     name: 'prepared',

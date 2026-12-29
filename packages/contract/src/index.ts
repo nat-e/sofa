@@ -51,8 +51,6 @@ export {
   type IngestEventResponse,
   IngestEventResponseSchema,
   parseLinkRef,
-  UNTRUSTED_EVENT_END,
-  UNTRUSTED_EVENT_START,
   type UpdateEventRuleRequest,
   UpdateEventRuleRequestSchema,
   type WorkspaceLink,
@@ -81,7 +79,6 @@ export {
   type InboxResponse,
   InboxResponseSchema,
 } from './inbox.ts';
-export {MAX_AUTO_WAKES_IN_A_ROW} from './limits.ts';
 export {
   PHONE_TOOLS,
   PHONE_TOOLS_PROVIDER,
@@ -144,7 +141,7 @@ export {
   type UpsertProviderCredentialsRequest,
   UpsertProviderCredentialsRequestSchema,
 } from './provider.ts';
-export {fitsResources, type Resources} from './resources.ts';
+export type {Resources} from './resources.ts';
 export {
   type CreateScheduleRequest,
   CreateScheduleRequestSchema,
@@ -178,14 +175,10 @@ export {
 export {
   type AgentState,
   AgentStateSchema,
-  type AutonomousKind,
   type CreateWorkspaceMessageRequest,
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
-  isAutonomousKind,
-  type JobResult,
-  JobResultSchema,
   type PreviewUrl,
   PreviewUrlSchema,
   SshEd25519PublicKeySchema,
@@ -195,8 +188,6 @@ export {
   type WorkspaceConnectResponse,
   WorkspaceConnectResponseSchema,
   WorkspaceIdSchema,
-  type WorkspaceKind,
-  WorkspaceKindSchema,
   type WorkspaceListResponse,
   WorkspaceListResponseSchema,
   type WorkspaceMessage,

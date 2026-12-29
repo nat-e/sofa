@@ -202,26 +202,6 @@ export async function lockInTransaction(tx: Transaction, lockKey: number): Promi
   await tx.execute(tx.raw.sql`SELECT pg_advisory_xact_lock(${key})`.affectedCount().build());
 }
 
-/**
- * Runs `task` and returns its result. If it throws, undoes only what it did in the transaction, which
- * can then continue: Postgres would otherwise refuse all that follows an error.
- */
-export async function withSavepoint<T>(tx: Transaction, task: () => Promise<T>): Promise<T> {
-  await tx.execute(tx.raw.sql`SAVEPOINT task`.affectedCount().build());
-  // Also after a rollback, which keeps the savepoint: it would hide that of a task around this one
-  const release = () => tx.execute(tx.raw.sql`RELEASE SAVEPOINT task`.affectedCount().build());
-  let result: T;
-  try {
-    result = await task();
-  } catch (error) {
-    await tx.execute(tx.raw.sql`ROLLBACK TO SAVEPOINT task`.affectedCount().build());
-    await release();
-    throw error;
-  }
-  await release();
-  return result;
-}
-
 /** Returns what runs SQL in a transaction. Its statements can only return an `id` that is a UUID. */
 export function sqlExecutor(transaction: Transaction): SqlExecutor {
   return {

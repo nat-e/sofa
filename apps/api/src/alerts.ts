@@ -16,12 +16,7 @@ export type RealPhoneProblem = Extract<RealAndroidState, 'unplugged' | 'untruste
 export type Alert =
   | {kind: 'provider_login'; provider: string}
   | {
-      kind:
-        | 'workspace_waiting'
-        | 'workspace_failed'
-        | 'workspace_proposed'
-        // Has no item in the inbox: the workspace only stays asleep
-        | 'workspace_wake_limit';
+      kind: 'workspace_waiting' | 'workspace_failed';
       workspaceName: string;
       projectName: string;
     }
@@ -29,9 +24,7 @@ export type Alert =
   | {kind: 'mac_away'}
   // Has no item in the inbox either, for the same reason
   | {kind: 'real_phone_unavailable'; state: RealPhoneProblem}
-  | {kind: 'prepare_failed'; projectName: string}
-  | {kind: 'schedule_paused'; scheduleName: string; projectName: string}
-  | {kind: 'rule_paused'; ruleName: string; projectName: string};
+  | {kind: 'prepare_failed'; projectName: string};
 
 /** The appearance of a kind of alert in the `ntfy` app. */
 interface AlertStyle {
@@ -46,8 +39,6 @@ const STYLES: Record<Alert['kind'], AlertStyle> = {
   provider_login: {title: 'Login needed', priority: 'high', tag: 'key'},
   workspace_waiting: {title: 'Workspace is waiting', priority: 'default', tag: 'question'},
   workspace_failed: {title: 'Workspace failed', priority: 'high', tag: 'rotating_light'},
-  workspace_proposed: {title: 'Workspace proposed', priority: 'default', tag: 'bulb'},
-  workspace_wake_limit: {title: 'Workspace stays asleep', priority: 'default', tag: 'zzz'},
   mac_away: {title: 'Mac for phones is away', priority: 'default', tag: 'iphone'},
   real_phone_unavailable: {
     title: 'Real Android phone unavailable',
@@ -55,8 +46,6 @@ const STYLES: Record<Alert['kind'], AlertStyle> = {
     tag: 'iphone',
   },
   prepare_failed: {title: 'Prepared copy failed', priority: 'default', tag: 'warning'},
-  schedule_paused: {title: 'Schedule paused', priority: 'default', tag: 'pause_button'},
-  rule_paused: {title: 'Event rule paused', priority: 'default', tag: 'pause_button'},
 };
 
 /** The problems of the real Android phone, in words. */
@@ -204,8 +193,6 @@ function subjectOf(alert: Alert): string {
       return stripControls(alert.provider);
     case 'workspace_waiting':
     case 'workspace_failed':
-    case 'workspace_proposed':
-    case 'workspace_wake_limit':
       return stripControls(`${alert.workspaceName} (${alert.projectName})`);
     case 'mac_away':
       return 'A workspace waits for a phone or a build';
@@ -213,10 +200,6 @@ function subjectOf(alert: Alert): string {
       return `A workspace waits for the real Android phone (${REAL_PHONE_PROBLEM_LABELS[alert.state]})`;
     case 'prepare_failed':
       return stripControls(alert.projectName);
-    case 'schedule_paused':
-      return stripControls(`${alert.scheduleName} (${alert.projectName})`);
-    case 'rule_paused':
-      return stripControls(`${alert.ruleName} (${alert.projectName})`);
   }
 }
 

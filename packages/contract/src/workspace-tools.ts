@@ -1,5 +1,4 @@
 import {z} from 'zod';
-import {MAX_PROPOSAL_SUMMARY_LENGTH} from './limits.ts';
 import {TextSchema} from './project.ts';
 import {
   CreateScheduleRequestSchema,
@@ -37,8 +36,8 @@ export const WORKSPACE_TOOLS = {
   workspaceList: {
     name: 'workspace_list',
     description:
-      "List this project's workspaces, newest first: their name, kind, state, branches, what their " +
-      'agent is doing or waits for, and why they failed.',
+      "List this project's workspaces, newest first: their name, state, branches, what their agent " +
+      'is doing or waits for, and why they failed.',
     input: z.strictObject({
       includeArchived: z.boolean().default(false).describe('Whether to list removed ones too'),
       limit: z.int().min(1).max(100).default(50),
@@ -47,15 +46,15 @@ export const WORKSPACE_TOOLS = {
   workspaceRead: {
     name: 'workspace_read',
     description:
-      'Read one workspace of this project: its state, its opening prompt, the last answer of its ' +
-      'agent, and the latest messages sent to it. Works while it sleeps.',
+      'Read one workspace of this project: its state, the last answer of its agent, and the latest ' +
+      'messages sent to it, with its prompt unless there were more than 20. Works while it sleeps.',
     input: WorkspaceInputSchema,
   },
   workspaceStart: {
     name: 'workspace_start',
     description:
-      'Start a new task in this project, in a workspace with its own branch and agent. The agent ' +
-      'does not see this conversation. It starts once there is a free slot.',
+      'Start a new workspace in this project, with its own branches and agent. The agent does not ' +
+      'see this conversation. It starts once there is a free slot.',
     input: z.strictObject({
       prompt: LongTextSchema.describe('The first message to the agent, with all that it needs'),
       name: WorkspaceNameSchema.optional().describe('Made from the prompt when missing'),
@@ -73,26 +72,6 @@ export const WORKSPACE_TOOLS = {
     description: 'Wake a workspace of this project that sleeps, without a message to its agent.',
     input: WorkspaceInputSchema,
   },
-  workspacePropose: {
-    name: 'workspace_propose',
-    description:
-      'Propose a new task in this project. The user must approve it before any work starts. Only for ' +
-      'the triage of an event, which can propose one task, and for scheduled jobs, which can propose ' +
-      'three.',
-    input: z.strictObject({
-      title: TextSchema.trim()
-        .min(1)
-        .max(MAX_PROPOSAL_SUMMARY_LENGTH)
-        // Terminals show it, and would obey its escape sequences
-        .refine(value => !/\p{Cc}/u.test(value), 'Must be a single line without control characters')
-        .describe('One line that tells the user what the task is for'),
-      prompt: LongTextSchema.refine(
-        value => !/(?![\n\r\t])\p{Cc}/u.test(value),
-        'Must not contain control characters other than newlines and tabs',
-      ).describe('The first message to the agent of the task, with all that it needs'),
-      name: WorkspaceNameSchema.optional().describe('Made from the title when missing'),
-    }),
-  },
   scheduleList: {
     name: 'schedule_list',
     description:
@@ -102,8 +81,8 @@ export const WORKSPACE_TOOLS = {
   scheduleCreate: {
     name: 'schedule_create',
     description:
-      'Create a schedule in this project. Each run starts a new agent in its own workspace, which ' +
-      'does not see this conversation and cannot ask anything.',
+      'Create a schedule in this project. Each run starts a new workspace with its own agent, which ' +
+      'does not see this conversation or earlier runs.',
     input: CreateScheduleRequestSchema.omit({project: true}),
   },
   scheduleUpdate: {
@@ -128,7 +107,7 @@ export const WORKSPACE_TOOLS = {
   },
   scheduleDelete: {
     name: 'schedule_delete',
-    description: 'Delete a schedule of this project. A run that has started goes on.',
+    description: 'Delete a schedule of this project. The workspaces that it started stay.',
     input: ScheduleInputSchema,
   },
 } as const satisfies Record<string, ToolDefinition>;

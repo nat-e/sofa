@@ -6,7 +6,6 @@ import {
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
-import type {IdentityEnv} from './identity.ts';
 import {
   createProject,
   deleteProject,
@@ -22,16 +21,13 @@ import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
-/**
- * Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects, and
- * open their desks.
- */
+/** Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects. */
 export function createProjectRoutes(
   database: Database,
   workspaces: WorkspaceManager,
   schedules: ScheduleManager,
-): Hono<IdentityEnv> {
-  const app = new Hono<IdentityEnv>();
+): Hono {
+  const app = new Hono();
 
   app.onError((error, c) => {
     const code = refusalCode(error);
@@ -100,18 +96,6 @@ export function createProjectRoutes(
 
     const project = await workspaces.prepareProject(name, body.value);
     return project ? c.json(project, 202) : projectNotFound(c, name);
-  });
-
-  app.post('/:name/desk', async c => {
-    const name = c.req.param('name');
-    const desk = await workspaces.openDesk(name, c.get('user')?.id ?? null);
-    if (!desk) {
-      return projectNotFound(c, name);
-    }
-    const {workspace, isCreated} = desk;
-    return isCreated
-      ? c.json(workspace, 201, {Location: `/v1/workspaces/${workspace.name}`})
-      : c.json(workspace);
   });
 
   app.delete('/:name', async c => {

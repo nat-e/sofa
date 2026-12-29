@@ -7,7 +7,7 @@ import {
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, type MockInstance, vi} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {projectConfig} from '../test/fixtures.ts';
+import {projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {ADVISORY_LOCKS, Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createPrivateApp} from './private-app.ts';
@@ -54,7 +54,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     version: 'dev',
   }).request(`/v1/${path}`, {
     method,
-    headers: {[API_VERSION_HEADER]: MIN_CLI_VERSION},
+    headers: {...USER_HEADERS, [API_VERSION_HEADER]: MIN_CLI_VERSION},
     body: JSON.stringify(body),
   });
 }

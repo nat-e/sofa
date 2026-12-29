@@ -1,10 +1,9 @@
-import {
-  type AgentState,
-  isAutonomousKind,
-  type Workspace,
-  type WorkspaceListResponse,
-  type WorkspaceState,
-  type WorkspaceUrlsResponse,
+import type {
+  AgentState,
+  Workspace,
+  WorkspaceListResponse,
+  WorkspaceState,
+  WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {formatTable, stripControls} from './table.ts';
 
@@ -22,34 +21,23 @@ const AGENT_URGENCY: Record<AgentState, number> = {
 const INACTIVE_URGENCY = 5;
 
 /** The states of the workspaces that come after the running ones, in order. Others are last. */
-const INACTIVE_STATES: readonly WorkspaceState[] = [
-  'starting',
-  'queued',
-  'sleeping',
-  'asleep',
-  'proposed',
-];
+const INACTIVE_STATES: readonly WorkspaceState[] = ['starting', 'queued', 'sleeping', 'asleep'];
 
 /**
  * Returns why nobody can attach to a workspace, or null if it runs, or can do so without the user's
- * help. Nobody can attach to a scheduled job or a triage. Says how to go on after a failure.
+ * help. Says how to go on after a failure.
  */
-export function unattachableReason({name, kind, state, failureReason}: Workspace): string | null {
+export function unattachableReason({name, state, failureReason}: Workspace): string | null {
   switch (state) {
     case 'archived':
       return removedProblem(name);
-    case 'failed': {
-      const hint = isAutonomousKind(kind)
-        ? `Remove it with "sofa rm ${name}"`
-        : `Start it again with "sofa retry ${name}", or remove it with "sofa rm ${name}"`;
-      return `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}\n${hint}`;
-    }
-    case 'proposed':
-      return `Workspace ${name} has not been approved yet`;
+    case 'failed':
+      return [
+        `Workspace ${name} failed: ${failureReason ?? 'unknown reason'}`,
+        `Start it again with "sofa retry ${name}", or remove it with "sofa rm ${name}"`,
+      ].join('\n');
     default:
-      return isAutonomousKind(kind)
-        ? `Workspace ${name} is ${kind === 'job' ? 'a scheduled job' : 'a triage'}, which nobody can attach to`
-        : null;
+      return null;
   }
 }
 
@@ -76,11 +64,10 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
   }
   const hasReasons = workspaces.some(({failureReason}) => failureReason !== null);
   return formatTable([
-    ['NAME', 'PROJECT', 'KIND', 'STATE', 'AGENT', 'BRANCH', ...(hasReasons ? ['REASON'] : [])],
-    ...workspaces.map(({name, project, kind, state, agentState, branches, failureReason}) => [
+    ['NAME', 'PROJECT', 'STATE', 'AGENT', 'BRANCH', ...(hasReasons ? ['REASON'] : [])],
+    ...workspaces.map(({name, project, state, agentState, branches, failureReason}) => [
       name,
       project,
-      kind,
       state,
       agentState,
       branches[0]?.branch ?? '-',
@@ -91,14 +78,14 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
 
 /**
  * Returns a line for each workspace, for other programs to read. The most urgent are first, and the
- * last active first among equals. The fields are between tabs: name, project, kind, state, agent's
- * state, question and branch. The last two can be empty. No field has control characters, which a
+ * last active first among equals. The fields are between tabs: name, project, state, agent's state,
+ * question and branch. The last two can be empty. No field has control characters, which a
  * terminal could obey.
  */
 export function formatWorkspacesTsv({workspaces}: WorkspaceListResponse): string {
   return sortByUrgency(workspaces)
-    .map(({name, project, kind, state, agentState, waitingFor, branches}) =>
-      [name, project, kind, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
+    .map(({name, project, state, agentState, waitingFor, branches}) =>
+      [name, project, state, agentState, waitingFor ?? '', branches[0]?.branch ?? '']
         .map(field => stripControls(field))
         .join('\t'),
     )

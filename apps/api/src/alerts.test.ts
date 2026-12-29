@@ -13,15 +13,11 @@ const ALERTS: Alert[] = [
   {kind: 'provider_login', provider: 'openai'},
   {kind: 'workspace_waiting', workspaceName: 'taxes', projectName: 'life'},
   FAILED,
-  {kind: 'workspace_proposed', workspaceName: 'taxes', projectName: 'life'},
-  {kind: 'workspace_wake_limit', workspaceName: 'taxes', projectName: 'life'},
   {kind: 'mac_away'},
   {kind: 'real_phone_unavailable', state: 'unplugged'},
   {kind: 'real_phone_unavailable', state: 'untrusted'},
   {kind: 'real_phone_unavailable', state: 'quarantined'},
   {kind: 'prepare_failed', projectName: 'life'},
-  {kind: 'schedule_paused', scheduleName: 'nightly', projectName: 'life'},
-  {kind: 'rule_paused', ruleName: 'Fehler für Ada ✨', projectName: 'life'},
 ];
 
 const realFetch = globalThis.fetch;
@@ -206,8 +202,6 @@ describe('notify', () => {
       ['Login needed', 'high', 'openai', undefined],
       ['Workspace is waiting', 'default', 'taxes (life)', undefined],
       ['Workspace failed', 'high', 'taxes (life)', undefined],
-      ['Workspace proposed', 'default', 'taxes (life)', undefined],
-      ['Workspace stays asleep', 'default', 'taxes (life)', undefined],
       ['Mac for phones is away', 'default', 'A workspace waits for a phone or a build', undefined],
       ...['unplugged', 'needs USB debugging approval', 'quarantined after cleanup failed'].map(
         problem => [
@@ -218,8 +212,6 @@ describe('notify', () => {
         ],
       ),
       ['Prepared copy failed', 'default', 'life', undefined],
-      ['Schedule paused', 'default', 'nightly (life)', undefined],
-      ['Event rule paused', 'default', 'Fehler für Ada ✨ (life)', undefined],
     ]);
     expect(output).toBe('');
   });

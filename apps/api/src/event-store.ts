@@ -1,9 +1,9 @@
-import type {EventSource, WorkspaceLinkInput} from '@sofa/contract';
+import type {WorkspaceLinkInput} from '@sofa/contract';
 import type {Database, Transaction} from './database.ts';
 import type {NormalizedEvent} from './event-normalizer.ts';
 import {parseRepoUrl} from './github.ts';
 import {closeLinkTx, findOpenLinkTx, insertLinkIfOpenTx} from './workspace-links.ts';
-import {isMessageable, lockWorkspaceTx} from './workspace-store.ts';
+import {canRun, lockWorkspaceTx} from './workspace-store.ts';
 
 /**
  * Stores that an event is handled, unless it was before. Returns whether it is new. Another transaction
@@ -75,7 +75,7 @@ export async function linkWorkspaceOfBranchTx(
   const workspaceId = await findWorkspaceOfBranchTx(tx, event);
   const locked = workspaceId === null ? null : await lockWorkspaceTx(tx, workspaceId);
   // It may have been removed before the lock
-  if (locked && isMessageable(locked)) {
+  if (locked && canRun(locked.state)) {
     await insertLinkIfOpenTx(tx, locked.id, link);
   }
 }
@@ -99,10 +99,10 @@ export async function findWorkspaceOfBranchTx(
   for (const {projectId, name} of repos.filter(({url}) => isRepo(url, repoFullName))) {
     const workspaces = await tx.orm.public.Workspace.where({projectId})
       .where(({branches}) => branches.some({repo: name, branch: headBranch}))
-      .select('id', 'kind', 'state')
+      .select('id', 'state')
       .orderBy([workspace => workspace.createdAt.desc(), workspace => workspace.id.desc()])
       .all();
-    const workspace = workspaces.find(candidate => isMessageable(candidate));
+    const workspace = workspaces.find(({state}) => canRun(state));
     if (workspace) {
       return workspace.id;
     }
@@ -113,9 +113,8 @@ export async function findWorkspaceOfBranchTx(
 /** An event rule that matches an event. */
 export interface MatchedRule {
   id: string;
-  projectId: string;
-  source: EventSource;
-  eventType: string;
+  /** The name of its project. */
+  project: string;
   label: string | null;
   prompt: string;
 }
@@ -137,12 +136,12 @@ export async function matchEventRulesTx(
     .include('eventRules', rules =>
       rules
         .where({source, eventType, paused: false})
-        .select('id', 'projectId', 'source', 'eventType', 'label', 'prompt')
+        .select('id', 'label', 'prompt')
         .orderBy(rule => rule.id.asc()),
     )
     .orderBy(({name}) => name.asc())
     .all();
-  return projects.flatMap(({repos, eventRules}) => {
+  return projects.flatMap(({name: project, repos, eventRules}) => {
     // The user's own script can name the project of an event that is about another repo
     const isConcerned =
       projectHint !== null ||
@@ -154,7 +153,8 @@ export async function matchEventRulesTx(
     const labeled = eventRules.find(
       ({label}) => label !== null && labels.includes(label.toLowerCase()),
     );
-    return labeled ?? eventRules.find(({label}) => label === null) ?? [];
+    const rule = labeled ?? eventRules.find(({label}) => label === null);
+    return rule ? {...rule, project} : [];
   });
 }
 

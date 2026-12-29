@@ -252,9 +252,7 @@ export async function deleteProject(database: Database, name: string): Promise<s
         );
       }
 
-      // Both before the workspaces, see `lockTriggerOfWorkspaceTx`
-      const schedules = await tx.orm.public.Schedule.where(children).select('id').forUpdate().all();
-      await tx.orm.public.EventRule.where(children).select('id').forUpdate().all();
+      const schedules = await tx.orm.public.Schedule.where(children).select('id').all();
       // Never brought back, so they are all still archived
       await tx.orm.public.Workspace.where({...children, state: 'archived'}).deleteAndCount();
       await tx.orm.public.Project.where({id: project.id}).deleteAndCount();
