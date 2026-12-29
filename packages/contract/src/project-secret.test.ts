@@ -14,6 +14,7 @@ it.each(['', '1A', 'A-B', 'A B', 'A=B', 'É', 'A\n', '.'])(
   },
 );
 
+// One has a control character
 it.each([' ', 'a\n', 'a\r\nb\u0001', '愛'])('accepts the value %j as it is', value => {
   expect(SetProjectSecretRequestSchema.parse({value})).toEqual({value});
 });

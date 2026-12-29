@@ -218,19 +218,24 @@ describe('the secrets of the project', () => {
     const other = await createProject(database, projectConfig({name: 'life'}));
     await addSecret('API_KEY', 'of life', other.id);
     await addSecret('OTHER', 'of life', other.id);
-    const values = {API_KEY: `${TRICKY}\r\n\n é\u2028`, HOME: '/tmp', ['__proto__']: 'x'};
-    for (const [name, value] of Object.entries(values)) {
+    const secrets = [
+      // With a line separator at the end
+      ['API_KEY', `${TRICKY}\r\n\n é\u2028`],
+      ['HOME', '/tmp'],
+      ['__proto__', 'x'],
+    ] as const;
+    for (const [name, value] of secrets) {
       await addSecret(name, value);
     }
 
     const {token} = await startWorkspace();
     const prepareToken = await startPrepare();
 
-    expect((await requestConfig(token)).body.environment).toMatchObject(values);
-    expect((await requestConfig(token)).body.environment).not.toHaveProperty('OTHER');
-    expect(Object.entries((await requestConfig(prepareToken)).body.environment)).toEqual(
-      expect.arrayContaining(Object.entries(values)),
-    );
+    for (const podToken of [token, prepareToken]) {
+      const {environment} = (await requestConfig(podToken)).body;
+      expect(Object.entries(environment)).toEqual(expect.arrayContaining([...secrets]));
+      expect(environment).not.toHaveProperty('OTHER');
+    }
   });
 
   it("do not replace Sofa's own variables", async () => {

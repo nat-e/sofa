@@ -46,7 +46,7 @@ export interface GitHubClient {
 }
 
 /** The repos of an account that a token is for, and its rights there. */
-export interface NarrowScope {
+interface NarrowScope {
   owner: string;
   repos: readonly string[];
   permissions: {[name: string]: 'read' | 'write'};

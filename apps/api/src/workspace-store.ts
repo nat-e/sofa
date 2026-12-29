@@ -7,6 +7,7 @@ import {
   type Preview,
   type RepoAccess,
   type Workspace,
+  type WorkspaceBranch,
   WorkspaceIdSchema,
   type WorkspaceLink,
   WorkspaceLinkIdSchema,
@@ -1207,6 +1208,52 @@ export async function authenticateWorkspace(
     toolsUrl,
     repos,
   };
+}
+
+/** The part of a workspace and its project that its pod sets itself up from. */
+interface WorkspaceSetup {
+  branches: WorkspaceBranch[];
+  previewToken: string;
+  /** The repos of its project now, which can differ from those with a branch. */
+  repos: Array<{name: string; url: string; defaultBranch: string}>;
+  setupCommand: string | null;
+  devCommand: string | null;
+  instructions: string | null;
+  previews: Preview[];
+}
+
+/**
+ * Returns what the pod of the workspace with this ID sets itself up from, or null if it is gone.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function findWorkspaceSetup(
+  database: Database,
+  id: string,
+): Promise<WorkspaceSetup | null> {
+  const row = await database.run(client =>
+    client.orm.public.Workspace.where({id})
+      .select('previewToken')
+      .include('branches', branches => branches.select('repo', 'branch'))
+      .include('project', project =>
+        project
+          .select('setupCommand', 'devCommand', 'instructions')
+          .include('repos', repos =>
+            repos.select('name', 'url', 'defaultBranch').orderBy(repo => repo.position.asc()),
+          )
+          .include('previews', previews =>
+            previews.select('name', 'port').orderBy(preview => preview.name.asc()),
+          ),
+      )
+      .first(),
+  );
+  // Postgres does not allow a missing project, which the types cannot tell
+  if (!row?.project) {
+    return null;
+  }
+  const {branches, previewToken, project} = row;
+  const {repos, setupCommand, devCommand, instructions, previews} = project;
+  return {branches, previewToken, repos, setupCommand, devCommand, instructions, previews};
 }
 
 /** The start of a wait for the user, in a workspace that runs. */

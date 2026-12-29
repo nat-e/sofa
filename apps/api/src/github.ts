@@ -1,7 +1,7 @@
 import {createPrivateKey, type KeyObject, sign} from 'node:crypto';
 import type {GitCredentialRequest, GitCredentialResponse, RepoAccess} from '@sofa/contract';
 import {z} from 'zod';
-import type {GitHubClient, NarrowScope} from './github-logins.ts';
+import type {GitHubClient, GitHubLogins} from './github-logins.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -65,12 +65,6 @@ interface GitHubAppConfig {
   /** The account whose repos the app is installed on. */
   owner: string;
   privateKey: KeyObject;
-}
-
-/** The logins of users to GitHub. */
-interface UserCredentialSource {
-  /** Returns a token of a user for some repos and rights, or null if they have no login that works. */
-  getCredential(userId: string, scope: NarrowScope): Promise<GitCredentialResponse | null>;
 }
 
 /** The owner and name of a repo on GitHub, which ignores their case. */
@@ -186,13 +180,13 @@ function parsePrivateKey(pem: string): KeyObject {
  */
 export class GitHubApp {
   private readonly config: GitHubAppConfig;
-  private readonly logins: UserCredentialSource;
+  private readonly logins: Pick<GitHubLogins, 'getCredential'>;
   /** The credentials of the app by workspace, permission and repos, oldest first. */
   private readonly cached = new Map<string, GitCredentialResponse>();
   /** The requests to GitHub that run, by the same keys. */
   private readonly pending = new Map<string, Promise<GitCredentialResponse>>();
 
-  constructor(config: GitHubAppConfig, logins: UserCredentialSource) {
+  constructor(config: GitHubAppConfig, logins: Pick<GitHubLogins, 'getCredential'>) {
     this.config = config;
     this.logins = logins;
   }

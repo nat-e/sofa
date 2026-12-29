@@ -3,13 +3,8 @@ import type {Database} from './database.ts';
 import {findPrepareInput, type PrepareRun} from './prepare-store.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {readSecrets} from './project-secrets.ts';
-import {findProject} from './project-store.ts';
 import {findWorkspaceSettings, listDevTools} from './user-store.ts';
-import {
-  type AuthenticatedWorkspace,
-  findWorkspace,
-  findWorkspacePreviews,
-} from './workspace-store.ts';
+import {type AuthenticatedWorkspace, findWorkspaceSetup} from './workspace-store.ts';
 
 /** The parts of Sofa's own settings that the configs of workspaces depend on. */
 interface WorkspaceConfigOptions {
@@ -31,45 +26,43 @@ interface WorkspaceConfigOptions {
  */
 export async function findWorkspaceConfig(
   database: Database,
-  {id, userId, projectId, projectName}: AuthenticatedWorkspace,
+  {id, workspaceName, userId, projectId, projectName, toolsUrl}: AuthenticatedWorkspace,
   {encryptionKey, gatewaySshPublicKey, previewDomain, hasOutpost}: WorkspaceConfigOptions,
 ): Promise<WorkspaceConfig | null> {
-  const [workspace, project, previews, settings, secrets] = await Promise.all([
-    findWorkspace(database, id),
-    findProject(database, projectName),
-    findWorkspacePreviews(database, id),
+  const [setup, settings, secrets] = await Promise.all([
+    findWorkspaceSetup(database, id),
     findWorkspaceSettings(database, userId),
     readSecrets(database, encryptionKey, projectId),
   ]);
-  if (!workspace || !project || !previews) {
+  if (!setup) {
     return null;
   }
 
-  const branches = new Map(workspace.branches.map(({repo, branch}) => [repo, branch]));
+  const branches = new Map(setup.branches.map(({repo, branch}) => [repo, branch]));
   const previewUrls =
     previewDomain === undefined
       ? []
-      : buildPreviewUrls(project.previews, previews.previewToken, previewDomain);
+      : buildPreviewUrls(setup.previews, setup.previewToken, previewDomain);
   return {
-    name: workspace.name,
+    name: workspaceName,
     // A repo added to the project since then has no branch in this workspace
-    repos: project.repos.flatMap(({name, url, defaultBranch}) => {
+    repos: setup.repos.flatMap(({name, url, defaultBranch}) => {
       const branch = branches.get(name);
       return branch === undefined ? [] : [{name, url, defaultBranch, branch}];
     }),
-    setupCommand: project.setupCommand,
-    devCommand: project.devCommand,
-    instructions: project.instructions,
+    setupCommand: setup.setupCommand,
+    devCommand: setup.devCommand,
+    instructions: setup.instructions,
     settings,
     // Sofa's own variables win over a secret with the same name
     environment: {
       ...secrets,
       SOFA_WORKSPACE_ID: id,
-      SOFA_WORKSPACE_NAME: workspace.name,
-      SOFA_PROJECT_NAME: project.name,
+      SOFA_WORKSPACE_NAME: workspaceName,
+      SOFA_PROJECT_NAME: projectName,
       ...Object.fromEntries(previewUrls.map(({name, url}) => [previewVariableName(name), url])),
     },
-    hasTools: hasOutpost && project.toolsUrl !== null,
+    hasTools: hasOutpost && toolsUrl !== null,
     gatewaySshPublicKey: gatewaySshPublicKey ?? null,
   };
 }

@@ -5,6 +5,7 @@ import {
   type ProjectSecretListResponse,
   SetProjectSecretRequestSchema,
   VariableNameSchema,
+  validationDetails,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
@@ -134,18 +135,12 @@ export function createProjectRoutes({
     return c.json(secrets);
   });
 
-  app.use('/:name/secrets/:secret', async (c, next) => {
-    const {error} = VariableNameSchema.safeParse(c.req.param('secret'));
-    if (!error) {
-      return next();
-    }
-    // Without the name, which can be a value that was typed in the wrong place
-    const details = error.issues.map(({message}) => ({path: 'name', message}));
-    return invalidBody(c, 'Invalid secret', details);
-  });
-
   app.put('/:name/secrets/:secret', async c => {
     const {name, secret: secretName} = c.req.param();
+    const refusal = refuseSecretName(c, secretName);
+    if (refusal) {
+      return refusal;
+    }
     const body = await readBody(c, SetProjectSecretRequestSchema);
     if (!body.ok) {
       return invalidBody(c, 'Invalid secret', body.errors);
@@ -160,6 +155,10 @@ export function createProjectRoutes({
 
   app.delete('/:name/secrets/:secret', async c => {
     const {name, secret: secretName} = c.req.param();
+    const refusal = refuseSecretName(c, secretName);
+    if (refusal) {
+      return refusal;
+    }
     const project = await findProject(database, name);
     if (!project) {
       return projectNotFound(c, name);
@@ -191,6 +190,17 @@ function refusalCode(error: Error): ApiErrorCode | null {
     return error.code;
   }
   return null;
+}
+
+/** Returns the answer to a request with an invalid name of a secret, or null for a valid one. */
+function refuseSecretName(c: Context, secretName: string) {
+  const {error} = VariableNameSchema.safeParse(secretName);
+  if (!error) {
+    return null;
+  }
+  // Without the name, which can be a value that was typed in the wrong place
+  const details = validationDetails(error).map(({message}) => ({path: 'name', message}));
+  return invalidBody(c, 'Invalid secret', details);
 }
 
 function projectNotFound(c: Context, name: string) {

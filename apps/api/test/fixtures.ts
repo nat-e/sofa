@@ -6,6 +6,7 @@ import {
   type Workspace,
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
+import type {GitHubLogins} from '../src/github-logins.ts';
 import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
 import {identifyUser} from '../src/user-store.ts';
@@ -117,7 +118,9 @@ export function encryptionOptions(database: Database): {
 }
 
 /** The source of the GitHub credentials of users who have not signed in. */
-export const NO_GITHUB_LOGINS = {getCredential: () => Promise.resolve(null)};
+export const NO_GITHUB_LOGINS: Pick<GitHubLogins, 'getCredential'> = {
+  getCredential: () => Promise.resolve(null),
+};
 
 /** The headers with which Tailscale Serve says that Ada sends a request. */
 export const USER_HEADERS = {

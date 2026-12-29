@@ -14,7 +14,7 @@ const CONFIG: PrepareConfig = {
 };
 
 let server: Server;
-/** What the control plane does with the next requests. It answers later ones with the config. */
+/** The answers of the control plane to the next requests. Later ones get the config. */
 let answers: RequestListener[];
 let requestCount: number;
 
@@ -50,15 +50,37 @@ function fetchConfig(options: {timeoutMs?: number; signal?: AbortSignal} = {}) {
 }
 
 const FAILURES: Array<[string, RequestListener]> = [
-  ['a refusal', (_request, response) => response.writeHead(401).end()],
-  ['no answer', request => request.destroy()],
-  ['text', (_request, response) => response.end('made-up-value')],
-  ['half of the config', (_request, response) => response.end(JSON.stringify(CONFIG).slice(0, -1))],
+  [
+    'a refusal',
+    (_request, response) => {
+      response.writeHead(401).end();
+    },
+  ],
+  [
+    'no answer',
+    request => {
+      request.destroy();
+    },
+  ],
+  [
+    'text',
+    (_request, response) => {
+      response.end('made-up-value');
+    },
+  ],
+  [
+    'half of the config',
+    (_request, response) => {
+      response.end(JSON.stringify(CONFIG).slice(0, -1));
+    },
+  ],
   [
     'a connection that breaks',
     (_request, response) => {
       response.writeHead(200, {'content-length': 1_000});
-      response.write(JSON.stringify(CONFIG), () => response.destroy());
+      response.write(JSON.stringify(CONFIG), () => {
+        response.destroy();
+      });
     },
   ],
   [
@@ -102,7 +124,11 @@ it('says why the control plane refuses', async () => {
 it('stops at once with the reason of the signal', async () => {
   const stopping = new AbortController();
   const reason = new Error('Stopped');
-  answers = [() => stopping.abort(reason)];
+  answers = [
+    () => {
+      stopping.abort(reason);
+    },
+  ];
 
   await expect(fetchConfig({signal: stopping.signal})).rejects.toBe(reason);
   expect(requestCount).toBe(1);

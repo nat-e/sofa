@@ -173,7 +173,7 @@ const githubLogins =
       alerter.notify({kind: 'provider_login', provider: 'github'});
     },
   });
-const github = githubConfig && githubLogins && new GitHubApp(githubConfig.app, githubLogins);
+const github = githubLogins && new GitHubApp(githubConfig.app, githubLogins);
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
