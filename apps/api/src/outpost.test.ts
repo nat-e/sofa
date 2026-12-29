@@ -15,9 +15,6 @@ import {type PrivateToolDefinition, PrivateToolRegistry} from './private-tools.t
 import {hashToken} from './token.ts';
 import type {AuthenticatedWorkspace} from './workspace-store.ts';
 
-const _READ = 'https://api.metorial.com/connect/magic/read';
-const _WRITE = 'https://api.metorial.com/connect/magic/write';
-const _DESK = 'https://api.metorial.com/connect/magic/desk';
 const LIST: RpcMessage = {jsonrpc: '2.0', id: 1, method: 'tools/list'};
 const CALL: RpcMessage = {
   jsonrpc: '2.0',
