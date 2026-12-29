@@ -22,6 +22,7 @@ import {type Outpost, type ToolsRefusalCode, ToolsRefusalError} from './outpost.
 import type {PodCommandCoordinator} from './pod-commands.ts';
 import {findPrepareConfig, findWorkspaceConfig} from './pod-config.ts';
 import {type AuthenticatedPrepare, authenticatePrepare} from './prepare-store.ts';
+import {SecretUnreadableError} from './project-secrets.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
 import {
@@ -65,6 +66,8 @@ interface InternalAppOptions {
   github: GitHubApp | null;
   /** The Outpost that gives workspaces the tools of Metorial. There is none by default. */
   outpost?: Outpost | null;
+  /** The key that the secrets of projects are encrypted with. */
+  encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
   providerTokens: ProviderTokenManager;
   podCommands: PodCommandCoordinator;
@@ -82,6 +85,7 @@ export function createInternalApp({
   builds = null,
   github,
   outpost = null,
+  encryptionKey,
   providerTokens,
   podCommands,
   gatewaySshPublicKey,
@@ -93,20 +97,28 @@ export function createInternalApp({
   // These two come before the check of all other routes, which only workspaces pass
   routes.get('/config', async c => {
     const pod = await authenticatePod(database, c);
-    const hasOutpost = outpost !== null;
-    const config =
-      pod?.kind === 'workspace'
-        ? await findWorkspaceConfig(database, pod.workspace, {
-            gatewaySshPublicKey,
-            previewDomain,
-            hasOutpost,
-          })
-        : pod && (await findPrepareConfig(database, pod.prepare));
-    if (!config) {
+    if (!pod) {
       return unauthorized(c);
     }
-    c.header('Cache-Control', 'no-store');
-    return c.json(config);
+    try {
+      const config =
+        pod.kind === 'workspace'
+          ? await findWorkspaceConfig(database, pod.workspace, {
+              encryptionKey,
+              gatewaySshPublicKey,
+              previewDomain,
+              hasOutpost: outpost !== null,
+            })
+          : await findPrepareConfig(database, pod.prepare, encryptionKey);
+      c.header('Cache-Control', 'no-store');
+      return config ? c.json(config) : unauthorized(c);
+    } catch (error) {
+      if (!(error instanceof SecretUnreadableError)) {
+        throw error;
+      }
+      log.error('No config for a pod', {podKind: pod.kind, reason: error.message});
+      return c.json(errorEnvelope('SECRET_UNREADABLE', error.message), 500);
+    }
   });
 
   routes.post('/git-credential', async c => {

@@ -2,10 +2,14 @@ import {
   PrepareProjectRequestSchema,
   ProjectConfigSchema,
   type ProjectListResponse,
+  type ProjectSecretListResponse,
+  SetProjectSecretRequestSchema,
+  VariableNameSchema,
 } from '@sofa/contract';
 import {type Context, Hono} from 'hono';
 import {type ApiErrorCode, errorEnvelope} from './app.ts';
 import type {Database} from './database.ts';
+import {listSecrets, removeSecret, setSecret} from './project-secrets.ts';
 import {
   createProject,
   deleteProject,
@@ -21,12 +25,24 @@ import {invalidBody, readBody} from './request-body.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 
-/** Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects. */
-export function createProjectRoutes(
-  database: Database,
-  workspaces: WorkspaceManager,
-  schedules: ScheduleManager,
-): Hono {
+interface ProjectRoutesOptions {
+  database: Database;
+  workspaces: WorkspaceManager;
+  schedules: ScheduleManager;
+  /** The key that the secrets of projects are encrypted with. */
+  encryptionKey: Buffer;
+}
+
+/**
+ * Returns the routes that list, read, create, replace, pause, resume, prepare and delete projects, and
+ * those that list, set and delete their secrets.
+ */
+export function createProjectRoutes({
+  database,
+  workspaces,
+  schedules,
+  encryptionKey,
+}: ProjectRoutesOptions): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
@@ -106,6 +122,52 @@ export function createProjectRoutes(
     }
     await schedules.applyChanges(scheduleIds);
     return c.body(null, 204);
+  });
+
+  app.get('/:name/secrets', async c => {
+    const name = c.req.param('name');
+    const project = await findProject(database, name);
+    if (!project) {
+      return projectNotFound(c, name);
+    }
+    const secrets: ProjectSecretListResponse = {secrets: await listSecrets(database, project.id)};
+    return c.json(secrets);
+  });
+
+  app.use('/:name/secrets/:secret', async (c, next) => {
+    const {error} = VariableNameSchema.safeParse(c.req.param('secret'));
+    if (!error) {
+      return next();
+    }
+    // Without the name, which can be a value that was typed in the wrong place
+    const details = error.issues.map(({message}) => ({path: 'name', message}));
+    return invalidBody(c, 'Invalid secret', details);
+  });
+
+  app.put('/:name/secrets/:secret', async c => {
+    const {name, secret: secretName} = c.req.param();
+    const body = await readBody(c, SetProjectSecretRequestSchema);
+    if (!body.ok) {
+      return invalidBody(c, 'Invalid secret', body.errors);
+    }
+
+    const project = await findProject(database, name);
+    const secret =
+      project &&
+      (await setSecret(database, encryptionKey, project.id, secretName, body.value.value));
+    return secret ? c.json(secret) : projectNotFound(c, name);
+  });
+
+  app.delete('/:name/secrets/:secret', async c => {
+    const {name, secret: secretName} = c.req.param();
+    const project = await findProject(database, name);
+    if (!project) {
+      return projectNotFound(c, name);
+    }
+    const secret = await removeSecret(database, project.id, secretName);
+    return secret
+      ? c.json(secret)
+      : c.json(errorEnvelope('NOT_FOUND', `Project ${name} has no secret ${secretName}`), 404);
   });
 
   return app;

@@ -34,8 +34,6 @@ model Project {
   setupCommand       String?
   devCommand         String?
   instructions       String?
-  /// The name of a Kubernetes secret, never its value.
-  secretName         String?
   /// The Metorial endpoint with the tools of its workspaces. None when null.
   toolsUrl           String?
   /// No limit of its own when null.
@@ -51,12 +49,13 @@ model Project {
   preparingRunId     Uuid?              @unique
   /// When that run took its slot.
   preparingStartedAt DateTime?
-  /// The SHA-256 of the token that run's pod gets GitHub credentials with.
+  /// The SHA-256 of the token that run's pod authenticates with.
   prepareTokenHash   String?            @unique
   paused             Boolean            @default(false)
   createdAt          temporal.CreatedAt
   updatedAt          temporal.UpdatedAt
 
+  secrets            ProjectSecret[]
   repos              Repo[]
   services           Service[]
   previews           Preview[]
@@ -66,6 +65,18 @@ model Project {
   builds             Build[]
 
   @@check(expression: sql`"maxWorkspaces" IS NULL OR "maxWorkspaces" >= 1`, name: "project_max_workspaces_positive")
+}
+
+/// A variable of a project's workspaces and prepares, which the API never shows.
+model ProjectSecret {
+  projectId      Uuid
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name           String
+  /// Its value, encrypted by `encryption.ts`.
+  encryptedValue String
+  updatedAt      temporal.UpdatedAt
+
+  @@id([projectId, name])
 }
 
 /// A Git repo a project's workspaces clone.

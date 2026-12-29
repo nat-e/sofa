@@ -331,6 +331,7 @@ describe('with Postgres', () => {
         '/v1/providers',
         '/v1/providers/openai',
         '/v1/github-login',
+        '/v1/projects/life/secrets',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
       ]) {

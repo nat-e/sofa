@@ -1,6 +1,6 @@
 import type {Hono} from 'hono';
 import {Client} from 'pg';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {FakeMetorial} from '../test/fake-metorial.ts';
 import {adaId, encryptionOptions, PROJECT, PUBLIC_KEY, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
@@ -10,6 +10,7 @@ import {createOutpost} from './outpost.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {issuePrepareToken, requestPrepare, type StartingPrepare} from './prepare-store.ts';
 import {PrivateToolRegistry} from './private-tools.ts';
+import {setSecret} from './project-secrets.ts';
 import {createProject} from './project-store.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
@@ -35,13 +36,14 @@ const REPOS = [
 let database: Database;
 let sql: Client;
 let app: Hono;
+let projectId: string;
 
 beforeEach(async () => {
   database = new Database(databaseUrl());
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   app = createTestApp();
-  await createProject(database, WATCH_CLUB);
+  ({id: projectId} = await createProject(database, WATCH_CLUB));
 });
 
 afterEach(async () => {
@@ -81,6 +83,12 @@ async function startPrepare(): Promise<string> {
   );
   const [prepare] = prepares;
   return (prepare && (await issuePrepareToken(database, prepare))) ?? '';
+}
+
+/** Stores a secret of the project as the API does. */
+async function addSecret(name: string, value: string, id = projectId): Promise<void> {
+  const {encryptionKey} = encryptionOptions(database);
+  expect(await setSecret(database, encryptionKey, id, name, value)).toMatchObject({name});
 }
 
 async function requestConfig(token: string, target = app) {
@@ -203,6 +211,83 @@ describe('the config of a prepare', () => {
 
     expect((await requestConfig(token)).status).toBe(401);
   });
+});
+
+describe('the secrets of the project', () => {
+  it('are in both configs exactly, but not those of other projects', async () => {
+    const other = await createProject(database, projectConfig({name: 'life'}));
+    await addSecret('API_KEY', 'of life', other.id);
+    await addSecret('OTHER', 'of life', other.id);
+    const values = {API_KEY: `${TRICKY}\r\n\n é\u2028`, HOME: '/tmp', ['__proto__']: 'x'};
+    for (const [name, value] of Object.entries(values)) {
+      await addSecret(name, value);
+    }
+
+    const {token} = await startWorkspace();
+    const prepareToken = await startPrepare();
+
+    expect((await requestConfig(token)).body.environment).toMatchObject(values);
+    expect((await requestConfig(token)).body.environment).not.toHaveProperty('OTHER');
+    expect(Object.entries((await requestConfig(prepareToken)).body.environment)).toEqual(
+      expect.arrayContaining(Object.entries(values)),
+    );
+  });
+
+  it("do not replace Sofa's own variables", async () => {
+    await addSecret('SOFA_WORKSPACE_NAME', 'mine');
+    await addSecret('SOFA_PREVIEW_URL_WEB', 'mine');
+    const {token} = await startWorkspace();
+
+    const {body} = await requestConfig(token, createTestApp({previewDomain: 'preview.example'}));
+
+    expect(body.environment).toMatchObject({
+      SOFA_WORKSPACE_NAME: 'fix-login',
+      SOFA_PREVIEW_URL_WEB: expect.stringMatching(/^https:/),
+    });
+  });
+
+  it.each([
+    [
+      'has the value of another name',
+      `(SELECT "encryptedValue" FROM "ProjectSecret" WHERE name = 'B')`,
+    ],
+    ['was changed', `'v1:made-up'`],
+  ])('give no config if one %s, and only show its name', async (_name, encryptedValue) => {
+    await addSecret('API_KEY', 'made-up-a');
+    await addSecret('B', 'made-up-b');
+    const {token} = await startWorkspace();
+    const prepareToken = await startPrepare();
+    await sql.query(
+      `UPDATE "ProjectSecret" SET "encryptedValue" = ${encryptedValue} WHERE name = 'API_KEY'`,
+    );
+    await expectUnreadable([token, prepareToken]);
+  });
+
+  it('give no config if they are encrypted with another key', async () => {
+    await addSecret('API_KEY', 'made-up-a');
+    const {token} = await startWorkspace();
+
+    await expectUnreadable([token], createTestApp({encryptionKey: Buffer.alloc(32, 2)}));
+  });
+
+  /** Expects that no pod gets a config, as `API_KEY` cannot be decrypted, and that the log says so. */
+  async function expectUnreadable(tokens: string[], target = app): Promise<void> {
+    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    onTestFinished(() => {
+      write.mockRestore();
+    });
+    for (const token of tokens) {
+      write.mockClear();
+      const {status, body} = await requestConfig(token, target);
+
+      expect(status).toBe(500);
+      const message = 'The secret API_KEY cannot be decrypted';
+      expect(body).toEqual({error: {code: 'SECRET_UNREADABLE', message}});
+      const logged = write.mock.calls.join('');
+      expect(logged).toContain(message);
+      expect(logged).not.toContain('made-up');
+    }
+  }
 });
 
 it('gives no config without a token, or with an unknown one', async () => {

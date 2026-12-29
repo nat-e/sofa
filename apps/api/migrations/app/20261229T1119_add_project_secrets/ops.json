@@ -1,0 +1,202 @@
+[
+  {
+    "id": "dropColumn.Project.secretName",
+    "label": "Drop column \"secretName\" from \"Project\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "secretName",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"secretName\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "secretName"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"secretName\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"secretName\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" DROP COLUMN \"secretName\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"secretName\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "secretName"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"secretName\" on \"Project\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "table.ProjectSecret",
+    "label": "Create table \"ProjectSecret\"",
+    "summary": "Creates table \"ProjectSecret\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "ProjectSecret"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"ProjectSecret\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"ProjectSecret\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"ProjectSecret\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"ProjectSecret\"",
+        "sql": "CREATE TABLE \"public\".\"ProjectSecret\" (\n  \"encryptedValue\" text NOT NULL,\n  \"name\" text NOT NULL,\n  \"projectId\" uuid NOT NULL,\n  \"updatedAt\" timestamptz(3) NOT NULL,\n  PRIMARY KEY (\"projectId\", \"name\")\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"ProjectSecret\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"ProjectSecret\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"ProjectSecret\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "index.ProjectSecret.ProjectSecret_projectId_idx_a96e4d92",
+    "label": "Create index \"ProjectSecret_projectId_idx_a96e4d92\" on \"ProjectSecret\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "ProjectSecret_projectId_idx_a96e4d92",
+        "table": "ProjectSecret"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"ProjectSecret_projectId_idx_a96e4d92\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"ProjectSecret_projectId_idx_a96e4d92\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"ProjectSecret_projectId_idx_a96e4d92\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"ProjectSecret_projectId_idx_a96e4d92\"",
+        "sql": "CREATE INDEX \"ProjectSecret_projectId_idx_a96e4d92\" ON \"public\".\"ProjectSecret\" (\"projectId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"ProjectSecret_projectId_idx_a96e4d92\" exists on \"ProjectSecret\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"ProjectSecret_projectId_idx_a96e4d92\"",
+          "i",
+          "I",
+          "\"public\".\"ProjectSecret\"",
+          "btree",
+          "[\"projectId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.ProjectSecret.ProjectSecret_projectId_fkey",
+    "label": "Add foreign key \"ProjectSecret_projectId_fkey\" on \"ProjectSecret\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "ProjectSecret_projectId_fkey",
+        "table": "ProjectSecret"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"ProjectSecret_projectId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "ProjectSecret_projectId_fkey",
+          "public",
+          "\"public\".\"ProjectSecret\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"ProjectSecret_projectId_fkey\" on \"ProjectSecret\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"ProjectSecret_projectId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"ProjectSecret\"\nADD CONSTRAINT \"ProjectSecret_projectId_fkey\"\nFOREIGN KEY (\"projectId\")\nREFERENCES \"public\".\"Project\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"ProjectSecret_projectId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "ProjectSecret_projectId_fkey",
+          "public",
+          "\"public\".\"ProjectSecret\"",
+          "f",
+          "[\"projectId\"]",
+          "\"public\".\"Project\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  }
+]

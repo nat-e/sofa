@@ -162,16 +162,13 @@ describe('buildPod', () => {
     ]);
   });
 
-  it('gives the token and the secret to the workspace only', () => {
+  it('gives the token to the workspace only', () => {
     const [workspace, ...services] = build().containers;
 
-    expect(workspace?.envFrom).toEqual([{secretRef: {name: 'sofa-project-watch-club'}}]);
     expect(JSON.stringify(workspace)).toContain('SOFA_WORKSPACE_TOKEN');
     for (const service of services) {
-      expect(service.envFrom).toBeUndefined();
       expect(JSON.stringify(service)).not.toContain('SOFA_WORKSPACE_TOKEN');
     }
-    expect(build({secretName: null}).containers[0]).not.toHaveProperty('envFrom');
   });
 
   it('tells its own container only how to ask for the rest', () => {
@@ -352,15 +349,13 @@ describe('a prepare', () => {
     });
   });
 
-  it('gives the token and the secret to the setup only', () => {
+  it('gives the token to the setup only', () => {
     const {spec} = buildPrepare();
 
-    expect(spec.containers[0]?.envFrom).toEqual([{secretRef: {name: 'sofa-project-watch-club'}}]);
+    expect(JSON.stringify(spec.containers)).toContain('prepare-token');
     for (const container of spec.initContainers) {
-      expect(container.envFrom).toBeUndefined();
       expect(JSON.stringify(container)).not.toContain('prepare-token');
     }
-    expect(buildPrepare({secretName: null}).spec.containers[0]).not.toHaveProperty('envFrom');
   });
 
   it('starts from the previous copy, or from nothing', () => {

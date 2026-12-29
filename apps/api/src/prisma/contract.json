@@ -44,6 +44,10 @@
       "model": "Project",
       "namespace": "public"
     },
+    "ProjectSecret": {
+      "model": "ProjectSecret",
+      "namespace": "public"
+    },
     "ProviderToken": {
       "model": "ProviderToken",
       "namespace": "public"
@@ -1486,13 +1490,6 @@
                   }
                 }
               },
-              "secretName": {
-                "nullable": true,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
               "setupCommand": {
                 "nullable": true,
                 "type": {
@@ -1601,6 +1598,21 @@
                   "namespace": "public"
                 }
               },
+              "secrets": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "projectId"
+                  ]
+                },
+                "to": {
+                  "model": "ProjectSecret",
+                  "namespace": "public"
+                }
+              },
               "services": {
                 "cardinality": "1:N",
                 "on": {
@@ -1688,9 +1700,6 @@
                 "preparingStartedAt": {
                   "column": "preparingStartedAt"
                 },
-                "secretName": {
-                  "column": "secretName"
-                },
                 "setupCommand": {
                   "column": "setupCommand"
                 },
@@ -1706,6 +1715,77 @@
               },
               "namespaceId": "public",
               "table": "Project"
+            }
+          },
+          "ProjectSecret": {
+            "fields": {
+              "encryptedValue": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "projectId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "project": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "projectId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Project",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "encryptedValue": {
+                  "column": "encryptedValue"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "projectId": {
+                  "column": "projectId"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "ProjectSecret"
             }
           },
           "ProviderToken": {
@@ -4224,11 +4304,6 @@
                     "precision": 3
                   }
                 },
-                "secretName": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
-                },
                 "setupCommand": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -4282,6 +4357,72 @@
                   ]
                 }
               ]
+            },
+            "ProjectSecret": {
+              "columns": {
+                "encryptedValue": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "projectId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "ProjectSecret_projectId_idx_a96e4d92"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "projectId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "ProjectSecret"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Project"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "projectId"
+                  ],
+                  "name": "ProjectSecret_projectId_idx_a96e4d92",
+                  "prefix": "ProjectSecret_projectId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "projectId",
+                  "name"
+                ]
+              },
+              "uniques": []
             },
             "ProviderToken": {
               "checks": [
@@ -5462,10 +5603,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "7faf52568334292ff6b7facd9bd3e75f46084c1f314feb18635f4775ff1273b2"
+    "storageHash": "bde4e266a0ee364eedfcd5392899ac42276c8f8afdcb5cf7e950d0ba43955be9"
   },
   "execution": {
-    "executionHash": "f4e5d4ce9b3b21577666a6983e73eeb6a0c21845878761e6fc3781c51bd67268",
+    "executionHash": "32b47b89f2d401a6074b7e867d5f5eeee2e39b21f10ba12d8a7237080152e1ce",
     "mutations": {
       "defaults": [
         {
@@ -5762,6 +5903,27 @@
           },
           "ref": {
             "entry": "Project",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "ProjectSecret",
             "field": "updatedAt",
             "namespace": "public"
           }

@@ -34,6 +34,8 @@ interface PrivateAppOptions {
   events: EventRouter;
   /** The logins to GitHub, or null, the default, without a GitHub App. */
   githubLogins?: GitHubLogins | null;
+  /** The key that the secrets of projects are encrypted with. */
+  encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
   providerTokens: ProviderTokenManager;
   /** The phones that a Mac lends, or null, the default, without any. */
@@ -53,6 +55,7 @@ export function createPrivateApp({
   schedules,
   events,
   githubLogins = null,
+  encryptionKey,
   providerTokens,
   phones = null,
   builds = null,
@@ -100,7 +103,7 @@ export function createPrivateApp({
   app.route('/v1/events', createEventRoutes(events));
   app.route('/v1/event-rules', createEventRuleRoutes(database));
   app.route('/v1/github-login', createGitHubLoginRoutes(githubLogins));
-  app.route('/v1/projects', createProjectRoutes(database, workspaces, schedules));
+  app.route('/v1/projects', createProjectRoutes({database, workspaces, schedules, encryptionKey}));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));
   app.route('/v1/settings', createSettingsRoutes(database));

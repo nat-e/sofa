@@ -31,7 +31,6 @@ export function formatProjectYaml(config: ProjectConfig): string {
     setupCommand: config.setupCommand ?? undefined,
     devCommand: config.devCommand ?? undefined,
     instructions: config.instructions ?? undefined,
-    secretName: config.secretName ?? undefined,
     toolsUrl: config.toolsUrl ?? undefined,
     maxWorkspaces: config.maxWorkspaces ?? undefined,
     paused: config.paused || undefined,
@@ -92,9 +91,6 @@ resources:
 # instructions: |
 #   Answer in French.
 
-# The Kubernetes secret with the project's variables
-# secretName: sofa-project-example
-
 # The Metorial tools the agent can use
 # toolsUrl: https://example.com/tools
 
@@ -114,7 +110,7 @@ resources:
 
 # Containers that run next to the workspace, on localhost. Their images must be pinned to a version.
 # A mount's folder is in the workspace. Without one, the path is an empty folder that restarts clear.
-# Variables are not secret
+# Variables are not secret. "sofa secrets set" gives secrets to the workspace, not to its services
 # services:
 #   - name: db
 #     image: postgres:18.3-trixie

@@ -32,7 +32,6 @@ export const PROJECT: Project = {
     setupCommand: './setup.sh',
     devCommand: 'pnpm dev',
     instructions: 'Be brief.\n',
-    secretName: 'sofa-project-watch-club',
     repos: [
       {name: 'watch_club', url: 'https://github.com/nat-e/watch_club.git', defaultBranch: 'rust'},
       {name: 'docs', url: 'https://github.com/nat-e/docs.git', access: 'read'},
@@ -105,13 +104,16 @@ export const SELF: SelfIdentity = {
 const ENCRYPTION_KEY = Buffer.alloc(32, 1);
 
 /** Returns the options of the apps about what Sofa stores encrypted. */
-export function encryptionOptions(database: Database): {providerTokens: ProviderTokenManager} {
+export function encryptionOptions(database: Database): {
+  encryptionKey: Buffer;
+  providerTokens: ProviderTokenManager;
+} {
   const providerTokens = new ProviderTokenManager({
     database,
     encryptionKey: ENCRYPTION_KEY,
     onProviderLoginNeeded: () => undefined,
   });
-  return {providerTokens};
+  return {encryptionKey: ENCRYPTION_KEY, providerTokens};
 }
 
 /** The source of the GitHub credentials of users who have not signed in. */

@@ -121,8 +121,17 @@ export {
   type RepoAccess,
   RepoAccessSchema,
   RepoNameSchema,
+  VariableNameSchema,
   WORKSPACE_SSH_PORT,
 } from './project.ts';
+export {
+  type ProjectSecret,
+  type ProjectSecretListResponse,
+  ProjectSecretListResponseSchema,
+  ProjectSecretSchema,
+  type SetProjectSecretRequest,
+  SetProjectSecretRequestSchema,
+} from './project-secret.ts';
 export {
   formatProjectYaml,
   parseProjectYaml,

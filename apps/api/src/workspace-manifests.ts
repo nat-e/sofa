@@ -64,12 +64,7 @@ interface Volume {
   emptyDir?: {medium: 'Memory'; sizeLimit: string};
 }
 
-/** The variables that a container gets from secrets. */
-interface SecretEnv {
-  envFrom?: Array<{secretRef: {name: string}}>;
-}
-
-interface Container extends SecretEnv {
+interface Container {
   name: string;
   image: string;
   imagePullPolicy?: 'Always';
@@ -178,7 +173,6 @@ export function buildPod(
       SOFA_WORKSPACE_TOKEN: token,
     }),
     ports: [{name: 'ssh', containerPort: WORKSPACE_SSH_PORT}],
-    ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
   };
@@ -222,7 +216,6 @@ export function buildPreparePod(
       SOFA_API_INTERNAL_URL: runtime.internalApiUrl,
       SOFA_PREPARE_TOKEN: token,
     }),
-    ...buildSecretEnv(project),
     volumeMounts: MAIN_VOLUME_MOUNTS,
     securityContext: CONTAINER_SECURITY,
   };
@@ -367,7 +360,7 @@ function buildInitContainer(
   };
 }
 
-/** Returns a container for each of a project's services. None gets a token or a secret. */
+/** Returns a container for each of a project's services. None gets a token. */
 function buildServiceContainers(project: Project): Container[] {
   return project.services.map(({name, image, variables, mounts}) => ({
     name,
@@ -418,11 +411,6 @@ function buildPrepareMetadata({name}: Project, runId: string): Metadata {
       'sofa.k-labs.io/project': name,
     },
   };
-}
-
-/** Returns the variables of the project's secret, for the container that runs its commands. */
-function buildSecretEnv({secretName}: Project): SecretEnv {
-  return secretName ? {envFrom: [{secretRef: {name: secretName}}]} : {};
 }
 
 function buildEnv(variables: Record<string, string>): EnvironmentVariable[] {

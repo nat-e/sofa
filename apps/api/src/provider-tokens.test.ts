@@ -67,12 +67,14 @@ function serve(providerTokens: ProviderTokenManager): void {
     workspaces,
     schedules: workspaces.schedules,
     events: workspaces.events,
+    encryptionKey: KEY,
     providerTokens,
     version: 'dev',
   });
   internalApp = createInternalApp({
     database,
     github: null,
+    encryptionKey: KEY,
     providerTokens,
     podCommands,
   });

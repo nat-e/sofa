@@ -32,7 +32,6 @@ const WATCH_CLUB: ProjectConfig = {
   setupCommand: './scripts/sofa-setup.sh',
   devCommand: 'process-compose up',
   instructions: 'Two\nlines\n',
-  secretName: 'sofa-project-watch-club',
   toolsUrl: 'https://metorial.example/tools',
   maxWorkspaces: 3,
   paused: true,

@@ -12,9 +12,10 @@ const USER_ID = '0197f3a0-0000-7000-8000-000000000005';
 
 let sql: Client;
 
-/** Inserts a row, with a new ID unless `row` has a provider as its key, whatever its columns are called. */
+/** Inserts a row, with a new ID unless its table has another key, whatever its columns are called. */
 async function insert(table: string, row: Record<string, unknown>): Promise<void> {
-  const values = 'provider' in row ? row : {id: crypto.randomUUID(), ...row};
+  const values =
+    'provider' in row || table === 'ProjectSecret' ? row : {id: crypto.randomUUID(), ...row};
   const columns = Object.keys(values).map(name => `"${name}"`);
   const parameters = columns.map((_, index) => `$${index + 1}`);
   await sql.query(
@@ -35,6 +36,7 @@ const PROJECT = {
   updatedAt: NOW,
 };
 const RUN = {preparedRunId: RUN_ID, preparingRunId: RUN_ID, prepareTokenHash: 'hash'};
+const SECRET = {projectId: PROJECT_ID, name: 'A', encryptedValue: 'v1:', updatedAt: NOW};
 const REPO = {projectId: PROJECT_ID, name: 'app', url: 'https://github.com/nat-e/app', position: 0};
 const SERVICE = {projectId: PROJECT_ID, name: 'db', image: 'postgres:18'};
 const VARIABLE = {serviceId: SERVICE_ID, name: 'A', value: ''};
@@ -94,6 +96,7 @@ beforeEach(async () => {
   await sql.connect();
 
   await insert('Project', {id: PROJECT_ID, ...PROJECT, ...RUN});
+  await insert('ProjectSecret', SECRET);
   await insert('Repo', REPO);
   await insert('Service', {id: SERVICE_ID, ...SERVICE});
   await insert('ServiceVariable', VARIABLE);
@@ -122,6 +125,7 @@ it.each([
   ['Project', {...PROJECT, name: 'a', preparedRunId: RUN_ID}, 'Project_preparedRunId_key'],
   ['Project', {...PROJECT, name: 'a', preparingRunId: RUN_ID}, 'Project_preparingRunId_key'],
   ['Project', {...PROJECT, name: 'a', prepareTokenHash: 'hash'}, 'Project_prepareTokenHash_key'],
+  ['ProjectSecret', SECRET, 'ProjectSecret_pkey'],
   ['Repo', {...REPO, position: 1}, 'Repo_projectId_name_key'],
   ['Repo', {...REPO, name: 'a'}, 'Repo_projectId_position_key'],
   ['Service', SERVICE, 'Service_projectId_name_key'],
@@ -240,6 +244,7 @@ it('deletes the config of a project with it', async () => {
   await sql.query('DELETE FROM "Project"');
 
   const tables = [
+    'ProjectSecret',
     'Repo',
     'Service',
     'ServiceVariable',
