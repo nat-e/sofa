@@ -5,7 +5,8 @@ import type {WorkspaceConfig} from '@sofa/contract';
 import {ensureProviderTokens} from './agent-connection.ts';
 import {FROM_PREPARED_MARKER} from './markers.ts';
 import {setUpPi} from './pi-setup.ts';
-import {INSTRUCTIONS_PATH, PRIMARY_TAB_VARIABLE} from './protocol.ts';
+import {buildPromptSections} from './prompt-sections.ts';
+import {PRIMARY_TAB_VARIABLE, PROMPT_SECTIONS_PATH} from './protocol.ts';
 import {checkOutLatest, isCheckedOut} from './repos.ts';
 import {CommandRunner} from './run-command.ts';
 import {writeUserSettings} from './user-settings.ts';
@@ -24,7 +25,8 @@ export interface WorkspacePaths {
   home: string;
   /** The folder for the files that only this start needs. */
   tmp: string;
-  instructions: string;
+  /** The file for `pi-bridge` with the sections of Pi's prompt. */
+  promptSections: string;
   /** The folder of the image with Pi's packages. */
   bakedPi: string;
 }
@@ -35,7 +37,7 @@ export const POD_PATHS: WorkspacePaths = {
   repos: '/workspace/repos',
   home: '/workspace/home',
   tmp: '/tmp',
-  instructions: INSTRUCTIONS_PATH,
+  promptSections: PROMPT_SECTIONS_PATH,
   bakedPi: '/opt/pi',
 };
 
@@ -67,9 +69,7 @@ export async function setUpWorkspace(
     mcpUrl,
     settings: settings.agents?.pi?.settings,
   });
-  if (config.instructions !== null) {
-    writeFileSync(paths.instructions, config.instructions);
-  }
+  writeFileSync(paths.promptSections, JSON.stringify(buildPromptSections(config)));
   if (socketPath !== undefined) {
     await ensureProviderTokens(socketPath);
   }

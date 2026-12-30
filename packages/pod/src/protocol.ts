@@ -4,8 +4,8 @@ import type {AgentState, GitCredentialRequest, GitCredentialResponse} from '@sof
 export const SOCKET_PATH = '/tmp/sofa-agent.sock';
 /** The file with the URL of `sofa-agent`'s MCP server, which it writes before it creates the socket. */
 export const MCP_URL_PATH = '/tmp/sofa-mcp.url';
-/** The file with the project's instructions, which only exists when there are some. */
-export const INSTRUCTIONS_PATH = '/tmp/sofa-instructions.md';
+/** The JSON file with the sections that `pi-bridge` adds to Pi's system prompt. */
+export const PROMPT_SECTIONS_PATH = '/tmp/sofa-prompt-sections.json';
 
 /** The variable that is `1` in the workspace's first tab. */
 export const PRIMARY_TAB_VARIABLE = 'SOFA_PRIMARY_TAB';

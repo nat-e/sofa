@@ -10,20 +10,21 @@ const SUBAGENT_END_CHANNELS = ['subagents:completed', 'subagents:failed', 'subag
 
 interface BridgeOptions {
   socketPath: string;
-  instructionsPath: string;
+  /** The JSON file with the sections to add to Pi's system prompt, by name. */
+  promptSectionsPath: string;
 }
 
 /**
- * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, and adds the project's instructions
- * to its prompt. Does nothing in a Pi that is not a tab, such as that of a subagent.
+ * Tells `sofa-agent` what Pi does in this tab, gives Pi its messages, and adds sections to its
+ * prompt. Does nothing in a Pi that is not a tab, such as that of a subagent.
  */
-export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: BridgeOptions): void {
+export function bridgePi(pi: ExtensionAPI, {socketPath, promptSectionsPath}: BridgeOptions): void {
   let connection: AgentConnection | undefined;
   let context: ExtensionContext | undefined;
   let isPrimary = false;
   /** The IDs of the messages Pi got, as `sofa-agent` repeats one that it could not acknowledge. */
   const deliveredIds = new Set<string>();
-  let instructions: string | undefined;
+  let promptSections: Record<string, string> = {};
   let isBusy = false;
   let isPrompting = false;
   let question: string | undefined;
@@ -85,7 +86,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     isPrimary = env[PRIMARY_TAB_VARIABLE] === '1';
     lastAnswer = undefined;
     tabState = withPrimary({state: 'idle'});
-    instructions = readOptionalFile(instructionsPath);
+    promptSections = JSON.parse(readFileSync(promptSectionsPath, 'utf8'));
 
     for (const channel of SUBAGENT_START_CHANNELS) {
       unsubscribe.push(
@@ -135,9 +136,7 @@ export function bridgePi(pi: ExtensionAPI, {socketPath, instructionsPath}: Bridg
     hasFailed = false;
     lastAnswer = undefined;
     report('working');
-    if (instructions !== undefined) {
-      sections.project_instructions = instructions;
-    }
+    Object.assign(sections, promptSections);
   });
   pi.on('agent_start', () => {
     report('working');
@@ -218,12 +217,4 @@ function cutText(text: string, maxLength: number): string | undefined {
 function subagentId(data: unknown): string | undefined {
   const isObject = typeof data === 'object' && data !== null;
   return isObject && 'id' in data && typeof data.id === 'string' && data.id ? data.id : undefined;
-}
-
-function readOptionalFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
 }

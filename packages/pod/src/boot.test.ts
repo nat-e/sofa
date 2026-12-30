@@ -36,7 +36,7 @@ beforeEach(() => {
     repos: join(directory, 'repos'),
     home,
     tmp: join(directory, 'tmp'),
-    instructions: join(directory, 'instructions.md'),
+    promptSections: join(directory, 'prompt-sections.json'),
     bakedPi: join(directory, 'pi'),
   };
   // Not the Git config and hooks of the user who runs the tests
@@ -417,16 +417,22 @@ describe('Pi', () => {
     });
   });
 
+  function promptSections(): unknown {
+    return JSON.parse(readFileSync(paths.promptSections, 'utf8'));
+  }
+
   it('gets the instructions of the project, outside of its repos', async () => {
     await setUp({repos: [repo()], instructions: TRICKY});
 
-    expect(readFileSync(paths.instructions, 'utf8')).toBe(TRICKY);
+    expect(promptSections()).toMatchObject({project_instructions: TRICKY});
     expect(git(join(paths.repos, 'app'), 'status', '--porcelain')).toBe('');
   });
 
-  it('gets no instructions when there are none', async () => {
+  it('gets to know its workspace and user, and no instructions when there are none', async () => {
     await setUp();
 
-    expect(existsSync(paths.instructions)).toBe(false);
+    expect(promptSections()).toEqual({
+      sofa_workspace: expect.stringMatching(/"fix".*"life".*Ada, whose email is ada@example\.com/),
+    });
   });
 });
