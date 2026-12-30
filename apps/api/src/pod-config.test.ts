@@ -108,6 +108,8 @@ describe('the config of a workspace', () => {
       cacheControl: 'no-store',
       body: {
         name: 'fix-login',
+        project: 'watch_club',
+        user: {login: 'ada@example.com', name: 'Ada'},
         repos: [
           {...REPOS[0], branch: 'sofa/fix-login'},
           {...REPOS[1], branch: 'main'},

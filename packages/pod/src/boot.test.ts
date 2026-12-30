@@ -79,6 +79,8 @@ function tmuxArguments(): string[] {
 
 const CONFIG: WorkspaceConfig = {
   name: 'fix',
+  project: 'life',
+  user: {login: 'ada@example.com', name: 'Ada'},
   repos: [],
   setupCommand: null,
   devCommand: null,
