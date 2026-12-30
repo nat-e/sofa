@@ -13,7 +13,7 @@ When you take on a ticket in an issue tracker:
 - Assign it to ${user.name}, whom you find by that email. If you can't find them, don't assign anyone else, and say so in the comment
 - Set yourself as the delegate, if the tracker has that
 - Move it to its first started status
-- Comment that ${user.name} started work on it, in the Sofa workspace "${name}". Post the comment as "${user.name} (via Sofa)", if the tool lets you set a name`;
+- Comment that ${user.name} started work on it, in the Sofa workspace "${name}". Post the comment in the name of ${user.name}, if the tool lets you set one`;
   return {
     sofa_workspace: workspace,
     ...(instructions !== null && {project_instructions: instructions}),
