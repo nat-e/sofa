@@ -24,8 +24,8 @@ export const WorkspaceConfigSchema = z.object({
   /** The settings of its user. */
   settings: UserSettingsSchema,
   environment: EnvironmentSchema,
-  /** Whether the project has tools, which `sofa-agent` gives access to. */
-  hasTools: z.boolean(),
+  /** Whether the project has Metorial, which `sofa-agent` gives access to. */
+  hasMetorial: z.boolean(),
   /** The key the gateway connects with. Without one, the pod runs no SSH server. */
   gatewaySshPublicKey: z.string().nullable(),
 });

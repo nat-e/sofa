@@ -1159,8 +1159,8 @@ export interface AuthenticatedWorkspace extends FailableWorkspace {
   userName: string;
   projectId: string;
   projectName: string;
-  /** The URL of the MCP server with its project's tools, if there is one. */
-  toolsUrl: string | null;
+  /** The URL of its project's Metorial, if there is one. */
+  metorialUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -1181,7 +1181,7 @@ export async function authenticateWorkspace(
       .include('user', user => user.select('name'))
       .include('project', project =>
         project
-          .select('id', 'name', 'toolsUrl')
+          .select('id', 'name', 'metorialUrl')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
@@ -1197,7 +1197,7 @@ export async function authenticateWorkspace(
     return null;
   }
   const {id, name: workspaceName, version, userId, project} = row;
-  const {id: projectId, name: projectName, toolsUrl, repos} = project;
+  const {id: projectId, name: projectName, metorialUrl, repos} = project;
   return {
     id,
     version,
@@ -1208,7 +1208,7 @@ export async function authenticateWorkspace(
     userName: row.user.name,
     projectId,
     projectName,
-    toolsUrl,
+    metorialUrl,
     repos,
   };
 }

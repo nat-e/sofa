@@ -6,7 +6,7 @@ import type {Database} from './database.ts';
 import {GITHUB_SERVICE} from './github-oauth.ts';
 import {requestIdentity, requireUser, type UserEnv} from './identity.ts';
 import {log} from './log.ts';
-import {listProjectTools} from './project-store.ts';
+import {listMetorialProjects} from './project-store.ts';
 import {
   LoginRefusedError,
   LoginUnavailableError,
@@ -44,9 +44,9 @@ export function parsePrivateUrl(value = ''): string {
   return url.origin;
 }
 
-/** Returns the page where users sign in to the tools of a project. */
-export function toolsLoginUrl(privateUrl: string, project: string): string {
-  return `${privateUrl}/login/tools/${project}`;
+/** Returns the page where users sign in to the Metorial of a project. */
+export function metorialLoginUrl(privateUrl: string, project: string): string {
+  return `${privateUrl}/login/metorial/${project}`;
 }
 
 interface LoginPagesOptions {
@@ -90,11 +90,11 @@ export function createLoginPages({
     return startSignIn(c, userLogins, GITHUB_SERVICE, 'GitHub');
   });
 
-  app.get('/tools/:project', async c => {
-    const toolsUrl = await findToolsUrl(database, c.req.param('project'));
-    return toolsUrl === null
-      ? page(c, 404, 'There is no such project with tools.')
-      : startSignIn(c, userLogins, toolsUrl, `the tools of ${c.req.param('project')}`);
+  app.get('/metorial/:project', async c => {
+    const metorialUrl = await findMetorialUrl(database, c.req.param('project'));
+    return metorialUrl === null
+      ? page(c, 404, 'There is no such project with Metorial.')
+      : startSignIn(c, userLogins, metorialUrl, `Metorial for ${c.req.param('project')}`);
   });
 
   app.get('/callback/:key', async c => {
@@ -114,10 +114,10 @@ export function createLoginPages({
   return app;
 }
 
-/** Returns the URL of the tools of a project, or null if it has none or does not exist. */
-async function findToolsUrl(database: Database, project: string): Promise<string | null> {
-  const projects = await listProjectTools(database);
-  return projects.find(({name}) => name === project)?.toolsUrl ?? null;
+/** Returns the URL of the Metorial of a project, or null if it has none or does not exist. */
+async function findMetorialUrl(database: Database, project: string): Promise<string | null> {
+  const projects = await listMetorialProjects(database);
+  return projects.find(({name}) => name === project)?.metorialUrl ?? null;
 }
 
 /** Sends the browser to the page of a service, which has this name for users. */
@@ -209,26 +209,26 @@ export function createLoginRoutes({
     ...stateOf(logins, GITHUB_SERVICE),
     loginUrl: `${privateUrl}/login/github`,
   });
-  const toolsStatus = (
+  const metorialStatus = (
     logins: UserLoginState[],
     project: string,
-    toolsUrl: string,
+    metorialUrl: string,
   ): LoginStatus => ({
-    service: 'tools',
+    service: 'metorial',
     project,
-    ...stateOf(logins, toolsUrl),
-    loginUrl: toolsLoginUrl(privateUrl, project),
+    ...stateOf(logins, metorialUrl),
+    loginUrl: metorialLoginUrl(privateUrl, project),
   });
 
   app.get('/', async c => {
     const [logins, projects] = await Promise.all([
       userLogins.list(c.get('user').id),
-      listProjectTools(database),
+      listMetorialProjects(database),
     ]);
     const response: LoginListResponse = {
       logins: [
         ...(hasGitHub ? [gitHubStatus(logins)] : []),
-        ...projects.map(({name, toolsUrl}) => toolsStatus(logins, name, toolsUrl)),
+        ...projects.map(({name, metorialUrl}) => metorialStatus(logins, name, metorialUrl)),
       ],
     };
     return c.json(response);
@@ -243,15 +243,18 @@ export function createLoginRoutes({
     return c.json(gitHubStatus(await userLogins.list(userId)));
   });
 
-  app.delete('/tools/:project', async c => {
+  app.delete('/metorial/:project', async c => {
     const {id: userId} = c.get('user');
     const project = c.req.param('project');
-    const toolsUrl = await findToolsUrl(database, project);
-    if (toolsUrl === null) {
-      return c.json(errorEnvelope('NOT_FOUND', `There is no project ${project} with tools`), 404);
+    const metorialUrl = await findMetorialUrl(database, project);
+    if (metorialUrl === null) {
+      return c.json(
+        errorEnvelope('NOT_FOUND', `There is no project ${project} with Metorial`),
+        404,
+      );
     }
-    await userLogins.remove(userId, toolsUrl);
-    return c.json(toolsStatus(await userLogins.list(userId), project, toolsUrl));
+    await userLogins.remove(userId, metorialUrl);
+    return c.json(metorialStatus(await userLogins.list(userId), project, metorialUrl));
   });
 
   return app;

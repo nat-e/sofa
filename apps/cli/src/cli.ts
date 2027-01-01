@@ -78,12 +78,12 @@ Commands:
   settings [--json]                    Print your settings, for the workspaces that you start
   settings edit [--file <path>]        Change your settings in your editor
   inbox [--json]                       List what needs you, most urgent first
-  providers [--json]                   List the model subscriptions, GitHub and the tools of projects, and
-                                       the state of their logins
+  providers [--json]                   List the model subscriptions, GitHub and the Metorial of projects,
+                                       and the state of their logins
   login <provider> [--no-browser]      Sign in to a model subscription for all workspaces, or to github or
-      [--json]                         "tools <project>" for yours
+      [--json]                         "metorial <project>" for yours
   logout <provider> [--json]           Take a model subscription from all workspaces, or github or
-                                       "tools <project>" from yours
+                                       "metorial <project>" from yours
   pause <project> [--json]             Keep a project from starting workspaces
   resume <project> [--json]            Let a project start workspaces again
   projects [--json]                    List the projects
@@ -138,7 +138,7 @@ Commands:
       [--project <name>] [--label <label>] [--body <text> | --file <path>]
       [--url <url>] [--author <name>] [--id <ID>] [--json]
 
-A <provider> is anthropic, openai, google, github or "tools <project>".
+A <provider> is anthropic, openai, google, github or "metorial <project>".
 
 A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 

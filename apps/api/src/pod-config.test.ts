@@ -122,7 +122,7 @@ describe('the config of a workspace', () => {
           SOFA_WORKSPACE_NAME: 'fix-login',
           SOFA_PROJECT_NAME: 'watch_club',
         },
-        hasTools: false,
+        hasMetorial: false,
         gatewaySshPublicKey: null,
       },
     });
@@ -152,16 +152,16 @@ describe('the config of a workspace', () => {
     });
   });
 
-  it('says whether it has tools, but never their URL', async () => {
+  it('says whether it has Metorial, but never its URL', async () => {
     const {token} = await startWorkspace();
-    expect((await requestConfig(token)).body.hasTools).toBe(false);
+    expect((await requestConfig(token)).body.hasMetorial).toBe(false);
 
-    await sql.query('UPDATE "Project" SET "toolsUrl" = $1', ['https://tools.example/magic']);
+    await sql.query('UPDATE "Project" SET "metorialUrl" = $1', ['https://metorial.example/magic']);
 
     // Also before its user signs in, as they can at any time
     const {body} = await requestConfig(token);
-    expect(body.hasTools).toBe(true);
-    expect(JSON.stringify(body)).not.toContain('tools.example');
+    expect(body.hasMetorial).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('metorial.example');
   });
 
   it.each([

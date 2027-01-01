@@ -25,13 +25,13 @@ type LoginTarget =
  * @throws {CliError} If there is none with this name, or there are more arguments.
  */
 export function parseLoginTarget([name, ...others]: string[]): LoginTarget {
-  if (name === 'tools') {
+  if (name === 'metorial') {
     const [project, ...rest] = others;
     if (!project) {
-      throw new CliError('Give the name of a project: tools <project>');
+      throw new CliError('Give the name of a project: metorial <project>');
     }
     rejectMore(rest);
-    return {kind: 'service', service: {service: 'tools', project}};
+    return {kind: 'service', service: {service: 'metorial', project}};
   }
 
   rejectMore(others);
@@ -41,7 +41,7 @@ export function parseLoginTarget([name, ...others]: string[]): LoginTarget {
   const provider = ProviderIdSchema.safeParse(name).data;
   if (!provider) {
     const problem = name ? `Unknown provider: ${name}` : 'Give the name of a provider';
-    const options = [...ProviderIdSchema.options, 'github', 'tools <project>'];
+    const options = [...ProviderIdSchema.options, 'github', 'metorial <project>'];
     throw new CliError(`${problem}. Choose one of ${options.join(', ')}`);
   }
   return {kind: 'subscription', provider};
@@ -94,7 +94,7 @@ export async function openLoginPage(
     throw new CliError(
       target.service === 'github'
         ? 'Sofa has no GitHub App to sign in to'
-        : `There is no project ${target.project} with tools`,
+        : `There is no project ${target.project} with Metorial`,
     );
   }
   if (opensBrowser) {
@@ -147,7 +147,7 @@ export function formatLoginPage({service, project, loginUrl}: LoginStatus): stri
   const label =
     service === 'github'
       ? 'github'
-      : `the tools of ${project}, and of all projects with the same tools URL,`;
+      : `Metorial for ${project}, and for all projects with the same Metorial URL,`;
   return `Sign in to ${label} in a browser, which shows the result:\n\n${loginUrl}`;
 }
 
@@ -155,7 +155,7 @@ export function formatLoginPage({service, project, loginUrl}: LoginStatus): stri
 export function formatLogout({service, project}: LoginStatus): string {
   return service === 'github'
     ? 'Logged out of github. Your workspaces act as the GitHub App of Sofa.'
-    : `Logged out of the tools of ${project}, and of all projects with the same tools URL.`;
+    : `Logged out of Metorial for ${project}, and for all projects with the same Metorial URL.`;
 }
 
 /** Returns the line that confirms a login. */

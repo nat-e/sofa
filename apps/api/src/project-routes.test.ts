@@ -32,7 +32,7 @@ const WATCH_CLUB: ProjectConfig = {
   setupCommand: './scripts/sofa-setup.sh',
   devCommand: 'process-compose up',
   instructions: 'Two\nlines\n',
-  toolsUrl: 'https://metorial.example/tools',
+  metorialUrl: 'https://metorial.example/life',
   maxWorkspaces: 3,
   paused: true,
   // Not in the order of their names, as their own order matters

@@ -62,7 +62,7 @@ async function listProviderLoginNeeded(database: Database): Promise<InboxItem[]>
   }));
 }
 
-/** Returns the logins of all users that no longer work, without those to tools that no project has. */
+/** Returns the logins of all users that no longer work, without those to a Metorial that no project has. */
 async function listUserLoginNeeded(database: Database): Promise<InboxItem[]> {
   const rows = await database.run(async client =>
     client.orm.public.UserLogin.where({needsLogin: true})

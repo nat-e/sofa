@@ -23,10 +23,10 @@ import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 /** The key of the API. */
 const ENCRYPTION_KEY = 'ab'.repeat(32);
 
-/** The part of a login to tools that a refresh needs. */
-const TOOLS_SERVICE_DATA = {
-  resource: 'https://tools.example/mcp',
-  server: {issuer: 'https://tools.example', token_endpoint: 'https://tools.example/token'},
+/** The part of a login to Metorial that a refresh needs. */
+const METORIAL_SERVICE_DATA = {
+  resource: 'https://metorial.example/mcp',
+  server: {issuer: 'https://metorial.example', token_endpoint: 'https://metorial.example/token'},
   client: {client_id: 'client-1', token_endpoint_auth_method: 'none'},
 };
 
@@ -45,8 +45,8 @@ interface Api {
   pollCommands(token: string): Promise<Response>;
   /** Waits for other tokens than those with this `ETag`, as the pod with this token. */
   pollProviderTokens(token: string, etag?: string): Promise<Response>;
-  /** Sends a request to the project's tools, as the pod with this token. */
-  requestTools(token: string, init?: RequestInit): Promise<Response>;
+  /** Sends a request to the project's Metorial, as the pod with this token. */
+  requestMetorial(token: string, init?: RequestInit): Promise<Response>;
   /** Asks for a Git credential, as the pod with this token. */
   requestGitCredential(token: string): Promise<Response>;
   /** Reports a state of Pi, as the pod with this token. */
@@ -124,7 +124,7 @@ async function startApi(env: NodeJS.ProcessEnv = {}): Promise<Api> {
       const url = `http://localhost:${ports.get('internal')}/internal/provider-tokens?wait=1`;
       return fetch(url, {headers: {'authorization': `Bearer ${token}`, 'if-none-match': etag}});
     },
-    requestTools(token, init) {
+    requestMetorial(token, init) {
       const url = `http://localhost:${ports.get('internal')}/internal/mcp`;
       return fetch(url, {...init, headers: {authorization: `Bearer ${token}`}});
     },
@@ -184,7 +184,8 @@ async function createExpiredLogin(): Promise<void> {
 }
 
 /**
- * Creates a workspace of a user with a login to GitHub or to the tools at a URL, which expires at this time.
+ * Creates a workspace of a user with a login to GitHub or to the Metorial at a URL, which expires at
+ * this time.
  * Returns the token of the workspace.
  */
 async function createWorkspaceOfSignedInUser(service: string, expiresAt: Date): Promise<string> {
@@ -197,7 +198,7 @@ async function createWorkspaceOfSignedInUser(service: string, expiresAt: Date): 
       accessToken: 'secret-access',
       refreshToken: 'secret-refresh',
       expiresAt: expiresAt.toISOString(),
-      serviceData: TOOLS_SERVICE_DATA,
+      serviceData: METORIAL_SERVICE_DATA,
     };
     const key = Buffer.from(ENCRYPTION_KEY, 'hex');
     await sql.query(
@@ -209,7 +210,7 @@ async function createWorkspaceOfSignedInUser(service: string, expiresAt: Date): 
     const repos = [{name: 'app', url: 'https://github.com/nat-e/app.git'}];
     await createProject(database, projectConfig({name: 'life', repos}));
     if (service !== 'github') {
-      await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [service]);
+      await sql.query('UPDATE "Project" SET "metorialUrl" = $1', [service]);
     }
     const workspace = await createWorkspace(database, {project: 'life'}, id);
     await fillSlots(database, async () => undefined);
@@ -340,7 +341,7 @@ describe('with Postgres', () => {
         '/v1/providers/openai',
         '/v1/logins',
         '/login/github',
-        '/login/tools/life',
+        '/login/metorial/life',
         '/login/callback/github',
         '/v1/projects/life/secrets',
         '/v1/projects/life/pause',
@@ -474,18 +475,18 @@ describe('with Postgres', () => {
     expect(api.logs.join('')).not.toMatch(/secret|ada-l/);
   });
 
-  it('alerts the user to a login that tools refuse, with the project instead of their URL', async () => {
-    const token = await createWorkspaceOfSignedInUser('https://tools.example/mcp', new Date());
+  it('alerts the user to a login that Metorial refuses, with the project instead of its URL', async () => {
+    const token = await createWorkspaceOfSignedInUser('https://metorial.example/mcp', new Date());
     api = await startApi({NODE_OPTIONS: `--import=${REFUSING_FETCH}`});
 
-    const answer = await api.requestTools(token);
+    const answer = await api.requestMetorial(token);
 
     expect(answer.status).toBe(403);
-    expect(await answer.text()).toContain('/login/tools/life');
+    expect(await answer.text()).toContain('/login/metorial/life');
     await expect
       .poll(loggedAlerts)
-      .toMatchObject([{kind: 'provider_login', subject: 'tools life'}]);
-    expect(api.logs.join('')).not.toMatch(/secret|ada-l|tools\.example/);
+      .toMatchObject([{kind: 'provider_login', subject: 'metorial life'}]);
+    expect(api.logs.join('')).not.toMatch(/secret|ada-l|metorial\.example/);
   });
 
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {
@@ -546,7 +547,7 @@ describe('with Postgres', () => {
     expect(api.logs.join('')).not.toContain(ENCRYPTION_KEY);
   });
 
-  it('exits at once although pods use their tools', async () => {
+  it('exits at once although pods use Metorial', async () => {
     const server = await FakeMcpServer.start();
     onTestFinished(() => {
       server.close();
@@ -561,8 +562,8 @@ describe('with Postgres', () => {
     api = await startApi();
     const body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a"}}';
     const streams = await Promise.all([
-      api.requestTools(token),
-      api.requestTools(token, {method: 'POST', body}),
+      api.requestMetorial(token),
+      api.requestMetorial(token, {method: 'POST', body}),
     ]);
     expect(streams.map(({status}) => status)).toEqual([200, 200]);
 

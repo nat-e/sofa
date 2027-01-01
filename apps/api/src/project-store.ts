@@ -96,20 +96,20 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
 }
 
 /**
- * Returns the projects that have tools, ordered by name, with the URL of their MCP server.
+ * Returns the projects that have Metorial, ordered by name, with its URL.
  *
  * @throws {DatabaseUnavailableError}
  */
-export async function listProjectTools(
+export async function listMetorialProjects(
   database: Database,
-): Promise<Array<{name: string; toolsUrl: string}>> {
+): Promise<Array<{name: string; metorialUrl: string}>> {
   const rows = await database.run(async client =>
-    client.orm.public.Project.where(({toolsUrl}) => toolsUrl.isNotNull())
-      .select('name', 'toolsUrl')
+    client.orm.public.Project.where(({metorialUrl}) => metorialUrl.isNotNull())
+      .select('name', 'metorialUrl')
       .orderBy(project => project.name.asc())
       .all(),
   );
-  return rows.flatMap(({name, toolsUrl}) => (toolsUrl === null ? [] : [{name, toolsUrl}]));
+  return rows.flatMap(({name, metorialUrl}) => (metorialUrl === null ? [] : [{name, metorialUrl}]));
 }
 
 /**
@@ -290,7 +290,7 @@ function editableColumns(config: ProjectConfig) {
     setupCommand: config.setupCommand,
     devCommand: config.devCommand,
     instructions: config.instructions,
-    toolsUrl: config.toolsUrl,
+    metorialUrl: config.metorialUrl,
     maxWorkspaces: config.maxWorkspaces,
     paused: config.paused,
   };
@@ -349,7 +349,7 @@ export async function readProject(
       'setupCommand',
       'devCommand',
       'instructions',
-      'toolsUrl',
+      'metorialUrl',
       'maxWorkspaces',
       'paused',
       'preparedAt',
@@ -389,7 +389,7 @@ export async function readProject(
     setupCommand: row.setupCommand,
     devCommand: row.devCommand,
     instructions: row.instructions,
-    toolsUrl: row.toolsUrl,
+    metorialUrl: row.metorialUrl,
     maxWorkspaces: row.maxWorkspaces,
     paused: row.paused,
     repos: row.repos,

@@ -505,8 +505,8 @@ export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promi
   return request(ProviderStatusSchema, 'DELETE', resourceUrl(apiUrl, 'providers', provider));
 }
 
-/** A service that each user signs in to with an account of their own: GitHub, or a project's tools. */
-export type UserService = {service: 'github'} | {service: 'tools'; project: string};
+/** A service that each user signs in to with an account of their own: GitHub, or a project's Metorial. */
+export type UserService = {service: 'github'} | {service: 'metorial'; project: string};
 
 /**
  * Returns what the user can sign in to with accounts of their own.
@@ -519,7 +519,7 @@ export function fetchLogins(apiUrl: string): Promise<LoginListResponse> {
 }
 
 /**
- * Makes the control plane end and forget the login of the user to GitHub or to the tools of a project, if
+ * Makes the control plane end and forget the login of the user to GitHub or to the Metorial of a project, if
  * there is one, and returns its state.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
@@ -528,7 +528,7 @@ export function deleteLogin(apiUrl: string, target: UserService): Promise<LoginS
   const url =
     target.service === 'github'
       ? `${apiUrl}/v1/logins/github`
-      : resourceUrl(apiUrl, 'logins/tools', target.project);
+      : resourceUrl(apiUrl, 'logins/metorial', target.project);
   return request(LoginStatusSchema, 'DELETE', url, {timeoutMs: LOGOUT_TIMEOUT_MS});
 }
 
@@ -536,7 +536,7 @@ function resourceUrl(
   apiUrl: string,
   collection:
     | 'event-rules'
-    | 'logins/tools'
+    | 'logins/metorial'
     | 'projects'
     | 'providers'
     | 'schedules'

@@ -16,10 +16,10 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {McpOAuth} from './mcp-oauth.ts';
+import {MetorialProxy} from './metorial-proxy.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {ToolsProxy} from './tools-proxy.ts';
 import {UserLogins} from './user-logins.ts';
 import {identifyUser} from './user-store.ts';
 import {createWorkspace, fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
@@ -33,7 +33,7 @@ let server: FakeMcpServer;
 /** Another server, which must get nothing that is for `server`. */
 let other: FakeMcpServer;
 let logins: UserLogins;
-let toolsProxy: ToolsProxy;
+let metorialProxy: MetorialProxy;
 let privateApp: Hono;
 let internalApp: Hono;
 let alerts: string[];
@@ -52,7 +52,7 @@ beforeEach(async () => {
   server = await FakeMcpServer.start();
   other = await FakeMcpServer.start();
   await createProject(database, projectConfig({name: 'life'}));
-  await setToolsUrl('life', `${server.origin}/connect/life`);
+  await setMetorialUrl('life', `${server.origin}/connect/life`);
 
   logins = new UserLogins({
     database,
@@ -63,8 +63,8 @@ beforeEach(async () => {
       alerts.push(service);
     },
   });
-  toolsProxy = new ToolsProxy({userLogins: logins, privateUrl: PRIVATE_URL});
-  const options = {...encryptionOptions(database), userLogins: logins, toolsProxy};
+  metorialProxy = new MetorialProxy({userLogins: logins, privateUrl: PRIVATE_URL});
+  const options = {...encryptionOptions(database), userLogins: logins, metorialProxy};
   const workspaces = createTestManager(database, new FakeCluster());
   privateApp = createPrivateApp({
     database,
@@ -83,7 +83,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  toolsProxy.close();
+  metorialProxy.close();
   server.close();
   other.close();
   await logins.drain();
@@ -95,8 +95,8 @@ afterEach(async () => {
   expect(logs).not.toMatch(/secret|state=|127\.0\.0\.1|connect\//);
 });
 
-async function setToolsUrl(project: string, url: string | null): Promise<void> {
-  await sql.query('UPDATE "Project" SET "toolsUrl" = $2 WHERE name = $1', [project, url]);
+async function setMetorialUrl(project: string, url: string | null): Promise<void> {
+  await sql.query('UPDATE "Project" SET "metorialUrl" = $2 WHERE name = $1', [project, url]);
 }
 
 /** Opens a page in the browser of a user. */
@@ -104,9 +104,9 @@ async function openPage(user: User | null, url: string | URL): Promise<Response>
   return privateApp.request(String(url), {headers: headersOf(user)});
 }
 
-/** Starts a sign-in to the tools of a project, and returns the page that the user gets to. */
+/** Starts a sign-in to the Metorial of a project, and returns the page that the user gets to. */
 async function startSignIn(user: User, project = 'life'): Promise<string> {
-  const response = await openPage(user, `/login/tools/${project}`);
+  const response = await openPage(user, `/login/metorial/${project}`);
   expect(response.status).toBe(302);
   return response.headers.get('location') ?? '';
 }
@@ -167,12 +167,12 @@ async function readRows() {
   return (await sql.query('SELECT * FROM "UserLogin" ORDER BY "updatedAt"')).rows;
 }
 
-describe('the sign-in to the tools of a project', () => {
-  it('makes them work in a workspace that already runs', async () => {
+describe('the sign-in to the Metorial of a project', () => {
+  it('makes it work in a workspace that already runs', async () => {
     const token = await startWorkspace(ADA);
     expect(await callTool(token)).toEqual([
       403,
-      `Not signed in to the tools of life. Ada Lovelace must open ${PRIVATE_URL}/login/tools/life, then run "/mcp reconnect sofa" here.`,
+      `Not signed in to Metorial for life. Ada Lovelace must open ${PRIVATE_URL}/login/metorial/life, then run "/mcp reconnect sofa" here.`,
     ]);
 
     await signIn(ADA);
@@ -216,7 +216,7 @@ describe('the sign-in to the tools of a project', () => {
 
   it('only counts for its own server, user and project', async () => {
     await createProject(database, projectConfig({name: 'work'}));
-    await setToolsUrl('work', `${other.origin}/connect/work`);
+    await setMetorialUrl('work', `${other.origin}/connect/work`);
     const ofLife = server.approve(await startSignIn(ADA, 'life'));
     const ofWork = other.approve(await startSignIn(ADA, 'work'));
     expect(ofLife.pathname).not.toBe(ofWork.pathname);
@@ -240,31 +240,31 @@ describe('the sign-in to the tools of a project', () => {
     expect(await statusOf(ADA)).toEqual({life: 'ready', work: 'not_configured'});
   });
 
-  it('only starts for a project with tools', async () => {
+  it('only starts for a project with Metorial', async () => {
     await createProject(database, projectConfig({name: 'work'}));
 
     for (const project of ['work', 'missing', '%00', '%3Cscript%3E']) {
-      const page = await openPage(ADA, `/login/tools/${project}`);
+      const page = await openPage(ADA, `/login/metorial/${project}`);
       expect(page.status).toBe(404);
-      expect(await page.text()).toContain('There is no such project with tools');
+      expect(await page.text()).toContain('There is no such project with Metorial');
     }
   });
 
   it('does not start because another website asks for it', async () => {
-    const response = await privateApp.request('/login/tools/life', {
+    const response = await privateApp.request('/login/metorial/life', {
       headers: {...headersOf(ADA), 'sec-fetch-site': 'cross-site'},
     });
 
     const text = await response.text();
-    expect(text).toContain('Do you want to sign in to the tools of life?');
-    expect(text).toContain('<a href="/login/tools/life">Continue</a>');
+    expect(text).toContain('Do you want to sign in to Metorial for life?');
+    expect(text).toContain('<a href="/login/metorial/life">Continue</a>');
     expect(server.clients).toEqual([]);
   });
 
   it('says so if the server does not answer', async () => {
     server.close();
 
-    const page = await openPage(ADA, '/login/tools/life');
+    const page = await openPage(ADA, '/login/metorial/life');
 
     expect(page.status).toBe(502);
     expect(await page.text()).toContain('does not answer as it should');
@@ -272,7 +272,7 @@ describe('the sign-in to the tools of a project', () => {
   });
 });
 
-describe('the tools', () => {
+describe('Metorial', () => {
   it('get one refresh for ten requests at once with a token that ends soon', async () => {
     server.expiresInSec = 59;
     await signIn(ADA);
@@ -289,46 +289,46 @@ describe('the tools', () => {
     expect(new Set(tokensAt(server)).size).toBe(1);
   });
 
-  it('get no token of the last server after their URL has changed', async () => {
+  it('gets no token of the last server after its URL has changed', async () => {
     await signIn(ADA);
     const token = await startWorkspace(ADA);
 
-    await setToolsUrl('life', `${other.origin}/connect/life`);
+    await setMetorialUrl('life', `${other.origin}/connect/life`);
     expect((await callTool(token))[0]).toBe(403);
     expect(other.requests).toEqual([]);
-    await setToolsUrl('life', `${server.origin}/connect/other`);
+    await setMetorialUrl('life', `${server.origin}/connect/other`);
     expect((await callTool(token))[0]).toBe(403);
     expect(server.requests).toEqual([]);
 
-    await setToolsUrl('life', `${other.origin}/connect/life`);
+    await setMetorialUrl('life', `${other.origin}/connect/life`);
     await signIn(ADA, 'life', other);
     expect((await callTool(token))[0]).toBe(200);
   });
 });
 
 describe('/v1/logins', () => {
-  it('has all projects with tools, also before the first sign-in', async () => {
+  it('has all projects with Metorial, also before the first sign-in', async () => {
     await createProject(database, projectConfig({name: 'without'}));
     await createProject(database, projectConfig({name: 'art'}));
-    await setToolsUrl('art', `${other.origin}/connect/art`);
+    await setMetorialUrl('art', `${other.origin}/connect/art`);
     await signIn(ADA);
 
-    const tools = {service: 'tools', account: null};
+    const metorial = {service: 'metorial', account: null};
     expect(await call(ADA, 'GET', 'logins')).toEqual({
       status: 200,
       body: {
         logins: [
           {
-            ...tools,
+            ...metorial,
             project: 'art',
             status: 'not_configured',
-            loginUrl: `${PRIVATE_URL}/login/tools/art`,
+            loginUrl: `${PRIVATE_URL}/login/metorial/art`,
           },
           {
-            ...tools,
+            ...metorial,
             project: 'life',
             status: 'ready',
-            loginUrl: `${PRIVATE_URL}/login/tools/life`,
+            loginUrl: `${PRIVATE_URL}/login/metorial/life`,
           },
         ],
       },
@@ -338,19 +338,19 @@ describe('/v1/logins', () => {
 
   it('ends a login, for all projects with the same URL', async () => {
     await createProject(database, projectConfig({name: 'work'}));
-    await setToolsUrl('work', `${server.origin}/connect/life`);
+    await setMetorialUrl('work', `${server.origin}/connect/life`);
     await signIn(ADA);
     await signIn(GRACE);
     expect(await statusOf(ADA)).toEqual({life: 'ready', work: 'ready'});
 
-    expect(await call(ADA, 'DELETE', 'logins/tools/work')).toEqual({
+    expect(await call(ADA, 'DELETE', 'logins/metorial/work')).toEqual({
       status: 200,
       body: {
-        service: 'tools',
+        service: 'metorial',
         project: 'work',
         account: null,
         status: 'not_configured',
-        loginUrl: `${PRIVATE_URL}/login/tools/work`,
+        loginUrl: `${PRIVATE_URL}/login/metorial/work`,
       },
     });
 
@@ -358,12 +358,12 @@ describe('/v1/logins', () => {
     expect(await statusOf(GRACE)).toEqual({life: 'ready', work: 'ready'});
   });
 
-  it('ends none for a project without tools, or for nobody', async () => {
-    expect(await call(ADA, 'DELETE', 'logins/tools/missing')).toMatchObject({
+  it('ends none for a project without Metorial, or for nobody', async () => {
+    expect(await call(ADA, 'DELETE', 'logins/metorial/missing')).toMatchObject({
       status: 404,
       body: {error: {code: 'NOT_FOUND'}},
     });
-    expect(await call(null, 'DELETE', 'logins/tools/life')).toMatchObject({status: 403});
+    expect(await call(null, 'DELETE', 'logins/metorial/life')).toMatchObject({status: 403});
   });
 });
 
@@ -388,7 +388,7 @@ describe('a login that the server refuses', () => {
 
   it('is in the inbox with the name of its project, until the next sign-in', async () => {
     await createProject(database, projectConfig({name: 'work'}));
-    await setToolsUrl('work', `${other.origin}/connect/work`);
+    await setMetorialUrl('work', `${other.origin}/connect/work`);
     await endLogin(ADA, 'life', server);
     await endLogin(ADA, 'work', other);
     await endLogin(GRACE, 'work', other);
@@ -396,9 +396,9 @@ describe('a login that the server refuses', () => {
     const items = await readInbox();
 
     expect(items.map(({name, detail}) => [name, detail])).toEqual([
-      ['tools work', 'Login of Grace Hopper ended'],
-      ['tools work', 'Login of Ada Lovelace ended'],
-      ['tools life', 'Login of Ada Lovelace ended'],
+      ['metorial work', 'Login of Grace Hopper ended'],
+      ['metorial work', 'Login of Ada Lovelace ended'],
+      ['metorial life', 'Login of Ada Lovelace ended'],
     ]);
     expect(items[0]).toMatchObject({kind: 'provider_login', project: null});
     expect(new Set(items.map(({id}) => id)).size).toBe(3);
@@ -407,19 +407,19 @@ describe('a login that the server refuses', () => {
     expect(await statusOf(ADA)).toEqual({life: 'needs_login', work: 'needs_login'});
 
     await signIn(ADA);
-    expect((await readInbox()).map(({name}) => name)).toEqual(['tools work', 'tools work']);
+    expect((await readInbox()).map(({name}) => name)).toEqual(['metorial work', 'metorial work']);
   });
 
   it('has one item for projects that share it, and none once no project has its URL', async () => {
     await createProject(database, projectConfig({name: 'art'}));
-    await setToolsUrl('art', `${server.origin}/connect/life`);
+    await setMetorialUrl('art', `${server.origin}/connect/life`);
     await endLogin(ADA, 'life', server);
-    expect((await readInbox()).map(({name}) => name)).toEqual(['tools art']);
+    expect((await readInbox()).map(({name}) => name)).toEqual(['metorial art']);
 
-    await setToolsUrl('art', null);
-    expect((await readInbox()).map(({name}) => name)).toEqual(['tools life']);
+    await setMetorialUrl('art', null);
+    expect((await readInbox()).map(({name}) => name)).toEqual(['metorial life']);
 
-    await setToolsUrl('life', null);
+    await setMetorialUrl('life', null);
     expect(await readInbox()).toEqual([]);
   });
 });

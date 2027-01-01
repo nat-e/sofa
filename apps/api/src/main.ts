@@ -21,6 +21,7 @@ import {log} from './log.ts';
 import {listServiceNames} from './login-names.ts';
 import {CALLBACK_PATH, parsePrivateUrl} from './login-routes.ts';
 import {McpOAuth} from './mcp-oauth.ts';
+import {MetorialProxy} from './metorial-proxy.ts';
 import {createPhoneDriver} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
@@ -32,7 +33,6 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
-import {ToolsProxy} from './tools-proxy.ts';
 import {UserLogins} from './user-logins.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -182,13 +182,13 @@ const userLogins = new UserLogins({
   async onLoginNeeded(service) {
     const names = await listServiceNames(database);
     const provider = names.get(service);
-    // No project has these tools anymore
+    // No project has this Metorial anymore
     if (provider !== undefined) {
       alerter.notify({kind: 'provider_login', provider});
     }
   },
 });
-const toolsProxy = new ToolsProxy({userLogins, privateUrl});
+const metorialProxy = new MetorialProxy({userLogins, privateUrl});
 const github =
   githubConfig &&
   new GitHubApp(githubConfig.app, new GitHubUserTokens(userLogins, githubConfig.client));
@@ -312,7 +312,7 @@ const internalServer = createAppServer(
     database,
     builds,
     github,
-    toolsProxy,
+    metorialProxy,
     encryptionKey,
     providerTokens,
     podCommands,
@@ -344,12 +344,12 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   isShuttingDown = true;
   log.info('Shutting down', {signal});
 
-  // The servers wait for all requests, and those of the pods for commands, tokens and tools stay
+  // The servers wait for all requests, and those of the pods for commands, tokens and Metorial stay
   // open
   podCommands.close();
   builds.close();
   providerTokens.close();
-  toolsProxy.close();
+  metorialProxy.close();
   try {
     await Promise.all([
       publicServer.close(),

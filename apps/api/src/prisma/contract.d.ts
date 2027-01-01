@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'5ccb9f0402701fbea54e5065392bb5c8bf507085c2775968c54e63d63368d32e'>;
+  StorageHashBase<'4b845a1c70749b3793a7ed481c2d2906d6ed622f2a91dc9a398740600102538c'>;
 export type ExecutionHash =
   ExecutionHashBase<'8f3f9e70150d38b87c2f3ee8b9770394aca429605a7e0847233ca19064fb5bc4'>;
 export type ProfileHash =
@@ -563,6 +563,7 @@ export namespace Models {
     maxWorkspaces: FieldOutputTypes['public']['Project']['maxWorkspaces'];
     memoryLimit: FieldOutputTypes['public']['Project']['memoryLimit'];
     memoryRequest: FieldOutputTypes['public']['Project']['memoryRequest'];
+    metorialUrl: FieldOutputTypes['public']['Project']['metorialUrl'];
     name: FieldOutputTypes['public']['Project']['name'];
     paused: FieldOutputTypes['public']['Project']['paused'];
     prepareError: FieldOutputTypes['public']['Project']['prepareError'];
@@ -574,7 +575,6 @@ export namespace Models {
     preparingStartedAt: FieldOutputTypes['public']['Project']['preparingStartedAt'];
     setupCommand: FieldOutputTypes['public']['Project']['setupCommand'];
     storage: FieldOutputTypes['public']['Project']['storage'];
-    toolsUrl: FieldOutputTypes['public']['Project']['toolsUrl'];
     updatedAt: FieldOutputTypes['public']['Project']['updatedAt'];
     builds: public_Build[];
     eventRules: public_EventRule[];
@@ -1566,6 +1566,12 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly metorialUrl: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly name: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1636,12 +1642,6 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
-                  readonly many: false;
-                };
-                readonly toolsUrl: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly updatedAt: {
@@ -3369,6 +3369,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly metorialUrl: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly name: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3419,10 +3423,6 @@ type ContractBase = Omit<
               };
               readonly storage: {
                 readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly toolsUrl: {
-                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly updatedAt: {
@@ -3534,6 +3534,7 @@ type ContractBase = Omit<
                 readonly maxWorkspaces: { readonly column: 'maxWorkspaces' };
                 readonly memoryLimit: { readonly column: 'memoryLimit' };
                 readonly memoryRequest: { readonly column: 'memoryRequest' };
+                readonly metorialUrl: { readonly column: 'metorialUrl' };
                 readonly name: { readonly column: 'name' };
                 readonly paused: { readonly column: 'paused' };
                 readonly prepareError: { readonly column: 'prepareError' };
@@ -3545,7 +3546,6 @@ type ContractBase = Omit<
                 readonly preparingStartedAt: { readonly column: 'preparingStartedAt' };
                 readonly setupCommand: { readonly column: 'setupCommand' };
                 readonly storage: { readonly column: 'storage' };
-                readonly toolsUrl: { readonly column: 'toolsUrl' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };

@@ -58,7 +58,7 @@ fi
 
 # The pages where users sign in, which need a user, and a GitHub App that is not there
 [[ $(curl --silent "$SOFA_API_URL/login/github") == *"Sofa has no GitHub App"* ]]
-[[ $(curl --silent "$SOFA_API_URL/login/tools/none") == *"There is no such project with tools"* ]]
+[[ $(curl --silent "$SOFA_API_URL/login/metorial/none") == *"There is no such project with Metorial"* ]]
 [[ $(curl --silent "$api_url/login/github") == *"Tailscale did not say who you are"* ]]
 SOFA_API_URL=$api_url "$sofa" providers | grep --quiet '^google '
 

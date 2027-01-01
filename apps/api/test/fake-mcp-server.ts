@@ -119,8 +119,8 @@ export class FakeMcpServer {
   }
 
   /** Signs a user in to one of its endpoints. */
-  async signIn(userLogins: UserLogins, userId: string, toolsUrl: string): Promise<void> {
-    const callback = this.approve(await userLogins.startSignIn(userId, toolsUrl));
+  async signIn(userLogins: UserLogins, userId: string, metorialUrl: string): Promise<void> {
+    const callback = this.approve(await userLogins.startSignIn(userId, metorialUrl));
     const key = callback.pathname.split('/').at(-1) ?? '';
     await userLogins.finishSignIn(userId, key, callback.searchParams);
   }

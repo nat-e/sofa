@@ -37,7 +37,7 @@ it('fills in the defaults of a project with only a name and resources', () => {
     setupCommand: null,
     devCommand: null,
     instructions: null,
-    toolsUrl: null,
+    metorialUrl: null,
     maxWorkspaces: null,
     paused: false,
     repos: [],
@@ -65,7 +65,7 @@ describe('project fields', () => {
     {name: '1'},
     {name: 'a'.repeat(63)},
     {setupCommand: null},
-    {toolsUrl: 'https://metorial.example/life?key=1'},
+    {metorialUrl: 'https://metorial.example/life?key=1'},
     {maxWorkspaces: 1},
     {paused: true},
   ])('accepts %j', fields => {
@@ -84,10 +84,10 @@ describe('project fields', () => {
     ['instructions', ['', '\n']],
     ['secretName', ['sofa-project-life', null]],
     [
-      'toolsUrl',
+      'metorialUrl',
       ['', 'example.com', 'http://example.com', 'https://', 'https://user:pass@example.com'],
     ],
-    ['toolsUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
+    ['metorialUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
     ...['readToolsUrl', 'writeToolsUrl', 'deskToolsUrl'].map((field): [string, unknown[]] => [
       field,
       ['https://metorial.example'],

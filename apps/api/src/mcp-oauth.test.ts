@@ -13,13 +13,13 @@ const REDIRECT_URI = 'https://sofa.example/login/callback/key';
 const STATE = 'secret-state';
 
 let server: FakeMcpServer;
-let toolsUrl: string;
+let metorialUrl: string;
 let service: McpOAuth;
 
 beforeEach(async () => {
   server = await FakeMcpServer.start();
-  toolsUrl = `${server.origin}/connect/life`;
-  service = new McpOAuth(toolsUrl);
+  metorialUrl = `${server.origin}/connect/life`;
+  service = new McpOAuth(metorialUrl);
 });
 
 afterEach(() => {
@@ -94,7 +94,7 @@ describe('a sign-in', () => {
       state: STATE,
       code_challenge: expect.stringMatching(/^[\w-]{43}$/),
       code_challenge_method: 'S256',
-      resource: toolsUrl,
+      resource: metorialUrl,
     });
   });
 
@@ -112,14 +112,14 @@ describe('a sign-in', () => {
       const lifeMs = Date.parse(secrets.expiresAt ?? '') - Date.now();
       expect(lifeMs).toBeGreaterThan(3_590_000);
       expect(lifeMs).toBeLessThanOrEqual(3_600_000);
-      expect(server.tokenRequests).toMatchObject([{resource: toolsUrl}]);
+      expect(server.tokenRequests).toMatchObject([{resource: metorialUrl}]);
       expect((await service.refresh(secrets)).accessToken).not.toBe(secrets.accessToken);
     },
   );
 
   it('names the server as it names itself', async () => {
     const resource = `${server.origin.replace('http:', 'HTTP:')}/connect/life`;
-    server.metadata = {resource, authorization_servers: [toolsUrl]};
+    server.metadata = {resource, authorization_servers: [metorialUrl]};
 
     const {url} = await service.startSignIn(REDIRECT_URI, STATE);
 
@@ -267,7 +267,7 @@ describe('a refresh', () => {
     const stored: RenewableSecrets = JSON.parse(JSON.stringify(secrets));
     server.metadata = {token_endpoint: 'https://secret.example'};
 
-    const refreshed = await new McpOAuth(toolsUrl).refresh(stored);
+    const refreshed = await new McpOAuth(metorialUrl).refresh(stored);
 
     expect(refreshed.accessToken).not.toBe(secrets.accessToken);
     expect(refreshed.refreshToken).not.toBe(secrets.refreshToken);
@@ -275,7 +275,7 @@ describe('a refresh', () => {
     expect(server.tokenRequests.at(-1)).toMatchObject({
       grant_type: 'refresh_token',
       refresh_token: secrets.refreshToken,
-      resource: toolsUrl,
+      resource: metorialUrl,
     });
     await expect(service.refresh(renewable(refreshed))).resolves.toBeDefined();
   });

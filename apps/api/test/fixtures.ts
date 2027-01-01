@@ -7,9 +7,9 @@ import {
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
 import type {GitHubUserTokens} from '../src/github-user-tokens.ts';
+import {MetorialProxy} from '../src/metorial-proxy.ts';
 import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
-import {ToolsProxy} from '../src/tools-proxy.ts';
 import {UserLogins} from '../src/user-logins.ts';
 import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
@@ -115,7 +115,7 @@ export function encryptionOptions(database: Database): {
   providerTokens: ProviderTokenManager;
   userLogins: UserLogins;
   privateUrl: string;
-  toolsProxy: ToolsProxy;
+  metorialProxy: MetorialProxy;
 } {
   const providerTokens = new ProviderTokenManager({
     database,
@@ -136,7 +136,7 @@ export function encryptionOptions(database: Database): {
     providerTokens,
     userLogins,
     privateUrl: PRIVATE_URL,
-    toolsProxy: new ToolsProxy({userLogins, privateUrl: PRIVATE_URL}),
+    metorialProxy: new MetorialProxy({userLogins, privateUrl: PRIVATE_URL}),
   };
 }
 

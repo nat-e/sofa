@@ -34,8 +34,8 @@ model Project {
   setupCommand       String?
   devCommand         String?
   instructions       String?
-  /// The MCP server with the tools of its workspaces. None when null.
-  toolsUrl           String?
+  /// The portal of Metorial, or another MCP server, with the tools of its workspaces. None when null.
+  metorialUrl        String?
   /// No limit of its own when null.
   maxWorkspaces      Int?
   /// When its files were last prepared for new workspaces.

@@ -7,11 +7,11 @@ import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
 import {McpOAuth} from './mcp-oauth.ts';
+import {MetorialProxy} from './metorial-proxy.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import {hashToken} from './token.ts';
-import {ToolsProxy} from './tools-proxy.ts';
 import {UserLogins} from './user-logins.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
@@ -21,7 +21,7 @@ let database: Database;
 let sql: Client;
 let server: FakeMcpServer;
 let userLogins: UserLogins;
-let toolsProxy: ToolsProxy;
+let metorialProxy: MetorialProxy;
 let app: Hono;
 let token: string;
 
@@ -38,17 +38,17 @@ beforeEach(async () => {
     serviceOf: url => new McpOAuth(url),
     onLoginNeeded: () => undefined,
   });
-  toolsProxy = new ToolsProxy({userLogins, privateUrl: options.privateUrl});
+  metorialProxy = new MetorialProxy({userLogins, privateUrl: options.privateUrl});
   app = createInternalApp({
     database,
     ...options,
-    toolsProxy,
+    metorialProxy,
     podCommands: new PodCommandCoordinator(),
     github: null,
   });
 
   await createProject(database, projectConfig({name: 'life', setupCommand: 'make'}));
-  await setToolsUrl(`${server.origin}/connect/life`);
+  await setMetorialUrl(`${server.origin}/connect/life`);
   const userId = await adaId(database);
   await server.signIn(userLogins, userId, `${server.origin}/connect/life`);
   const workspace = await createWorkspace(database, {project: 'life'}, userId);
@@ -57,15 +57,15 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  toolsProxy.close();
+  metorialProxy.close();
   server.close();
   await userLogins.drain();
   await database.close();
   await sql.end();
 });
 
-async function setToolsUrl(url: string | null) {
-  await sql.query('UPDATE "Project" SET "toolsUrl" = $1', [url]);
+async function setMetorialUrl(url: string | null) {
+  await sql.query('UPDATE "Project" SET "metorialUrl" = $1', [url]);
 }
 
 async function request(method = 'POST', bearer: string | null = token) {
@@ -78,7 +78,7 @@ async function request(method = 'POST', bearer: string | null = token) {
   return {status: response.status, code: body?.error?.code, body};
 }
 
-it("answers a workspace with its project's tools", async () => {
+it("answers a workspace with its project's Metorial", async () => {
   expect(await request()).toMatchObject({status: 200, body: {}});
   expect(server.requests).toMatchObject([{url: '/connect/life', body: JSON.stringify(LIST)}]);
   expect(JSON.stringify(server.requests)).not.toContain(token);
@@ -121,15 +121,15 @@ it.each(['PUT', 'PATCH', 'OPTIONS'])('has no route for %s', async method => {
 });
 
 describe('a refusal', () => {
-  it('says that the project has no tools', async () => {
-    await setToolsUrl(null);
+  it('says that the project has no Metorial', async () => {
+    await setMetorialUrl(null);
 
-    expect(await request()).toMatchObject({status: 404, code: 'TOOLS_NOT_CONFIGURED'});
+    expect(await request()).toMatchObject({status: 404, code: 'METORIAL_NOT_CONFIGURED'});
   });
 
-  it('says that the tools failed', async () => {
+  it('says that Metorial failed', async () => {
     server.close();
 
-    expect(await request('GET')).toMatchObject({status: 502, code: 'TOOLS_UPSTREAM_ERROR'});
+    expect(await request('GET')).toMatchObject({status: 502, code: 'METORIAL_UPSTREAM_ERROR'});
   });
 });

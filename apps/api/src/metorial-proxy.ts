@@ -1,6 +1,6 @@
 import {Agent, type Dispatcher} from 'undici';
 import {describeError, log} from './log.ts';
-import {toolsLoginUrl} from './login-routes.ts';
+import {metorialLoginUrl} from './login-routes.ts';
 import {LoginUnavailableError, type UserLogins} from './user-logins.ts';
 
 /**
@@ -9,48 +9,48 @@ import {LoginUnavailableError, type UserLogins} from './user-logins.ts';
  */
 const FORWARDED_HEADERS = ['accept', 'cache-control', 'content-type', 'last-event-id'];
 
-/** An error thrown when a workspace gets no answer from its project's tools. */
-export class ToolsUnavailableError extends Error {
-  override readonly name = 'ToolsUnavailableError';
+/** An error thrown when a workspace gets no answer from its project's Metorial. */
+export class MetorialUnavailableError extends Error {
+  override readonly name = 'MetorialUnavailableError';
 }
 
-/** The workspace that uses the tools of its project. */
-interface ToolsCaller {
+/** The workspace that uses the Metorial of its project. */
+interface MetorialCaller {
   /** The ID of its user. */
   userId: string;
   userName: string;
   projectName: string;
-  /** The URL of the MCP server with the tools. */
-  toolsUrl: string;
+  /** The URL of its MCP server. */
+  metorialUrl: string;
 }
 
-interface ToolsProxyOptions {
+interface MetorialProxyOptions {
   userLogins: UserLogins;
   /** The origin of the pages where users sign in. */
   privateUrl: string;
 }
 
-/** The way of workspaces' MCP requests to the tools of their project, with the login of their user. */
-export class ToolsProxy {
+/** The way of workspaces' MCP requests to the Metorial of their project, with the login of their user. */
+export class MetorialProxy {
   private readonly userLogins: UserLogins;
   private readonly privateUrl: string;
   /** The connections to the servers. An answer or a stream can be silent for as long as it wants. */
   private readonly dispatcher = new Agent({headersTimeout: 0, bodyTimeout: 0});
   private readonly shutdown = new AbortController();
 
-  constructor({userLogins, privateUrl}: ToolsProxyOptions) {
+  constructor({userLogins, privateUrl}: MetorialProxyOptions) {
     this.userLogins = userLogins;
     this.privateUrl = privateUrl;
   }
 
   /**
-   * Returns what the tools answer to a request, as soon as their answer begins. The request ends when its
+   * Returns what Metorial answers to a request, as soon as its answer begins. The request ends when its
    * client leaves. If the server does not accept the user, returns a text that tells the agent what to do.
    *
-   * @throws {ToolsUnavailableError}
+   * @throws {MetorialUnavailableError}
    * @throws {DatabaseUnavailableError}
    */
-  async forward(caller: ToolsCaller, request: Request): Promise<Response> {
+  async forward(caller: MetorialCaller, request: Request): Promise<Response> {
     const token = await this.findToken(caller);
     if (token === null) {
       return this.askToSignIn(caller);
@@ -65,12 +65,12 @@ export class ToolsProxy {
 
     // Also fails if the connection has broken, which changes nothing
     await answer.body?.cancel().catch(() => undefined);
-    log.warn('Tools refused a token', {project: caller.projectName});
+    log.warn('Metorial refused a token', {project: caller.projectName});
     if ((await this.findToken(caller, token)) === null) {
       return this.askToSignIn(caller);
     }
     // Not sent again here, as a tool can have run
-    return refuse(`The access to the tools of ${caller.projectName} was just renewed. Try again.`);
+    return refuse(`The access to Metorial for ${caller.projectName} was just renewed. Try again.`);
   }
 
   /** Ends all requests at once, streams included. */
@@ -80,20 +80,20 @@ export class ToolsProxy {
 
   /** Returns a token of the user, another one than `refusedToken`, or null if they must sign in. */
   private async findToken(
-    {userId, toolsUrl}: ToolsCaller,
+    {userId, metorialUrl}: MetorialCaller,
     refusedToken?: string,
   ): Promise<string | null> {
     try {
-      return await this.userLogins.getAccessToken(userId, toolsUrl, refusedToken);
+      return await this.userLogins.getAccessToken(userId, metorialUrl, refusedToken);
     } catch (error) {
       throw error instanceof LoginUnavailableError
-        ? new ToolsUnavailableError('The access to the tools could not be renewed')
+        ? new MetorialUnavailableError('The access to Metorial could not be renewed')
         : error;
     }
   }
 
   private async send(
-    {projectName, toolsUrl}: ToolsCaller,
+    {projectName, metorialUrl}: MetorialCaller,
     token: string,
     request: Request,
   ): Promise<Response> {
@@ -112,19 +112,19 @@ export class ToolsProxy {
       dispatcher: this.dispatcher,
     };
     try {
-      return await fetch(toolsUrl, init);
+      return await fetch(metorialUrl, init);
     } catch (error) {
       if (!signal.aborted) {
-        log.warn('No answer from tools', {project: projectName, ...describeError(error)});
+        log.warn('No answer from Metorial', {project: projectName, ...describeError(error)});
       }
-      throw new ToolsUnavailableError('The tools did not answer');
+      throw new MetorialUnavailableError('Metorial did not answer');
     }
   }
 
-  private askToSignIn({userName, projectName}: ToolsCaller): Response {
-    const loginUrl = toolsLoginUrl(this.privateUrl, projectName);
+  private askToSignIn({userName, projectName}: MetorialCaller): Response {
+    const loginUrl = metorialLoginUrl(this.privateUrl, projectName);
     return refuse(
-      `Not signed in to the tools of ${projectName}. ${userName} must open ${loginUrl}, then run "/mcp reconnect sofa" here.`,
+      `Not signed in to Metorial for ${projectName}. ${userName} must open ${loginUrl}, then run "/mcp reconnect sofa" here.`,
     );
   }
 }

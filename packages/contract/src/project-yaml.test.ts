@@ -83,7 +83,7 @@ instructions: |
   Personal assistant and accounting workspace.
 `;
 
-const TOOLS_YAML = `${LIFE_YAML}toolsUrl: https://api.metorial.com/connect/magic/life\n`;
+const METORIAL_YAML = `${LIFE_YAML}metorialUrl: https://api.metorial.com/connect/magic/life\n`;
 
 /** The resources of the projects above, as YAML on one line. */
 const RESOURCES_YAML =
@@ -107,7 +107,7 @@ describe('round trip', () => {
   it.each([
     ['Watch Club', WATCH_CLUB_YAML],
     ['a life project', LIFE_YAML],
-    ['a project with tools', TOOLS_YAML],
+    ['a project with Metorial', METORIAL_YAML],
   ])('writes %s as it was read', (_name, yaml) => {
     expect(formatProjectYaml(parse(yaml))).toBe(yaml);
   });

@@ -34,13 +34,13 @@ const GITHUB: LoginStatus = {
   loginUrl: 'https://sofa.example/login/github',
 };
 
-/** The user's own login to the tools of a project, before they sign in. */
-const TOOLS: LoginStatus = {
-  service: 'tools',
+/** The user's own login to the Metorial of a project, before they sign in. */
+const METORIAL: LoginStatus = {
+  service: 'metorial',
   project: 'life',
   account: null,
   status: 'not_configured',
-  loginUrl: 'https://sofa.example/login/tools/life',
+  loginUrl: 'https://sofa.example/login/metorial/life',
 };
 
 let directory: string;
@@ -550,39 +550,39 @@ describe('sofa login github', () => {
   });
 });
 
-describe('sofa login tools', () => {
+describe('sofa login metorial', () => {
   beforeEach(() => {
-    api.answer = () => [200, {logins: [GITHUB, {...TOOLS, project: 'art'}, TOOLS]}];
+    api.answer = () => [200, {logins: [GITHUB, {...METORIAL, project: 'art'}, METORIAL]}];
   });
 
   it('opens the page for the project, and ends', async () => {
-    expect(await runCli(['login', 'tools', 'life'])).toBe(
-      `Sign in to the tools of life, and of all projects with the same tools URL, in a browser, which shows the result:\n\n${TOOLS.loginUrl}`,
+    expect(await runCli(['login', 'metorial', 'life'])).toBe(
+      `Sign in to Metorial for life, and for all projects with the same Metorial URL, in a browser, which shows the result:\n\n${METORIAL.loginUrl}`,
     );
 
-    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[TOOLS.loginUrl]]);
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[METORIAL.loginUrl]]);
   });
 
-  it('opens nothing for a project without tools', async () => {
-    await expect(runCli(['login', 'tools', 'work'])).rejects.toThrow(
-      'There is no project work with tools',
+  it('opens nothing for a project without Metorial', async () => {
+    await expect(runCli(['login', 'metorial', 'work'])).rejects.toThrow(
+      'There is no project work with Metorial',
     );
     expect(browserCalls()).toEqual([]);
   });
 });
 
-describe('sofa logout tools', () => {
+describe('sofa logout metorial', () => {
   it('ends the login', async () => {
-    api.answer = () => [200, TOOLS];
+    api.answer = () => [200, METORIAL];
 
-    expect(await runCli(['logout', 'tools', 'life'])).toBe(
-      'Logged out of the tools of life, and of all projects with the same tools URL.',
+    expect(await runCli(['logout', 'metorial', 'life'])).toBe(
+      'Logged out of Metorial for life, and for all projects with the same Metorial URL.',
     );
-    expect(api.requests).toEqual(['DELETE /v1/logins/tools/life']);
+    expect(api.requests).toEqual(['DELETE /v1/logins/metorial/life']);
   });
 
   it('sends no name that would be another path', async () => {
-    await expect(runCli(['logout', 'tools', '..'])).rejects.toThrow('Invalid name');
+    await expect(runCli(['logout', 'metorial', '..'])).rejects.toThrow('Invalid name');
     expect(api.requests).toEqual([]);
   });
 });
@@ -608,12 +608,12 @@ describe.each(['login', 'logout'])('sofa %s', command => {
   it.each([
     [
       ['mistral'],
-      'Unknown provider: mistral. Choose one of anthropic, openai, google, github, tools <project>',
+      'Unknown provider: mistral. Choose one of anthropic, openai, google, github, metorial <project>',
     ],
-    [[], 'Give the name of a provider. Choose one of anthropic, openai, google, github, tools'],
-    [['tools'], 'Give the name of a project: tools <project>'],
-    [['tools', ''], 'Give the name of a project: tools <project>'],
-    [['tools', 'life', 'work'], 'Too many arguments: work'],
+    [[], 'Give the name of a provider. Choose one of anthropic, openai, google, github, metorial'],
+    [['metorial'], 'Give the name of a project: metorial <project>'],
+    [['metorial', ''], 'Give the name of a project: metorial <project>'],
+    [['metorial', 'life', 'work'], 'Too many arguments: work'],
     [['github', 'life'], 'Too many arguments: life'],
     [['openai', 'google'], 'Too many arguments'],
     [['openai', '--all'], 'does not take --all'],
@@ -675,15 +675,15 @@ describe('sofa providers', () => {
     api.answer = request =>
       request === 'GET /v1/providers'
         ? [200, {providers}]
-        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}, TOOLS]}];
+        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}, METORIAL]}];
 
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
-      "PROVIDER    STATUS          EXPIRES  DETAIL
-      anthropic   ready           in 7h    -
-      openai      needs_login     in 42m   Refresh refused: HTTP 400, invalid_grant
-      google      expiring        expired  Refresh failed: HTTP 503
-      github      ready           -        ada-l
-      tools life  not_configured  -        -"
+      "PROVIDER       STATUS          EXPIRES  DETAIL
+      anthropic      ready           in 7h    -
+      openai         needs_login     in 42m   Refresh refused: HTTP 400, invalid_grant
+      google         expiring        expired  Refresh failed: HTTP 503
+      github         ready           -        ada-l
+      metorial life  not_configured  -        -"
     `);
   });
 

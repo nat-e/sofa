@@ -42,7 +42,7 @@ export const POD_PATHS: WorkspacePaths = {
 };
 
 interface SetUpOptions {
-  /** The URL of the MCP server with the project's tools, if it has any. */
+  /** The URL where Pi reaches the project's Metorial, if it has one. */
   mcpUrl?: string | null;
   paths?: WorkspacePaths;
   /** The socket of `sofa-agent`, to wait for the provider tokens. Without it, Pi gets none. */

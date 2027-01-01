@@ -72,7 +72,7 @@ while (!existsSync(SOCKET_PATH)) {
 // Only now, as `sofa-agent` needs the token, and no secret of the project
 prepareEnvironment(config.environment, 'SOFA_WORKSPACE_TOKEN');
 
-const mcpUrl = config.hasTools ? readFileSync(MCP_URL_PATH, 'utf8') : null;
+const mcpUrl = config.hasMetorial ? readFileSync(MCP_URL_PATH, 'utf8') : null;
 await setUpWorkspace(config, {mcpUrl, socketPath: SOCKET_PATH});
 // Until tmux runs, nothing needs a clean end, and a signal can end this process at once
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

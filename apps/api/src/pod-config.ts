@@ -24,7 +24,7 @@ interface WorkspaceConfigOptions {
  */
 export async function findWorkspaceConfig(
   database: Database,
-  {id, workspaceName, userId, projectId, projectName, toolsUrl}: AuthenticatedWorkspace,
+  {id, workspaceName, userId, projectId, projectName, metorialUrl}: AuthenticatedWorkspace,
   {encryptionKey, gatewaySshPublicKey, previewDomain}: WorkspaceConfigOptions,
 ): Promise<WorkspaceConfig | null> {
   const [setup, {user, settings}, secrets] = await Promise.all([
@@ -62,7 +62,7 @@ export async function findWorkspaceConfig(
       SOFA_PROJECT_NAME: projectName,
       ...Object.fromEntries(previewUrls.map(({name, url}) => [previewVariableName(name), url])),
     },
-    hasTools: toolsUrl !== null,
+    hasMetorial: metorialUrl !== null,
     gatewaySshPublicKey: gatewaySshPublicKey ?? null,
   };
 }

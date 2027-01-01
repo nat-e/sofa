@@ -16,7 +16,7 @@ import {adaId, PRIVATE_URL} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {McpOAuth} from './mcp-oauth.ts';
-import {ToolsProxy, ToolsUnavailableError} from './tools-proxy.ts';
+import {MetorialProxy, MetorialUnavailableError} from './metorial-proxy.ts';
 import {UserLogins} from './user-logins.ts';
 
 const MESSAGE = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}';
@@ -25,8 +25,8 @@ let database: Database;
 let userLogins: UserLogins;
 let userId: string;
 let server: FakeMcpServer;
-let proxy: ToolsProxy;
-let toolsUrl: string;
+let proxy: MetorialProxy;
+let metorialUrl: string;
 /** The API, which answers each request with what `proxy` does. */
 let api: Server;
 let apiUrl: string;
@@ -39,7 +39,7 @@ beforeEach(async () => {
     return true;
   });
   server = await FakeMcpServer.start();
-  toolsUrl = `${server.origin}/connect/magic/life?key=secret-key`;
+  metorialUrl = `${server.origin}/connect/magic/life?key=secret-key`;
   database = new Database(databaseUrl());
   userId = await adaId(database);
   userLogins = new UserLogins({
@@ -49,19 +49,19 @@ beforeEach(async () => {
     serviceOf: url => new McpOAuth(url),
     onLoginNeeded: () => undefined,
   });
-  proxy = new ToolsProxy({userLogins, privateUrl: PRIVATE_URL});
-  await server.signIn(userLogins, userId, toolsUrl);
+  proxy = new MetorialProxy({userLogins, privateUrl: PRIVATE_URL});
+  await server.signIn(userLogins, userId, metorialUrl);
 
   api = createServer(
     getRequestListener(async request => {
       try {
         return await proxy.forward(
-          {userId, userName: 'Ada', projectName: 'life', toolsUrl},
+          {userId, userName: 'Ada', projectName: 'life', metorialUrl},
           request,
         );
       } catch (error) {
         return new Response(
-          error instanceof ToolsUnavailableError ? 'unavailable' : String(error),
+          error instanceof MetorialUnavailableError ? 'unavailable' : String(error),
           {
             status: 502,
           },
@@ -265,7 +265,7 @@ describe('a body that stalls', () => {
 describe('a login', () => {
   /** Returns the text that sends the user to sign in. */
   function signInText(): string {
-    return `Not signed in to the tools of life. Ada must open ${PRIVATE_URL}/login/tools/life, then run "/mcp reconnect sofa" here.`;
+    return `Not signed in to Metorial for life. Ada must open ${PRIVATE_URL}/login/metorial/life, then run "/mcp reconnect sofa" here.`;
   }
 
   async function call() {
@@ -275,7 +275,7 @@ describe('a login', () => {
   }
 
   it('is asked for in words if there is none', async () => {
-    await userLogins.remove(userId, toolsUrl);
+    await userLogins.remove(userId, metorialUrl);
 
     expect(await call()).toEqual({
       status: 403,
@@ -291,18 +291,18 @@ describe('a login', () => {
     expect(await call()).toEqual({
       status: 403,
       type: expect.stringMatching(/^text\/plain/),
-      text: 'The access to the tools of life was just renewed. Try again.',
+      text: 'The access to Metorial for life was just renewed. Try again.',
     });
 
     expect(server.requests).toHaveLength(1);
-    expect(logs.join('')).toContain('Tools refused a token');
+    expect(logs.join('')).toContain('Metorial refused a token');
     expect(await call()).toMatchObject({status: 200, text: '{}'});
   });
 
   it('is also renewed if the answer breaks off', async () => {
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      if (input !== toolsUrl) {
+      if (input !== metorialUrl) {
         return realFetch(input, init);
       }
       const body = new ReadableStream({

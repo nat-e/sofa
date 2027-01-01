@@ -15,7 +15,9 @@ export const InboxItemSchema = z.object({
   kind: InboxItemKindSchema,
   /** The ID, which no other item has, such as a workspace's or project's UUID, or a provider's name. */
   id: z.string(),
-  /** The name of the workspace, project or provider, which can also be `github` or `tools <project>`. */
+  /**
+   * The name of the workspace, project or provider, which can also be `github` or `metorial <project>`.
+   */
   name: z.string(),
   /** The project's name, or null if the item belongs to none, such as a provider's login. */
   project: z.string().nullable(),

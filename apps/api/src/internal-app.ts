@@ -18,13 +18,13 @@ import {
 } from './github.ts';
 import {GitHubApiError} from './github-request.ts';
 import {log} from './log.ts';
+import {type MetorialProxy, MetorialUnavailableError} from './metorial-proxy.ts';
 import type {PodCommandCoordinator} from './pod-commands.ts';
 import {findPrepareConfig, findWorkspaceConfig} from './pod-config.ts';
 import {type AuthenticatedPrepare, authenticatePrepare} from './prepare-store.ts';
 import {SecretUnreadableError} from './project-secrets.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import {invalidBody, readBody} from './request-body.ts';
-import {type ToolsProxy, ToolsUnavailableError} from './tools-proxy.ts';
 import {
   type AuthenticatedWorkspace,
   ackMessage,
@@ -52,8 +52,8 @@ interface InternalAppOptions {
   builds?: BuildManager | null;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
-  /** The way to the tools of projects. */
-  toolsProxy: ToolsProxy;
+  /** The way to the Metorial of projects. */
+  metorialProxy: MetorialProxy;
   /** The key that the secrets of projects are encrypted with. */
   encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
@@ -72,7 +72,7 @@ export function createInternalApp({
   database,
   builds = null,
   github,
-  toolsProxy,
+  metorialProxy,
   encryptionKey,
   providerTokens,
   podCommands,
@@ -252,17 +252,17 @@ export function createInternalApp({
   });
 
   routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
-    const {userId, userName, projectName, toolsUrl} = c.get('workspace');
-    if (toolsUrl === null) {
-      return c.json(errorEnvelope('TOOLS_NOT_CONFIGURED', 'The project has no tools'), 404);
+    const {userId, userName, projectName, metorialUrl} = c.get('workspace');
+    if (metorialUrl === null) {
+      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'The project has no Metorial'), 404);
     }
     try {
-      return await toolsProxy.forward({userId, userName, projectName, toolsUrl}, c.req.raw);
+      return await metorialProxy.forward({userId, userName, projectName, metorialUrl}, c.req.raw);
     } catch (error) {
-      if (!(error instanceof ToolsUnavailableError)) {
+      if (!(error instanceof MetorialUnavailableError)) {
         throw error;
       }
-      return c.json(errorEnvelope('TOOLS_UPSTREAM_ERROR', error.message), 502);
+      return c.json(errorEnvelope('METORIAL_UPSTREAM_ERROR', error.message), 502);
     }
   });
 
