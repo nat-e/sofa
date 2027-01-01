@@ -343,6 +343,7 @@ describe('with Postgres', () => {
         '/login/github',
         '/login/metorial/life',
         '/login/callback/github',
+        '/login/done',
         '/v1/projects/life/secrets',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',

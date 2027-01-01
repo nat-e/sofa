@@ -112,9 +112,9 @@ async function startSignIn(user: User, project = 'life'): Promise<string> {
 }
 
 async function signIn(user: User, project = 'life', target = server): Promise<void> {
-  const page = await openPage(user, target.approve(await startSignIn(user, project)));
-  expect(page.status).toBe(200);
-  expect(await page.text()).not.toMatch(/secret|127\.0\.0\.1/);
+  const callback = await openPage(user, target.approve(await startSignIn(user, project)));
+  expect(callback.status).toBe(302);
+  expect(callback.headers.get('location')).toBe('/login/done');
 }
 
 /** Sends a request of the CLI of a user. */
@@ -236,7 +236,7 @@ describe('the sign-in to the Metorial of a project', () => {
     expect([...server.tokenRequests, ...other.tokenRequests]).toEqual([]);
     expect(await readRows()).toEqual([]);
 
-    expect((await openPage(ADA, ofLife)).status).toBe(200);
+    expect((await openPage(ADA, ofLife)).status).toBe(302);
     expect(await statusOf(ADA)).toEqual({life: 'ready', work: 'not_configured'});
   });
 
@@ -273,7 +273,7 @@ describe('the sign-in to the Metorial of a project', () => {
 });
 
 describe('Metorial', () => {
-  it('get one refresh for ten requests at once with a token that ends soon', async () => {
+  it('gets one refresh for ten requests at once with a token that ends soon', async () => {
     server.expiresInSec = 59;
     await signIn(ADA);
     const token = await startWorkspace(ADA);

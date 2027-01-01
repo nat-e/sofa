@@ -18,6 +18,9 @@ import {
 /** The path that services send browsers back to, before the key of the service. */
 export const CALLBACK_PATH = '/login/callback';
 
+/** The page after a sign-in. */
+const DONE_PATH = '/login/done';
+
 const PAGE_HEADERS = {
   'Cache-Control': 'no-store',
   // The address of a callback has a code
@@ -108,8 +111,11 @@ export function createLoginPages({
       }
       return failedPage(c, error);
     }
-    return page(c, 200, 'You are signed in. You can close this page.');
+    // A callback only works once, so the user must be able to reload another page
+    return c.redirect(DONE_PATH);
   });
+
+  app.get('/done', c => page(c, 200, 'You are signed in. You can close this page.'));
 
   return app;
 }
