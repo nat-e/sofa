@@ -155,7 +155,7 @@ it.each([
   [['stop'], /^Unknown command: stop/],
   [['sync'], /^Unknown command: sync/],
   [['status', '--yaml'], /--yaml/],
-  [['new', 'life', 'fix', 'secrets', '--yaml'], /--yaml/],
+  [['new', 'life', 'fix-secrets', '--yaml'], /--yaml/],
   [['--json', 'secrets', 'set', 'life', 'API_KEY', '--made-up'], /^Invalid options\. See/],
 ])('rejects the arguments %j', async (args, message) => {
   const run = runCli(args);

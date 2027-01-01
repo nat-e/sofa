@@ -5,6 +5,7 @@ import {
   formatWorkspaceState,
   type StatusResponse,
   type Workspace,
+  WorkspaceNameSchema,
 } from '@sofa/contract';
 import {
   changeEventRulePause,
@@ -105,7 +106,7 @@ Commands:
       [--json]
   prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
       [--wait] [--json]
-  new <project> [brief...]             Create a workspace, with a first message for Pi
+  new <project> [name]                 Create a workspace, named after its project by default
       [--name <name>] [--link <link>] [--no-browser] [--json]
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
@@ -160,7 +161,7 @@ A <link> is the URL of a pull request or issue on GitHub or Linear, or <source>:
 it go to the workspace.
 
 Options:
-      --name <name>     Name the workspace, instead of after its brief, or rename the schedule
+      --name <name>     Name the workspace, like the argument, or rename the schedule
       --cron <expr>     Run it at these times: 5 numeric fields, such as "0 9 * * 1-5"
       --tz <zone>       Read them in this time zone, such as Europe/Paris, instead of UTC
       --prompt <text>   The first message to Pi in each workspace, before the event if there is one
@@ -312,16 +313,17 @@ export async function runCli(
     }
     case 'new': {
       allowOptions(values, 'name', 'json', 'link', 'no-browser');
-      const [name, ...brief] = rest;
-      const project = requireName(name, 'project');
+      const [projectName, nameArgument, ...others] = rest;
+      const project = requireName(projectName, 'project');
+      rejectArguments(others);
+      if (nameArgument !== undefined && values.name !== undefined) {
+        throw new CliError('Give the name of the workspace once. See sofa --help');
+      }
+      const name = readWorkspaceName(nameArgument ?? values.name);
       const links = values.link?.map(ref => readLinkOption(ref));
       const apiUrl = await loadApiUrl();
-      const workspace = await createWorkspace(apiUrl, {
-        project,
-        name: values.name,
-        prompt: brief.join(' ').trim() || undefined,
-        links,
-      });
+      // The CLI never sends a prompt: the user talks to Pi in the workspace
+      const workspace = await createWorkspace(apiUrl, {project, name, links});
       return finishLaunch(apiUrl, workspace, formatNewWorkspace(workspace), values);
     }
     case 'ls': {
@@ -769,6 +771,19 @@ function requireName(
     // Rules have no name
     const property = resource === 'rule' ? 'ID' : 'name';
     throw new CliError(`Give the ${property} of a ${resource}. See sofa --help`);
+  }
+  return name;
+}
+
+/**
+ * Returns the name of a new workspace, if the user gave one.
+ *
+ * @throws {CliError} If it is not a valid name.
+ */
+function readWorkspaceName(name: string | undefined): string | undefined {
+  const problem = name === undefined ? undefined : WorkspaceNameSchema.safeParse(name).error;
+  if (problem) {
+    throw new CliError(`Invalid workspace name: ${problem.issues[0]?.message}. See sofa --help`);
   }
   return name;
 }

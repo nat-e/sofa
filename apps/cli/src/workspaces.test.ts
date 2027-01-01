@@ -88,8 +88,8 @@ describe('sofa new', () => {
     answer = {status: 201, body: {...FIX, state: 'queued'}};
   });
 
-  it('creates a workspace with the words of the brief', async () => {
-    const output = await runCli(['new', 'watch_club', 'Fix', 'the login']);
+  it('creates a workspace with the name of the argument', async () => {
+    const output = await runCli(['new', 'watch_club', 'fix-login']);
 
     expect(output).toMatchInlineSnapshot(`
       "Created workspace fix-login
@@ -102,19 +102,31 @@ describe('sofa new', () => {
       {
         method: 'POST',
         url: '/v1/workspaces',
-        body: JSON.stringify({project: 'watch_club', prompt: 'Fix the login'}),
+        body: JSON.stringify({project: 'watch_club', name: 'fix-login'}),
       },
     ]);
   });
 
   it.each([
+    [[], {}],
     [['--name', 'login'], {name: 'login'}],
-    [['', ' '], {}],
-    [['--', '--all', 'tests'], {prompt: '--all tests'}],
+    [['--', '2fa'], {name: '2fa'}],
   ])('sends the arguments %j', async (args, body) => {
     await runCli(['new', 'watch_club', ...args]);
 
     expect(JSON.parse(requests[0]?.body ?? '')).toEqual({project: 'watch_club', ...body});
+  });
+
+  it.each([
+    [['Fix', 'the', 'login'], /^Too many arguments: the login/],
+    [['Fix the login'], /^Invalid workspace name: Must be 1 to 30 lowercase/],
+    [['sofa_tmux'], /^Invalid workspace name/],
+    [['--name', ''], /^Invalid workspace name/],
+    [['login', '--name', 'login'], /^Give the name of the workspace once/],
+  ])('refuses the arguments %j', async (args, message) => {
+    await expect(runCli(['new', 'watch_club', ...args])).rejects.toThrow(message);
+
+    expect(requests).toEqual([]);
   });
 
   it('prints JSON with --json', async () => {

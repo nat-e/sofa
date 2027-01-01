@@ -107,14 +107,14 @@ describe('sofa event', () => {
 describe('sofa new --link', () => {
   it('links the workspace to a pull request, an issue or anything else', async () => {
     await run(
-      ...['new', 'life', 'Fix', 'it', '--link', 'https://github.com/Nat-E/App/pull/42'],
+      ...['new', 'life', 'fix-it', '--link', 'https://github.com/Nat-E/App/pull/42'],
       ...['--link', 'https://linear.app/kotor/issue/INF-75/react', '--link', 'sentry:6012'],
     );
 
     expect(api.bodies).toEqual([
       {
         project: 'life',
-        prompt: 'Fix it',
+        name: 'fix-it',
         links: [
           {source: 'github', externalId: 'nat-e/app#42'},
           {source: 'linear', externalId: 'INF-75'},
