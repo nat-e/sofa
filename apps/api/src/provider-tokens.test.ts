@@ -11,7 +11,7 @@ import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {createTestManager, FakeCluster} from '../test/fake-cluster.ts';
 import {FakeOAuth} from '../test/fake-oauth.ts';
-import {adaId, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {adaId, encryptionOptions, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
 import {Database, DatabaseUnavailableError, PROVIDER_REFRESH_LOCKS} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {decrypt} from './encryption.ts';
@@ -64,6 +64,7 @@ function serve(providerTokens: ProviderTokenManager): void {
   const podCommands = new PodCommandCoordinator();
   privateApp = createPrivateApp({
     database,
+    ...encryptionOptions(database),
     workspaces,
     schedules: workspaces.schedules,
     events: workspaces.events,

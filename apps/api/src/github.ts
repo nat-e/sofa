@@ -1,7 +1,8 @@
 import {createPrivateKey, type KeyObject, sign} from 'node:crypto';
 import type {GitCredentialRequest, GitCredentialResponse, RepoAccess} from '@sofa/contract';
 import {z} from 'zod';
-import type {GitHubClient, GitHubLogins} from './github-logins.ts';
+import {GitHubApiError, type GitHubClient} from './github-request.ts';
+import type {GitHubUserTokens} from './github-user-tokens.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -30,11 +31,6 @@ export class InvalidRepoPathError extends Error {
 /** An error thrown when a workspace may not have a credential for what it asks. */
 export class RepoForbiddenError extends Error {
   override readonly name = 'RepoForbiddenError';
-}
-
-/** An error thrown when GitHub does not answer, or not with a token. */
-export class GitHubApiError extends Error {
-  override readonly name = 'GitHubApiError';
 }
 
 /** The workspace or the prepare that asks for a credential, which decides its repos and rights. */
@@ -180,15 +176,15 @@ function parsePrivateKey(pem: string): KeyObject {
  */
 export class GitHubApp {
   private readonly config: GitHubAppConfig;
-  private readonly logins: Pick<GitHubLogins, 'getCredential'>;
+  private readonly userTokens: Pick<GitHubUserTokens, 'getCredential'>;
   /** The credentials of the app by workspace, permission and repos, oldest first. */
   private readonly cached = new Map<string, GitCredentialResponse>();
   /** The requests to GitHub that run, by the same keys. */
   private readonly pending = new Map<string, Promise<GitCredentialResponse>>();
 
-  constructor(config: GitHubAppConfig, logins: Pick<GitHubLogins, 'getCredential'>) {
+  constructor(config: GitHubAppConfig, userTokens: Pick<GitHubUserTokens, 'getCredential'>) {
     this.config = config;
-    this.logins = logins;
+    this.userTokens = userTokens;
   }
 
   /**
@@ -209,7 +205,7 @@ export class GitHubApp {
     const userCredential =
       caller.kind === 'prepare'
         ? null
-        : await this.logins.getCredential(caller.userId, {
+        : await this.userTokens.getCredential(caller.userId, {
             owner: this.config.owner,
             repos: scope.repos,
             permissions: GITHUB_PERMISSIONS[scope.permission],

@@ -1,13 +1,14 @@
 import {
-  type GitHubLoginResponse,
+  type LoginListResponse,
+  type LoginStatus,
   type ProviderId,
   ProviderIdSchema,
   type ProviderListResponse,
   type ProviderStatus,
 } from '@sofa/contract';
-import {fetchProviders, saveProviderLogin} from './api.ts';
+import {ApiError, fetchLogins, fetchProviders, saveProviderLogin} from './api.ts';
 import {CliError} from './cli-error.ts';
-import {signIn} from './oauth-login.ts';
+import {openBrowser, signIn} from './oauth-login.ts';
 import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
@@ -55,12 +56,47 @@ export async function logInToProvider(
 }
 
 /**
- * Returns a table of the logins to the model subscriptions, and of the user's to GitHub, which is
- * undefined if they cannot have one.
+ * Opens the page where the user signs in to GitHub, unless they want to do it themselves, and returns their
+ * login as it is now. The page shows the result.
+ *
+ * @throws {CliError} If they cannot sign in, or the API is unreachable or refuses.
  */
+export async function openGitHubLogin(
+  apiUrl: string,
+  {opensBrowser}: {opensBrowser: boolean},
+): Promise<LoginStatus> {
+  const {logins} = await fetchLogins(apiUrl);
+  const login = logins.find(({service}) => service === 'github');
+  if (!login) {
+    throw new CliError('Sofa has no GitHub App to sign in to');
+  }
+  if (opensBrowser) {
+    openBrowser(login.loginUrl);
+  }
+  return login;
+}
+
+/**
+ * Returns what the user can sign in to with accounts of their own, which is nothing if nobody knows who
+ * they are.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request otherwise or answers something else.
+ */
+export async function findLogins(apiUrl: string): Promise<LoginListResponse> {
+  try {
+    return await fetchLogins(apiUrl);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return {logins: []};
+    }
+    throw error;
+  }
+}
+
+/** Returns a table of the logins to the model subscriptions, and of the user's own. */
 export function formatProviders(
   {providers}: ProviderListResponse,
-  github?: GitHubLoginResponse['login'],
+  {logins}: LoginListResponse,
 ): string {
   return formatTable([
     ['PROVIDER', 'STATUS', 'EXPIRES', 'DETAIL'],
@@ -70,15 +106,13 @@ export function formatProviders(
       formatExpiry(expiresAt),
       lastError ?? '-',
     ]),
-    ...(github === undefined ? [] : [gitHubRow(github)]),
+    ...logins.map(({service, project, account, status}) => [
+      project === null ? service : `${service} ${project}`,
+      status,
+      '-',
+      account ?? '-',
+    ]),
   ]);
-}
-
-/** Returns the row of the table for the user's login to GitHub. */
-function gitHubRow(login: GitHubLoginResponse['login']): string[] {
-  return login
-    ? ['github', login.needsLogin ? 'needs_login' : 'ready', '-', login.name]
-    : ['github', 'not_configured', '-', '-'];
 }
 
 /** Returns the line that confirms a login. */

@@ -7,9 +7,6 @@ export const TOKEN_URLS = {
   google: 'https://oauth2.googleapis.com/token',
 } as const satisfies Record<ProviderId, string>;
 
-/** The endpoint that gives the tokens of a user of GitHub. */
-export const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
-
 /** The OAuth client of Claude, which Pi uses too. */
 export const ANTHROPIC_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 

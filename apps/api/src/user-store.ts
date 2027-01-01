@@ -1,5 +1,6 @@
 import {type User, type UserSettings, UserSettingsSchema} from '@sofa/contract';
 import type {Database} from './database.ts';
+import {GITHUB_SERVICE} from './github-oauth.ts';
 
 /** A user in the database. */
 export interface StoredUser extends User {
@@ -54,16 +55,19 @@ export async function findWorkspaceUser(
   const row = await database.run(client =>
     client.orm.public.User.where({id: userId})
       .select('tailscaleLogin', 'name', 'settings')
-      .include('githubLogin', githubLogin => githubLogin.select('login', 'githubId'))
+      .include('logins', logins =>
+        logins.where({service: GITHUB_SERVICE}).select('accountId', 'accountName'),
+      )
       .first(),
   );
   if (!row) {
     throw new Error(`User ${userId} is missing`);
   }
-  const {tailscaleLogin: login, name, githubLogin} = row;
+  const {tailscaleLogin: login, name, logins} = row;
   const settings = UserSettingsSchema.parse(row.settings);
-  const email = githubLogin
-    ? `${githubLogin.githubId}+${githubLogin.login}@users.noreply.github.com`
+  const [gitHubLogin] = logins;
+  const email = gitHubLogin
+    ? `${gitHubLogin.accountId}+${gitHubLogin.accountName}@users.noreply.github.com`
     : login;
   return {user: {login, name}, settings: {...settings, git: {name, email, ...settings.git}}};
 }

@@ -12,11 +12,13 @@ import {databaseUrl} from './db-url.ts';
 import {parseEncryptionKey} from './encryption.ts';
 import {EventRouter} from './event-router.ts';
 import {GitHubApp, parseGitHubConfig} from './github.ts';
-import {GitHubLogins} from './github-logins.ts';
+import {GITHUB_SERVICE, GitHubOAuth} from './github-oauth.ts';
+import {GitHubUserTokens} from './github-user-tokens.ts';
 import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {CALLBACK_PATH, parsePrivateUrl} from './login-routes.ts';
 import {createMetorialTools} from './metorial-tools.ts';
 import {createPhoneDriver} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
@@ -29,6 +31,7 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
+import {UserLogins} from './user-logins.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
 import {logWorkspaceFailure, type OnWorkspaceFailed} from './workspace-store.ts';
@@ -58,6 +61,7 @@ const {
   SOFA_PREPARE_CRON = '0 3 * * *',
   SOFA_PREPARE_TIMEZONE = 'UTC',
   SOFA_TOKEN_ENCRYPTION_KEY,
+  SOFA_PRIVATE_URL,
   SOFA_PROVIDER_REFRESH_INTERVAL_MS = '300000',
 } = process.env;
 
@@ -130,6 +134,7 @@ const metorial = createMetorialTools(process.env);
 const phoneDriver = createPhoneDriver(process.env);
 const gatewaySshPublicKey = parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY);
 const encryptionKey = parseEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
+const privateUrl = parsePrivateUrl(SOFA_PRIVATE_URL);
 const providerRefreshIntervalMs = parseMilliseconds(
   'SOFA_PROVIDER_REFRESH_INTERVAL_MS',
   SOFA_PROVIDER_REFRESH_INTERVAL_MS,
@@ -159,17 +164,24 @@ const providerTokens = new ProviderTokenManager({
     alerter.notify({kind: 'provider_login', provider});
   },
 });
-const githubLogins =
+const gitHubOAuth = githubConfig && new GitHubOAuth(githubConfig.client);
+const userLogins = new UserLogins({
+  database,
+  encryptionKey,
+  callbackUrl: `${privateUrl}${CALLBACK_PATH}`,
+  serviceOf(service) {
+    if (gitHubOAuth && service === GITHUB_SERVICE) {
+      return gitHubOAuth;
+    }
+    throw new Error('Nobody can sign in to this service');
+  },
+  onLoginNeeded(service) {
+    alerter.notify({kind: 'provider_login', provider: service});
+  },
+});
+const github =
   githubConfig &&
-  new GitHubLogins({
-    database,
-    encryptionKey,
-    client: githubConfig.client,
-    onLoginNeeded() {
-      alerter.notify({kind: 'provider_login', provider: 'github'});
-    },
-  });
-const github = githubLogins && new GitHubApp(githubConfig.app, githubLogins);
+  new GitHubApp(githubConfig.app, new GitHubUserTokens(userLogins, githubConfig.client));
 
 /** Forgets what the API keeps for a workspace's pod, whose token stopped working. */
 function onWorkspaceRevoked(workspaceId: string): void {
@@ -274,7 +286,9 @@ const privateServer = createAppServer(
     workspaces,
     schedules,
     events,
-    githubLogins,
+    userLogins,
+    hasGitHub: github !== null,
+    privateUrl,
     encryptionKey,
     providerTokens,
     phones,
@@ -338,7 +352,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await stopJobQueue(boss);
     // Only the answer of a provider or GitHub has the new refresh token
     await providerTokens.drain(PROVIDER_REFRESH_STOP_MS);
-    await githubLogins?.drain();
+    await userLogins.drain();
     // Comes after all that can send alerts
     await alerter.drain();
     await database.close();

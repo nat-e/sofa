@@ -15,6 +15,7 @@ options=(
   --env PGUSER=postgres --env PGPASSWORD=postgres --env SOFA_PREVIEW_DOMAIN=preview.example
   --env SOFA_WEBHOOK_HOST=sofa.preview.example --env SOFA_METORIAL_WEBHOOK_SECRET="$webhook_secret"
   --env SOFA_TOKEN_ENCRYPTION_KEY="$(printf 'ab%.0s' {1..32})"
+  --env SOFA_PRIVATE_URL=http://localhost:8083
 )
 api_url=http://localhost:8081
 export SOFA_API_URL=http://localhost:8083
@@ -54,6 +55,11 @@ if "$sofa" logout google; then
   echo "The CLI must fail to delete a login that does not exist" >&2
   exit 1
 fi
+
+# The pages where users sign in, which need a user, and a GitHub App that is not there
+[[ $(curl --silent "$SOFA_API_URL/login/github") == *"Sofa has no GitHub App"* ]]
+[[ $(curl --silent "$api_url/login/github") == *"Tailscale did not say who you are"* ]]
+SOFA_API_URL=$api_url "$sofa" providers | grep --quiet '^google '
 
 project="smoke-test-$$"
 yaml="name: $project

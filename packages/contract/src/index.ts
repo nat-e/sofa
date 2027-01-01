@@ -65,12 +65,6 @@ export {
   GitCredentialResponseSchema,
 } from './git-credential.ts';
 export {
-  type GitHubLoginResponse,
-  GitHubLoginResponseSchema,
-  type SaveGitHubLoginRequest,
-  SaveGitHubLoginRequestSchema,
-} from './github-login.ts';
-export {
   type InboxItem,
   type InboxItemKind,
   InboxItemKindSchema,
@@ -78,6 +72,12 @@ export {
   type InboxResponse,
   InboxResponseSchema,
 } from './inbox.ts';
+export {
+  type LoginListResponse,
+  LoginListResponseSchema,
+  type LoginStatus,
+  LoginStatusSchema,
+} from './login.ts';
 export {
   PHONE_TOOLS,
   type ScrollDirection,
@@ -224,7 +224,7 @@ export {
 export const API_VERSION_HEADER = 'x-sofa-cli-version';
 
 /** The oldest CLI version the API accepts. */
-export const MIN_CLI_VERSION = '0.8.0';
+export const MIN_CLI_VERSION = '0.9.0';
 
 /** The body of `GET /healthz` and `GET /readyz`. */
 export const HealthResponseSchema = z.discriminatedUnion('ok', [

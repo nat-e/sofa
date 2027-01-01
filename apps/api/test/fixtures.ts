@@ -6,9 +6,10 @@ import {
   type Workspace,
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
-import type {GitHubLogins} from '../src/github-logins.ts';
+import type {GitHubUserTokens} from '../src/github-user-tokens.ts';
 import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
+import {UserLogins} from '../src/user-logins.ts';
 import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
 
@@ -104,21 +105,35 @@ export const SELF: SelfIdentity = {
 
 const ENCRYPTION_KEY = Buffer.alloc(32, 1);
 
-/** Returns the options of the apps about what Sofa stores encrypted. */
+/** The origin of the private listener in tests. */
+export const PRIVATE_URL = 'https://sofa.example';
+
+/** Returns the options of the apps about what Sofa stores encrypted, and where users sign in to nothing. */
 export function encryptionOptions(database: Database): {
   encryptionKey: Buffer;
   providerTokens: ProviderTokenManager;
+  userLogins: UserLogins;
+  privateUrl: string;
 } {
   const providerTokens = new ProviderTokenManager({
     database,
     encryptionKey: ENCRYPTION_KEY,
     onProviderLoginNeeded: () => undefined,
   });
-  return {encryptionKey: ENCRYPTION_KEY, providerTokens};
+  const userLogins = new UserLogins({
+    database,
+    encryptionKey: ENCRYPTION_KEY,
+    callbackUrl: `${PRIVATE_URL}/login/callback`,
+    serviceOf: () => {
+      throw new Error('There are no services');
+    },
+    onLoginNeeded: () => undefined,
+  });
+  return {encryptionKey: ENCRYPTION_KEY, providerTokens, userLogins, privateUrl: PRIVATE_URL};
 }
 
 /** The source of the GitHub credentials of users who have not signed in. */
-export const NO_GITHUB_LOGINS: Pick<GitHubLogins, 'getCredential'> = {
+export const NO_GITHUB_LOGINS: Pick<GitHubUserTokens, 'getCredential'> = {
   getCredential: () => Promise.resolve(null),
 };
 
@@ -127,6 +142,16 @@ export const USER_HEADERS = {
   'Tailscale-User-Login': 'ada@example.com',
   'Tailscale-User-Name': 'Ada',
 };
+
+/** Returns the headers that Tailscale adds to the requests of a user, or to those of nobody. */
+export function headersOf(user: {login: string; name?: string} | null): Record<string, string> {
+  return user
+    ? {
+        'tailscale-user-login': user.login,
+        ...(user.name === undefined ? {} : {'tailscale-user-name': user.name}),
+      }
+    : {};
+}
 
 /** Returns the ID of Ada, who is stored if she is not yet. */
 export async function adaId(database: Database): Promise<string> {

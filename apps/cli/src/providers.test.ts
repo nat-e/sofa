@@ -4,7 +4,7 @@ import {mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
-import type {ProviderId, ProviderStatus} from '@sofa/contract';
+import type {LoginStatus, ProviderId, ProviderStatus} from '@sofa/contract';
 import {TOKEN_URLS} from '@sofa/contract/oauth';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {type Answer, type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
@@ -23,6 +23,15 @@ const NONE: ProviderStatus = {
   expiresAt: null,
   lastError: null,
   updatedAt: null,
+};
+
+/** The user's own login to GitHub, before they sign in. */
+const GITHUB: LoginStatus = {
+  service: 'github',
+  project: null,
+  account: null,
+  status: 'not_configured',
+  loginUrl: 'https://sofa.example/login/github',
 };
 
 let directory: string;
@@ -493,6 +502,61 @@ describe('sofa login', () => {
   });
 });
 
+describe('sofa login github', () => {
+  beforeEach(() => {
+    api.answer = () => [200, {logins: [GITHUB]}];
+  });
+
+  it('opens the page of the API, and ends', async () => {
+    expect(await runCli(['login', 'github'])).toBe(
+      `Sign in to github in a browser, which shows the result:\n\n${GITHUB.loginUrl}`,
+    );
+
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[GITHUB.loginUrl]]);
+    expect(api.requests).toEqual(['GET /v1/logins']);
+  });
+
+  it('opens no browser with --no-browser, and prints JSON with --json', async () => {
+    const output = await runCli(['login', 'github', '--no-browser', '--json']);
+
+    expect(JSON.parse(output)).toEqual(GITHUB);
+    expect(browserCalls()).toEqual([]);
+  });
+
+  it.each<[string, Answer, string]>([
+    ['nobody knows who the user is', refusal(403, 'Who are you?'), 'Who are you?'],
+    ['Sofa has no GitHub App', [200, {logins: []}], 'Sofa has no GitHub App to sign in to'],
+    [
+      'the address is not that of a page',
+      [200, {logins: [{...GITHUB, loginUrl: 'file:///Applications/Calculator.app'}]}],
+      'did not answer like a Sofa API',
+    ],
+  ])('opens nothing if %s', async (_problem, answer, message) => {
+    api.answer = () => answer;
+
+    await expect(runCli(['login', 'github'])).rejects.toThrow(message);
+
+    expect(browserCalls()).toEqual([]);
+  });
+});
+
+describe('sofa logout github', () => {
+  beforeEach(() => {
+    api.answer = () => [200, GITHUB];
+  });
+
+  it('ends the login', async () => {
+    expect(await runCli(['logout', 'github'])).toBe(
+      'Logged out of github. Your workspaces act as the GitHub App of Sofa.',
+    );
+    expect(api.requests).toEqual(['DELETE /v1/logins/github']);
+  });
+
+  it('prints JSON with --json', async () => {
+    expect(JSON.parse(await runCli(['logout', 'github', '--json']))).toEqual(GITHUB);
+  });
+});
+
 describe.each(['login', 'logout'])('sofa %s', command => {
   it.each([
     [['mistral'], 'Unknown provider: mistral. Choose one of anthropic, openai, google, github'],
@@ -557,7 +621,7 @@ describe('sofa providers', () => {
     api.answer = request =>
       request === 'GET /v1/providers'
         ? [200, {providers}]
-        : [200, {clientId: 'id', login: {name: 'ada-l', needsLogin: false}}];
+        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}]}];
 
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
       "PROVIDER   STATUS       EXPIRES  DETAIL
@@ -568,13 +632,13 @@ describe('sofa providers', () => {
     `);
   });
 
-  /** Answers with a provider without a login, and with this about GitHub. */
-  function answerAboutGitHub(answer: Answer): void {
+  /** Answers with a provider without a login, and with this about the user's own logins. */
+  function answerAboutLogins(answer: Answer): void {
     api.answer = request => (request === 'GET /v1/providers' ? [200, {providers: [NONE]}] : answer);
   }
 
   it('prints providers without a login', async () => {
-    answerAboutGitHub([200, {clientId: 'id', login: null}]);
+    answerAboutLogins([200, {logins: [GITHUB]}]);
 
     expect(await runCli(['providers'])).toMatch(
       /\ngoogle {4}not_configured {2}- {8}-\ngithub {4}not_configured {2}- {8}-$/,
@@ -582,30 +646,36 @@ describe('sofa providers', () => {
   });
 
   it('says that GitHub needs a new login', async () => {
-    answerAboutGitHub([200, {clientId: 'id', login: {name: 'ada-l', needsLogin: true}}]);
+    answerAboutLogins([200, {logins: [{...GITHUB, status: 'needs_login', account: 'ada-l'}]}]);
 
     expect(await runCli(['providers'])).toMatch(/\ngithub {4}needs_login {5}- {8}ada-l$/);
   });
 
-  it.each([403, 503])('leaves out GitHub if the API answers HTTP %i', async status => {
-    answerAboutGitHub(refusal(status, 'No'));
+  it.each<[string, Answer]>([
+    ['nobody knows who the user is', refusal(403, 'No')],
+    ['Sofa has no GitHub App', [200, {logins: []}]],
+  ])('leaves out GitHub if %s', async (_problem, answer) => {
+    answerAboutLogins(answer);
 
     expect(await runCli(['providers'])).not.toContain('github');
-    expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({providers: [NONE]});
+    expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({
+      providers: [NONE],
+      logins: [],
+    });
   });
 
   it('fails if the API fails', async () => {
-    answerAboutGitHub(refusal(500, 'Internal error'));
+    answerAboutLogins(refusal(500, 'Internal error'));
 
     await expect(runCli(['providers'])).rejects.toThrow('Internal error');
   });
 
   it('prints JSON with --json', async () => {
-    answerAboutGitHub([200, {clientId: 'id', login: null}]);
+    answerAboutLogins([200, {logins: [GITHUB]}]);
 
     expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({
       providers: [NONE],
-      github: null,
+      logins: [GITHUB],
     });
   });
 });

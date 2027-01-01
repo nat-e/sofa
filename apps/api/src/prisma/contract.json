@@ -16,10 +16,6 @@
       "model": "EventRule",
       "namespace": "public"
     },
-    "GitHubLogin": {
-      "model": "GitHubLogin",
-      "namespace": "public"
-    },
     "LastMac": {
       "model": "LastMac",
       "namespace": "public"
@@ -78,6 +74,10 @@
     },
     "User": {
       "model": "User",
+      "namespace": "public"
+    },
+    "UserLogin": {
+      "model": "UserLogin",
       "namespace": "public"
     },
     "Workspace": {
@@ -791,110 +791,6 @@
               },
               "namespaceId": "public",
               "table": "EventRule"
-            }
-          },
-          "GitHubLogin": {
-            "fields": {
-              "encryptedTokens": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "expiresAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "githubId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "login": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "needsLogin": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/bool@1",
-                  "kind": "scalar"
-                }
-              },
-              "updatedAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "userId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/uuid@1",
-                  "kind": "scalar"
-                }
-              }
-            },
-            "relations": {
-              "user": {
-                "cardinality": "N:1",
-                "nullable": false,
-                "on": {
-                  "localFields": [
-                    "userId"
-                  ],
-                  "targetFields": [
-                    "id"
-                  ]
-                },
-                "to": {
-                  "model": "User",
-                  "namespace": "public"
-                }
-              }
-            },
-            "storage": {
-              "fields": {
-                "encryptedTokens": {
-                  "column": "encryptedTokens"
-                },
-                "expiresAt": {
-                  "column": "expiresAt"
-                },
-                "githubId": {
-                  "column": "githubId"
-                },
-                "login": {
-                  "column": "login"
-                },
-                "needsLogin": {
-                  "column": "needsLogin"
-                },
-                "updatedAt": {
-                  "column": "updatedAt"
-                },
-                "userId": {
-                  "column": "userId"
-                }
-              },
-              "namespaceId": "public",
-              "table": "GitHubLogin"
             }
           },
           "LastMac": {
@@ -2513,9 +2409,8 @@
                   "namespace": "public"
                 }
               },
-              "githubLogin": {
-                "cardinality": "1:1",
-                "nullable": true,
+              "logins": {
+                "cardinality": "1:N",
                 "on": {
                   "localFields": [
                     "id"
@@ -2525,7 +2420,7 @@
                   ]
                 },
                 "to": {
-                  "model": "GitHubLogin",
+                  "model": "UserLogin",
                   "namespace": "public"
                 }
               },
@@ -2583,6 +2478,107 @@
               },
               "namespaceId": "public",
               "table": "User"
+            }
+          },
+          "UserLogin": {
+            "fields": {
+              "accountId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "accountName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "encryptedSecrets": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "needsLogin": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "service": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "userId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "accountId": {
+                  "column": "accountId"
+                },
+                "accountName": {
+                  "column": "accountName"
+                },
+                "encryptedSecrets": {
+                  "column": "encryptedSecrets"
+                },
+                "needsLogin": {
+                  "column": "needsLogin"
+                },
+                "service": {
+                  "column": "service"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "userId": {
+                  "column": "userId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "UserLogin"
             }
           },
           "Workspace": {
@@ -3610,84 +3606,6 @@
               "primaryKey": {
                 "columns": [
                   "id"
-                ]
-              },
-              "uniques": []
-            },
-            "GitHubLogin": {
-              "columns": {
-                "encryptedTokens": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "expiresAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "githubId": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "login": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "needsLogin": {
-                  "codecId": "pg/bool@1",
-                  "dataType": "pg/bool",
-                  "default": {
-                    "kind": "literal",
-                    "value": false
-                  },
-                  "nullable": false
-                },
-                "updatedAt": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "userId": {
-                  "codecId": "pg/uuid@1",
-                  "dataType": "pg/uuid",
-                  "nullable": false
-                }
-              },
-              "foreignKeys": [
-                {
-                  "index": {
-                    "primaryKey": true
-                  },
-                  "onDelete": "cascade",
-                  "source": {
-                    "columns": [
-                      "userId"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "GitHubLogin"
-                  },
-                  "target": {
-                    "columns": [
-                      "id"
-                    ],
-                    "namespaceId": "public",
-                    "tableName": "User"
-                  }
-                }
-              ],
-              "indexes": [],
-              "primaryKey": {
-                "columns": [
-                  "userId"
                 ]
               },
               "uniques": []
@@ -5086,6 +5004,91 @@
                 }
               ]
             },
+            "UserLogin": {
+              "columns": {
+                "accountId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "accountName": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "encryptedSecrets": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "needsLogin": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "service": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "userId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "UserLogin_userId_idx_a489d58a"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "UserLogin"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "userId"
+                  ],
+                  "name": "UserLogin_userId_idx_a489d58a",
+                  "prefix": "UserLogin_userId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "userId",
+                  "service"
+                ]
+              },
+              "uniques": []
+            },
             "Workspace": {
               "checks": [
                 {
@@ -5603,10 +5606,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "bde4e266a0ee364eedfcd5392899ac42276c8f8afdcb5cf7e950d0ba43955be9"
+    "storageHash": "5ccb9f0402701fbea54e5065392bb5c8bf507085c2775968c54e63d63368d32e"
   },
   "execution": {
-    "executionHash": "32b47b89f2d401a6074b7e867d5f5eeee2e39b21f10ba12d8a7237080152e1ce",
+    "executionHash": "8f3f9e70150d38b87c2f3ee8b9770394aca429605a7e0847233ca19064fb5bc4",
     "mutations": {
       "defaults": [
         {
@@ -5722,27 +5725,6 @@
           },
           "ref": {
             "entry": "EventRule",
-            "field": "updatedAt",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "onUpdate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "ref": {
-            "entry": "GitHubLogin",
             "field": "updatedAt",
             "namespace": "public"
           }
@@ -6106,6 +6088,27 @@
           },
           "ref": {
             "entry": "User",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "UserLogin",
             "field": "updatedAt",
             "namespace": "public"
           }

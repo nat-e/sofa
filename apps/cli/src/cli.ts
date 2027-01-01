@@ -32,12 +32,18 @@ import {CliError} from './cli-error.ts';
 import {loadApiUrl, loadAttachConfig} from './config.ts';
 import {connectToWorkspace} from './connect.ts';
 import {describeEventResult, readLinkOption} from './events.ts';
-import {findGitHubLogin, logInToGitHub} from './github-login.ts';
 import {formatInbox} from './inbox.ts';
 import {pickAnyWorkspace} from './picker.ts';
 import {runPrepare} from './prepare.ts';
 import {editProject, formatProjects, newProject} from './projects.ts';
-import {formatLogin, formatProviders, logInToProvider, parseLoginTarget} from './providers.ts';
+import {
+  findLogins,
+  formatLogin,
+  formatProviders,
+  logInToProvider,
+  openGitHubLogin,
+  parseLoginTarget,
+} from './providers.ts';
 import {
   createEventRuleWithPrompt,
   describeEventRule,
@@ -227,13 +233,10 @@ export async function runCli(
       allowOptions(values, 'json');
       rejectArguments(rest);
       const apiUrl = await loadApiUrl();
-      const [providers, github] = await Promise.all([
-        fetchProviders(apiUrl),
-        findGitHubLogin(apiUrl),
-      ]);
+      const [providers, logins] = await Promise.all([fetchProviders(apiUrl), findLogins(apiUrl)]);
       return values.json
-        ? JSON.stringify({...providers, github}, null, 2)
-        : formatProviders(providers, github);
+        ? JSON.stringify({...providers, ...logins}, null, 2)
+        : formatProviders(providers, logins);
     }
     case 'login': {
       allowOptions(values, 'json', 'no-browser');
@@ -242,10 +245,10 @@ export async function runCli(
       rejectArguments(others);
       const opensBrowser = !values['no-browser'];
       if (provider === 'github') {
-        const answer = await logInToGitHub(await loadApiUrl(), {opensBrowser}, terminal);
+        const login = await openGitHubLogin(await loadApiUrl(), {opensBrowser});
         return values.json
-          ? JSON.stringify(answer, null, 2)
-          : `Logged in to github as ${answer.login?.name}. Your running workspaces use it from now on.`;
+          ? JSON.stringify(login, null, 2)
+          : `Sign in to github in a browser, which shows the result:\n\n${login.loginUrl}`;
       }
       const status = await logInToProvider(await loadApiUrl(), provider, {opensBrowser}, terminal);
       return values.json ? JSON.stringify(status, null, 2) : formatLogin(status);
@@ -256,9 +259,9 @@ export async function runCli(
       const provider = parseLoginTarget(name);
       rejectArguments(others);
       if (provider === 'github') {
-        const answer = await deleteGitHubLogin(await loadApiUrl());
+        const login = await deleteGitHubLogin(await loadApiUrl());
         return values.json
-          ? JSON.stringify(answer, null, 2)
+          ? JSON.stringify(login, null, 2)
           : 'Logged out of github. Your workspaces act as the GitHub App of Sofa.';
       }
       const status = await deleteProviderLogin(await loadApiUrl(), provider);

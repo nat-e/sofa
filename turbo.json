@@ -14,6 +14,7 @@
       "passThroughEnv": [
         "DATABASE_URL",
         "SOFA_TOKEN_ENCRYPTION_KEY",
+        "SOFA_PRIVATE_URL",
         "PGHOST",
         "PGPORT",
         "PGDATABASE",
