@@ -505,8 +505,8 @@ export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promi
   return request(ProviderStatusSchema, 'DELETE', resourceUrl(apiUrl, 'providers', provider));
 }
 
-/** GitHub, or the tools of a project, which each user has a login of their own to. */
-export type LoginService = Pick<LoginStatus, 'project' | 'service'>;
+/** A service that each user signs in to with an account of their own: GitHub, or a project's tools. */
+export type UserService = {service: 'github'} | {service: 'tools'; project: string};
 
 /**
  * Returns what the user can sign in to with accounts of their own.
@@ -524,9 +524,11 @@ export function fetchLogins(apiUrl: string): Promise<LoginListResponse> {
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
-export function deleteLogin(apiUrl: string, {project}: LoginService): Promise<LoginStatus> {
+export function deleteLogin(apiUrl: string, target: UserService): Promise<LoginStatus> {
   const url =
-    project === null ? `${apiUrl}/v1/logins/github` : resourceUrl(apiUrl, 'logins/tools', project);
+    target.service === 'github'
+      ? `${apiUrl}/v1/logins/github`
+      : resourceUrl(apiUrl, 'logins/tools', target.project);
   return request(LoginStatusSchema, 'DELETE', url, {timeoutMs: LOGOUT_TIMEOUT_MS});
 }
 

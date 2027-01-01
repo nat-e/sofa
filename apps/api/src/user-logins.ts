@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import type {Database} from './database.ts';
 import {DecryptionError, decrypt, encrypt} from './encryption.ts';
-import {log} from './log.ts';
+import {describeError, log} from './log.ts';
 
 /** The time a user has to sign in once they have started. */
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
@@ -96,7 +96,8 @@ interface UserLoginsOptions {
   /** Returns the service with this name, as `UserLogin.service` has it. */
   serviceOf: (service: string) => LoginService;
   /**
-   * The listener for a login that its service refuses. Called once for each login, which waits for it.
+   * The listener for a login that its service refuses. Called once for each login, which waits for it. A
+   * failure of it is only logged, as the login is already stored as refused.
    */
   onLoginNeeded: (service: string) => Promise<void> | void;
 }
@@ -328,10 +329,22 @@ export class UserLogins {
           client.orm.public.UserLogin.where({userId, service}).updateAndCount({needsLogin: true}),
         );
         log.warn('Login refused', {...fields, reason: error.message});
-        await this.onLoginNeeded(service);
+        await this.notifyLoginNeeded(service, fields);
         return null;
       }
       throw error;
+    }
+  }
+
+  private async notifyLoginNeeded(
+    service: string,
+    fields: {userId: string; service: string},
+  ): Promise<void> {
+    try {
+      await this.onLoginNeeded(service);
+    } catch (error) {
+      // Nothing else of the error, which can have the name of the service
+      log.error('Listener for a refused login failed', {...fields, ...describeError(error)});
     }
   }
 

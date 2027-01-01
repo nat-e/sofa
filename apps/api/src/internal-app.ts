@@ -252,12 +252,12 @@ export function createInternalApp({
   });
 
   routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
-    const {userId, projectName, toolsUrl} = c.get('workspace');
+    const {userId, userName, projectName, toolsUrl} = c.get('workspace');
     if (toolsUrl === null) {
       return c.json(errorEnvelope('TOOLS_NOT_CONFIGURED', 'The project has no tools'), 404);
     }
     try {
-      return await toolsProxy.forward({userId, projectName, toolsUrl}, c.req.raw);
+      return await toolsProxy.forward({userId, userName, projectName, toolsUrl}, c.req.raw);
     } catch (error) {
       if (!(error instanceof ToolsUnavailableError)) {
         throw error;

@@ -138,7 +138,7 @@ Commands:
       [--project <name>] [--label <label>] [--body <text> | --file <path>]
       [--url <url>] [--author <name>] [--id <ID>] [--json]
 
-A <provider> is anthropic, openai, google or github.
+A <provider> is anthropic, openai, google, github or "tools <project>".
 
 A <schedule> is its name, <project>/<name> if projects share that name, or its ID.
 
@@ -245,24 +245,29 @@ export async function runCli(
       allowOptions(values, 'json', 'no-browser');
       const target = parseLoginTarget(rest);
       const opensBrowser = !values['no-browser'];
-      if (typeof target !== 'string') {
-        const login = await openLoginPage(await loadApiUrl(), target, {opensBrowser});
+      if (target.kind === 'service') {
+        const login = await openLoginPage(await loadApiUrl(), target.service, {opensBrowser});
         return values.json ? JSON.stringify(login, null, 2) : formatLoginPage(login);
       }
-      const status = await logInToProvider(await loadApiUrl(), target, {opensBrowser}, terminal);
+      const status = await logInToProvider(
+        await loadApiUrl(),
+        target.provider,
+        {opensBrowser},
+        terminal,
+      );
       return values.json ? JSON.stringify(status, null, 2) : formatLogin(status);
     }
     case 'logout': {
       allowOptions(values, 'json');
       const target = parseLoginTarget(rest);
-      if (typeof target !== 'string') {
-        const login = await deleteLogin(await loadApiUrl(), target);
+      if (target.kind === 'service') {
+        const login = await deleteLogin(await loadApiUrl(), target.service);
         return values.json ? JSON.stringify(login, null, 2) : formatLogout(login);
       }
-      const status = await deleteProviderLogin(await loadApiUrl(), target);
+      const status = await deleteProviderLogin(await loadApiUrl(), target.provider);
       return values.json
         ? JSON.stringify(status, null, 2)
-        : `Logged out of ${target}. Running workspaces updated.`;
+        : `Logged out of ${target.provider}. Running workspaces updated.`;
     }
     case 'pause':
     case 'resume': {

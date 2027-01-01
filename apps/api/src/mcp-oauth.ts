@@ -21,11 +21,14 @@ const FINAL_ERRORS = ['access_denied', 'invalid_client', 'invalid_grant', 'unaut
 
 const ServerErrorSchema = z.object({error: z.string()});
 
-const ClientSchema = z.object({
-  client_id: z.string(),
-  client_secret: z.string().optional(),
-  token_endpoint_auth_method: z.enum(AUTH_METHODS),
-});
+const ClientSchema = z.discriminatedUnion('token_endpoint_auth_method', [
+  z.object({
+    token_endpoint_auth_method: z.enum(['client_secret_basic', 'client_secret_post']),
+    client_id: z.string(),
+    client_secret: z.string().min(1),
+  }),
+  z.object({token_endpoint_auth_method: z.literal('none'), client_id: z.string()}),
+]);
 /** A client that Sofa registered for one login. */
 type RegisteredClient = z.infer<typeof ClientSchema>;
 
@@ -63,10 +66,8 @@ export class McpOAuth implements LoginService {
       // Another server must not get a code, a token or a secret
       [oauth.customFetch]: (address: string, init: RequestInit) =>
         fetch(address, {...init, redirect: 'error'}),
-      // Only for the tests: all others use `https`
-      [oauth.allowInsecureRequests]: ['127.0.0.1', 'localhost', '[::1]'].includes(
-        this.url.hostname,
-      ),
+      // Only in tests, as a project only takes an `https` URL
+      [oauth.allowInsecureRequests]: this.url.protocol === 'http:',
     };
   }
 
@@ -76,7 +77,8 @@ export class McpOAuth implements LoginService {
       const client = await this.register(server, redirectUri);
       const verifier = oauth.generateRandomCodeVerifier();
       const url = new URL(server.authorization_endpoint ?? '');
-      if (url.protocol !== 'https:' && !this.http[oauth.allowInsecureRequests]) {
+      // The browser opens it, so it must not be a script or a file either
+      if (url.protocol !== 'https:' && url.protocol !== this.url.protocol) {
         throw new LoginUnavailableError('The page to sign in does not use https');
       }
       const params = {
@@ -165,7 +167,7 @@ export class McpOAuth implements LoginService {
     return {resource, server};
   }
 
-  /** Registers a client for one login. */
+  /** Registers a client for one login, which has a secret if it needs one. */
   private async register(
     server: oauth.AuthorizationServer,
     redirectUri: string,
@@ -197,15 +199,12 @@ export class McpOAuth implements LoginService {
 }
 
 /** Returns what proves to a server that a request is from this client. */
-function authentication({
-  client_secret: secret = '',
-  token_endpoint_auth_method: method,
-}: RegisteredClient): oauth.ClientAuth {
-  switch (method) {
+function authentication(client: RegisteredClient): oauth.ClientAuth {
+  switch (client.token_endpoint_auth_method) {
     case 'client_secret_basic':
-      return oauth.ClientSecretBasic(secret);
+      return oauth.ClientSecretBasic(client.client_secret);
     case 'client_secret_post':
-      return oauth.ClientSecretPost(secret);
+      return oauth.ClientSecretPost(client.client_secret);
     case 'none':
       return oauth.None();
   }

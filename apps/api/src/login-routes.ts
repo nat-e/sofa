@@ -116,7 +116,7 @@ export function createLoginPages({
 
 /** Returns the URL of the tools of a project, or null if it has none or does not exist. */
 async function findToolsUrl(database: Database, project: string): Promise<string | null> {
-  const projects = await database.run(client => listProjectTools(client));
+  const projects = await listProjectTools(database);
   return projects.find(({name}) => name === project)?.toolsUrl ?? null;
 }
 
@@ -223,7 +223,7 @@ export function createLoginRoutes({
   app.get('/', async c => {
     const [logins, projects] = await Promise.all([
       userLogins.list(c.get('user').id),
-      database.run(client => listProjectTools(client)),
+      listProjectTools(database),
     ]);
     const response: LoginListResponse = {
       logins: [

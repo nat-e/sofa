@@ -101,12 +101,14 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
  * @throws {DatabaseUnavailableError}
  */
 export async function listProjectTools(
-  client: PostgresClient<Contract>,
+  database: Database,
 ): Promise<Array<{name: string; toolsUrl: string}>> {
-  const rows = await client.orm.public.Project.where(({toolsUrl}) => toolsUrl.isNotNull())
-    .select('name', 'toolsUrl')
-    .orderBy(project => project.name.asc())
-    .all();
+  const rows = await database.run(async client =>
+    client.orm.public.Project.where(({toolsUrl}) => toolsUrl.isNotNull())
+      .select('name', 'toolsUrl')
+      .orderBy(project => project.name.asc())
+      .all(),
+  );
   return rows.flatMap(({name, toolsUrl}) => (toolsUrl === null ? [] : [{name, toolsUrl}]));
 }
 

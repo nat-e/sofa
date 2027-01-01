@@ -6,13 +6,7 @@ import {
   type ProviderListResponse,
   type ProviderStatus,
 } from '@sofa/contract';
-import {
-  ApiError,
-  fetchLogins,
-  fetchProviders,
-  type LoginService,
-  saveProviderLogin,
-} from './api.ts';
+import {ApiError, fetchLogins, fetchProviders, saveProviderLogin, type UserService} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {openBrowser, signIn} from './oauth-login.ts';
 import {formatTable} from './table.ts';
@@ -22,7 +16,8 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
 /** Something to sign in to: a model subscription, which all users share, or a service for each user. */
-type LoginTarget = ProviderId | LoginService;
+type LoginTarget =
+  {kind: 'subscription'; provider: ProviderId} | {kind: 'service'; service: UserService};
 
 /**
  * Returns what the arguments of a command name to sign in to.
@@ -30,18 +25,18 @@ type LoginTarget = ProviderId | LoginService;
  * @throws {CliError} If there is none with this name, or there are more arguments.
  */
 export function parseLoginTarget([name, ...others]: string[]): LoginTarget {
-  const project = name === 'tools' ? others.shift() : null;
-  if (project === undefined || project === '') {
-    throw new CliError('Give the name of a project: tools <project>');
+  if (name === 'tools') {
+    const [project, ...rest] = others;
+    if (!project) {
+      throw new CliError('Give the name of a project: tools <project>');
+    }
+    rejectMore(rest);
+    return {kind: 'service', service: {service: 'tools', project}};
   }
-  if (others.length > 0) {
-    throw new CliError(`Too many arguments: ${others.join(' ')}. See sofa --help`);
-  }
-  if (project !== null) {
-    return {service: 'tools', project};
-  }
+
+  rejectMore(others);
   if (name === 'github') {
-    return {service: 'github', project};
+    return {kind: 'service', service: {service: 'github'}};
   }
   const provider = ProviderIdSchema.safeParse(name).data;
   if (!provider) {
@@ -49,7 +44,13 @@ export function parseLoginTarget([name, ...others]: string[]): LoginTarget {
     const options = [...ProviderIdSchema.options, 'github', 'tools <project>'];
     throw new CliError(`${problem}. Choose one of ${options.join(', ')}`);
   }
-  return provider;
+  return {kind: 'subscription', provider};
+}
+
+function rejectMore(args: string[]): void {
+  if (args.length > 0) {
+    throw new CliError(`Too many arguments: ${args.join(' ')}. See sofa --help`);
+  }
 }
 
 /**
@@ -81,16 +82,19 @@ export async function logInToProvider(
  */
 export async function openLoginPage(
   apiUrl: string,
-  {service, project}: LoginService,
+  target: UserService,
   {opensBrowser}: {opensBrowser: boolean},
 ): Promise<LoginStatus> {
   const {logins} = await fetchLogins(apiUrl);
-  const login = logins.find(other => other.service === service && other.project === project);
+  const login = logins.find(
+    ({service, project}) =>
+      service === target.service && (target.service === 'github' || project === target.project),
+  );
   if (!login) {
     throw new CliError(
-      project === null
+      target.service === 'github'
         ? 'Sofa has no GitHub App to sign in to'
-        : `There is no project ${project} with tools`,
+        : `There is no project ${target.project} with tools`,
     );
   }
   if (opensBrowser) {
@@ -130,7 +134,7 @@ export function formatProviders(
       lastError ?? '-',
     ]),
     ...logins.map(({service, project, account, status}) => [
-      project === null ? service : `${service} ${project}`,
+      service === 'github' ? service : `${service} ${project}`,
       status,
       '-',
       account ?? '-',
@@ -139,17 +143,17 @@ export function formatProviders(
 }
 
 /** Returns the text that sends the user to the page where they sign in. */
-export function formatLoginPage({project, loginUrl}: LoginStatus): string {
-  const service =
-    project === null
+export function formatLoginPage({service, project, loginUrl}: LoginStatus): string {
+  const label =
+    service === 'github'
       ? 'github'
       : `the tools of ${project}, and of all projects with the same tools URL,`;
-  return `Sign in to ${service} in a browser, which shows the result:\n\n${loginUrl}`;
+  return `Sign in to ${label} in a browser, which shows the result:\n\n${loginUrl}`;
 }
 
 /** Returns the line that confirms the end of a user's own login. */
-export function formatLogout({project}: LoginStatus): string {
-  return project === null
+export function formatLogout({service, project}: LoginStatus): string {
+  return service === 'github'
     ? 'Logged out of github. Your workspaces act as the GitHub App of Sofa.'
     : `Logged out of the tools of ${project}, and of all projects with the same tools URL.`;
 }

@@ -180,7 +180,7 @@ const userLogins = new UserLogins({
     return gitHubOAuth;
   },
   async onLoginNeeded(service) {
-    const names = await database.run(client => listServiceNames(client));
+    const names = await listServiceNames(database);
     const provider = names.get(service);
     // No project has these tools anymore
     if (provider !== undefined) {
@@ -188,7 +188,7 @@ const userLogins = new UserLogins({
     }
   },
 });
-const toolsProxy = new ToolsProxy({database, userLogins, privateUrl});
+const toolsProxy = new ToolsProxy({userLogins, privateUrl});
 const github =
   githubConfig &&
   new GitHubApp(githubConfig.app, new GitHubUserTokens(userLogins, githubConfig.client));

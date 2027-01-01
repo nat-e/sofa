@@ -63,7 +63,7 @@ beforeEach(async () => {
       alerts.push(service);
     },
   });
-  toolsProxy = new ToolsProxy({database, userLogins: logins, privateUrl: PRIVATE_URL});
+  toolsProxy = new ToolsProxy({userLogins: logins, privateUrl: PRIVATE_URL});
   const options = {...encryptionOptions(database), userLogins: logins, toolsProxy};
   const workspaces = createTestManager(database, new FakeCluster());
   privateApp = createPrivateApp({

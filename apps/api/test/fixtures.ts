@@ -136,7 +136,7 @@ export function encryptionOptions(database: Database): {
     providerTokens,
     userLogins,
     privateUrl: PRIVATE_URL,
-    toolsProxy: new ToolsProxy({database, userLogins, privateUrl: PRIVATE_URL}),
+    toolsProxy: new ToolsProxy({userLogins, privateUrl: PRIVATE_URL}),
   };
 }
 

@@ -49,13 +49,16 @@ beforeEach(async () => {
     serviceOf: url => new McpOAuth(url),
     onLoginNeeded: () => undefined,
   });
-  proxy = new ToolsProxy({database, userLogins, privateUrl: PRIVATE_URL});
+  proxy = new ToolsProxy({userLogins, privateUrl: PRIVATE_URL});
   await server.signIn(userLogins, userId, toolsUrl);
 
   api = createServer(
     getRequestListener(async request => {
       try {
-        return await proxy.forward({userId, projectName: 'life', toolsUrl}, request);
+        return await proxy.forward(
+          {userId, userName: 'Ada', projectName: 'life', toolsUrl},
+          request,
+        );
       } catch (error) {
         return new Response(
           error instanceof ToolsUnavailableError ? 'unavailable' : String(error),
@@ -260,7 +263,10 @@ describe('a body that stalls', () => {
 });
 
 describe('a login', () => {
-  const SIGN_IN = `Not signed in to the tools of life. Ada must open ${PRIVATE_URL}/login/tools/life, then run "/mcp reconnect sofa" here.`;
+  /** Returns the text that sends the user to sign in. */
+  function signInText(): string {
+    return `Not signed in to the tools of life. Ada must open ${PRIVATE_URL}/login/tools/life, then run "/mcp reconnect sofa" here.`;
+  }
 
   async function call() {
     const response = await fetch(apiUrl, {method: 'POST', body: MESSAGE});
@@ -274,7 +280,7 @@ describe('a login', () => {
     expect(await call()).toEqual({
       status: 403,
       type: expect.stringMatching(/^text\/plain/),
-      text: SIGN_IN,
+      text: signInText(),
     });
     expect(server.requests).toEqual([]);
   });
@@ -293,6 +299,23 @@ describe('a login', () => {
     expect(await call()).toMatchObject({status: 200, text: '{}'});
   });
 
+  it('is also renewed if the answer breaks off', async () => {
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (input !== toolsUrl) {
+        return realFetch(input, init);
+      }
+      const body = new ReadableStream({
+        cancel() {
+          throw new Error('secret');
+        },
+      });
+      return new Response(body, {status: 401});
+    });
+
+    expect(await call()).toMatchObject({status: 403, text: expect.stringContaining('renewed')});
+  });
+
   it('is asked for again if the server takes back all of it', async () => {
     server.accessTokens.clear();
     server.answerTokens = response => {
@@ -301,8 +324,8 @@ describe('a login', () => {
         .end('{"error":"invalid_grant"}');
     };
 
-    expect(await call()).toMatchObject({status: 403, text: SIGN_IN});
-    expect(await call()).toMatchObject({status: 403, text: SIGN_IN});
+    expect(await call()).toMatchObject({status: 403, text: signInText()});
+    expect(await call()).toMatchObject({status: 403, text: signInText()});
 
     expect(server.requests).toHaveLength(1);
     expect(await userLogins.list(userId)).toMatchObject([{needsLogin: true}]);

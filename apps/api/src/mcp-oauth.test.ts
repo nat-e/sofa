@@ -141,6 +141,7 @@ describe('a sign-in', () => {
     ['does not let clients register', {registration_endpoint: undefined}],
     ['only takes signed requests', {token_endpoint_auth_methods_supported: ['private_key_jwt']}],
     ['has a page that is none', {authorization_endpoint: 'secret'}],
+    ['has a script as its page', {authorization_endpoint: 'javascript:secret()'}],
   ])('does not start if the server %s', async (_problem, metadata) => {
     server.metadata = metadata;
 
@@ -149,30 +150,58 @@ describe('a sign-in', () => {
     );
   });
 
-  it('only uses https, except on this machine', async () => {
-    const fetched = vi.spyOn(globalThis, 'fetch');
-    const plain = new McpOAuth('http://secret.example/mcp');
-    expect(await errorOf(plain.startSignIn(REDIRECT_URI, STATE))).toBeInstanceOf(
+  it.each(['client_secret_basic', 'client_secret_post'])(
+    'does not start if a client for %s gets no secret',
+    async method => {
+      server.metadata = {token_endpoint_auth_methods_supported: [method]};
+      server.clientFields = {client_secret: undefined};
+
+      expect(await errorOf(service.startSignIn(REDIRECT_URI, STATE))).toBeInstanceOf(
+        LoginUnavailableError,
+      );
+    },
+  );
+
+  it.each(['http://secret.example/authorize', 'http://localhost/authorize', 'javascript:secret()'])(
+    'of an https server does not open %s',
+    async page => {
+      const fetched = vi.spyOn(globalThis, 'fetch');
+      const secureUrl = 'https://tools.example/mcp';
+      const metadata = {
+        issuer: secureUrl,
+        authorization_endpoint: page,
+        registration_endpoint: 'https://tools.example/register',
+        code_challenge_methods_supported: ['S256'],
+      };
+      fetched
+        .mockResolvedValueOnce(
+          Response.json({resource: secureUrl, authorization_servers: [secureUrl]}),
+        )
+        .mockResolvedValueOnce(Response.json(metadata))
+        .mockResolvedValueOnce(
+          Response.json(
+            {client_id: 'client-1', client_secret: 'secret', client_secret_expires_at: 0},
+            {status: 201},
+          ),
+        );
+
+      const error = await errorOf(new McpOAuth(secureUrl).startSignIn(REDIRECT_URI, STATE));
+      expect(error.message).toContain('does not use https');
+    },
+  );
+
+  it('sends nothing without https to the other addresses of an https server', async () => {
+    const secureUrl = 'https://localhost/mcp';
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({resource: secureUrl, authorization_servers: ['http://localhost']}),
+      );
+
+    expect(await errorOf(new McpOAuth(secureUrl).startSignIn(REDIRECT_URI, STATE))).toBeInstanceOf(
       LoginUnavailableError,
     );
-    expect(fetched).not.toHaveBeenCalled();
-
-    // The server of a secure URL cannot send the browser or a token elsewhere either
-    const secureUrl = 'https://tools.example/mcp';
-    const metadata = {
-      issuer: secureUrl,
-      authorization_endpoint: 'http://secret.example/authorize',
-      registration_endpoint: 'https://tools.example/register',
-      code_challenge_methods_supported: ['S256'],
-    };
-    fetched
-      .mockResolvedValueOnce(
-        Response.json({resource: secureUrl, authorization_servers: [secureUrl]}),
-      )
-      .mockResolvedValueOnce(Response.json(metadata))
-      .mockResolvedValueOnce(Response.json({client_id: 'client-1'}, {status: 201}));
-    const error = await errorOf(new McpOAuth(secureUrl).startSignIn(REDIRECT_URI, STATE));
-    expect(error.message).toContain('does not use https');
+    expect(fetched).toHaveBeenCalledOnce();
   });
 
   it('follows no redirect, and waits for no answer without an end', async () => {
@@ -291,10 +320,25 @@ describe('a refresh', () => {
       },
     ],
     ['another error', answerJson(400, {error: 'secret_error'})],
-    ['a text', response => response.writeHead(200).end('secret')],
+    [
+      'a text',
+      response => {
+        response.writeHead(200).end('secret');
+      },
+    ],
     ['no token', answerJson(200, {token_type: 'Bearer'})],
-    ['nothing', response => response.destroy()],
-    ['a redirect', response => response.writeHead(307, {location: 'https://secret.example'}).end()],
+    [
+      'nothing',
+      response => {
+        response.destroy();
+      },
+    ],
+    [
+      'a redirect',
+      response => {
+        response.writeHead(307, {location: 'https://secret.example'}).end();
+      },
+    ],
   ])('only fails after %s', async (_answer, answer) => {
     const secrets = await signIn();
     server.answerTokens = answer;

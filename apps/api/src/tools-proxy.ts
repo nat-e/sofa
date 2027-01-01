@@ -1,9 +1,7 @@
 import {Agent, type Dispatcher} from 'undici';
-import type {Database} from './database.ts';
 import {describeError, log} from './log.ts';
 import {toolsLoginUrl} from './login-routes.ts';
 import {LoginUnavailableError, type UserLogins} from './user-logins.ts';
-import {findWorkspaceUser} from './user-store.ts';
 
 /**
  * The headers that pass between a pod and an MCP server, besides those that start with `mcp-`. The others
@@ -20,13 +18,13 @@ export class ToolsUnavailableError extends Error {
 interface ToolsCaller {
   /** The ID of its user. */
   userId: string;
+  userName: string;
   projectName: string;
   /** The URL of the MCP server with the tools. */
   toolsUrl: string;
 }
 
 interface ToolsProxyOptions {
-  database: Database;
   userLogins: UserLogins;
   /** The origin of the pages where users sign in. */
   privateUrl: string;
@@ -34,15 +32,13 @@ interface ToolsProxyOptions {
 
 /** The way of workspaces' MCP requests to the tools of their project, with the login of their user. */
 export class ToolsProxy {
-  private readonly database: Database;
   private readonly userLogins: UserLogins;
   private readonly privateUrl: string;
   /** The connections to the servers. An answer or a stream can be silent for as long as it wants. */
   private readonly dispatcher = new Agent({headersTimeout: 0, bodyTimeout: 0});
   private readonly shutdown = new AbortController();
 
-  constructor({database, userLogins, privateUrl}: ToolsProxyOptions) {
-    this.database = database;
+  constructor({userLogins, privateUrl}: ToolsProxyOptions) {
     this.userLogins = userLogins;
     this.privateUrl = privateUrl;
   }
@@ -67,7 +63,8 @@ export class ToolsProxy {
       });
     }
 
-    await answer.body?.cancel();
+    // Also fails if the connection has broken, which changes nothing
+    await answer.body?.cancel().catch(() => undefined);
     log.warn('Tools refused a token', {project: caller.projectName});
     if ((await this.findToken(caller, token)) === null) {
       return this.askToSignIn(caller);
@@ -124,11 +121,10 @@ export class ToolsProxy {
     }
   }
 
-  private async askToSignIn({userId, projectName}: ToolsCaller): Promise<Response> {
-    const {user} = await findWorkspaceUser(this.database, userId);
+  private askToSignIn({userName, projectName}: ToolsCaller): Response {
     const loginUrl = toolsLoginUrl(this.privateUrl, projectName);
     return refuse(
-      `Not signed in to the tools of ${projectName}. ${user.name} must open ${loginUrl}, then run "/mcp reconnect sofa" here.`,
+      `Not signed in to the tools of ${projectName}. ${userName} must open ${loginUrl}, then run "/mcp reconnect sofa" here.`,
     );
   }
 }

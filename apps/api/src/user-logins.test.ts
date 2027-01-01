@@ -24,6 +24,7 @@ let userId: string;
 let logins: UserLogins;
 let service: FakeService;
 let alerts: string[];
+let onLoginNeeded: (service: string) => Promise<void> | void;
 let logs: string;
 
 /** A service whose sign-ins give `next`, and whose refreshes give numbered tokens. */
@@ -86,14 +87,15 @@ beforeEach(async () => {
   service = new FakeService('tools-1');
   const otherService = new FakeService('tools-2');
   alerts = [];
+  onLoginNeeded = name => {
+    alerts.push(name);
+  };
   logins = new UserLogins({
     database,
     encryptionKey: randomBytes(32),
     callbackUrl: 'https://sofa.example/callback',
     serviceOf: name => (name === SERVICE ? service : otherService),
-    onLoginNeeded(name) {
-      alerts.push(name);
-    },
+    onLoginNeeded: name => onLoginNeeded(name),
   });
 });
 
@@ -195,6 +197,17 @@ describe('a refresh', () => {
     ]);
     await signIn(secretsOf('secret-new'));
     expect(await logins.getAccessToken(userId, SERVICE)).toBe('secret-new');
+  });
+
+  it('that is refused asks for a sign-in, also if nobody can be alerted', async () => {
+    await signIn(secretsOf('secret-0', 30));
+    service.onRefresh = () => Promise.reject(new LoginRefusedError('invalid_grant'));
+    onLoginNeeded = name => Promise.reject(new Error(`No alert about ${name}`));
+
+    expect(await logins.getAccessToken(userId, SERVICE)).toBeNull();
+
+    expect(await logins.list(userId)).toMatchObject([{needsLogin: true}]);
+    expect(logs).toContain('Listener for a refused login failed');
   });
 
   it('never overwrites a sign-in that comes meanwhile', async () => {

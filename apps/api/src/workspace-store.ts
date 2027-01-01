@@ -1156,6 +1156,7 @@ export interface AuthenticatedWorkspace extends FailableWorkspace {
   workspaceName: string;
   /** The ID of its user. */
   userId: string;
+  userName: string;
   projectId: string;
   projectName: string;
   /** The URL of the MCP server with its project's tools, if there is one. */
@@ -1177,6 +1178,7 @@ export async function authenticateWorkspace(
   const row = await database.run(client =>
     client.orm.public.Workspace.where({tokenHash: hash})
       .select('id', 'name', 'version', 'state', 'tokenHash', 'userId')
+      .include('user', user => user.select('name'))
       .include('project', project =>
         project
           .select('id', 'name', 'toolsUrl')
@@ -1186,8 +1188,8 @@ export async function authenticateWorkspace(
       )
       .first(),
   );
-  // Postgres does not allow a missing project, which the types cannot tell
-  if (!row?.project || !isSameToken(row.tokenHash, hash)) {
+  // Postgres does not allow a missing project or user, which the types cannot tell
+  if (!row?.project || !row.user || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);
@@ -1203,6 +1205,7 @@ export async function authenticateWorkspace(
     tokenHash: hash,
     workspaceName,
     userId,
+    userName: row.user.name,
     projectId,
     projectName,
     toolsUrl,

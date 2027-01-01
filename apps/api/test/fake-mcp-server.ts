@@ -4,6 +4,7 @@ import {
   createServer,
   type IncomingHttpHeaders,
   type IncomingMessage,
+  type OutgoingHttpHeaders,
   type Server,
   type ServerResponse,
 } from 'node:http';
@@ -12,7 +13,7 @@ import {text} from 'node:stream/consumers';
 import type {UserLogins} from '../src/user-logins.ts';
 
 /** A request that reached the server. */
-export interface McpServerRequest {
+interface McpServerRequest {
   method: string;
   /** The path with the query. */
   url: string;
@@ -50,7 +51,9 @@ export class FakeMcpServer {
   /** The access tokens that it takes. */
   readonly accessTokens = new Set<string>();
   /** The life of new access tokens. Without one, it says nothing about it. */
-  expiresInSec: number | undefined = 3600;
+  expiresInSec?: number = 3600;
+  /** The fields that replace those of a new client, both in its answer and for itself. */
+  clientFields: Partial<RegisteredClient> = {};
   /** The fields that replace those of the description of its sign-in. */
   metadata: Record<string, unknown> = {};
   /** Answers a request to an MCP endpoint, by default with an empty JSON object. */
@@ -134,7 +137,7 @@ export class FakeMcpServer {
 
   private answerOAuth(request: McpServerRequest, response: ServerResponse): void {
     const {url, body} = request;
-    const sendJson = (status: number, fields: object, headers = {}) => {
+    const sendJson = (status: number, fields: object, headers: OutgoingHttpHeaders = {}) => {
       response
         .writeHead(status, {'content-type': 'application/json', ...headers})
         .end(JSON.stringify(fields));
@@ -167,6 +170,7 @@ export class FakeMcpServer {
         client_id: `client-${this.clients.length + 1}`,
         client_secret: this.next('client'),
         client_secret_expires_at: 0,
+        ...this.clientFields,
       };
       this.clients.push(client);
       sendJson(201, client);

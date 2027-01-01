@@ -38,7 +38,7 @@ beforeEach(async () => {
     serviceOf: url => new McpOAuth(url),
     onLoginNeeded: () => undefined,
   });
-  toolsProxy = new ToolsProxy({database, userLogins, privateUrl: options.privateUrl});
+  toolsProxy = new ToolsProxy({userLogins, privateUrl: options.privateUrl});
   app = createInternalApp({
     database,
     ...options,

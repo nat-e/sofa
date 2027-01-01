@@ -20,7 +20,7 @@ const URGENCY: Record<InboxItemKind, number> = {
  * The queries of the inbox. Each returns the items of one kind, in any order. A new kind of item only
  * needs its query here.
  */
-const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
+const SOURCES: ReadonlyArray<(database: Database) => Promise<InboxItem[]>> = [
   listProviderLoginNeeded,
   listUserLoginNeeded,
   listWaitingWorkspaces,
@@ -35,7 +35,7 @@ const SOURCES: ReadonlyArray<(client: Client) => Promise<InboxItem[]>> = [
  * @throws {DatabaseUnavailableError}
  */
 export async function listInbox(database: Database): Promise<InboxItem[]> {
-  const items = await database.run(client => Promise.all(SOURCES.map(list => list(client))));
+  const items = await Promise.all(SOURCES.map(list => list(database)));
   return items
     .flat()
     .sort(
@@ -46,10 +46,12 @@ export async function listInbox(database: Database): Promise<InboxItem[]> {
     );
 }
 
-async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
-  const rows = await client.orm.public.ProviderToken.where({needsLogin: true})
-    .select('provider', 'lastError', 'updatedAt')
-    .all();
+async function listProviderLoginNeeded(database: Database): Promise<InboxItem[]> {
+  const rows = await database.run(async client =>
+    client.orm.public.ProviderToken.where({needsLogin: true})
+      .select('provider', 'lastError', 'updatedAt')
+      .all(),
+  );
   return rows.map(({provider, lastError, updatedAt}) => ({
     kind: 'provider_login',
     id: provider,
@@ -61,15 +63,18 @@ async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
 }
 
 /** Returns the logins of all users that no longer work, without those to tools that no project has. */
-async function listUserLoginNeeded(client: Client): Promise<InboxItem[]> {
-  const rows = await client.orm.public.UserLogin.where({needsLogin: true})
-    .select('userId', 'service', 'accountName', 'updatedAt')
-    .include('user', user => user.select('name'))
-    .all();
-  const names = await listServiceNames(client);
+async function listUserLoginNeeded(database: Database): Promise<InboxItem[]> {
+  const rows = await database.run(async client =>
+    client.orm.public.UserLogin.where({needsLogin: true})
+      .select('userId', 'service', 'accountName', 'updatedAt')
+      .include('user', user => user.select('name'))
+      .all(),
+  );
+  const names = await listServiceNames(database);
   return rows.flatMap(({userId, service, accountName, updatedAt, user}) => {
     const name = names.get(service);
-    if (name === undefined) {
+    // Postgres does not allow a missing user, which the types cannot tell
+    if (name === undefined || !user) {
       return [];
     }
     const item: InboxItem = {
@@ -77,38 +82,44 @@ async function listUserLoginNeeded(client: Client): Promise<InboxItem[]> {
       id: `${userId}:${name}`,
       name,
       project: null,
-      detail: toDetail(`Login of ${accountName ?? user?.name} ended`),
+      detail: toDetail(`Login of ${accountName ?? user.name} ended`),
       since: updatedAt.toISOString(),
     };
     return [item];
   });
 }
 
-async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {
-  const rows = await selectWorkspaces(client)
-    .where({state: 'running', agentState: 'waiting'})
-    .select('id', 'name', 'waitingFor', 'lastActiveAt')
-    .all();
+async function listWaitingWorkspaces(database: Database): Promise<InboxItem[]> {
+  const rows = await database.run(async client =>
+    selectWorkspaces(client)
+      .where({state: 'running', agentState: 'waiting'})
+      .select('id', 'name', 'waitingFor', 'lastActiveAt')
+      .all(),
+  );
   return rows.map(row =>
     workspaceItem('workspace_waiting', row, toDetail(row.waitingFor), row.lastActiveAt),
   );
 }
 
-async function listFailedWorkspaces(client: Client): Promise<InboxItem[]> {
-  const rows = await selectWorkspaces(client)
-    .where({state: 'failed'})
-    .select('id', 'name', 'failureReason', 'updatedAt')
-    .all();
+async function listFailedWorkspaces(database: Database): Promise<InboxItem[]> {
+  const rows = await database.run(async client =>
+    selectWorkspaces(client)
+      .where({state: 'failed'})
+      .select('id', 'name', 'failureReason', 'updatedAt')
+      .all(),
+  );
   return rows.map(row =>
     // Nothing changes a failed workspace until its retry or removal
     workspaceItem('workspace_failed', row, toDetail(row.failureReason), row.updatedAt),
   );
 }
 
-async function listFailedPrepares(client: Client): Promise<InboxItem[]> {
-  const rows = await client.orm.public.Project.where(({prepareError}) => prepareError.isNotNull())
-    .select('id', 'name', 'prepareError', 'updatedAt')
-    .all();
+async function listFailedPrepares(database: Database): Promise<InboxItem[]> {
+  const rows = await database.run(async client =>
+    client.orm.public.Project.where(({prepareError}) => prepareError.isNotNull())
+      .select('id', 'name', 'prepareError', 'updatedAt')
+      .all(),
+  );
   return rows.map(({id, name, prepareError, updatedAt}) => ({
     kind: 'prepare_failed',
     id,
