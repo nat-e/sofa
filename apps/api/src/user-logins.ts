@@ -95,8 +95,10 @@ interface UserLoginsOptions {
   callbackUrl: string;
   /** Returns the service with this name, as `UserLogin.service` has it. */
   serviceOf: (service: string) => LoginService;
-  /** The listener for a login that its service refuses. Called once for each login. */
-  onLoginNeeded: (service: string) => void;
+  /**
+   * The listener for a login that its service refuses. Called once for each login, which waits for it.
+   */
+  onLoginNeeded: (service: string) => Promise<void> | void;
 }
 
 interface PendingSignIn {
@@ -119,7 +121,7 @@ export class UserLogins {
   private readonly encryptionKey: Buffer;
   private readonly callbackUrl: string;
   private readonly serviceOf: (service: string) => LoginService;
-  private readonly onLoginNeeded: (service: string) => void;
+  private readonly onLoginNeeded: UserLoginsOptions['onLoginNeeded'];
   /** The sign-ins that wait for their user, by login. */
   private readonly signIns = new Map<string, PendingSignIn>();
   /** The last task of each login, which never rejects. */
@@ -326,7 +328,7 @@ export class UserLogins {
           client.orm.public.UserLogin.where({userId, service}).updateAndCount({needsLogin: true}),
         );
         log.warn('Login refused', {...fields, reason: error.message});
-        this.onLoginNeeded(service);
+        await this.onLoginNeeded(service);
         return null;
       }
       throw error;

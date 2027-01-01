@@ -13,9 +13,9 @@ export type InboxItemKind = z.infer<typeof InboxItemKindSchema>;
 /** An item of `GET /v1/inbox`. */
 export const InboxItemSchema = z.object({
   kind: InboxItemKindSchema,
-  /** The UUID of the workspace, project or user of GitHub, or the provider's name. */
+  /** Different for each item, such as the UUID of the workspace or project, or the provider's name. */
   id: z.string(),
-  /** The name of the workspace, project or provider, which can also be `github`. */
+  /** The name of the workspace, project or provider, which can also be `github` or `tools <project>`. */
   name: z.string(),
   /** The project's name, or null if the item belongs to none, such as a provider's login. */
   project: z.string().nullable(),

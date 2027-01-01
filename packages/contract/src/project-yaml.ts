@@ -91,7 +91,8 @@ resources:
 # instructions: |
 #   Answer in French.
 
-# The Metorial tools the agent can use
+# The MCP server with the tools the agent can use, such as a portal of Metorial, where each user
+# signs in with their own accounts
 # toolsUrl: https://example.com/tools
 
 # How many workspaces can be open at once

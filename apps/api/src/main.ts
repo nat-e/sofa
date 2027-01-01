@@ -18,8 +18,9 @@ import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
+import {listServiceNames} from './login-names.ts';
 import {CALLBACK_PATH, parsePrivateUrl} from './login-routes.ts';
-import {createMetorialTools} from './metorial-tools.ts';
+import {McpOAuth} from './mcp-oauth.ts';
 import {createPhoneDriver} from './phone-driver.ts';
 import {PhoneManager} from './phone-manager.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
@@ -31,6 +32,7 @@ import {createPublicServer} from './public-server.ts';
 import {Reconciler} from './reconciler.ts';
 import {ScheduleManager} from './schedule-manager.ts';
 import {parseSelfIdentity} from './self-actor.ts';
+import {ToolsProxy} from './tools-proxy.ts';
 import {UserLogins} from './user-logins.ts';
 import {createWebhookRoutes, parseWebhookSecret} from './webhook-routes.ts';
 import {WorkspaceManager} from './workspace-manager.ts';
@@ -130,7 +132,6 @@ if (webhookSecret !== null && githubConfig !== null && selfIdentity.githubAppSlu
   throw new Error('SOFA_METORIAL_WEBHOOK_SECRET and the GitHub App need SOFA_GITHUB_APP_SLUG');
 }
 const alerter = createAlerter(process.env);
-const metorial = createMetorialTools(process.env);
 const phoneDriver = createPhoneDriver(process.env);
 const gatewaySshPublicKey = parseSshPublicKey(SOFA_GATEWAY_SSH_PUBLIC_KEY);
 const encryptionKey = parseEncryptionKey(SOFA_TOKEN_ENCRYPTION_KEY);
@@ -170,15 +171,24 @@ const userLogins = new UserLogins({
   encryptionKey,
   callbackUrl: `${privateUrl}${CALLBACK_PATH}`,
   serviceOf(service) {
-    if (gitHubOAuth && service === GITHUB_SERVICE) {
-      return gitHubOAuth;
+    if (service !== GITHUB_SERVICE) {
+      return new McpOAuth(service);
     }
-    throw new Error('Nobody can sign in to this service');
+    if (!gitHubOAuth) {
+      throw new Error('Sofa has no GitHub App to sign in to');
+    }
+    return gitHubOAuth;
   },
-  onLoginNeeded(service) {
-    alerter.notify({kind: 'provider_login', provider: service});
+  async onLoginNeeded(service) {
+    const names = await database.run(client => listServiceNames(client));
+    const provider = names.get(service);
+    // No project has these tools anymore
+    if (provider !== undefined) {
+      alerter.notify({kind: 'provider_login', provider});
+    }
   },
 });
+const toolsProxy = new ToolsProxy({database, userLogins, privateUrl});
 const github =
   githubConfig &&
   new GitHubApp(githubConfig.app, new GitHubUserTokens(userLogins, githubConfig.client));
@@ -302,7 +312,7 @@ const internalServer = createAppServer(
     database,
     builds,
     github,
-    metorial,
+    toolsProxy,
     encryptionKey,
     providerTokens,
     podCommands,
@@ -339,7 +349,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
   podCommands.close();
   builds.close();
   providerTokens.close();
-  metorial?.close();
+  toolsProxy.close();
   try {
     await Promise.all([
       publicServer.close(),
@@ -350,7 +360,7 @@ async function shutDown(signal: NodeJS.Signals): Promise<void> {
     await phones?.stop();
     await builds.stop();
     await stopJobQueue(boss);
-    // Only the answer of a provider or GitHub has the new refresh token
+    // Only the answer of a provider or service has the new refresh token
     await providerTokens.drain(PROVIDER_REFRESH_STOP_MS);
     await userLogins.drain();
     // Comes after all that can send alerts

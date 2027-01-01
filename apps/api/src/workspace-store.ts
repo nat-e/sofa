@@ -1158,7 +1158,7 @@ export interface AuthenticatedWorkspace extends FailableWorkspace {
   userId: string;
   projectId: string;
   projectName: string;
-  /** The URL of its project's Metorial endpoint with tools, if there is one. */
+  /** The URL of the MCP server with its project's tools, if there is one. */
   toolsUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;

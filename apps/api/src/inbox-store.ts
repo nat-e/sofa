@@ -1,6 +1,7 @@
 import type {PostgresClient} from '@prisma/orm-postgres/runtime';
 import type {InboxItem, InboxItemKind} from '@sofa/contract';
 import type {Database} from './database.ts';
+import {listServiceNames} from './login-names.ts';
 import type {Contract} from './prisma/contract.d.ts';
 
 type Client = PostgresClient<Contract>;
@@ -59,19 +60,28 @@ async function listProviderLoginNeeded(client: Client): Promise<InboxItem[]> {
   }));
 }
 
-/** Returns the logins of all users that no longer work. */
+/** Returns the logins of all users that no longer work, without those to tools that no project has. */
 async function listUserLoginNeeded(client: Client): Promise<InboxItem[]> {
   const rows = await client.orm.public.UserLogin.where({needsLogin: true})
     .select('userId', 'service', 'accountName', 'updatedAt')
+    .include('user', user => user.select('name'))
     .all();
-  return rows.map(({userId, service, accountName, updatedAt}) => ({
-    kind: 'provider_login',
-    id: userId,
-    name: service,
-    project: null,
-    detail: accountName === null ? 'Login ended' : `Login of ${accountName} ended`,
-    since: updatedAt.toISOString(),
-  }));
+  const names = await listServiceNames(client);
+  return rows.flatMap(({userId, service, accountName, updatedAt, user}) => {
+    const name = names.get(service);
+    if (name === undefined) {
+      return [];
+    }
+    const item: InboxItem = {
+      kind: 'provider_login',
+      id: `${userId}:${name}`,
+      name,
+      project: null,
+      detail: toDetail(`Login of ${accountName ?? user?.name} ended`),
+      since: updatedAt.toISOString(),
+    };
+    return [item];
+  });
 }
 
 async function listWaitingWorkspaces(client: Client): Promise<InboxItem[]> {

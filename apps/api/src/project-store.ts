@@ -96,6 +96,21 @@ export async function listProjects(database: Database): Promise<ProjectSummary[]
 }
 
 /**
+ * Returns the projects that have tools, ordered by name, with the URL of their MCP server.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function listProjectTools(
+  client: PostgresClient<Contract>,
+): Promise<Array<{name: string; toolsUrl: string}>> {
+  const rows = await client.orm.public.Project.where(({toolsUrl}) => toolsUrl.isNotNull())
+    .select('name', 'toolsUrl')
+    .orderBy(project => project.name.asc())
+    .all();
+  return rows.flatMap(({name, toolsUrl}) => (toolsUrl === null ? [] : [{name, toolsUrl}]));
+}
+
+/**
  * Returns a project, or null if there is none with this name.
  *
  * @throws {DatabaseUnavailableError}

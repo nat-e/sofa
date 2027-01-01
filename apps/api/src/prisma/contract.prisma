@@ -34,7 +34,7 @@ model Project {
   setupCommand       String?
   devCommand         String?
   instructions       String?
-  /// The Metorial endpoint with the tools of its workspaces. None when null.
+  /// The MCP server with the tools of its workspaces. None when null.
   toolsUrl           String?
   /// No limit of its own when null.
   maxWorkspaces      Int?

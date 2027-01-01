@@ -200,7 +200,10 @@ export const ProjectConfigSchema = z.strictObject({
   setupCommand: OptionalTextSchema,
   devCommand: OptionalTextSchema,
   instructions: OptionalTextSchema,
-  /** The Metorial endpoint with the tools of its workspaces, or null for none. */
+  /**
+   * The MCP server with the tools of its workspaces, such as a portal of Metorial, or null for none. Each
+   * user signs in to it.
+   */
   toolsUrl: z
     .string()
     .refine(
