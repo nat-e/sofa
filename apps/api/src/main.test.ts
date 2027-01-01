@@ -18,7 +18,7 @@ import {createEventRule} from './event-rule-store.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
 import type {LoginSecrets} from './user-logins.ts';
-import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
+import {createWorkspace, fillSlots, findWorkspace, issueToken} from './workspace-store.ts';
 
 /** The key of the API. */
 const ENCRYPTION_KEY = 'ab'.repeat(32);
@@ -488,6 +488,38 @@ describe('with Postgres', () => {
       .poll(loggedAlerts)
       .toMatchObject([{kind: 'provider_login', subject: 'metorial life'}]);
     expect(api.logs.join('')).not.toMatch(/secret|ada-l|metorial\.example/);
+  });
+
+  it('starts a workspace once its user has signed in to Metorial, and alerts them before', async () => {
+    const server = await FakeMcpServer.start();
+    const database = new Database(databaseUrl());
+    const sql = new Client({connectionString: databaseUrl()});
+    await sql.connect();
+    onTestFinished(async () => {
+      server.close();
+      await sql.end();
+      await database.close();
+    });
+    await createProject(database, projectConfig({name: 'life'}));
+    await sql.query('UPDATE "Project" SET "metorialUrl" = $1', [`${server.origin}/connect/life`]);
+    await createWorkspace(database, {project: 'life'}, await adaId(database));
+    const stateOf = async () => (await findWorkspace(database, 'life'))?.state;
+    api = await startApi();
+    await expect
+      .poll(loggedAlerts)
+      .toMatchObject([{kind: 'provider_login', subject: 'metorial life'}]);
+    expect(await stateOf()).toBe('queued');
+
+    const {origin} = new URL((await api.get('private', '/v1/status')).url);
+    const open = (path: string) =>
+      fetch(`${origin}${path}`, {headers: USER_HEADERS, redirect: 'manual'});
+    const page = await open('/login/metorial/life');
+    const callback = server.approve(page.headers.get('location') ?? '');
+    await open(callback.pathname + callback.search);
+
+    await expect.poll(stateOf).not.toBe('queued');
+    expect(loggedAlerts()).toHaveLength(1);
+    expect(api.logs.join('')).not.toMatch(/secret|connect/);
   });
 
   it.each(['SIGTERM', 'SIGINT'] as const)('exits cleanly on %s', async signal => {

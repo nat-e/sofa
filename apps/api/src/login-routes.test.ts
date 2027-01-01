@@ -81,9 +81,10 @@ function createApp({hasGitHub}: {hasGitHub: boolean}): Hono {
       encryptionKey: randomBytes(32),
       callbackUrl: `${PRIVATE_URL}/login/callback`,
       serviceOf: () => oauth,
-      onLoginNeeded(service) {
+      onLoginNeeded(_userId, service) {
         alerts.push(service);
       },
+      onSignedIn: () => undefined,
     }),
     hasGitHub,
     version: 'dev',

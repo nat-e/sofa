@@ -26,6 +26,7 @@ export const FIX: Workspace = {
   project: 'watch_club',
   user: {login: 'ada@example.com', name: 'Ada'},
   state: 'running',
+  waitsForLogin: false,
   agentState: 'working',
   waitingFor: null,
   failureReason: null,

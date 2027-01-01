@@ -18,7 +18,7 @@ import {createInternalApp} from './internal-app.ts';
 import {createJobQueue, startJobQueue, stopJobQueue} from './job-queue.ts';
 import {createKubernetesCluster} from './k8s.ts';
 import {log} from './log.ts';
-import {listServiceNames} from './login-names.ts';
+import {LoginAlerts} from './login-alerts.ts';
 import {CALLBACK_PATH, parsePrivateUrl} from './login-routes.ts';
 import {McpOAuth} from './mcp-oauth.ts';
 import {MetorialProxy} from './metorial-proxy.ts';
@@ -165,6 +165,7 @@ const providerTokens = new ProviderTokenManager({
     alerter.notify({kind: 'provider_login', provider});
   },
 });
+const loginAlerts = new LoginAlerts(database, alerter);
 const gitHubOAuth = githubConfig && new GitHubOAuth(githubConfig.client);
 const userLogins = new UserLogins({
   database,
@@ -179,13 +180,10 @@ const userLogins = new UserLogins({
     }
     return gitHubOAuth;
   },
-  async onLoginNeeded(service) {
-    const names = await listServiceNames(database);
-    const provider = names.get(service);
-    // No project has this Metorial anymore
-    if (provider !== undefined) {
-      alerter.notify({kind: 'provider_login', provider});
-    }
+  onLoginNeeded: (userId, service) => loginAlerts.notify(userId, service),
+  onSignedIn(userId, service) {
+    loginAlerts.forget(userId, service);
+    return workspaces.requestSchedule();
   },
 });
 const metorialProxy = new MetorialProxy({userLogins, privateUrl});
@@ -230,6 +228,7 @@ const workspaces = new WorkspaceManager({
   },
   onWorkspaceRevoked,
   onWorkspaceFailed,
+  onLoginAwaited: (userId, service) => loginAlerts.notify(userId, service),
   onSleepActivity() {
     reconciler.onSleepActivity();
   },

@@ -1040,8 +1040,8 @@ export async function archiveWorkspace(
 
 /**
  * Gives the free slots to the workspaces that have waited longest, which are then `starting`. A
- * workspace that must wait for its project does not hold up the others. Calls `onStarting` for each, with
- * the transaction that changes it.
+ * workspace that must wait for its project, or for the login of its user, does not hold up the others.
+ * Calls `onStarting` for each, with the transaction that changes it.
  *
  * Then starts a prepare if one is requested and none runs: that of the project whose copy is the
  * oldest. Calls `onPreparing` for it. Without that, no prepare starts.
@@ -1066,13 +1066,23 @@ export async function fillSlots(
       }
 
       const queued = await tx.orm.public.Workspace.where({state: 'queued'})
-        .select('id', 'version', 'projectId')
+        .select('id', 'version', 'projectId', 'state')
         .include('project')
+        .include('user', user =>
+          user
+            .select('id')
+            .include('logins', logins => logins.where({needsLogin: false}).select('service')),
+        )
         .orderBy([workspace => workspace.createdAt.asc(), workspace => workspace.id.asc()])
         .all();
-      for (const {id, version, projectId, project} of queued) {
+      for (const workspace of queued) {
+        const {id, version, projectId, project} = workspace;
         const activeCount = activeCounts.get(projectId) ?? 0;
-        if (project.paused || activeCount >= (project.maxWorkspaces ?? Infinity)) {
+        if (
+          project.paused ||
+          waitsForLogin(workspace) ||
+          activeCount >= (project.maxWorkspaces ?? Infinity)
+        ) {
           continue;
         }
         const starting: WorkspaceVersion = {id, version: version + 1};
@@ -1094,6 +1104,54 @@ export async function fillSlots(
       }
     }),
   );
+}
+
+/** A login to a Metorial that queued workspaces wait for. */
+export interface AwaitedLogin {
+  userId: string;
+  userName: string;
+  metorialUrl: string;
+  /** The number of workspaces that wait for it. */
+  workspaceCount: number;
+  /** The time since which one of them waits. */
+  since: Date;
+}
+
+/**
+ * Returns the logins that users must make for their queued workspaces to start. Leaves out the workspaces
+ * of paused projects, which a login would not start.
+ *
+ * @throws {DatabaseUnavailableError}
+ */
+export async function listAwaitedLogins(database: Database): Promise<AwaitedLogin[]> {
+  const rows = await database.run(async client =>
+    selectWorkspaces(client)
+      .where({state: 'queued'})
+      .orderBy(workspace => workspace.lastActiveAt.asc())
+      .all(),
+  );
+  const awaited = new Map<string, AwaitedLogin>();
+  for (const row of rows) {
+    const {userId, lastActiveAt, project, user} = row;
+    const metorialUrl = project?.metorialUrl;
+    if (!metorialUrl || !user || !waitsForLogin(row)) {
+      continue;
+    }
+    const key = `${userId}:${metorialUrl}`;
+    const login = awaited.get(key);
+    if (login) {
+      login.workspaceCount += 1;
+    } else {
+      awaited.set(key, {
+        userId,
+        userName: user.name,
+        metorialUrl,
+        workspaceCount: 1,
+        since: lastActiveAt,
+      });
+    }
+  }
+  return [...awaited.values()];
 }
 
 /** A workspace that is `starting`, with the copy for its volume. */
@@ -1355,14 +1413,41 @@ function workspaceKey(idOrName: string, {projectId}: WorkspaceScope = {}): Works
   };
 }
 
+/** The part of a workspace that decides whether it waits for a login. */
+interface LoginNeed {
+  state: WorkspaceState;
+  /** Never null, as Postgres does not allow it, which the types cannot tell. So is the user. */
+  project: {metorialUrl: string | null; paused: boolean} | null;
+  /** The user, with the services that they have a working login to. */
+  user: {logins: Array<{service: string}>} | null;
+}
+
+/**
+ * Returns whether a workspace is queued, and only starts once its user has signed in to the Metorial of
+ * its project. One of a paused project waits for the end of the pause first.
+ */
+function waitsForLogin({state, project, user}: LoginNeed): boolean {
+  const metorialUrl = project?.metorialUrl ?? null;
+  return (
+    state === 'queued' &&
+    !project?.paused &&
+    metorialUrl !== null &&
+    !user?.logins.some(({service}) => service === metorialUrl)
+  );
+}
+
 /** Returns the query of workspaces with everything `toWorkspace` needs. */
 function selectWorkspaces(client: Client | Transaction) {
   return client.orm.public.Workspace.include('project', project =>
     project
-      .select('name', 'preparedRunId')
+      .select('name', 'preparedRunId', 'metorialUrl', 'paused')
       .include('repos', repos => repos.select('name').orderBy(repo => repo.position.asc())),
   )
-    .include('user', user => user.select('tailscaleLogin', 'name'))
+    .include('user', user =>
+      user
+        .select('tailscaleLogin', 'name')
+        .include('logins', logins => logins.where({needsLogin: false}).select('service')),
+    )
     .include('branches', branches =>
       branches.select('repo', 'branch').orderBy(branch => branch.repo.asc()),
     )
@@ -1392,6 +1477,7 @@ function toWorkspace(row: WorkspaceRow): Workspace {
     project: project.name,
     user: {login: user.tailscaleLogin, name: user.name},
     state: row.state,
+    waitsForLogin: waitsForLogin(row),
     agentState: row.agentState,
     waitingFor: row.waitingFor,
     failureReason: row.failureReason,

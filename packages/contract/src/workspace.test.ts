@@ -107,6 +107,7 @@ describe('WorkspaceSchema', () => {
     project: 'life',
     user: {login: 'ada@example.com', name: 'Ada Lovelace'},
     state: 'running',
+    waitsForLogin: false,
     agentState: 'waiting',
     waitingFor: 'Which year?',
     failureReason: null,
@@ -127,13 +128,13 @@ describe('WorkspaceSchema', () => {
     expect(WorkspaceSchema.parse({...workspace, previewToken: 'secret'})).toEqual(workspace);
   });
 
-  const {links: _links, ...required} = workspace;
+  const {links: _links, waitsForLogin: _waitsForLogin, ...required} = workspace;
 
   it.each(Object.keys(required))('requires %s', field => {
     expect(WorkspaceSchema.safeParse({...workspace, [field]: undefined}).success).toBe(false);
   });
 
-  it('has no links by default', () => {
+  it('has no links and waits for no login by default', () => {
     expect(WorkspaceSchema.parse(required)).toEqual(workspace);
   });
 

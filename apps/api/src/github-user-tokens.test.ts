@@ -66,9 +66,10 @@ beforeEach(async () => {
     encryptionKey: randomBytes(32),
     callbackUrl: `${PRIVATE_URL}/login/callback`,
     serviceOf: () => oauth,
-    onLoginNeeded(service) {
+    onLoginNeeded(_userId, service) {
       alerts.push(service);
     },
+    onSignedIn: () => undefined,
   });
   const workspaces = createTestManager(database, new FakeCluster());
   privateApp = createPrivateApp({

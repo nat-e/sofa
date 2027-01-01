@@ -3,6 +3,7 @@ import type {InboxItem, InboxItemKind} from '@sofa/contract';
 import type {Database} from './database.ts';
 import {listServiceNames} from './login-names.ts';
 import type {Contract} from './prisma/contract.d.ts';
+import {listAwaitedLogins} from './workspace-store.ts';
 
 type Client = PostgresClient<Contract>;
 
@@ -62,31 +63,46 @@ async function listProviderLoginNeeded(database: Database): Promise<InboxItem[]>
   }));
 }
 
-/** Returns the logins of all users that no longer work, without those to a Metorial that no project has. */
+/**
+ * Returns the logins that users must make, as their last one ended, workspaces wait for it, or both. Leaves
+ * out those to a Metorial that no project has.
+ */
 async function listUserLoginNeeded(database: Database): Promise<InboxItem[]> {
-  const rows = await database.run(async client =>
+  const ended = await database.run(async client =>
     client.orm.public.UserLogin.where({needsLogin: true})
       .select('userId', 'service', 'accountName', 'updatedAt')
       .include('user', user => user.select('name'))
       .all(),
   );
+  const awaited = await listAwaitedLogins(database);
   const names = await listServiceNames(database);
-  return rows.flatMap(({userId, service, accountName, updatedAt, user}) => {
+
+  // By ID, as an ended login can have workspaces that wait, which then matter more
+  const items = new Map<string, InboxItem>();
+  const add = (userId: string, service: string, detail: string, since: Date) => {
     const name = names.get(service);
-    // Postgres does not allow a missing user, which the types cannot tell
-    if (name === undefined || !user) {
-      return [];
+    if (name !== undefined) {
+      const id = `${userId}:${name}`;
+      items.set(id, {
+        kind: 'provider_login',
+        id,
+        name,
+        project: null,
+        detail: toDetail(detail),
+        since: since.toISOString(),
+      });
     }
-    const item: InboxItem = {
-      kind: 'provider_login',
-      id: `${userId}:${name}`,
-      name,
-      project: null,
-      detail: toDetail(`Login of ${accountName ?? user.name} ended`),
-      since: updatedAt.toISOString(),
-    };
-    return [item];
-  });
+  };
+  for (const {userId, service, accountName, updatedAt, user} of ended) {
+    // Postgres does not allow a missing user, which the types cannot tell
+    add(userId, service, `Login of ${accountName ?? user?.name} ended`, updatedAt);
+  }
+  for (const {userId, userName, metorialUrl, workspaceCount, since} of awaited) {
+    const waiting =
+      workspaceCount === 1 ? '1 workspace waits' : `${workspaceCount} workspaces wait`;
+    add(userId, metorialUrl, `${waiting} for the login of ${userName}`, since);
+  }
+  return [...items.values()];
 }
 
 async function listWaitingWorkspaces(database: Database): Promise<InboxItem[]> {

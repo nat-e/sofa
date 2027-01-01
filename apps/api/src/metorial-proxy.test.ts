@@ -48,6 +48,7 @@ beforeEach(async () => {
     callbackUrl: `${PRIVATE_URL}/login/callback`,
     serviceOf: url => new McpOAuth(url),
     onLoginNeeded: () => undefined,
+    onSignedIn: () => undefined,
   });
   proxy = new MetorialProxy({userLogins, privateUrl: PRIVATE_URL});
   await server.signIn(userLogins, userId, metorialUrl);

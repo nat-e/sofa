@@ -17,7 +17,7 @@ import {
   PodAlreadyExistsError,
   type WorkspaceCluster,
 } from './k8s.ts';
-import {log} from './log.ts';
+import {describeError, log} from './log.ts';
 import {
   authenticatePrepare,
   failPrepare,
@@ -52,6 +52,7 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
+  listAwaitedLogins,
   type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
@@ -113,6 +114,11 @@ interface WorkspaceManagerOptions {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   /** The listener for each workspace that cannot start. */
   onWorkspaceFailed: OnWorkspaceFailed;
+  /**
+   * The listener for a login that queued workspaces wait for. Called at each look for free slots, until the
+   * user has signed in to this service.
+   */
+  onLoginAwaited?: (userId: string, service: string) => Promise<void> | void;
   /** The callback invoked when a workspace begins to sleep. */
   onSleepActivity?: () => void;
   prepareSchedule: PrepareSchedule;
@@ -133,6 +139,7 @@ export class WorkspaceManager {
   private readonly runtime: WorkspaceRuntime;
   private readonly onWorkspaceRevoked: (workspaceId: string) => void;
   private readonly onWorkspaceFailed: OnWorkspaceFailed;
+  private readonly onLoginAwaited: (userId: string, service: string) => Promise<void> | void;
   private readonly onSleepActivity: () => void;
   private readonly prepareSchedule: PrepareSchedule;
   private readonly onPrepareRevoked: (runId: string) => void;
@@ -147,6 +154,7 @@ export class WorkspaceManager {
     runtime,
     onWorkspaceRevoked = () => undefined,
     onWorkspaceFailed,
+    onLoginAwaited = () => undefined,
     onSleepActivity = () => undefined,
     prepareSchedule,
     onPrepareRevoked = () => undefined,
@@ -158,6 +166,7 @@ export class WorkspaceManager {
     this.runtime = runtime;
     this.onWorkspaceRevoked = onWorkspaceRevoked;
     this.onWorkspaceFailed = onWorkspaceFailed;
+    this.onLoginAwaited = onLoginAwaited;
     this.onSleepActivity = onSleepActivity;
     this.prepareSchedule = prepareSchedule;
     this.onPrepareRevoked = onPrepareRevoked;
@@ -452,6 +461,18 @@ export class WorkspaceManager {
       });
     };
     await fillSlots(this.database, onStarting, onPreparing);
+    await this.announceAwaitedLogins();
+  }
+
+  private async announceAwaitedLogins(): Promise<void> {
+    try {
+      for (const {userId, metorialUrl} of await listAwaitedLogins(this.database)) {
+        await this.onLoginAwaited(userId, metorialUrl);
+      }
+    } catch (error) {
+      // Nothing else of the error, which can have the URL of a Metorial
+      log.error('Awaited logins not announced', {...describeError(error)});
+    }
   }
 
   /**

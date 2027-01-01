@@ -83,6 +83,8 @@ export const WorkspaceSchema = z.object({
   /** The one who started it, or whose schedule or event rule did. */
   user: UserSchema,
   state: WorkspaceStateSchema,
+  /** Whether it is queued, and only starts once its user has signed in to the Metorial of its project. */
+  waitsForLogin: z.boolean().default(false),
   agentState: AgentStateSchema,
   /** The question Pi waits for an answer to, when it has a title. */
   waitingFor: z.string().nullable(),
@@ -97,6 +99,11 @@ export const WorkspaceSchema = z.object({
 });
 /** A remote working environment of a project. */
 export type Workspace = z.infer<typeof WorkspaceSchema>;
+
+/** Returns the state of a workspace for people, with what its user must do for it to start. */
+export function formatWorkspaceState({state, waitsForLogin}: Workspace): string {
+  return waitsForLogin ? `${state} (sign in to Metorial)` : state;
+}
 
 /** The body of `GET /v1/workspaces`. */
 export const WorkspaceListResponseSchema = z.object({workspaces: z.array(WorkspaceSchema)});

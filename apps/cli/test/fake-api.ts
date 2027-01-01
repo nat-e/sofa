@@ -61,6 +61,7 @@ export const WORKSPACE: Workspace = {
   project: 'life',
   user: {login: 'ada@example.com', name: 'Ada'},
   state: 'running',
+  waitsForLogin: false,
   agentState: 'working',
   waitingFor: null,
   failureReason: null,

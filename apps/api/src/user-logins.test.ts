@@ -25,6 +25,7 @@ let logins: UserLogins;
 let service: FakeService;
 let alerts: string[];
 let onLoginNeeded: (service: string) => Promise<void> | void;
+let onSignedIn: (userId: string, service: string) => Promise<void> | void;
 let logs: string;
 
 /** A service whose sign-ins give `next`, and whose refreshes give numbered tokens. */
@@ -90,12 +91,14 @@ beforeEach(async () => {
   onLoginNeeded = name => {
     alerts.push(name);
   };
+  onSignedIn = () => undefined;
   logins = new UserLogins({
     database,
     encryptionKey: randomBytes(32),
     callbackUrl: 'https://sofa.example/callback',
     serviceOf: name => (name === SERVICE ? service : otherService),
-    onLoginNeeded: name => onLoginNeeded(name),
+    onLoginNeeded: (_userId, name) => onLoginNeeded(name),
+    onSignedIn: (id, name) => onSignedIn(id, name),
   });
 });
 
@@ -207,7 +210,7 @@ describe('a refresh', () => {
     expect(await logins.getAccessToken(userId, SERVICE)).toBeNull();
 
     expect(await logins.list(userId)).toMatchObject([{needsLogin: true}]);
-    expect(logs).toContain('Listener for a refused login failed');
+    expect(logs).toContain('Listener for a login failed');
   });
 
   it('never overwrites a sign-in that comes meanwhile', async () => {
@@ -224,6 +227,20 @@ describe('a refresh', () => {
     await signedIn;
     expect(await logins.getAccessToken(userId, SERVICE)).toBe('secret-new');
   });
+});
+
+it('tells its listener about each sign-in once it is stored, and does not need it to work', async () => {
+  const stored: unknown[] = [];
+  onSignedIn = async (id, name) => {
+    stored.push([id, name, await logins.list(id)]);
+    throw new Error(`No listener for ${name}`);
+  };
+
+  await signIn(secretsOf('secret-0'));
+
+  const login = {service: SERVICE, accountName: null, needsLogin: false};
+  expect(stored).toEqual([[userId, SERVICE, [login]]]);
+  expect(logs).toContain('Listener for a login failed');
 });
 
 it('starts no refresh after the end has begun, but waits for all that came before', async () => {
