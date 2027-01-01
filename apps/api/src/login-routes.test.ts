@@ -134,12 +134,9 @@ describe('the sign-in to GitHub', () => {
       code_challenge_method: 'S256',
     });
 
-    const page = await finishSignIn(app, ADA, url.searchParams);
-    expect(page.status).toBe(200);
-    expect(page.headers.get('content-type')).toContain('text/html');
-    const text = await page.text();
-    expect(text).toContain('You can close this page');
-    expect(text).not.toContain('secret');
+    const callback = await finishSignIn(app, ADA, url.searchParams);
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get('location')).toBe('/login/done');
 
     const exchange = github.requestsOf(TOKENS)[0]?.body ?? {};
     expect(exchange).toEqual({
@@ -162,6 +159,18 @@ describe('the sign-in to GitHub', () => {
     expect(JSON.stringify(rows)).not.toContain('secret');
   });
 
+  it('ends on a page that the user can reload', async () => {
+    const callback = await finishSignIn(app, ADA, await startSignIn(app, ADA));
+    const path = callback.headers.get('location') ?? '';
+
+    for (const page of [await openPage(ADA, path), await openPage(ADA, path)]) {
+      expect(page.status).toBe(200);
+      expect(page.headers.get('content-type')).toContain('text/html');
+      expect(await page.text()).toContain('You are signed in');
+    }
+    expect(await findLogin(ADA)).toEqual(SIGNED_IN);
+  });
+
   it('logs the path of the callback, and nothing of its query', async () => {
     await finishSignIn(app, ADA, await startSignIn(app, ADA));
 
@@ -177,7 +186,7 @@ describe('the sign-in to GitHub', () => {
       finishSignIn(app, ADA, signIn),
     ]);
 
-    expect(pages.map(({status}) => status).sort()).toEqual([200, 400]);
+    expect(pages.map(({status}) => status).sort()).toEqual([302, 400]);
     expect(github.requestsOf(TOKENS)).toHaveLength(1);
   });
 
@@ -196,7 +205,7 @@ describe('the sign-in to GitHub', () => {
     expect(pages.map(({status}) => status)).toEqual([400, 403, 400, 400, 400]);
     expect(github.sent).toEqual([]);
     expect(await readRows()).toEqual([]);
-    expect((await finishSignIn(app, ADA, signIn)).status).toBe(200);
+    expect((await finishSignIn(app, ADA, signIn)).status).toBe(302);
   });
 
   it('ends after 10 minutes', async () => {
@@ -213,8 +222,8 @@ describe('the sign-in to GitHub', () => {
     const second = await startSignIn(app, ADA);
 
     expect((await finishSignIn(app, ADA, first)).status).toBe(400);
-    expect((await finishSignIn(app, ADA, second)).status).toBe(200);
-    expect((await finishSignIn(app, GRACE, ofGrace)).status).toBe(200);
+    expect((await finishSignIn(app, ADA, second)).status).toBe(302);
+    expect((await finishSignIn(app, GRACE, ofGrace)).status).toBe(302);
   });
 
   it('replaces the login that the user has', async () => {
@@ -286,7 +295,7 @@ describe('the pages', () => {
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('<a href="/login/github">Continue</a>');
     // The one that the user started goes on
-    expect((await finishSignIn(app, ADA, signIn)).status).toBe(200);
+    expect((await finishSignIn(app, ADA, signIn)).status).toBe(302);
   });
 
   it('start a sign-in from that link', async () => {
@@ -302,9 +311,10 @@ describe('the pages', () => {
       await openPage(null, '/login/github'),
       await openPage(ADA, '/login/callback/github'),
       await finishSignIn(app, ADA, await startSignIn(app, ADA)),
+      await openPage(ADA, '/login/done'),
     ];
 
-    expect(pages.map(({status}) => status)).toEqual([302, 200, 403, 400, 200]);
+    expect(pages.map(({status}) => status)).toEqual([302, 200, 403, 400, 302, 200]);
     for (const {headers} of pages) {
       expect(headers.get('cache-control')).toBe('no-store');
       expect(headers.get('referrer-policy')).toBe('no-referrer');

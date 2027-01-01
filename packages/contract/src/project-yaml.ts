@@ -31,7 +31,7 @@ export function formatProjectYaml(config: ProjectConfig): string {
     setupCommand: config.setupCommand ?? undefined,
     devCommand: config.devCommand ?? undefined,
     instructions: config.instructions ?? undefined,
-    toolsUrl: config.toolsUrl ?? undefined,
+    metorialUrl: config.metorialUrl ?? undefined,
     maxWorkspaces: config.maxWorkspaces ?? undefined,
     paused: config.paused || undefined,
     repos: undefinedIfEmpty(
@@ -91,8 +91,9 @@ resources:
 # instructions: |
 #   Answer in French.
 
-# The Metorial tools the agent can use
-# toolsUrl: https://example.com/tools
+# The portal of Metorial, or another MCP server, with the tools the agent can use. Each user signs in
+# with their own accounts
+# metorialUrl: https://metorial.example/life
 
 # How many workspaces can be open at once
 # maxWorkspaces: 3

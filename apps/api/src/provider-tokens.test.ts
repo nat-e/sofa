@@ -74,6 +74,7 @@ function serve(providerTokens: ProviderTokenManager): void {
   });
   internalApp = createInternalApp({
     database,
+    ...encryptionOptions(database),
     github: null,
     encryptionKey: KEY,
     providerTokens,

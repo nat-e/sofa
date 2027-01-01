@@ -407,7 +407,7 @@ describe('the migration to one kind of workspace', () => {
     );
   }
 
-  /** Stores a user, and a project with tools and workspaces that can be migrated. */
+  /** Stores a user, and a project with a Metorial URL and workspaces that can be migrated. */
   async function fillOldDatabase(old: Client): Promise<void> {
     await old.query(
       `INSERT INTO "User" (id, "tailscaleLogin", name, "createdAt", "updatedAt")
@@ -431,7 +431,7 @@ describe('the migration to one kind of workspace', () => {
     await addOldWorkspace(old, 'of-ada', {kind: 'task', state: 'asleep', userId: USER_ID});
   }
 
-  it('only deletes the archived workspaces without a user, and keeps the tools', async () => {
+  it('only deletes the archived workspaces without a user, and keeps the Metorial URL', async () => {
     await withOldDatabase(lastMigration, async (old, migrate) => {
       await fillOldDatabase(old);
 
@@ -440,8 +440,8 @@ describe('the migration to one kind of workspace', () => {
       const workspaces = await old.query('SELECT name FROM "Workspace" ORDER BY name');
       expect(workspaces.rows).toEqual([{name: 'of-ada'}, {name: 'old-of-ada'}]);
       expect((await old.query('SELECT FROM "Message"')).rowCount).toBe(2);
-      const projects = await old.query('SELECT "toolsUrl" FROM "Project"');
-      expect(projects.rows).toEqual([{toolsUrl: 'https://metorial.example'}]);
+      const projects = await old.query('SELECT "metorialUrl" FROM "Project"');
+      expect(projects.rows).toEqual([{metorialUrl: 'https://metorial.example'}]);
     });
   });
 

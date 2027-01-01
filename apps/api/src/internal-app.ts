@@ -18,7 +18,7 @@ import {
 } from './github.ts';
 import {GitHubApiError} from './github-request.ts';
 import {log} from './log.ts';
-import {type MetorialTools, ToolsError} from './metorial-tools.ts';
+import {type MetorialProxy, MetorialUnavailableError} from './metorial-proxy.ts';
 import type {PodCommandCoordinator} from './pod-commands.ts';
 import {findPrepareConfig, findWorkspaceConfig} from './pod-config.ts';
 import {type AuthenticatedPrepare, authenticatePrepare} from './prepare-store.ts';
@@ -52,8 +52,8 @@ interface InternalAppOptions {
   builds?: BuildManager | null;
   /** The app that gives workspaces their GitHub credentials, or null if there is none. */
   github: GitHubApp | null;
-  /** The way to the tools of Metorial. Without it, the default, workspaces have none. */
-  metorial?: MetorialTools | null;
+  /** The way to the Metorial of projects. */
+  metorialProxy: MetorialProxy;
   /** The key that the secrets of projects are encrypted with. */
   encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
@@ -72,7 +72,7 @@ export function createInternalApp({
   database,
   builds = null,
   github,
-  metorial = null,
+  metorialProxy,
   encryptionKey,
   providerTokens,
   podCommands,
@@ -95,7 +95,6 @@ export function createInternalApp({
               encryptionKey,
               gatewaySshPublicKey,
               previewDomain,
-              hasMetorial: metorial !== null,
             })
           : await findPrepareConfig(database, pod.prepare, encryptionKey);
       c.header('Cache-Control', 'no-store');
@@ -253,21 +252,17 @@ export function createInternalApp({
   });
 
   routes.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
-    if (!metorial) {
-      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'Sofa has no Metorial'), 503);
-    }
-    const {toolsUrl} = c.get('workspace');
-    if (toolsUrl === null) {
-      return c.json(errorEnvelope('TOOLS_NOT_CONFIGURED', 'The project has no tools'), 404);
+    const {userId, userName, projectName, metorialUrl} = c.get('workspace');
+    if (metorialUrl === null) {
+      return c.json(errorEnvelope('METORIAL_NOT_CONFIGURED', 'The project has no Metorial'), 404);
     }
     try {
-      return await metorial.forward(toolsUrl, c.req.raw);
+      return await metorialProxy.forward({userId, userName, projectName, metorialUrl}, c.req.raw);
     } catch (error) {
-      if (!(error instanceof ToolsError)) {
+      if (!(error instanceof MetorialUnavailableError)) {
         throw error;
       }
-      const status = error.code === 'INVALID_TOOLS_URL' ? 422 : 502;
-      return c.json(errorEnvelope(error.code, error.message), status);
+      return c.json(errorEnvelope('METORIAL_UPSTREAM_ERROR', error.message), 502);
     }
   });
 

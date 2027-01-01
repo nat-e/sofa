@@ -1,0 +1,78 @@
+[
+  {
+    "id": "renameColumn.Project.toolsUrl",
+    "label": "Rename column \"Project\".\"toolsUrl\" to \"metorialUrl\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "metorialUrl",
+        "table": "Project"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"toolsUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "toolsUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"toolsUrl\" on \"Project\""
+        }
+      },
+      {
+        "description": "ensure column \"metorialUrl\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "metorialUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"metorialUrl\" on \"Project\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "rename column \"toolsUrl\" to \"metorialUrl\"",
+        "sql": "ALTER TABLE \"public\".\"Project\" RENAME COLUMN \"toolsUrl\" TO \"metorialUrl\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"metorialUrl\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "metorialUrl"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"metorialUrl\" on \"Project\""
+        }
+      },
+      {
+        "description": "verify column \"toolsUrl\" no longer exists",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Project",
+          "toolsUrl"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"toolsUrl\" on \"Project\""
+        }
+      }
+    ]
+  }
+]

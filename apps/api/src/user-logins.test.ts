@@ -15,7 +15,7 @@ import {
 } from './user-logins.ts';
 
 /** The address of a service, which must not be in a log. */
-const SERVICE = 'https://tools.example/mcp';
+const SERVICE = 'https://metorial.example/mcp';
 const OTHER_SERVICE = 'https://other.example/mcp';
 
 let database: Database;
@@ -24,6 +24,7 @@ let userId: string;
 let logins: UserLogins;
 let service: FakeService;
 let alerts: string[];
+let onLoginNeeded: (service: string) => Promise<void> | void;
 let logs: string;
 
 /** A service whose sign-ins give `next`, and whose refreshes give numbered tokens. */
@@ -83,17 +84,18 @@ beforeEach(async () => {
   sql = new Client({connectionString: databaseUrl()});
   await sql.connect();
   userId = await adaId(database);
-  service = new FakeService('tools-1');
-  const otherService = new FakeService('tools-2');
+  service = new FakeService('metorial-1');
+  const otherService = new FakeService('metorial-2');
   alerts = [];
+  onLoginNeeded = name => {
+    alerts.push(name);
+  };
   logins = new UserLogins({
     database,
     encryptionKey: randomBytes(32),
     callbackUrl: 'https://sofa.example/callback',
     serviceOf: name => (name === SERVICE ? service : otherService),
-    onLoginNeeded(name) {
-      alerts.push(name);
-    },
+    onLoginNeeded: name => onLoginNeeded(name),
   });
 });
 
@@ -102,7 +104,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await database.close();
   await sql.end();
-  expect(logs).not.toMatch(/secret|tools\.example/);
+  expect(logs).not.toMatch(/secret|metorial\.example/);
 });
 
 describe('an access token', () => {
@@ -197,6 +199,17 @@ describe('a refresh', () => {
     expect(await logins.getAccessToken(userId, SERVICE)).toBe('secret-new');
   });
 
+  it('that is refused asks for a sign-in, also if nobody can be alerted', async () => {
+    await signIn(secretsOf('secret-0', 30));
+    service.onRefresh = () => Promise.reject(new LoginRefusedError('invalid_grant'));
+    onLoginNeeded = name => Promise.reject(new Error(`No alert about ${name}`));
+
+    expect(await logins.getAccessToken(userId, SERVICE)).toBeNull();
+
+    expect(await logins.list(userId)).toMatchObject([{needsLogin: true}]);
+    expect(logs).toContain('Listener for a refused login failed');
+  });
+
   it('never overwrites a sign-in that comes meanwhile', async () => {
     await signIn(secretsOf('secret-0', 30));
     const {promise, resolve} = Promise.withResolvers<void>();
@@ -221,7 +234,7 @@ it('starts no refresh after the end has begun, but waits for all that came befor
   service.onRefresh = () => promise;
   const requested = logins.getAccessToken(userId, SERVICE);
   await expect.poll(() => service.refreshed).toHaveLength(1);
-  const signedIn = logins.finishSignIn(userId, 'tools-1', url.searchParams);
+  const signedIn = logins.finishSignIn(userId, 'metorial-1', url.searchParams);
 
   const drained = logins.drain();
   const late = expect(logins.getAccessToken(userId, SERVICE, 'secret-new')).rejects.toThrow(
@@ -247,12 +260,12 @@ it('does not wait at the end for a user who has not come back', async () => {
 
 it('only takes a sign-in back at the address of its service', async () => {
   const url = new URL(await logins.startSignIn(userId, SERVICE));
-  expect(url.pathname).toBe('/callback/tools-1');
+  expect(url.pathname).toBe('/callback/metorial-1');
 
-  await expect(logins.finishSignIn(userId, 'tools-2', url.searchParams)).rejects.toThrow(
+  await expect(logins.finishSignIn(userId, 'metorial-2', url.searchParams)).rejects.toThrow(
     UnknownSignInError,
   );
 
-  await logins.finishSignIn(userId, 'tools-1', url.searchParams);
+  await logins.finishSignIn(userId, 'metorial-1', url.searchParams);
   expect(await logins.list(userId)).toMatchObject([{service: SERVICE}]);
 });

@@ -80,7 +80,7 @@ export class FakeGitHub {
     this.answers[TOKENS] = () => tokensAnswer(0, minutes * 60 + (minutes > 0 ? 60 : 1));
     this.sent = [];
     const response = await finishSignIn(app, user, await startSignIn(app, user));
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(302);
     this.answers[TOKENS] = answer ?? (() => Response.error());
     this.sent = sent;
   }

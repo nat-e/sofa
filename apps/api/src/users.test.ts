@@ -319,7 +319,7 @@ describe('the pods', () => {
       `INSERT INTO "UserLogin"
          ("userId", service, "accountId", "accountName", "encryptedSecrets", "updatedAt")
        VALUES ($1, 'github', '42', 'ada-l', '', now()),
-              ($1, 'https://tools.example/mcp', '7', 'other', '', now())`,
+              ($1, 'https://metorial.example/mcp', '7', 'other', '', now())`,
       [id],
     );
     const email = '42+ada-l@users.noreply.github.com';

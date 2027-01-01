@@ -368,7 +368,7 @@ describe('a refresh', () => {
     answerRefresh();
 
     expect(await requested).toBe('secret-user-1');
-    expect((await saved).status).toBe(200);
+    expect((await saved).status).toBe(302);
     expect((await readRow()).accountName).toBe('ada-work');
     await requestToken(token);
     expect(github.requestsOf(NARROW).at(-1)?.body.access_token).toBe('secret-new');

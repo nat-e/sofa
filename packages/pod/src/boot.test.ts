@@ -87,7 +87,7 @@ const CONFIG: WorkspaceConfig = {
   instructions: null,
   settings: {},
   environment: {},
-  hasTools: false,
+  hasMetorial: false,
   gatewaySshPublicKey: null,
 };
 
@@ -100,7 +100,7 @@ function repo(branch = 'sofa/fix'): WorkspaceConfig['repos'][number] {
   return {name: 'app', url, defaultBranch: 'trunk', branch};
 }
 
-it("gives Pi the project's tools before it starts", async () => {
+it("gives Pi the project's Metorial before it starts", async () => {
   const mcpUrl = 'http://127.0.0.1:4000/mcp';
   tmuxCalls = fakeCommand(bin, 'tmux', `cp '${paths.home}/.pi/agent/mcp.json' '${directory}/seen'`);
   await setUpWorkspace(CONFIG, {paths, mcpUrl});

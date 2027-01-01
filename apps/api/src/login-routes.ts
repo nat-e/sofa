@@ -6,15 +6,20 @@ import type {Database} from './database.ts';
 import {GITHUB_SERVICE} from './github-oauth.ts';
 import {requestIdentity, requireUser, type UserEnv} from './identity.ts';
 import {log} from './log.ts';
+import {listMetorialProjects} from './project-store.ts';
 import {
   LoginRefusedError,
   LoginUnavailableError,
   UnknownSignInError,
+  type UserLoginState,
   type UserLogins,
 } from './user-logins.ts';
 
 /** The path that services send browsers back to, before the key of the service. */
 export const CALLBACK_PATH = '/login/callback';
+
+/** The page after a sign-in. */
+const DONE_PATH = '/login/done';
 
 const PAGE_HEADERS = {
   'Cache-Control': 'no-store',
@@ -40,6 +45,11 @@ export function parsePrivateUrl(value = ''): string {
     );
   }
   return url.origin;
+}
+
+/** Returns the page where users sign in to the Metorial of a project. */
+export function metorialLoginUrl(privateUrl: string, project: string): string {
+  return `${privateUrl}/login/metorial/${project}`;
 }
 
 interface LoginPagesOptions {
@@ -83,6 +93,13 @@ export function createLoginPages({
     return startSignIn(c, userLogins, GITHUB_SERVICE, 'GitHub');
   });
 
+  app.get('/metorial/:project', async c => {
+    const metorialUrl = await findMetorialUrl(database, c.req.param('project'));
+    return metorialUrl === null
+      ? page(c, 404, 'There is no such project with Metorial.')
+      : startSignIn(c, userLogins, metorialUrl, `Metorial for ${c.req.param('project')}`);
+  });
+
   app.get('/callback/:key', async c => {
     const {id: userId} = c.get('user');
     const answer = new URL(c.req.url).searchParams;
@@ -94,10 +111,19 @@ export function createLoginPages({
       }
       return failedPage(c, error);
     }
-    return page(c, 200, 'You are signed in. You can close this page.');
+    // A callback only works once, so the user must be able to reload another page
+    return c.redirect(DONE_PATH);
   });
 
+  app.get('/done', c => page(c, 200, 'You are signed in. You can close this page.'));
+
   return app;
+}
+
+/** Returns the URL of the Metorial of a project, or null if it has none or does not exist. */
+async function findMetorialUrl(database: Database, project: string): Promise<string | null> {
+  const projects = await listMetorialProjects(database);
+  return projects.find(({name}) => name === project)?.metorialUrl ?? null;
 }
 
 /** Sends the browser to the page of a service, which has this name for users. */
@@ -147,7 +173,7 @@ function failedPage(c: Context<UserEnv>, error: unknown): Promise<Response> {
 /** Returns a page with a message, and more below it. */
 async function page(
   c: Context,
-  status: 200 | 400 | 403 | 500 | 502 | 503,
+  status: 200 | 400 | 403 | 404 | 500 | 502 | 503,
   message: string,
   more: ReturnType<typeof html> | '' = '',
 ): Promise<Response> {
@@ -165,6 +191,7 @@ async function page(
 }
 
 interface LoginRoutesOptions {
+  database: Database;
   userLogins: UserLogins;
   /** Whether users can sign in to GitHub. */
   hasGitHub: boolean;
@@ -174,6 +201,7 @@ interface LoginRoutesOptions {
 
 /** Returns the routes that list and delete the logins of the user who asks. */
 export function createLoginRoutes({
+  database,
   userLogins,
   hasGitHub,
   privateUrl,
@@ -181,31 +209,71 @@ export function createLoginRoutes({
   const app = new Hono<UserEnv>();
   app.use(requireUser);
 
-  const findGitHubStatus = async (userId: string): Promise<LoginStatus> => {
-    const login = (await userLogins.list(userId)).find(({service}) => service === GITHUB_SERVICE);
-    const savedStatus = login?.needsLogin ? 'needs_login' : 'ready';
-    return {
-      service: 'github',
-      project: null,
-      account: login?.accountName ?? null,
-      status: login ? savedStatus : 'not_configured',
-      loginUrl: `${privateUrl}/login/github`,
-    };
-  };
+  const gitHubStatus = (logins: UserLoginState[]): LoginStatus => ({
+    service: 'github',
+    project: null,
+    ...stateOf(logins, GITHUB_SERVICE),
+    loginUrl: `${privateUrl}/login/github`,
+  });
+  const metorialStatus = (
+    logins: UserLoginState[],
+    project: string,
+    metorialUrl: string,
+  ): LoginStatus => ({
+    service: 'metorial',
+    project,
+    ...stateOf(logins, metorialUrl),
+    loginUrl: metorialLoginUrl(privateUrl, project),
+  });
 
   app.get('/', async c => {
-    const logins = hasGitHub ? [await findGitHubStatus(c.get('user').id)] : [];
-    return c.json({logins} satisfies LoginListResponse);
+    const [logins, projects] = await Promise.all([
+      userLogins.list(c.get('user').id),
+      listMetorialProjects(database),
+    ]);
+    const response: LoginListResponse = {
+      logins: [
+        ...(hasGitHub ? [gitHubStatus(logins)] : []),
+        ...projects.map(({name, metorialUrl}) => metorialStatus(logins, name, metorialUrl)),
+      ],
+    };
+    return c.json(response);
   });
 
   app.delete('/github', async c => {
     if (!hasGitHub) {
       return c.json(errorEnvelope('GITHUB_NOT_CONFIGURED', 'Sofa has no GitHub App'), 503);
     }
-    const userId = c.get('user').id;
+    const {id: userId} = c.get('user');
     await userLogins.remove(userId, GITHUB_SERVICE);
-    return c.json((await findGitHubStatus(userId)) satisfies LoginStatus);
+    return c.json(gitHubStatus(await userLogins.list(userId)));
+  });
+
+  app.delete('/metorial/:project', async c => {
+    const {id: userId} = c.get('user');
+    const project = c.req.param('project');
+    const metorialUrl = await findMetorialUrl(database, project);
+    if (metorialUrl === null) {
+      return c.json(
+        errorEnvelope('NOT_FOUND', `There is no project ${project} with Metorial`),
+        404,
+      );
+    }
+    await userLogins.remove(userId, metorialUrl);
+    return c.json(metorialStatus(await userLogins.list(userId), project, metorialUrl));
   });
 
   return app;
+}
+
+/** Returns the state of the login to a service, among all logins of a user. */
+function stateOf(
+  logins: UserLoginState[],
+  service: string,
+): {account: string | null; status: LoginStatus['status']} {
+  const login = logins.find(other => other.service === service);
+  if (!login) {
+    return {account: null, status: 'not_configured'};
+  }
+  return {account: login.accountName, status: login.needsLogin ? 'needs_login' : 'ready'};
 }

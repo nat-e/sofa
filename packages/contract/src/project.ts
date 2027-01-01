@@ -200,8 +200,11 @@ export const ProjectConfigSchema = z.strictObject({
   setupCommand: OptionalTextSchema,
   devCommand: OptionalTextSchema,
   instructions: OptionalTextSchema,
-  /** The Metorial endpoint with the tools of its workspaces, or null for none. */
-  toolsUrl: z
+  /**
+   * The portal of Metorial, or another MCP server, with the tools of its workspaces, or null for none.
+   * Each user signs in to it.
+   */
+  metorialUrl: z
     .string()
     .refine(
       value => parsePublicHttpsUrl(value) !== null,
@@ -247,7 +250,7 @@ export const ProjectSchema = z.object({
   setupCommand: z.string().nullable(),
   devCommand: z.string().nullable(),
   instructions: z.string().nullable(),
-  toolsUrl: z.string().nullable(),
+  metorialUrl: z.string().nullable(),
   maxWorkspaces: z.number().nullable(),
   paused: z.boolean(),
   repos: z.array(

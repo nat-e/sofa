@@ -148,7 +148,7 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       response.writeHead(204).end();
       return;
     }
-    // The MCP server with the tools and the skills of the project
+    // The Metorial of the project, with its tools and skills
     if (request.url === "/internal/mcp") {
       const {id, method} = body.length > 0 ? JSON.parse(body.join("")) : {};
       if (id === undefined) {
@@ -293,7 +293,7 @@ workspace_config() {
     "SOFA_WORKSPACE_NAME": "smoke-test",
     "SOFA_PROJECT_NAME": "smoke-project"
   },
-  "hasTools": true,
+  "hasMetorial": true,
   "gatewaySshPublicKey": "'"$gateway_key"'"
 }'
 }
@@ -456,7 +456,7 @@ in_workspace node --eval '
     source === name || baseDir.startsWith(`${name}/`));
   deepEqual(packages.filter(name => !isLoaded(name)), []);'
 
-# Pi has the tools of the project, through sofa-agent, which keeps the token
+# Pi has the tools of the project's Metorial, through sofa-agent, which keeps the token
 mcp_config() {
   in_workspace cat /workspace/home/.pi/agent/mcp.json
 }
@@ -592,7 +592,7 @@ start_offline() {
   set_config offline-token '{"name": "offline", "project": "smoke-project",
     "user": {"login": "ada@example.com", "name": "Ada"}, "repos": [],
     "setupCommand": null, "devCommand": null,
-    "instructions": null, "settings": '"$1"', "environment": {}, "hasTools": false,
+    "instructions": null, "settings": '"$1"', "environment": {}, "hasMetorial": false,
     "gatewaySshPublicKey": null}'
   docker rm --force "$name-offline" >/dev/null 2>&1 || true
   docker run --detach --name "$name-offline" --network "$name-offline" --user 1000:1000 --cap-drop ALL \

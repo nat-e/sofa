@@ -1156,10 +1156,11 @@ export interface AuthenticatedWorkspace extends FailableWorkspace {
   workspaceName: string;
   /** The ID of its user. */
   userId: string;
+  userName: string;
   projectId: string;
   projectName: string;
-  /** The URL of its project's Metorial endpoint with tools, if there is one. */
-  toolsUrl: string | null;
+  /** The URL of its project's Metorial, if there is one. */
+  metorialUrl: string | null;
   /** The repos of its project. */
   repos: Array<{url: string; access: RepoAccess}>;
 }
@@ -1177,17 +1178,18 @@ export async function authenticateWorkspace(
   const row = await database.run(client =>
     client.orm.public.Workspace.where({tokenHash: hash})
       .select('id', 'name', 'version', 'state', 'tokenHash', 'userId')
+      .include('user', user => user.select('name'))
       .include('project', project =>
         project
-          .select('id', 'name', 'toolsUrl')
+          .select('id', 'name', 'metorialUrl')
           .include('repos', repos =>
             repos.select('url', 'access').orderBy(repo => repo.position.asc()),
           ),
       )
       .first(),
   );
-  // Postgres does not allow a missing project, which the types cannot tell
-  if (!row?.project || !isSameToken(row.tokenHash, hash)) {
+  // Postgres does not allow a missing project or user, which the types cannot tell
+  if (!row?.project || !row.user || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
   const state = SERVING_STATES.find(serving => serving === row.state);
@@ -1195,7 +1197,7 @@ export async function authenticateWorkspace(
     return null;
   }
   const {id, name: workspaceName, version, userId, project} = row;
-  const {id: projectId, name: projectName, toolsUrl, repos} = project;
+  const {id: projectId, name: projectName, metorialUrl, repos} = project;
   return {
     id,
     version,
@@ -1203,9 +1205,10 @@ export async function authenticateWorkspace(
     tokenHash: hash,
     workspaceName,
     userId,
+    userName: row.user.name,
     projectId,
     projectName,
-    toolsUrl,
+    metorialUrl,
     repos,
   };
 }

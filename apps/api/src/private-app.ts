@@ -114,7 +114,7 @@ export function createPrivateApp({
   );
   app.route('/v1/events', createEventRoutes(events));
   app.route('/v1/event-rules', createEventRuleRoutes(database));
-  app.route('/v1/logins', createLoginRoutes({userLogins, hasGitHub, privateUrl}));
+  app.route('/v1/logins', createLoginRoutes({database, userLogins, hasGitHub, privateUrl}));
   app.route('/v1/projects', createProjectRoutes({database, workspaces, schedules, encryptionKey}));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));

@@ -8,17 +8,17 @@ const GITHUB: LoginStatus = {
   status: 'ready',
   loginUrl: 'https://sofa.example/login/github',
 };
-const TOOLS: LoginStatus = {
-  service: 'tools',
+const METORIAL: LoginStatus = {
+  service: 'metorial',
   project: 'life',
   account: null,
   status: 'not_configured',
-  loginUrl: 'https://sofa.example/login/tools/life',
+  loginUrl: 'https://sofa.example/login/metorial/life',
 };
 
 describe('LoginListResponseSchema', () => {
-  it('accepts GitHub and the tools of a project', () => {
-    const response = {logins: [GITHUB, TOOLS]};
+  it('accepts GitHub and the Metorial of a project', () => {
+    const response = {logins: [GITHUB, METORIAL]};
 
     expect(LoginListResponseSchema.parse(response)).toEqual(response);
   });

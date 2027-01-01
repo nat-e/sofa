@@ -6,7 +6,7 @@ import {
   type ProviderListResponse,
   type ProviderStatus,
 } from '@sofa/contract';
-import {ApiError, fetchLogins, fetchProviders, saveProviderLogin} from './api.ts';
+import {ApiError, fetchLogins, fetchProviders, saveProviderLogin, type UserService} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {openBrowser, signIn} from './oauth-login.ts';
 import {formatTable} from './table.ts';
@@ -15,23 +15,42 @@ import type {Terminal} from './terminal.ts';
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** Something to sign in to: a model subscription, or GitHub, which each user has a login of their own to. */
-type LoginTarget = ProviderId | 'github';
-
-const LOGIN_TARGETS: readonly LoginTarget[] = [...ProviderIdSchema.options, 'github'];
+/** Something to sign in to: a model subscription, which all users share, or a service for each user. */
+type LoginTarget =
+  {kind: 'subscription'; provider: ProviderId} | {kind: 'service'; service: UserService};
 
 /**
- * Returns what the user named to sign in to.
+ * Returns what the arguments of a command name to sign in to.
  *
- * @throws {CliError} If there is none with this name.
+ * @throws {CliError} If there is none with this name, or there are more arguments.
  */
-export function parseLoginTarget(name?: string): LoginTarget {
-  const target = LOGIN_TARGETS.find(option => option === name);
-  if (!target) {
-    const problem = name ? `Unknown provider: ${name}` : 'Give the name of a provider';
-    throw new CliError(`${problem}. Choose one of ${LOGIN_TARGETS.join(', ')}`);
+export function parseLoginTarget([name, ...others]: string[]): LoginTarget {
+  if (name === 'metorial') {
+    const [project, ...rest] = others;
+    if (!project) {
+      throw new CliError('Give the name of a project: metorial <project>');
+    }
+    rejectMore(rest);
+    return {kind: 'service', service: {service: 'metorial', project}};
   }
-  return target;
+
+  rejectMore(others);
+  if (name === 'github') {
+    return {kind: 'service', service: {service: 'github'}};
+  }
+  const provider = ProviderIdSchema.safeParse(name).data;
+  if (!provider) {
+    const problem = name ? `Unknown provider: ${name}` : 'Give the name of a provider';
+    const options = [...ProviderIdSchema.options, 'github', 'metorial <project>'];
+    throw new CliError(`${problem}. Choose one of ${options.join(', ')}`);
+  }
+  return {kind: 'subscription', provider};
+}
+
+function rejectMore(args: string[]): void {
+  if (args.length > 0) {
+    throw new CliError(`Too many arguments: ${args.join(' ')}. See sofa --help`);
+  }
 }
 
 /**
@@ -56,19 +75,27 @@ export async function logInToProvider(
 }
 
 /**
- * Opens the page where the user signs in to GitHub, unless they want to do it themselves, and returns their
- * login as it is now. The page shows the result.
+ * Opens the page where the user signs in to a service, unless they want to do it themselves, and returns
+ * their login as it is now. The page shows the result.
  *
  * @throws {CliError} If they cannot sign in, or the API is unreachable or refuses.
  */
-export async function openGitHubLogin(
+export async function openLoginPage(
   apiUrl: string,
+  target: UserService,
   {opensBrowser}: {opensBrowser: boolean},
 ): Promise<LoginStatus> {
   const {logins} = await fetchLogins(apiUrl);
-  const login = logins.find(({service}) => service === 'github');
+  const login = logins.find(
+    ({service, project}) =>
+      service === target.service && (target.service === 'github' || project === target.project),
+  );
   if (!login) {
-    throw new CliError('Sofa has no GitHub App to sign in to');
+    throw new CliError(
+      target.service === 'github'
+        ? 'Sofa has no GitHub App to sign in to'
+        : `There is no project ${target.project} with Metorial`,
+    );
   }
   if (opensBrowser) {
     openBrowser(login.loginUrl);
@@ -107,12 +134,28 @@ export function formatProviders(
       lastError ?? '-',
     ]),
     ...logins.map(({service, project, account, status}) => [
-      project === null ? service : `${service} ${project}`,
+      service === 'github' ? service : `${service} ${project}`,
       status,
       '-',
       account ?? '-',
     ]),
   ]);
+}
+
+/** Returns the text that sends the user to the page where they sign in. */
+export function formatLoginPage({service, project, loginUrl}: LoginStatus): string {
+  const label =
+    service === 'github'
+      ? 'github'
+      : `Metorial for ${project}, and for all projects with the same Metorial URL,`;
+  return `Sign in to ${label} in a browser, which shows the result:\n\n${loginUrl}`;
+}
+
+/** Returns the line that confirms the end of a user's own login. */
+export function formatLogout({service, project}: LoginStatus): string {
+  return service === 'github'
+    ? 'Logged out of github. Your workspaces act as the GitHub App of Sofa.'
+    : `Logged out of Metorial for ${project}, and for all projects with the same Metorial URL.`;
 }
 
 /** Returns the line that confirms a login. */

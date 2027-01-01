@@ -7,6 +7,7 @@ import {
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
 import type {GitHubUserTokens} from '../src/github-user-tokens.ts';
+import {MetorialProxy} from '../src/metorial-proxy.ts';
 import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
 import {UserLogins} from '../src/user-logins.ts';
@@ -114,6 +115,7 @@ export function encryptionOptions(database: Database): {
   providerTokens: ProviderTokenManager;
   userLogins: UserLogins;
   privateUrl: string;
+  metorialProxy: MetorialProxy;
 } {
   const providerTokens = new ProviderTokenManager({
     database,
@@ -129,7 +131,13 @@ export function encryptionOptions(database: Database): {
     },
     onLoginNeeded: () => undefined,
   });
-  return {encryptionKey: ENCRYPTION_KEY, providerTokens, userLogins, privateUrl: PRIVATE_URL};
+  return {
+    encryptionKey: ENCRYPTION_KEY,
+    providerTokens,
+    userLogins,
+    privateUrl: PRIVATE_URL,
+    metorialProxy: new MetorialProxy({userLogins, privateUrl: PRIVATE_URL}),
+  };
 }
 
 /** The source of the GitHub credentials of users who have not signed in. */

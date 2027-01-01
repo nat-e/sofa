@@ -35,7 +35,7 @@ export interface McpProxy {
 
 /**
  * Starts a server that only this pod can reach, and that forwards MCP requests to the control plane with
- * the workspace's `token`. Pi and what it runs thus use the project's tools without knowing the token.
+ * the workspace's `token`. Pi and what it runs thus use the project's Metorial without knowing the token.
  */
 export async function startMcpProxy(apiUrl: string, token: string): Promise<McpProxy> {
   const target = `${apiUrl}/internal/mcp`;

@@ -57,8 +57,8 @@ function read(name: string): unknown {
   return JSON.parse(readFileSync(join(agent, name), 'utf8'));
 }
 
-describe("the project's tools", () => {
-  it("gives Pi the project's tools, next to the user's", () => {
+describe("the project's Metorial", () => {
+  it("gives Pi the project's Metorial, next to the user's", () => {
     writeFileSync(
       join(agent, 'mcp.json'),
       '{"a": 1, "mcpServers": {"other": {"url": "x"}, "sofa": {"url": "old"}}}',
@@ -72,13 +72,13 @@ describe("the project's tools", () => {
     });
   });
 
-  it('gives Pi the tools in a home without its folder', () => {
+  it('gives Pi Metorial in a home without its folder', () => {
     rmSync(agent, {recursive: true});
     setUpPi({home, bakedPiPath, mcpUrl: MCP_URL});
     expect(read('mcp.json')).toEqual({mcpServers: {sofa: {url: MCP_URL}}});
   });
 
-  it('takes the tools away once the project has none, and only them', () => {
+  it('takes Metorial away once the project has none, and only that', () => {
     setUpPi({home, bakedPiPath, mcpUrl: MCP_URL});
     const path = join(agent, 'mcp.json');
     writeFileSync(path, '{"mcpServers": {"other": {"url": "x"}, "sofa": {"url": "old"}}}');
@@ -88,7 +88,7 @@ describe("the project's tools", () => {
     expect(read('mcp.json')).toEqual({mcpServers: {other: {url: 'x'}}});
   });
 
-  it('leaves the config alone without tools', () => {
+  it('leaves the config alone without Metorial', () => {
     setUpPi({home, bakedPiPath});
     const path = join(agent, 'mcp.json');
     expect(existsSync(path)).toBe(false);
@@ -100,7 +100,7 @@ describe("the project's tools", () => {
     }
   });
 
-  it.each([null, MCP_URL])('keeps a config that is not valid, with the tools %s', mcpUrl => {
+  it.each([null, MCP_URL])('keeps a config that is not valid, with the Metorial URL %s', mcpUrl => {
     setUpPi({home, bakedPiPath});
     const path = join(agent, 'mcp.json');
     writeFileSync(path, '{"mcpServers": ');

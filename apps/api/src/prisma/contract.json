@@ -1311,6 +1311,13 @@
                   "kind": "scalar"
                 }
               },
+              "metorialUrl": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "name": {
                 "nullable": false,
                 "type": {
@@ -1395,13 +1402,6 @@
               },
               "storage": {
                 "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "toolsUrl": {
-                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -1569,6 +1569,9 @@
                 "memoryRequest": {
                   "column": "memoryRequest"
                 },
+                "metorialUrl": {
+                  "column": "metorialUrl"
+                },
                 "name": {
                   "column": "name"
                 },
@@ -1601,9 +1604,6 @@
                 },
                 "storage": {
                   "column": "storage"
-                },
-                "toolsUrl": {
-                  "column": "toolsUrl"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -4161,6 +4161,11 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "metorialUrl": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "name": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -4231,11 +4236,6 @@
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
-                },
-                "toolsUrl": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": true
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -5606,7 +5606,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "5ccb9f0402701fbea54e5065392bb5c8bf507085c2775968c54e63d63368d32e"
+    "storageHash": "4b845a1c70749b3793a7ed481c2d2906d6ed622f2a91dc9a398740600102538c"
   },
   "execution": {
     "executionHash": "8f3f9e70150d38b87c2f3ee8b9770394aca429605a7e0847233ca19064fb5bc4",

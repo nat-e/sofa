@@ -5,7 +5,7 @@ import {z} from 'zod';
 /** The bundled Pi extension, in the image. */
 const PI_BRIDGE_PATH = '/opt/sofa/pi-bridge/index.js';
 
-/** The name of the project's tools among Pi's MCP servers. */
+/** The name of the project's Metorial among Pi's MCP servers. */
 const MCP_SERVER_NAME = 'sofa';
 
 /** The part of the image's `packages.json` that Pi's settings need. */
@@ -31,7 +31,7 @@ interface PiSetupOptions {
 }
 
 /**
- * Makes Pi load `pi-bridge`, the packages of the image and the tools at `mcpUrl`, and replaces its
+ * Makes Pi load `pi-bridge`, the packages of the image and Metorial at `mcpUrl`, and replaces its
  * settings by those of the user, over Sofa's own.
  */
 export function setUpPi({home, bakedPiPath, mcpUrl = null, settings = {}}: PiSetupOptions): void {
@@ -40,7 +40,7 @@ export function setUpPi({home, bakedPiPath, mcpUrl = null, settings = {}}: PiSet
 }
 
 /**
- * Makes Pi use the MCP server at `mcpUrl` for the project's tools, or none if it is null. Leaves the
+ * Makes Pi use the MCP server at `mcpUrl` for the project's Metorial, or none if it is null. Leaves the
  * other servers alone. Only logs an error, as Pi works without.
  */
 function wireMcpConfig(home: string, mcpUrl: string | null): void {
@@ -56,7 +56,7 @@ function wireMcpConfig(home: string, mcpUrl: string | null): void {
       return previous === undefined ? config : {...config, mcpServers: others};
     });
   } catch (error) {
-    console.error("Could not set up Pi's tools", error);
+    console.error('Could not set up Metorial in Pi', error);
   }
 }
 

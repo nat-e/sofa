@@ -5,7 +5,6 @@ import {adaId, encryptionOptions, PROJECT, PUBLIC_KEY, projectConfig} from '../t
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
-import {createMetorialTools} from './metorial-tools.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {issuePrepareToken, requestPrepare, type StartingPrepare} from './prepare-store.ts';
 import {setSecret} from './project-secrets.ts';
@@ -123,7 +122,7 @@ describe('the config of a workspace', () => {
           SOFA_WORKSPACE_NAME: 'fix-login',
           SOFA_PROJECT_NAME: 'watch_club',
         },
-        hasTools: false,
+        hasMetorial: false,
         gatewaySshPublicKey: null,
       },
     });
@@ -153,21 +152,16 @@ describe('the config of a workspace', () => {
     });
   });
 
-  it('says whether it has tools, but never their URL', async () => {
-    const metorial = createMetorialTools({
-      METORIAL_URL: 'https://metorial.example',
-      METORIAL_MCP_TOKEN: 'secret',
-    });
-    const withMetorial = createTestApp({metorial});
+  it('says whether it has Metorial, but never its URL', async () => {
     const {token} = await startWorkspace();
-    expect((await requestConfig(token, withMetorial)).body.hasTools).toBe(false);
+    expect((await requestConfig(token)).body.hasMetorial).toBe(false);
 
-    await sql.query('UPDATE "Project" SET "toolsUrl" = $1', ['https://metorial.example/magic']);
+    await sql.query('UPDATE "Project" SET "metorialUrl" = $1', ['https://metorial.example/magic']);
 
-    const {body} = await requestConfig(token, withMetorial);
-    expect(body.hasTools).toBe(true);
-    expect(JSON.stringify(body)).not.toContain('metorial');
-    expect((await requestConfig(token)).body.hasTools).toBe(false);
+    // Also before its user signs in, as they can at any time
+    const {body} = await requestConfig(token);
+    expect(body.hasMetorial).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('metorial.example');
   });
 
   it.each([
