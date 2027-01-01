@@ -232,23 +232,25 @@ model User {
   workspaces     Workspace[]
   schedules      Schedule[]
   eventRules     EventRule[]
-  githubLogin    GitHubLogin?
+  logins         UserLogin[]
 }
 
-/// The login of a user to GitHub, with Sofa's GitHub App. Only the control plane has its tokens.
-model GitHubLogin {
-  userId          Uuid               @id
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// The name and ID of their account on GitHub.
-  login           String
-  githubId        String
-  /// The access and the refresh token as JSON, encrypted by `encryption.ts`.
-  encryptedTokens String
-  /// When the access token expires, a minute early in case the clocks differ.
-  expiresAt       DateTime
-  /// Whether GitHub refused it, until the next `sofa login github`.
-  needsLogin      Boolean            @default(false)
-  updatedAt       temporal.UpdatedAt
+/// A login of a user to a service, such as GitHub. Only the control plane has its tokens.
+model UserLogin {
+  userId           Uuid
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `github`, or the URL of an MCP server.
+  service          String
+  /// Who they are there, if the service says.
+  accountId        String?
+  accountName      String?
+  /// The tokens, when they expire and what the service needs to renew them, encrypted by `encryption.ts`.
+  encryptedSecrets String
+  /// Whether the service refused it, until the next sign-in.
+  needsLogin       Boolean            @default(false)
+  updatedAt        temporal.UpdatedAt
+
+  @@id([userId, service])
 }
 
 /// Where a workspace is in its life. `starting`, `running` and `sleeping` ones take a slot.

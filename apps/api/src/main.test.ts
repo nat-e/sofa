@@ -193,13 +193,18 @@ async function createWorkspaceOfSignedInUser(): Promise<string> {
   await sql.connect();
   try {
     const id = await adaId(database);
-    const tokens = {accessToken: 'secret-access', refreshToken: 'secret-refresh'};
+    const secrets = {
+      accessToken: 'secret-access',
+      refreshToken: 'secret-refresh',
+      expiresAt: new Date().toISOString(),
+      serviceData: null,
+    };
     const key = Buffer.from(ENCRYPTION_KEY, 'hex');
     await sql.query(
-      `INSERT INTO "GitHubLogin"
-         ("userId", login, "githubId", "encryptedTokens", "expiresAt", "updatedAt")
-       VALUES ($1, 'ada-l', '42', $2, now(), now())`,
-      [id, encrypt(key, `github-login:v1:${id}`, tokens)],
+      `INSERT INTO "UserLogin"
+         ("userId", service, "accountId", "accountName", "encryptedSecrets", "updatedAt")
+       VALUES ($1, 'github', '42', 'ada-l', $2, now())`,
+      [id, encrypt(key, `user-login:v1:${id}:github`, secrets)],
     );
     const repos = [{name: 'app', url: 'https://github.com/nat-e/app.git'}];
     await createProject(database, projectConfig({name: 'life', repos}));
@@ -330,7 +335,9 @@ describe('with Postgres', () => {
         '/webhooks/metorial',
         '/v1/providers',
         '/v1/providers/openai',
-        '/v1/github-login',
+        '/v1/logins',
+        '/login/github',
+        '/login/callback/github',
         '/v1/projects/life/secrets',
         '/v1/projects/life/pause',
         '/v1/projects/life/resume',
@@ -643,6 +650,23 @@ it.each(['', 'secret', 'secret'.repeat(11).slice(0, 64)])(
     expect(stdout + stderr).not.toContain('secret');
   },
 );
+
+it.each([
+  '',
+  'secret',
+  'http://secret.example',
+  'https://secret.example/path',
+  'https://user:secret@sofa.example',
+])('refuses to start with the private address "%s", without showing it', url => {
+  const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {
+    env: {...process.env, SOFA_PRIVATE_URL: url},
+    encoding: 'utf8',
+  });
+
+  expect(status).toBe(1);
+  expect(stderr).toContain('Invalid SOFA_PRIVATE_URL');
+  expect(stdout + stderr).not.toContain('secret');
+});
 
 it('refuses to start with half of the Metorial settings, without showing them', () => {
   const {status, stdout, stderr} = spawnSync(process.execPath, ['src/main.ts'], {

@@ -11,11 +11,10 @@ import {requireSupportedCli} from './cli-version.ts';
 import type {Database} from './database.ts';
 import type {EventRouter} from './event-router.ts';
 import {createEventRoutes, createEventRuleRoutes} from './event-routes.ts';
-import {createGitHubLoginRoutes} from './github-login-routes.ts';
-import type {GitHubLogins} from './github-logins.ts';
 import {requestIdentity} from './identity.ts';
 import {listInbox} from './inbox-store.ts';
 import {log} from './log.ts';
+import {createLoginPages, createLoginRoutes} from './login-routes.ts';
 import {createMacRoutes} from './mac-routes.ts';
 import type {PhoneManager} from './phone-manager.ts';
 import {createProjectRoutes} from './project-routes.ts';
@@ -23,6 +22,7 @@ import {createProviderRoutes} from './provider-routes.ts';
 import type {ProviderTokenManager} from './provider-tokens.ts';
 import type {ScheduleManager} from './schedule-manager.ts';
 import {createScheduleRoutes} from './schedule-routes.ts';
+import type {UserLogins} from './user-logins.ts';
 import {createSettingsRoutes} from './user-routes.ts';
 import type {WorkspaceManager} from './workspace-manager.ts';
 import {createWorkspaceRoutes} from './workspace-routes.ts';
@@ -32,8 +32,12 @@ interface PrivateAppOptions {
   workspaces: WorkspaceManager;
   schedules: ScheduleManager;
   events: EventRouter;
-  /** The logins to GitHub, or null, the default, without a GitHub App. */
-  githubLogins?: GitHubLogins | null;
+  /** The logins of users to services. */
+  userLogins: UserLogins;
+  /** Whether users can sign in to GitHub. By default, they cannot. */
+  hasGitHub?: boolean;
+  /** The origin of this listener for browsers, as `parsePrivateUrl` returns it. */
+  privateUrl: string;
   /** The key that the secrets of projects are encrypted with. */
   encryptionKey: Buffer;
   /** The logins of the model subscriptions. */
@@ -48,13 +52,18 @@ interface PrivateAppOptions {
   version: string;
 }
 
-/** Returns the app only the tailnet gateway and Kubernetes probes reach: the API of the CLI and the Mac. */
+/**
+ * Returns the app only the tailnet gateway and Kubernetes probes reach: the API of the CLI and the Mac, and
+ * the pages where users sign in.
+ */
 export function createPrivateApp({
   database,
   workspaces,
   schedules,
   events,
-  githubLogins = null,
+  userLogins,
+  hasGitHub = false,
+  privateUrl,
   encryptionKey,
   providerTokens,
   phones = null,
@@ -85,6 +94,9 @@ export function createPrivateApp({
     app.route('/mac', createMacRoutes(builds));
   }
 
+  // Not under `/v1`, as a browser does not say the version of a CLI
+  app.route('/login', createLoginPages({database, userLogins, hasGitHub}));
+
   app.use('/v1/*', requireSupportedCli, requestIdentity(database));
 
   app.get('/v1/status', async c => {
@@ -102,7 +114,7 @@ export function createPrivateApp({
   );
   app.route('/v1/events', createEventRoutes(events));
   app.route('/v1/event-rules', createEventRuleRoutes(database));
-  app.route('/v1/github-login', createGitHubLoginRoutes(githubLogins));
+  app.route('/v1/logins', createLoginRoutes({userLogins, hasGitHub, privateUrl}));
   app.route('/v1/projects', createProjectRoutes({database, workspaces, schedules, encryptionKey}));
   app.route('/v1/providers', createProviderRoutes(providerTokens));
   app.route('/v1/schedules', createScheduleRoutes(database, schedules));

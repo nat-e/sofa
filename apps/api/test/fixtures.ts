@@ -6,9 +6,10 @@ import {
   type Workspace,
 } from '@sofa/contract';
 import type {Database} from '../src/database.ts';
-import type {GitHubLogins} from '../src/github-logins.ts';
+import type {GitHubUserTokens} from '../src/github-user-tokens.ts';
 import {ProviderTokenManager} from '../src/provider-tokens.ts';
 import type {SelfIdentity} from '../src/self-actor.ts';
+import {UserLogins} from '../src/user-logins.ts';
 import {identifyUser} from '../src/user-store.ts';
 import type {WorkspaceRuntime} from '../src/workspace-manifests.ts';
 
@@ -104,21 +105,35 @@ export const SELF: SelfIdentity = {
 
 const ENCRYPTION_KEY = Buffer.alloc(32, 1);
 
-/** Returns the options of the apps about what Sofa stores encrypted. */
+/** The origin of the private listener in tests. */
+export const PRIVATE_URL = 'https://sofa.example';
+
+/** Returns the options of the apps about what Sofa stores encrypted, and where users sign in to nothing. */
 export function encryptionOptions(database: Database): {
   encryptionKey: Buffer;
   providerTokens: ProviderTokenManager;
+  userLogins: UserLogins;
+  privateUrl: string;
 } {
   const providerTokens = new ProviderTokenManager({
     database,
     encryptionKey: ENCRYPTION_KEY,
     onProviderLoginNeeded: () => undefined,
   });
-  return {encryptionKey: ENCRYPTION_KEY, providerTokens};
+  const userLogins = new UserLogins({
+    database,
+    encryptionKey: ENCRYPTION_KEY,
+    callbackUrl: `${PRIVATE_URL}/login/callback`,
+    serviceOf: () => {
+      throw new Error('There are no services');
+    },
+    onLoginNeeded: () => undefined,
+  });
+  return {encryptionKey: ENCRYPTION_KEY, providerTokens, userLogins, privateUrl: PRIVATE_URL};
 }
 
 /** The source of the GitHub credentials of users who have not signed in. */
-export const NO_GITHUB_LOGINS: Pick<GitHubLogins, 'getCredential'> = {
+export const NO_GITHUB_LOGINS: Pick<GitHubUserTokens, 'getCredential'> = {
   getCredential: () => Promise.resolve(null),
 };
 

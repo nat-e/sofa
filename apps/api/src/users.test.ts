@@ -326,9 +326,10 @@ describe('the pods', () => {
   it('get the address of the account on GitHub for commits, unless the settings have one', async () => {
     const {id} = await identifyUser(database, ADA);
     await sql.query(
-      `INSERT INTO "GitHubLogin"
-         ("userId", login, "githubId", "encryptedTokens", "expiresAt", "updatedAt")
-       VALUES ($1, 'ada-l', '42', '', now(), now())`,
+      `INSERT INTO "UserLogin"
+         ("userId", service, "accountId", "accountName", "encryptedSecrets", "updatedAt")
+       VALUES ($1, 'github', '42', 'ada-l', '', now()),
+              ($1, 'https://tools.example/mcp', '7', 'other', '', now())`,
       [id],
     );
     const email = '42+ada-l@users.noreply.github.com';
