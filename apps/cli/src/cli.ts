@@ -6,7 +6,7 @@ import {
   changeSchedulePause,
   createWorkspace,
   deleteEventRule,
-  deleteGitHubLogin,
+  deleteLogin,
   deleteProject,
   deleteProviderLogin,
   deleteSchedule,
@@ -39,9 +39,11 @@ import {editProject, formatProjects, newProject} from './projects.ts';
 import {
   findLogins,
   formatLogin,
+  formatLoginPage,
+  formatLogout,
   formatProviders,
   logInToProvider,
-  openGitHubLogin,
+  openLoginPage,
   parseLoginTarget,
 } from './providers.ts';
 import {
@@ -76,11 +78,12 @@ Commands:
   settings [--json]                    Print your settings, for the workspaces that you start
   settings edit [--file <path>]        Change your settings in your editor
   inbox [--json]                       List what needs you, most urgent first
-  providers [--json]                   List the model subscriptions and GitHub, and the state of their
-                                       logins
-  login <provider> [--no-browser]      Sign in to a model subscription for all workspaces, or to GitHub
-      [--json]                         for yours
-  logout <provider> [--json]           Take a model subscription from all workspaces, or GitHub from yours
+  providers [--json]                   List the model subscriptions, GitHub and the tools of projects, and
+                                       the state of their logins
+  login <provider> [--no-browser]      Sign in to a model subscription for all workspaces, or to github or
+      [--json]                         "tools <project>" for yours
+  logout <provider> [--json]           Take a model subscription from all workspaces, or github or
+                                       "tools <project>" from yours
   pause <project> [--json]             Keep a project from starting workspaces
   resume <project> [--json]            Let a project start workspaces again
   projects [--json]                    List the projects
@@ -240,34 +243,26 @@ export async function runCli(
     }
     case 'login': {
       allowOptions(values, 'json', 'no-browser');
-      const [name, ...others] = rest;
-      const provider = parseLoginTarget(name);
-      rejectArguments(others);
+      const target = parseLoginTarget(rest);
       const opensBrowser = !values['no-browser'];
-      if (provider === 'github') {
-        const login = await openGitHubLogin(await loadApiUrl(), {opensBrowser});
-        return values.json
-          ? JSON.stringify(login, null, 2)
-          : `Sign in to github in a browser, which shows the result:\n\n${login.loginUrl}`;
+      if (typeof target !== 'string') {
+        const login = await openLoginPage(await loadApiUrl(), target, {opensBrowser});
+        return values.json ? JSON.stringify(login, null, 2) : formatLoginPage(login);
       }
-      const status = await logInToProvider(await loadApiUrl(), provider, {opensBrowser}, terminal);
+      const status = await logInToProvider(await loadApiUrl(), target, {opensBrowser}, terminal);
       return values.json ? JSON.stringify(status, null, 2) : formatLogin(status);
     }
     case 'logout': {
       allowOptions(values, 'json');
-      const [name, ...others] = rest;
-      const provider = parseLoginTarget(name);
-      rejectArguments(others);
-      if (provider === 'github') {
-        const login = await deleteGitHubLogin(await loadApiUrl());
-        return values.json
-          ? JSON.stringify(login, null, 2)
-          : 'Logged out of github. Your workspaces act as the GitHub App of Sofa.';
+      const target = parseLoginTarget(rest);
+      if (typeof target !== 'string') {
+        const login = await deleteLogin(await loadApiUrl(), target);
+        return values.json ? JSON.stringify(login, null, 2) : formatLogout(login);
       }
-      const status = await deleteProviderLogin(await loadApiUrl(), provider);
+      const status = await deleteProviderLogin(await loadApiUrl(), target);
       return values.json
         ? JSON.stringify(status, null, 2)
-        : `Logged out of ${provider}. Running workspaces updated.`;
+        : `Logged out of ${target}. Running workspaces updated.`;
     }
     case 'pause':
     case 'resume': {

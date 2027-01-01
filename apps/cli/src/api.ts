@@ -505,6 +505,9 @@ export function deleteProviderLogin(apiUrl: string, provider: ProviderId): Promi
   return request(ProviderStatusSchema, 'DELETE', resourceUrl(apiUrl, 'providers', provider));
 }
 
+/** GitHub, or the tools of a project, which each user has a login of their own to. */
+export type LoginService = Pick<LoginStatus, 'project' | 'service'>;
+
 /**
  * Returns what the user can sign in to with accounts of their own.
  *
@@ -516,20 +519,26 @@ export function fetchLogins(apiUrl: string): Promise<LoginListResponse> {
 }
 
 /**
- * Makes the control plane end and forget the login of the user to GitHub, if there is one, and returns its
- * state.
+ * Makes the control plane end and forget the login of the user to GitHub or to the tools of a project, if
+ * there is one, and returns its state.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
-export function deleteGitHubLogin(apiUrl: string): Promise<LoginStatus> {
-  return request(LoginStatusSchema, 'DELETE', `${apiUrl}/v1/logins/github`, {
-    timeoutMs: LOGOUT_TIMEOUT_MS,
-  });
+export function deleteLogin(apiUrl: string, {project}: LoginService): Promise<LoginStatus> {
+  const url =
+    project === null ? `${apiUrl}/v1/logins/github` : resourceUrl(apiUrl, 'logins/tools', project);
+  return request(LoginStatusSchema, 'DELETE', url, {timeoutMs: LOGOUT_TIMEOUT_MS});
 }
 
 function resourceUrl(
   apiUrl: string,
-  collection: 'event-rules' | 'projects' | 'providers' | 'schedules' | 'workspaces',
+  collection:
+    | 'event-rules'
+    | 'logins/tools'
+    | 'projects'
+    | 'providers'
+    | 'schedules'
+    | 'workspaces',
   name: string,
 ): string {
   // `fetch` resolves these even when encoded, which would request another path

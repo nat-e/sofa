@@ -34,6 +34,15 @@ const GITHUB: LoginStatus = {
   loginUrl: 'https://sofa.example/login/github',
 };
 
+/** The user's own login to the tools of a project, before they sign in. */
+const TOOLS: LoginStatus = {
+  service: 'tools',
+  project: 'life',
+  account: null,
+  status: 'not_configured',
+  loginUrl: 'https://sofa.example/login/tools/life',
+};
+
 let directory: string;
 let api: FakeApi;
 let browserCalls: () => string[][];
@@ -107,7 +116,8 @@ afterEach(() => {
   api.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(directory, {recursive: true});
+  // The browser can still write its call there
+  rmSync(directory, {recursive: true, maxRetries: 5});
 });
 
 type OnUrl = (url: URL) => string | null | Promise<string | null>;
@@ -540,6 +550,43 @@ describe('sofa login github', () => {
   });
 });
 
+describe('sofa login tools', () => {
+  beforeEach(() => {
+    api.answer = () => [200, {logins: [GITHUB, {...TOOLS, project: 'art'}, TOOLS]}];
+  });
+
+  it('opens the page for the project, and ends', async () => {
+    expect(await runCli(['login', 'tools', 'life'])).toBe(
+      `Sign in to the tools of life, and of all projects with the same tools URL, in a browser, which shows the result:\n\n${TOOLS.loginUrl}`,
+    );
+
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[TOOLS.loginUrl]]);
+  });
+
+  it('opens nothing for a project without tools', async () => {
+    await expect(runCli(['login', 'tools', 'work'])).rejects.toThrow(
+      'There is no project work with tools',
+    );
+    expect(browserCalls()).toEqual([]);
+  });
+});
+
+describe('sofa logout tools', () => {
+  it('ends the login', async () => {
+    api.answer = () => [200, TOOLS];
+
+    expect(await runCli(['logout', 'tools', 'life'])).toBe(
+      'Logged out of the tools of life, and of all projects with the same tools URL.',
+    );
+    expect(api.requests).toEqual(['DELETE /v1/logins/tools/life']);
+  });
+
+  it('sends no name that would be another path', async () => {
+    await expect(runCli(['logout', 'tools', '..'])).rejects.toThrow('Invalid name');
+    expect(api.requests).toEqual([]);
+  });
+});
+
 describe('sofa logout github', () => {
   beforeEach(() => {
     api.answer = () => [200, GITHUB];
@@ -559,8 +606,15 @@ describe('sofa logout github', () => {
 
 describe.each(['login', 'logout'])('sofa %s', command => {
   it.each([
-    [['mistral'], 'Unknown provider: mistral. Choose one of anthropic, openai, google, github'],
-    [[], 'Give the name of a provider. Choose one of anthropic, openai, google, github'],
+    [
+      ['mistral'],
+      'Unknown provider: mistral. Choose one of anthropic, openai, google, github, tools <project>',
+    ],
+    [[], 'Give the name of a provider. Choose one of anthropic, openai, google, github, tools'],
+    [['tools'], 'Give the name of a project: tools <project>'],
+    [['tools', ''], 'Give the name of a project: tools <project>'],
+    [['tools', 'life', 'work'], 'Too many arguments: work'],
+    [['github', 'life'], 'Too many arguments: life'],
     [['openai', 'google'], 'Too many arguments'],
     [['openai', '--all'], 'does not take --all'],
   ])('refuses %j', async (args, message) => {
@@ -621,14 +675,15 @@ describe('sofa providers', () => {
     api.answer = request =>
       request === 'GET /v1/providers'
         ? [200, {providers}]
-        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}]}];
+        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}, TOOLS]}];
 
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
-      "PROVIDER   STATUS       EXPIRES  DETAIL
-      anthropic  ready        in 7h    -
-      openai     needs_login  in 42m   Refresh refused: HTTP 400, invalid_grant
-      google     expiring     expired  Refresh failed: HTTP 503
-      github     ready        -        ada-l"
+      "PROVIDER    STATUS          EXPIRES  DETAIL
+      anthropic   ready           in 7h    -
+      openai      needs_login     in 42m   Refresh refused: HTTP 400, invalid_grant
+      google      expiring        expired  Refresh failed: HTTP 503
+      github      ready           -        ada-l
+      tools life  not_configured  -        -"
     `);
   });
 
