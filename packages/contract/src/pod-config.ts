@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {UserSettingsSchema} from './settings.ts';
+import {UserSchema, UserSettingsSchema} from './settings.ts';
 
 /** The variables to add to the pod's own for all that runs in it, without those that it already has. */
 const EnvironmentSchema = z.record(z.string(), z.string());
@@ -10,6 +10,9 @@ const RepoSchema = z.object({name: z.string(), url: z.string(), defaultBranch: z
 export const WorkspaceConfigSchema = z.object({
   /** The name of the workspace. */
   name: z.string(),
+  /** The name of its project. */
+  project: z.string(),
+  user: UserSchema,
   /** The repos to check out. The first is the start folder. */
   repos: z.array(
     // The branch to work on is created from the default one if they differ

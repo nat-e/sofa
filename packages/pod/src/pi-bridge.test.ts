@@ -75,8 +75,10 @@ class FakePi {
   }
 }
 
+/** The sections that the extension adds to the prompt. */
+const PROMPT_SECTIONS = {sofa_workspace: 'You work for Ada.', project_instructions: 'Be brief.\n'};
+
 let directory: string;
-let instructionsPath: string;
 let server: Server;
 let connectionCount: number;
 /** The states received so far, with the question of `waiting` ones. */
@@ -94,7 +96,8 @@ beforeEach(async () => {
     vi.stubEnv(name, undefined);
   }
   directory = mkdtempSync(join(tmpdir(), 'sofa-'));
-  instructionsPath = join(directory, 'instructions.md');
+  const promptSectionsPath = join(directory, 'prompt-sections.json');
+  writeFileSync(promptSectionsPath, JSON.stringify(PROMPT_SECTIONS));
   connectionCount = 0;
   // Not shared, as a connection of the last test may close during this one
   const received: string[] = [];
@@ -135,7 +138,7 @@ beforeEach(async () => {
   await once(server, 'listening');
 
   pi = new FakePi();
-  bridgePi(pi.asApi(), {socketPath, instructionsPath});
+  bridgePi(pi.asApi(), {socketPath, promptSectionsPath});
 });
 
 afterEach(() => {
@@ -169,7 +172,6 @@ function startRun() {
 
 describe('in a Pi that is not a tab', () => {
   it.each(['print', 'json', 'rpc'])('does nothing in the mode %s', async mode => {
-    writeFileSync(instructionsPath, 'Be brief.');
     pi.mode = mode;
 
     pi.start();
@@ -357,18 +359,13 @@ describe('in a tab', () => {
     pi.start();
     await expect.poll(() => states).toEqual(['background', 'closed', 'idle']);
   });
-
-  it('adds no instructions when the project has none', () => {
-    expect(startRun()).toEqual({});
-  });
 });
 
-it('adds the instructions of the project to the prompt of each run', async () => {
-  writeFileSync(instructionsPath, 'Be brief.\n');
+it('adds its sections to the prompt of each run', async () => {
   await startSession();
 
-  expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
-  expect(startRun()).toEqual({project_instructions: 'Be brief.\n'});
+  expect(startRun()).toEqual(PROMPT_SECTIONS);
+  expect(startRun()).toEqual(PROMPT_SECTIONS);
 });
 
 it('says with an answer that it comes from the first tab', async () => {
@@ -406,11 +403,10 @@ it('only connects once Pi knows the skills of all extensions', async () => {
   expect(connectionCount).toBe(1);
 });
 
-it('follows a run that starts before it connects, with the instructions', async () => {
-  writeFileSync(instructionsPath, 'Be brief.');
+it('follows a run that starts before it connects, with its sections', async () => {
   pi.emit('session_start');
 
-  expect(startRun()).toEqual({project_instructions: 'Be brief.'});
+  expect(startRun()).toEqual(PROMPT_SECTIONS);
   pi.emit('resources_discover');
 
   await expect.poll(() => states).toEqual(['working']);

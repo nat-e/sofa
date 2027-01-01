@@ -273,6 +273,8 @@ tricky_json='"a \"b\" $(HOME) `id` $HOME\\\n  second line"'
 workspace_config() {
   echo '{
   "name": "smoke-test",
+  "project": "smoke-project",
+  "user": {"login": "ada@example.com", "name": "Ada"},
   "repos": [{
     "name": "hello",
     "url": "https://github.com/octocat/Hello-World.git",
@@ -334,10 +336,12 @@ eventually pane_contains dev "dev server"
 pane_contains dev "token: []"
 [[ $(in_workspace cat /tmp/setup) == "set up" ]]
 
-# Pi gets the exact prompt and the instructions, and its extension reports through sofa-agent
+# Pi gets the exact prompt, the instructions and whom it works for, and its extension reports through
+# sofa-agent
 eventually pane_contains pi "Hello from the model"
 reported 'Say \"hi\"; $(touch /tmp/pwned)'
 reported 'Be brief.'
+reported 'You work for Ada, whose email is ada@example.com.'
 eventually reported '"agentState":"done"'
 # What Pi said is only in the report after it
 eventually reported '"lastOutput":"Hello from the model"'
@@ -585,7 +589,9 @@ run_like_pod --volume "$name-offline:/workspace" --volume "$name-copy:/prepared:
 docker network create --internal "$name-offline" >/dev/null
 docker network connect "$name-offline" "$name-api"
 start_offline() {
-  set_config offline-token '{"name": "offline", "repos": [], "setupCommand": null, "devCommand": null,
+  set_config offline-token '{"name": "offline", "project": "smoke-project",
+    "user": {"login": "ada@example.com", "name": "Ada"}, "repos": [],
+    "setupCommand": null, "devCommand": null,
     "instructions": null, "settings": '"$1"', "environment": {}, "hasTools": false,
     "gatewaySshPublicKey": null}'
   docker rm --force "$name-offline" >/dev/null 2>&1 || true

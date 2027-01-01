@@ -3,7 +3,7 @@ import type {Database} from './database.ts';
 import {findPrepareInput, type PrepareRun} from './prepare-store.ts';
 import {buildPreviewUrls} from './preview-url.ts';
 import {readSecrets} from './project-secrets.ts';
-import {findWorkspaceSettings, listDevTools} from './user-store.ts';
+import {findWorkspaceUser, listDevTools} from './user-store.ts';
 import {type AuthenticatedWorkspace, findWorkspaceSetup} from './workspace-store.ts';
 
 /** The parts of Sofa's own settings that the configs of workspaces depend on. */
@@ -29,9 +29,9 @@ export async function findWorkspaceConfig(
   {id, workspaceName, userId, projectId, projectName, toolsUrl}: AuthenticatedWorkspace,
   {encryptionKey, gatewaySshPublicKey, previewDomain, hasMetorial}: WorkspaceConfigOptions,
 ): Promise<WorkspaceConfig | null> {
-  const [setup, settings, secrets] = await Promise.all([
+  const [setup, {user, settings}, secrets] = await Promise.all([
     findWorkspaceSetup(database, id),
-    findWorkspaceSettings(database, userId),
+    findWorkspaceUser(database, userId),
     readSecrets(database, encryptionKey, projectId),
   ]);
   if (!setup) {
@@ -45,6 +45,8 @@ export async function findWorkspaceConfig(
       : buildPreviewUrls(setup.previews, setup.previewToken, previewDomain);
   return {
     name: workspaceName,
+    project: projectName,
+    user,
     // A repo added to the project since then has no branch in this workspace
     repos: setup.repos.flatMap(({name, url, defaultBranch}) => {
       const branch = branches.get(name);

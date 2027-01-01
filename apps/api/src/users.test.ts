@@ -18,7 +18,7 @@ import {createInternalApp} from './internal-app.ts';
 import {PodCommandCoordinator} from './pod-commands.ts';
 import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
-import {findWorkspaceSettings, identifyUser} from './user-store.ts';
+import {findWorkspaceUser, identifyUser} from './user-store.ts';
 import {findWorkspace} from './workspace-store.ts';
 import {createWorkspaceTools} from './workspace-tools.ts';
 
@@ -332,10 +332,13 @@ describe('the pods', () => {
       [id],
     );
     const email = '42+ada-l@users.noreply.github.com';
-    expect(await findWorkspaceSettings(database, id)).toEqual({git: {name: ADA.name, email}});
+    expect(await findWorkspaceUser(database, id)).toEqual({
+      user: ADA,
+      settings: {git: {name: ADA.name, email}},
+    });
 
     await request(ADA, 'PUT', 'settings', {git: {email: 'ada@work.example'}});
-    expect((await findWorkspaceSettings(database, id)).git?.email).toBe('ada@work.example');
+    expect((await findWorkspaceUser(database, id)).settings.git?.email).toBe('ada@work.example');
   });
 
   it('get long settings', async () => {

@@ -42,30 +42,30 @@ export async function findSettings(database: Database, userId: string): Promise<
 }
 
 /**
- * Returns the settings for the workspaces of the user with this ID. Their commits are by default from
+ * Returns the user with this ID, and the settings for their workspaces. Their commits are by default from
  * their account on GitHub, so that it shows them as theirs, or else from their login on Tailscale.
  *
  * @throws {DatabaseUnavailableError}
  */
-export async function findWorkspaceSettings(
+export async function findWorkspaceUser(
   database: Database,
   userId: string,
-): Promise<UserSettings> {
-  const user = await database.run(client =>
+): Promise<{user: User; settings: UserSettings}> {
+  const row = await database.run(client =>
     client.orm.public.User.where({id: userId})
       .select('tailscaleLogin', 'name', 'settings')
       .include('githubLogin', githubLogin => githubLogin.select('login', 'githubId'))
       .first(),
   );
-  if (!user) {
+  if (!row) {
     throw new Error(`User ${userId} is missing`);
   }
-  const {tailscaleLogin, name, githubLogin} = user;
-  const settings = UserSettingsSchema.parse(user.settings);
+  const {tailscaleLogin: login, name, githubLogin} = row;
+  const settings = UserSettingsSchema.parse(row.settings);
   const email = githubLogin
     ? `${githubLogin.githubId}+${githubLogin.login}@users.noreply.github.com`
-    : tailscaleLogin;
-  return {...settings, git: {name, email, ...settings.git}};
+    : login;
+  return {user: {login, name}, settings: {...settings, git: {name, email, ...settings.git}}};
 }
 
 /**
