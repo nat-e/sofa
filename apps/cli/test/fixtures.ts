@@ -42,7 +42,7 @@ export const FIX: Workspace = {
 /** The status of a control plane that works. */
 export const STATUS: StatusResponse = {
   version: 'sha-1234567',
-  minCliVersion: '0.8.0',
+  minCliVersion: '0.9.0',
   database: 'ok',
 };
 

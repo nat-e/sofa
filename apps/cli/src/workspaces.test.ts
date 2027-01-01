@@ -71,7 +71,7 @@ async function cachedStates(): Promise<Array<[string, string]> | undefined> {
 
 /** Runs the CLI in its own process, and returns what it prints. */
 async function runProcess(...args: string[]): Promise<string> {
-  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.8.0'`;
+  const version = `data:text/javascript,globalThis.SOFA_CLI_VERSION='0.9.0'`;
   const main = join(import.meta.dirname, 'main.ts');
   const {stdout} = await promisify(execFile)(process.execPath, [
     ...['--import', version, main],
