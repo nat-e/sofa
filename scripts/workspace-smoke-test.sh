@@ -148,7 +148,7 @@ docker run --detach --name "$name-api" --network "$name" --entrypoint node "$ima
       response.writeHead(204).end();
       return;
     }
-    // The project's Metorial, with its tools and skills
+    // The Metorial of the project, with its tools and skills
     if (request.url === "/internal/mcp") {
       const {id, method} = body.length > 0 ? JSON.parse(body.join("")) : {};
       if (id === undefined) {
