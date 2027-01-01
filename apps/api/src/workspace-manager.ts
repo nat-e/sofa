@@ -52,7 +52,6 @@ import {
   issueToken,
   keepsPod,
   keepsVolume,
-  listAwaitedLogins,
   type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
@@ -460,13 +459,9 @@ export class WorkspaceManager {
         ...START_OPTIONS,
       });
     };
-    await fillSlots(this.database, onStarting, onPreparing);
-    await this.announceAwaitedLogins();
-  }
-
-  private async announceAwaitedLogins(): Promise<void> {
+    const awaitedLogins = await fillSlots(this.database, onStarting, onPreparing);
     try {
-      for (const {userId, metorialUrl} of await listAwaitedLogins(this.database)) {
+      for (const {userId, metorialUrl} of awaitedLogins) {
         await this.onLoginAwaited(userId, metorialUrl);
       }
     } catch (error) {

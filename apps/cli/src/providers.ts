@@ -1,5 +1,4 @@
 import {
-  type LoginListResponse,
   type LoginStatus,
   type ProviderId,
   ProviderIdSchema,
@@ -7,14 +6,7 @@ import {
   type ProviderStatus,
   type Workspace,
 } from '@sofa/contract';
-import {
-  ApiError,
-  fetchLogins,
-  fetchProviders,
-  fetchSettings,
-  saveProviderLogin,
-  type UserService,
-} from './api.ts';
+import {ApiError, fetchLogins, fetchProviders, saveProviderLogin, type UserService} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {openBrowser, signIn} from './oauth-login.ts';
 import {formatTable, stripControls} from './table.ts';
@@ -94,6 +86,19 @@ export async function openLoginPage(
   {opensBrowser}: {opensBrowser: boolean},
 ): Promise<LoginStatus> {
   const {logins} = await fetchLogins(apiUrl);
+  return openPageOf(target, logins, {opensBrowser});
+}
+
+/**
+ * Opens the page of one of these logins, unless the user wants to do it themselves, and returns the login.
+ *
+ * @throws {CliError} If it is not among them.
+ */
+function openPageOf(
+  target: UserService,
+  logins: LoginStatus[],
+  {opensBrowser}: {opensBrowser: boolean},
+): LoginStatus {
   const login = logins.find(
     ({service, project}) =>
       service === target.service && (target.service === 'github' || project === target.project),
@@ -123,12 +128,12 @@ export async function openAwaitedLoginPage(
 ): Promise<string> {
   const waiting = `Workspace ${name} only starts once`;
   try {
-    const caller = await fetchSettings(apiUrl);
-    if (caller.user.login !== user.login) {
+    const {user: caller, logins} = await fetchLogins(apiUrl);
+    if (caller.login !== user.login) {
       const userName = stripControls(user.name);
       return `${waiting} ${userName} has signed in to Metorial, with "sofa login metorial ${project}".`;
     }
-    const login = await openLoginPage(apiUrl, {service: 'metorial', project}, options);
+    const login = openPageOf({service: 'metorial', project}, logins, options);
     return `${waiting} you have signed in to Metorial.\n${formatLoginPage(login)}`;
   } catch (error) {
     if (!(error instanceof CliError)) {
@@ -145,22 +150,19 @@ export async function openAwaitedLoginPage(
  *
  * @throws {CliError} If the API is unreachable, refuses the request otherwise or answers something else.
  */
-export async function findLogins(apiUrl: string): Promise<LoginListResponse> {
+export async function findLogins(apiUrl: string): Promise<LoginStatus[]> {
   try {
-    return await fetchLogins(apiUrl);
+    return (await fetchLogins(apiUrl)).logins;
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) {
-      return {logins: []};
+      return [];
     }
     throw error;
   }
 }
 
 /** Returns a table of the logins to the model subscriptions, and of the user's own. */
-export function formatProviders(
-  {providers}: ProviderListResponse,
-  {logins}: LoginListResponse,
-): string {
+export function formatProviders({providers}: ProviderListResponse, logins: LoginStatus[]): string {
   return formatTable([
     ['PROVIDER', 'STATUS', 'EXPIRES', 'DETAIL'],
     ...providers.map(({provider, status, expiresAt, lastError}) => [

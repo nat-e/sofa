@@ -367,7 +367,7 @@ describe('/v1/logins', () => {
   it('has nothing to sign in to without a GitHub App', async () => {
     app = createApp({hasGitHub: false});
 
-    expect(await call(ADA, 'GET', '')).toEqual({status: 200, body: {logins: []}});
+    expect(await call(ADA, 'GET', '')).toEqual({status: 200, body: {user: ADA, logins: []}});
     expect(await call(ADA, 'DELETE', '/github')).toMatchObject({
       status: 503,
       body: {error: {code: 'GITHUB_NOT_CONFIGURED'}},

@@ -23,10 +23,22 @@ export class LoginAlerts {
    * @throws {DatabaseUnavailableError}
    */
   async notify(userId: string, service: string): Promise<void> {
-    const provider = (await listServiceNames(this.database)).get(service);
     const login = `${userId}:${service}`;
-    if (provider !== undefined && !this.alerted.has(login)) {
-      this.alerted.add(login);
+    if (this.alerted.has(login)) {
+      return;
+    }
+    // Before the query, so that a second call meanwhile does not alert too
+    this.alerted.add(login);
+    let provider: string | undefined;
+    try {
+      provider = (await listServiceNames(this.database)).get(service);
+    } finally {
+      if (provider === undefined) {
+        this.alerted.delete(login);
+      }
+    }
+    // A sign-in meanwhile has forgotten it
+    if (provider !== undefined && this.alerted.has(login)) {
       this.alerter.notify({kind: 'provider_login', provider});
     }
   }

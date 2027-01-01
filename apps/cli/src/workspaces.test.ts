@@ -511,12 +511,13 @@ describe('sofa rm', () => {
 });
 
 describe('a launch that waits for a login', () => {
-  const WAITING: Workspace = {...TAXES, state: 'queued', agentState: 'idle', waitsForLogin: true};
-  const LOGIN_URL = 'https://sofa.example/login/metorial/life';
-  const COMMANDS = [
+  const waiting: Workspace = {...TAXES, state: 'queued', agentState: 'idle', waitsForLogin: true};
+  const loginUrl = 'https://sofa.example/login/metorial/life';
+  const commands = [
     ['new', 'life'],
     ['wake', 'taxes'],
     ['retry', 'taxes'],
+    ['schedules', 'run', '0197f3a0-0000-7000-8000-000000000002'],
   ];
   let browserCalls: () => string[][];
 
@@ -528,27 +529,27 @@ describe('a launch that waits for a login', () => {
     });
     vi.stubEnv('PATH', `${directory}${delimiter}${process.env.PATH}`);
     browserCalls = fakeCommand(directory, process.platform === 'darwin' ? 'open' : 'xdg-open');
-    answer = {status: 200, body: WAITING};
-    routes['GET /v1/settings'] = {status: 200, body: {user: WAITING.user, settings: {}}};
+    answer = {status: 200, body: waiting};
     const login = {service: 'metorial', project: 'life', account: null, status: 'not_configured'};
-    routes['GET /v1/logins'] = {status: 200, body: {logins: [{...login, loginUrl: LOGIN_URL}]}};
+    const logins = [{...login, loginUrl}];
+    routes['GET /v1/logins'] = {status: 200, body: {user: waiting.user, logins}};
   });
 
-  it.each(COMMANDS)('opens the page for it with sofa %s', async (...args) => {
+  it.each(commands)('opens the page for it with sofa %s', async (...args) => {
     const output = await runCli(args);
 
     expect(output).toContain('queued (sign in to Metorial)');
     expect(output).toContain('Workspace taxes only starts once you have signed in to Metorial.');
-    expect(output.endsWith(`\n\n${LOGIN_URL}`)).toBe(true);
-    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[LOGIN_URL]]);
+    expect(output.endsWith(`\n\n${loginUrl}`)).toBe(true);
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[loginUrl]]);
   });
 
-  it.each(COMMANDS)('only prints its address with sofa %s --no-browser', async (...args) => {
-    expect(await runCli([...args, '--no-browser'])).toContain(LOGIN_URL);
+  it.each(commands)('only prints its address with sofa %s --no-browser', async (...args) => {
+    expect(await runCli([...args, '--no-browser'])).toContain(loginUrl);
     expect(browserCalls()).toEqual([]);
   });
 
-  it.each(COMMANDS)('prints only JSON on stdout with sofa %s --json', async (...args) => {
+  it.each(commands)('only prints JSON with sofa %s --json', async (...args) => {
     const messages: string[] = [];
     const notify = (message: string) => {
       messages.push(message);
@@ -556,14 +557,15 @@ describe('a launch that waits for a login', () => {
 
     const output = await runCli([...args, '--json'], {...TERMINAL, notify});
 
-    expect(JSON.parse(output)).toEqual(WAITING);
-    expect(messages).toEqual([expect.stringContaining(LOGIN_URL)]);
+    expect(JSON.parse(output)).toEqual(waiting);
+    expect(messages).toEqual([]);
+    expect(requests).toHaveLength(1);
     expect(browserCalls()).toEqual([]);
   });
 
   it('says whose login it is if it is that of another user', async () => {
     const grace = {login: 'grace@example.com', name: 'Grace\u001b[2J'};
-    answer = {status: 200, body: {...WAITING, user: grace}};
+    answer = {status: 200, body: {...waiting, user: grace}};
 
     expect(await runCli(['wake', 'taxes'])).toBe(
       [
@@ -585,7 +587,7 @@ describe('a launch that waits for a login', () => {
   });
 
   it('is in sofa ls, but not in --tsv', async () => {
-    answer = {status: 200, body: {workspaces: [WAITING]}};
+    answer = {status: 200, body: {workspaces: [waiting]}};
 
     expect(await runCli(['ls'])).toContain('  queued (sign in to Metorial)  ');
     expect((await runCli(['ls', '--tsv'])).split('\t')[2]).toBe('queued');

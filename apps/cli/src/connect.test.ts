@@ -220,11 +220,8 @@ describe('before it connects', () => {
     const login = {service: 'metorial', project: 'life', account: null, status: 'needs_login'};
     const answerAboutWorkspace = api.answer;
     api.answer = request => {
-      if (request === 'GET /v1/settings') {
-        return [200, {user: WORKSPACE.user, settings: {}}];
-      }
       return request === 'GET /v1/logins'
-        ? [200, {logins: [{...login, loginUrl}]}]
+        ? [200, {user: WORKSPACE.user, logins: [{...login, loginUrl}]}]
         : answerAboutWorkspace(request);
     };
 

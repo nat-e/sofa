@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
-import {LoginListResponseSchema, type LoginStatus} from './index.ts';
+import {LoginListResponseSchema, type LoginStatus, type User} from './index.ts';
 
+const USER: User = {login: 'ada@example.com', name: 'Ada'};
 const GITHUB: LoginStatus = {
   service: 'github',
   project: null,
@@ -18,19 +19,19 @@ const METORIAL: LoginStatus = {
 
 describe('LoginListResponseSchema', () => {
   it('accepts GitHub and the Metorial of a project', () => {
-    const response = {logins: [GITHUB, METORIAL]};
+    const response = {user: USER, logins: [GITHUB, METORIAL]};
 
     expect(LoginListResponseSchema.parse(response)).toEqual(response);
   });
 
   it('drops unknown fields, so older CLIs accept newer responses', () => {
-    const response = {logins: [{...GITHUB, addedLater: true}], addedLater: true};
+    const response = {user: USER, logins: [{...GITHUB, addedLater: true}], addedLater: true};
 
-    expect(LoginListResponseSchema.parse(response)).toEqual({logins: [GITHUB]});
+    expect(LoginListResponseSchema.parse(response)).toEqual({user: USER, logins: [GITHUB]});
   });
 
   it.each(Object.keys(GITHUB))('requires %s', field => {
-    const response = {logins: [{...GITHUB, [field]: undefined}]};
+    const response = {user: USER, logins: [{...GITHUB, [field]: undefined}]};
 
     expect(LoginListResponseSchema.safeParse(response).success).toBe(false);
   });
@@ -42,7 +43,7 @@ describe('LoginListResponseSchema', () => {
     {loginUrl: 'file:///etc/passwd'},
     {loginUrl: '/login/github'},
   ])('refuses %j', fields => {
-    const response = {logins: [{...GITHUB, ...fields}]};
+    const response = {user: USER, logins: [{...GITHUB, ...fields}]};
 
     expect(LoginListResponseSchema.safeParse(response).success).toBe(false);
   });

@@ -314,6 +314,7 @@ describe('/v1/logins', () => {
     expect(await call(ADA, 'GET', 'logins')).toEqual({
       status: 200,
       body: {
+        user: ADA,
         logins: [
           {
             ...metorial,
