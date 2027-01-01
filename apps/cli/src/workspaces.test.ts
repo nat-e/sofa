@@ -1,14 +1,17 @@
 import {execFile} from 'node:child_process';
 import {once} from 'node:events';
+import {mkdtempSync, rmSync} from 'node:fs';
 import {readdir} from 'node:fs/promises';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
 import {text} from 'node:stream/consumers';
 import {promisify} from 'node:util';
 import type {Workspace} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {FIX} from '../test/fixtures.ts';
+import {fakeCommand} from '../test/fake-command.ts';
+import {FIX, TERMINAL} from '../test/fixtures.ts';
 import {workspacesCache} from './cache.ts';
 import {runCli} from './cli.ts';
 import {cacheDir} from './config.ts';
@@ -504,5 +507,87 @@ describe('sofa rm', () => {
     expect(requests[0]?.url).toBe('/v1/workspaces/..%2Fprojects%2Flife%3Fa%23b');
 
     await expect(runCli(['rm', '..'])).rejects.toThrow('Invalid name');
+  });
+});
+
+describe('a launch that waits for a login', () => {
+  const WAITING: Workspace = {...TAXES, state: 'queued', agentState: 'idle', waitsForLogin: true};
+  const LOGIN_URL = 'https://sofa.example/login/metorial/life';
+  const COMMANDS = [
+    ['new', 'life'],
+    ['wake', 'taxes'],
+    ['retry', 'taxes'],
+  ];
+  let browserCalls: () => string[][];
+
+  beforeEach(() => {
+    const directory = mkdtempSync(join(tmpdir(), 'sofa-launch-'));
+    onTestFinished(() => {
+      // The browser can still write its call there
+      rmSync(directory, {recursive: true, maxRetries: 5});
+    });
+    vi.stubEnv('PATH', `${directory}${delimiter}${process.env.PATH}`);
+    browserCalls = fakeCommand(directory, process.platform === 'darwin' ? 'open' : 'xdg-open');
+    answer = {status: 200, body: WAITING};
+    routes['GET /v1/settings'] = {status: 200, body: {user: WAITING.user, settings: {}}};
+    const login = {service: 'metorial', project: 'life', account: null, status: 'not_configured'};
+    routes['GET /v1/logins'] = {status: 200, body: {logins: [{...login, loginUrl: LOGIN_URL}]}};
+  });
+
+  it.each(COMMANDS)('opens the page for it with sofa %s', async (...args) => {
+    const output = await runCli(args);
+
+    expect(output).toContain('queued (sign in to Metorial)');
+    expect(output).toContain('Workspace taxes only starts once you have signed in to Metorial.');
+    expect(output.endsWith(`\n\n${LOGIN_URL}`)).toBe(true);
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[LOGIN_URL]]);
+  });
+
+  it.each(COMMANDS)('only prints its address with sofa %s --no-browser', async (...args) => {
+    expect(await runCli([...args, '--no-browser'])).toContain(LOGIN_URL);
+    expect(browserCalls()).toEqual([]);
+  });
+
+  it.each(COMMANDS)('prints only JSON on stdout with sofa %s --json', async (...args) => {
+    const messages: string[] = [];
+    const notify = (message: string) => {
+      messages.push(message);
+    };
+
+    const output = await runCli([...args, '--json'], {...TERMINAL, notify});
+
+    expect(JSON.parse(output)).toEqual(WAITING);
+    expect(messages).toEqual([expect.stringContaining(LOGIN_URL)]);
+    expect(browserCalls()).toEqual([]);
+  });
+
+  it('says whose login it is if it is that of another user', async () => {
+    const grace = {login: 'grace@example.com', name: 'Grace\u001b[2J'};
+    answer = {status: 200, body: {...WAITING, user: grace}};
+
+    expect(await runCli(['wake', 'taxes'])).toBe(
+      [
+        'Waking workspace taxes (state: queued (sign in to Metorial))',
+        '',
+        'Workspace taxes only starts once Grace has signed in to Metorial, with "sofa login metorial life".',
+      ].join('\n'),
+    );
+    expect(browserCalls()).toEqual([]);
+  });
+
+  it('succeeds even if the API does not say where to sign in', async () => {
+    routes['GET /v1/logins'] = {status: 503, body: {}};
+
+    const output = await runCli(['new', 'life']);
+
+    expect(output).toContain('Created workspace taxes');
+    expect(output).toContain('with "sofa login metorial life"');
+  });
+
+  it('is in sofa ls, but not in --tsv', async () => {
+    answer = {status: 200, body: {workspaces: [WAITING]}};
+
+    expect(await runCli(['ls'])).toContain('  queued (sign in to Metorial)  ');
+    expect((await runCli(['ls', '--tsv'])).split('\t')[2]).toBe('queued');
   });
 });

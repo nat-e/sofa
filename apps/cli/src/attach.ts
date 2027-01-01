@@ -14,6 +14,8 @@ interface AttachOptions {
   /** The name or ID of the workspace. The user picks one when missing. */
   workspace?: string;
   useSsh: boolean;
+  /** Whether to open the page of a login that the workspace waits for. */
+  opensBrowser: boolean;
 }
 
 /**
@@ -23,7 +25,7 @@ interface AttachOptions {
  * @throws {CliError} If there is no such workspace, or it cannot run any more.
  */
 export async function attachWorkspace(
-  {workspace: given, useSsh}: AttachOptions,
+  {workspace: given, useSsh, opensBrowser}: AttachOptions,
   terminal: Terminal,
 ): Promise<void> {
   const nameOrId = given ?? (await pickAnyWorkspace(await loadApiUrl(), terminal));
@@ -48,7 +50,7 @@ export async function attachWorkspace(
   const {name} = workspace;
 
   if (!hasTmux) {
-    await connectToWorkspace({apiUrl, target: ssh, name, useSsh}, terminal);
+    await connectToWorkspace({apiUrl, target: ssh, name, useSsh, opensBrowser}, terminal);
     return;
   }
   const session = sessionName(name, useSsh);
@@ -56,7 +58,12 @@ export async function attachWorkspace(
   if (await enterExistingSession(session)) {
     return;
   }
-  const connect = buildSelfSpawnArgs(['_connect', ...(useSsh ? ['--ssh'] : []), name]);
+  const connect = buildSelfSpawnArgs([
+    '_connect',
+    ...(useSsh ? ['--ssh'] : []),
+    ...(opensBrowser ? [] : ['--no-browser']),
+    name,
+  ]);
   await createSession(session, [process.execPath, ...connect]);
   await attachSession(session);
 }

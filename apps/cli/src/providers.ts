@@ -5,11 +5,19 @@ import {
   ProviderIdSchema,
   type ProviderListResponse,
   type ProviderStatus,
+  type Workspace,
 } from '@sofa/contract';
-import {ApiError, fetchLogins, fetchProviders, saveProviderLogin, type UserService} from './api.ts';
+import {
+  ApiError,
+  fetchLogins,
+  fetchProviders,
+  fetchSettings,
+  saveProviderLogin,
+  type UserService,
+} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {openBrowser, signIn} from './oauth-login.ts';
-import {formatTable} from './table.ts';
+import {formatTable, stripControls} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
 const MINUTE_MS = 60_000;
@@ -101,6 +109,34 @@ export async function openLoginPage(
     openBrowser(login.loginUrl);
   }
   return login;
+}
+
+/**
+ * Opens the page where the user signs in to the Metorial that their workspace waits for, unless they want
+ * to do it themselves. Returns the text that says so, or whose login another user's workspace waits for.
+ * Never fails, as the workspace is queued all the same.
+ */
+export async function openAwaitedLoginPage(
+  apiUrl: string,
+  {name, project, user}: Workspace,
+  options: {opensBrowser: boolean},
+): Promise<string> {
+  const waiting = `Workspace ${name} only starts once`;
+  try {
+    const caller = await fetchSettings(apiUrl);
+    if (caller.user.login !== user.login) {
+      const userName = stripControls(user.name);
+      return `${waiting} ${userName} has signed in to Metorial, with "sofa login metorial ${project}".`;
+    }
+    const login = await openLoginPage(apiUrl, {service: 'metorial', project}, options);
+    return `${waiting} you have signed in to Metorial.\n${formatLoginPage(login)}`;
+  } catch (error) {
+    if (!(error instanceof CliError)) {
+      throw error;
+    }
+    const command = `"sofa login metorial ${project}"`;
+    return `${waiting} its user has signed in to Metorial, with ${command}.\n${error.message}`;
+  }
 }
 
 /**

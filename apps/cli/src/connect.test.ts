@@ -84,9 +84,14 @@ afterEach(() => {
   rmSync(directory, {recursive: true});
 });
 
-function connect({target = TARGET, useSsh = false, startTimeoutMs = 60_000} = {}): Promise<void> {
+function connect({
+  target = TARGET,
+  useSsh = false,
+  opensBrowser = false,
+  startTimeoutMs = 60_000,
+} = {}): Promise<void> {
   return connectToWorkspace(
-    {apiUrl: api.url, target, name: 'taxes', useSsh, pollMs: 10, startTimeoutMs},
+    {apiUrl: api.url, target, name: 'taxes', useSsh, opensBrowser, pollMs: 10, startTimeoutMs},
     terminal,
   );
 }
@@ -202,6 +207,36 @@ describe('before it connects', () => {
 
     expect(messages).toEqual(['Waiting for taxes (queued)...', 'Waiting for taxes (starting)...']);
     expect(wakeRequests()).toEqual([]);
+  });
+
+  it('opens the page of the login that the workspace waits for, once, also after a wake', async () => {
+    const waiting: Answer = [200, {...WORKSPACE, state: 'queued', waitsForLogin: true}];
+    workspaces = [inState('asleep'), waiting, waiting, inState('starting'), inState('running')];
+    const browserCalls = fakeCommand(
+      directory,
+      process.platform === 'darwin' ? 'open' : 'xdg-open',
+    );
+    const loginUrl = 'https://sofa.example/login/metorial/life';
+    const login = {service: 'metorial', project: 'life', account: null, status: 'needs_login'};
+    const answerAboutWorkspace = api.answer;
+    api.answer = request => {
+      if (request === 'GET /v1/settings') {
+        return [200, {user: WORKSPACE.user, settings: {}}];
+      }
+      return request === 'GET /v1/logins'
+        ? [200, {logins: [{...login, loginUrl}]}]
+        : answerAboutWorkspace(request);
+    };
+
+    await connect({opensBrowser: true});
+
+    expect(messages).toEqual([
+      'Waiting for taxes (asleep)...',
+      'Waiting for taxes (queued (sign in to Metorial))...',
+      expect.stringContaining(loginUrl),
+      'Waiting for taxes (starting)...',
+    ]);
+    await expect.poll(browserCalls, {timeout: 4_000}).toEqual([[loginUrl]]);
   });
 
   it('asks whether to wait longer than the time limit', async () => {

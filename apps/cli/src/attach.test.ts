@@ -53,6 +53,7 @@ describe('sofa attach', () => {
   it.each([
     [[], '☁ taxes'],
     [['--ssh'], '☁ taxes (ssh)'],
+    [['--no-browser'], '☁ taxes'],
   ])('opens a session that passes on its keys, with %j', async (options, session) => {
     expect(await attach('taxes', ...options)).toBe('');
 

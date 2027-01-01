@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {text} from 'node:stream/consumers';
-import type {Workspace} from '@sofa/contract';
+import {formatWorkspaceState, type Workspace} from '@sofa/contract';
 import {fetchWorkspaces} from './api.ts';
 import {CliError} from './cli-error.ts';
 import {exitCode} from './exit-code.ts';
@@ -40,12 +40,12 @@ async function pickWorkspace(
 
   const table = formatTable([
     ['NAME', 'PROJECT', 'STATE', 'AGENT', 'BRANCH'],
-    ...sortByUrgency(workspaces).map(({name, project, state, agentState, branches}) => [
-      name,
-      project,
-      state,
-      agentState,
-      branches[0]?.branch ?? '-',
+    ...sortByUrgency(workspaces).map(workspace => [
+      workspace.name,
+      workspace.project,
+      formatWorkspaceState(workspace),
+      workspace.agentState,
+      workspace.branches[0]?.branch ?? '-',
     ]),
   ]);
   const fzf = spawn('fzf', ['--header-lines=1', '--layout=reverse', '--prompt=Workspace: '], {
