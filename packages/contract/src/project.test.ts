@@ -88,10 +88,9 @@ describe('project fields', () => {
       ['', 'example.com', 'http://example.com', 'https://', 'https://user:pass@example.com'],
     ],
     ['metorialUrl', ['https://user@example.com', 'https://:pass@example.com', ' https://a.com']],
-    ...['readToolsUrl', 'writeToolsUrl', 'deskToolsUrl'].map((field): [string, unknown[]] => [
-      field,
-      ['https://metorial.example'],
-    ]),
+    ...['toolsUrl', 'readToolsUrl', 'writeToolsUrl', 'deskToolsUrl'].map(
+      (field): [string, unknown[]] => [field, ['https://metorial.example']],
+    ),
     ['maxWorkspaces', [0, -1, 1.5, 2 ** 31, '1']],
     ['paused', ['yes', null]],
   ])('rejects invalid values of %s', (field, values) => {

@@ -13,13 +13,13 @@ const REDIRECT_URI = 'https://sofa.example/login/callback/key';
 const STATE = 'secret-state';
 
 let server: FakeMcpServer;
-let metorialUrl: string;
+let serverUrl: string;
 let service: McpOAuth;
 
 beforeEach(async () => {
   server = await FakeMcpServer.start();
-  metorialUrl = `${server.origin}/connect/life`;
-  service = new McpOAuth(metorialUrl);
+  serverUrl = `${server.origin}/connect/life`;
+  service = new McpOAuth(serverUrl);
 });
 
 afterEach(() => {
@@ -94,7 +94,7 @@ describe('a sign-in', () => {
       state: STATE,
       code_challenge: expect.stringMatching(/^[\w-]{43}$/),
       code_challenge_method: 'S256',
-      resource: metorialUrl,
+      resource: serverUrl,
     });
   });
 
@@ -112,14 +112,14 @@ describe('a sign-in', () => {
       const lifeMs = Date.parse(secrets.expiresAt ?? '') - Date.now();
       expect(lifeMs).toBeGreaterThan(3_590_000);
       expect(lifeMs).toBeLessThanOrEqual(3_600_000);
-      expect(server.tokenRequests).toMatchObject([{resource: metorialUrl}]);
+      expect(server.tokenRequests).toMatchObject([{resource: serverUrl}]);
       expect((await service.refresh(secrets)).accessToken).not.toBe(secrets.accessToken);
     },
   );
 
   it('names the server as it names itself', async () => {
     const resource = `${server.origin.replace('http:', 'HTTP:')}/connect/life`;
-    server.metadata = {resource, authorization_servers: [metorialUrl]};
+    server.metadata = {resource, authorization_servers: [serverUrl]};
 
     const {url} = await service.startSignIn(REDIRECT_URI, STATE);
 
@@ -166,11 +166,11 @@ describe('a sign-in', () => {
     'of an https server does not open %s',
     async page => {
       const fetched = vi.spyOn(globalThis, 'fetch');
-      const secureUrl = 'https://tools.example/mcp';
+      const secureUrl = 'https://mcp.example/mcp';
       const metadata = {
         issuer: secureUrl,
         authorization_endpoint: page,
-        registration_endpoint: 'https://tools.example/register',
+        registration_endpoint: 'https://mcp.example/register',
         code_challenge_methods_supported: ['S256'],
       };
       fetched
@@ -267,7 +267,7 @@ describe('a refresh', () => {
     const stored: RenewableSecrets = JSON.parse(JSON.stringify(secrets));
     server.metadata = {token_endpoint: 'https://secret.example'};
 
-    const refreshed = await new McpOAuth(metorialUrl).refresh(stored);
+    const refreshed = await new McpOAuth(serverUrl).refresh(stored);
 
     expect(refreshed.accessToken).not.toBe(secrets.accessToken);
     expect(refreshed.refreshToken).not.toBe(secrets.refreshToken);
@@ -275,7 +275,7 @@ describe('a refresh', () => {
     expect(server.tokenRequests.at(-1)).toMatchObject({
       grant_type: 'refresh_token',
       refresh_token: secrets.refreshToken,
-      resource: metorialUrl,
+      resource: serverUrl,
     });
     await expect(service.refresh(renewable(refreshed))).resolves.toBeDefined();
   });
