@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {UserSchema} from './settings.ts';
 
 /** Something that a user can sign in to with an account of their own, without its tokens. */
 export const LoginStatusSchema = z.object({
@@ -21,6 +22,10 @@ export const LoginStatusSchema = z.object({
 export type LoginStatus = z.infer<typeof LoginStatusSchema>;
 
 /** The body of `GET /v1/logins`. */
-export const LoginListResponseSchema = z.object({logins: z.array(LoginStatusSchema)});
-/** All that the user can sign in to, also what they have not yet. */
+export const LoginListResponseSchema = z.object({
+  /** The user who asks, and whose logins these are. */
+  user: UserSchema,
+  logins: z.array(LoginStatusSchema),
+});
+/** A user, with all that they can sign in to, also what they have not yet. */
 export type LoginListResponse = z.infer<typeof LoginListResponseSchema>;

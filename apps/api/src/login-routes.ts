@@ -227,11 +227,13 @@ export function createLoginRoutes({
   });
 
   app.get('/', async c => {
+    const {id: userId, login, name: userName} = c.get('user');
     const [logins, projects] = await Promise.all([
-      userLogins.list(c.get('user').id),
+      userLogins.list(userId),
       listMetorialProjects(database),
     ]);
     const response: LoginListResponse = {
+      user: {login, name: userName},
       logins: [
         ...(hasGitHub ? [gitHubStatus(logins)] : []),
         ...projects.map(({name, metorialUrl}) => metorialStatus(logins, name, metorialUrl)),

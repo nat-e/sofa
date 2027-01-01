@@ -22,7 +22,7 @@ import {createPrivateApp} from './private-app.ts';
 import {createProject} from './project-store.ts';
 import {UserLogins} from './user-logins.ts';
 import {identifyUser} from './user-store.ts';
-import {createWorkspace, fillSlots, issueToken, type WorkspaceVersion} from './workspace-store.ts';
+import {createWorkspace, issueToken} from './workspace-store.ts';
 
 const ADA: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
 const GRACE: User = {login: 'grace@example.com', name: 'Grace Hopper'};
@@ -59,9 +59,10 @@ beforeEach(async () => {
     encryptionKey: randomBytes(32),
     callbackUrl: `${PRIVATE_URL}/login/callback`,
     serviceOf: url => new McpOAuth(url),
-    onLoginNeeded(service) {
+    onLoginNeeded(_userId, service) {
       alerts.push(service);
     },
+    onSignedIn: () => undefined,
   });
   metorialProxy = new MetorialProxy({userLogins: logins, privateUrl: PRIVATE_URL});
   const options = {...encryptionOptions(database), userLogins: logins, metorialProxy};
@@ -136,16 +137,12 @@ async function statusOf(user: User): Promise<Record<string, string>> {
   return Object.fromEntries(entries);
 }
 
-/** Starts a workspace of a user without a pod, and returns its token. */
+/** Starts a workspace of a user without a pod, as if they were signed in, and returns its token. */
 async function startWorkspace(user: User, project = 'life'): Promise<string> {
   const {id: userId} = await identifyUser(database, user);
-  await createWorkspace(database, {project}, userId);
-  const started: WorkspaceVersion[] = [];
-  await fillSlots(database, async (_transaction, workspace) => {
-    started.push(workspace);
-  });
-  const [workspace] = started;
-  return (workspace && (await issueToken(database, workspace))) ?? '';
+  const id = (await createWorkspace(database, {project}, userId))?.id ?? '';
+  await sql.query(`UPDATE "Workspace" SET state = 'starting' WHERE id = $1`, [id]);
+  return (await issueToken(database, {id, version: 1})) ?? '';
 }
 
 /** Calls a tool like Pi in a workspace, and returns the answer as Pi gets it. */
@@ -317,6 +314,7 @@ describe('/v1/logins', () => {
     expect(await call(ADA, 'GET', 'logins')).toEqual({
       status: 200,
       body: {
+        user: ADA,
         logins: [
           {
             ...metorial,

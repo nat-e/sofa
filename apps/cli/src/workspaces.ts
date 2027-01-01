@@ -1,9 +1,10 @@
-import type {
-  AgentState,
-  Workspace,
-  WorkspaceListResponse,
-  WorkspaceState,
-  WorkspaceUrlsResponse,
+import {
+  type AgentState,
+  formatWorkspaceState,
+  type Workspace,
+  type WorkspaceListResponse,
+  type WorkspaceState,
+  type WorkspaceUrlsResponse,
 } from '@sofa/contract';
 import {formatTable, stripControls} from './table.ts';
 
@@ -47,10 +48,11 @@ export function removedProblem(name: string): string {
 }
 
 /** Returns a workspace that was just created. */
-export function formatNewWorkspace({name, state, project, branches, links}: Workspace): string {
+export function formatNewWorkspace(workspace: Workspace): string {
+  const {name, project, branches, links} = workspace;
   return [
     `Created workspace ${name}`,
-    `State:    ${state}`,
+    `State:    ${formatWorkspaceState(workspace)}`,
     `Project:  ${project}`,
     ...branches.map(({repo, branch}) => `Branch:   ${branch} (${repo})`),
     ...links.map(({source, externalId}) => `Link:     ${externalId} (${source})`),
@@ -65,13 +67,13 @@ export function formatWorkspaces({workspaces}: WorkspaceListResponse): string {
   const hasReasons = workspaces.some(({failureReason}) => failureReason !== null);
   return formatTable([
     ['NAME', 'PROJECT', 'STATE', 'AGENT', 'BRANCH', ...(hasReasons ? ['REASON'] : [])],
-    ...workspaces.map(({name, project, state, agentState, branches, failureReason}) => [
-      name,
-      project,
-      state,
-      agentState,
-      branches[0]?.branch ?? '-',
-      ...(hasReasons ? [failureReason ?? '-'] : []),
+    ...workspaces.map(workspace => [
+      workspace.name,
+      workspace.project,
+      formatWorkspaceState(workspace),
+      workspace.agentState,
+      workspace.branches[0]?.branch ?? '-',
+      ...(hasReasons ? [workspace.failureReason ?? '-'] : []),
     ]),
   ]);
 }

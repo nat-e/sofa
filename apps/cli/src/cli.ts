@@ -1,5 +1,11 @@
 import {parseArgs} from 'node:util';
-import {formatProjectYaml, formatSettingsYaml, type StatusResponse} from '@sofa/contract';
+import {
+  formatProjectYaml,
+  formatSettingsYaml,
+  formatWorkspaceState,
+  type StatusResponse,
+  type Workspace,
+} from '@sofa/contract';
 import {
   changeEventRulePause,
   changeProjectPause,
@@ -43,6 +49,7 @@ import {
   formatLogout,
   formatProviders,
   logInToProvider,
+  openAwaitedLoginPage,
   openLoginPage,
   parseLoginTarget,
 } from './providers.ts';
@@ -99,14 +106,17 @@ Commands:
   prepare <project> [--fresh]          Prepare the copy that new workspaces of a project start from
       [--wait] [--json]
   new <project> [brief...]             Create a workspace, with a first message for Pi
-      [--name <name>] [--link <link>] [--json]
+      [--name <name>] [--link <link>] [--no-browser] [--json]
   ls [--all] [--live]                  List the workspaces
       [--tsv | --json]
-  attach [--ssh] [workspace]           Open a workspace in tmux, or pick one with fzf
+  attach [--ssh] [--no-browser]        Open a workspace in tmux, or pick one with fzf
+      [workspace]
   urls [workspace] [--json]            Print the secret URLs of a workspace's previews
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
-  wake <workspace> [--json]            Start a workspace that sleeps again
-  retry <workspace> [--json]           Start a failed workspace again, with its files
+  wake <workspace> [--no-browser]      Start a workspace that sleeps again
+      [--json]
+  retry <workspace> [--no-browser]     Start a failed workspace again, with its files
+      [--json]
   rm <workspace> [--json]              Remove a workspace, with its files
   schedules [--project <name>]         List the schedules, which start workspaces regularly
       [--json]
@@ -120,7 +130,8 @@ Commands:
   schedules resume <schedule>          Let a schedule run by itself again
       [--json]
   schedules rm <schedule> [--json]     Delete a schedule
-  schedules run <schedule> [--json]    Run a schedule now, in a new workspace
+  schedules run <schedule>             Run a schedule now, in a new workspace
+      [--no-browser] [--json]
   rules [--project <name>] [--json]    List the event rules, which start a workspace for an event that
                                        no other one is about
   rules new <project>                  Create an event rule, with its prompt from your editor if
@@ -170,6 +181,9 @@ Options:
                         file, or from stdin with -
   -V, --version         Print the CLI's version
   -h, --help            Print this help
+
+A workspace only starts once its user has signed in to the Metorial of its project, if it has one. "new",
+"wake", "retry", "attach" and "schedules run" open the page for that, except with --json.
 
 "status" and "ls --tsv" print the last known answer at once, and refresh it in the background.
 
@@ -238,7 +252,7 @@ export async function runCli(
       const apiUrl = await loadApiUrl();
       const [providers, logins] = await Promise.all([fetchProviders(apiUrl), findLogins(apiUrl)]);
       return values.json
-        ? JSON.stringify({...providers, ...logins}, null, 2)
+        ? JSON.stringify({...providers, logins}, null, 2)
         : formatProviders(providers, logins);
     }
     case 'login': {
@@ -297,7 +311,7 @@ export async function runCli(
       });
     }
     case 'new': {
-      allowOptions(values, 'name', 'json', 'link');
+      allowOptions(values, 'name', 'json', 'link', 'no-browser');
       const [name, ...brief] = rest;
       const project = requireName(name, 'project');
       const links = values.link?.map(ref => readLinkOption(ref));
@@ -308,8 +322,7 @@ export async function runCli(
         prompt: brief.join(' ').trim() || undefined,
         links,
       });
-      await workspacesCache.upsert(apiUrl, workspace);
-      return values.json ? JSON.stringify(workspace, null, 2) : formatNewWorkspace(workspace);
+      return finishLaunch(apiUrl, workspace, formatNewWorkspace(workspace), values);
     }
     case 'ls': {
       allowOptions(values, 'all', 'json', 'live', 'tsv');
@@ -333,10 +346,11 @@ export async function runCli(
       return values.tsv ? formatWorkspacesTsv(workspaces) : formatWorkspaces(workspaces);
     }
     case 'attach': {
-      allowOptions(values, 'ssh');
+      allowOptions(values, 'no-browser', 'ssh');
       const [workspace, ...others] = rest;
       rejectArguments(others);
-      await attachWorkspace({workspace, useSsh: values.ssh ?? false}, terminal);
+      const useSsh = values.ssh ?? false;
+      await attachWorkspace({workspace, useSsh, opensBrowser: !values['no-browser']}, terminal);
       return '';
     }
     case 'urls': {
@@ -354,25 +368,25 @@ export async function runCli(
     }
     // Runs in the local tmux session that attach creates, so the help leaves it out
     case '_connect': {
-      allowOptions(values, 'ssh');
+      allowOptions(values, 'no-browser', 'ssh');
       const [workspace, ...others] = rest;
       const name = requireName(workspace, 'workspace');
       rejectArguments(others);
       const {apiUrl, ssh} = await loadAttachConfig();
-      await connectToWorkspace({apiUrl, target: ssh, name, useSsh: values.ssh ?? false}, terminal);
+      const useSsh = values.ssh ?? false;
+      const opensBrowser = !values['no-browser'];
+      await connectToWorkspace({apiUrl, target: ssh, name, useSsh, opensBrowser}, terminal);
       return '';
     }
     case 'retry': {
-      allowOptions(values, 'json');
+      allowOptions(values, 'json', 'no-browser');
       const [name, ...others] = rest;
       const required = requireName(name, 'workspace');
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
       const workspace = await retryWorkspace(apiUrl, required);
-      await workspacesCache.upsert(apiUrl, workspace);
-      return values.json
-        ? JSON.stringify(workspace, null, 2)
-        : `Retrying workspace ${workspace.name} (state: ${workspace.state})`;
+      const result = `Retrying workspace ${workspace.name} (state: ${formatWorkspaceState(workspace)})`;
+      return finishLaunch(apiUrl, workspace, result, values);
     }
     case 'rm': {
       allowOptions(values, 'json');
@@ -402,19 +416,17 @@ export async function runCli(
         : `Sleeping workspace ${workspace.name}`;
     }
     case 'wake': {
-      allowOptions(values, 'json');
+      allowOptions(values, 'json', 'no-browser');
       const [name, ...others] = rest;
       const required = requireName(name, 'workspace');
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
       const workspace = await wakeWorkspace(apiUrl, required);
-      await workspacesCache.upsert(apiUrl, workspace);
-      if (values.json) {
-        return JSON.stringify(workspace, null, 2);
-      }
-      return workspace.state === 'running'
-        ? `Workspace ${workspace.name} is already running`
-        : `Waking workspace ${workspace.name} (state: ${workspace.state})`;
+      const result =
+        workspace.state === 'running'
+          ? `Workspace ${workspace.name} is already running`
+          : `Waking workspace ${workspace.name} (state: ${formatWorkspaceState(workspace)})`;
+      return finishLaunch(apiUrl, workspace, result, values);
     }
     case REFRESH_COMMAND: {
       allowOptions(values);
@@ -440,6 +452,28 @@ export async function runCli(
 }
 
 type CliOptions = ReturnType<typeof parseCliArgs>['values'];
+
+/**
+ * Keeps a workspace that the user launched in the cache, and returns what to print: the workspace with
+ * --json, or else `result`. Without --json, also opens the page of the login that it waits for, if it does,
+ * and says so.
+ */
+async function finishLaunch(
+  apiUrl: string,
+  workspace: Workspace,
+  result: string,
+  options: CliOptions,
+): Promise<string> {
+  await workspacesCache.upsert(apiUrl, workspace);
+  if (options.json) {
+    return JSON.stringify(workspace, null, 2);
+  }
+  if (!workspace.waitsForLogin) {
+    return result;
+  }
+  const opensBrowser = !options['no-browser'];
+  return `${result}\n\n${await openAwaitedLoginPage(apiUrl, workspace, {opensBrowser})}`;
+}
 
 /** Runs the `sofa project` command with this action and project name, and returns what to print. */
 async function runProjectCommand(
@@ -555,11 +589,10 @@ async function runSchedulesCommand(
       return print(schedule, `Removed schedule ${scheduleRef(schedule)}`);
     }
     case 'run': {
-      allowOptions(options, 'json');
+      allowOptions(options, 'json', 'no-browser');
       const [apiUrl, id] = await requireSchedule();
       const workspace = await runSchedule(apiUrl, id);
-      await workspacesCache.upsert(apiUrl, workspace);
-      return print(workspace, formatNewWorkspace(workspace));
+      return finishLaunch(apiUrl, workspace, formatNewWorkspace(workspace), options);
     }
     default:
       throw unknownCommand(`schedules ${action}`);

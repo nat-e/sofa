@@ -70,6 +70,7 @@ export const WORKSPACE: Workspace = {
   project: 'watch_club',
   user: {login: 'ada@example.com', name: 'Ada'},
   state: 'starting',
+  waitsForLogin: false,
   agentState: 'idle',
   waitingFor: null,
   failureReason: null,
@@ -130,6 +131,7 @@ export function encryptionOptions(database: Database): {
       throw new Error('There are no services');
     },
     onLoginNeeded: () => undefined,
+    onSignedIn: () => undefined,
   });
   return {
     encryptionKey: ENCRYPTION_KEY,

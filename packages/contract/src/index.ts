@@ -189,6 +189,7 @@ export {
   CreateWorkspaceMessageRequestSchema,
   type CreateWorkspaceRequest,
   CreateWorkspaceRequestSchema,
+  formatWorkspaceState,
   type PreviewUrl,
   PreviewUrlSchema,
   SshEd25519PublicKeySchema,

@@ -1,12 +1,13 @@
 import {spawn} from 'node:child_process';
 import {isIPv6} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
-import type {Workspace, WorkspaceState} from '@sofa/contract';
+import {formatWorkspaceState, type Workspace} from '@sofa/contract';
 import {ApiError, fetchConnection, fetchWorkspace, wakeWorkspace} from './api.ts';
 import {workspacesCache} from './cache.ts';
 import {CliError} from './cli-error.ts';
 import type {SshTarget} from './config.ts';
 import {exitCode} from './exit-code.ts';
+import {openAwaitedLoginPage} from './providers.ts';
 import type {Terminal} from './terminal.ts';
 import {removedProblem, unattachableReason} from './workspaces.ts';
 
@@ -26,6 +27,8 @@ interface ConnectOptions {
   name: string;
   /** Whether to use SSH, which shows images, instead of mosh, which survives a change of network. */
   useSsh: boolean;
+  /** Whether to open the page of a login that the workspace waits for. */
+  opensBrowser: boolean;
   /** The time between two looks at a workspace that starts. */
   pollMs?: number;
   /** The time a workspace gets to start before the user is asked. */
@@ -61,11 +64,12 @@ export async function connectToWorkspace(
 
 /** Waits until a workspace runs, and wakes it if it is asleep. Returns why it does not, or null. */
 async function waitUntilRunning(
-  {apiUrl, name, pollMs = 1_000, startTimeoutMs = 5 * 60_000}: ConnectOptions,
+  {apiUrl, name, opensBrowser, pollMs = 1_000, startTimeoutMs = 5 * 60_000}: ConnectOptions,
   terminal: Terminal,
 ): Promise<Interruption | null> {
   const deadline = Date.now() + startTimeoutMs;
-  let shownState: WorkspaceState | undefined;
+  let shownState: string | undefined;
+  let hasShownLogin = false;
   let hasWoken = false;
 
   try {
@@ -75,6 +79,7 @@ async function waitUntilRunning(
         return {problem: removedProblem(name), isFailure: true};
       }
       const {state} = workspace;
+      const stateLabel = formatWorkspaceState(workspace);
       if (state === 'running') {
         await workspacesCache.upsert(apiUrl, workspace);
         return null;
@@ -85,15 +90,19 @@ async function waitUntilRunning(
       }
       if (Date.now() > deadline) {
         return {
-          problem: `Workspace ${name} is still ${state}`,
+          problem: `Workspace ${name} is still ${stateLabel}`,
           retryAction: 'keep waiting',
           isFailure: true,
         };
       }
 
-      if (state !== shownState) {
-        terminal.notify(`Waiting for ${name} (${state})...`);
-        shownState = state;
+      if (stateLabel !== shownState) {
+        terminal.notify(`Waiting for ${name} (${stateLabel})...`);
+        shownState = stateLabel;
+      }
+      if (workspace.waitsForLogin && !hasShownLogin) {
+        terminal.notify(await openAwaitedLoginPage(apiUrl, workspace, {opensBrowser}));
+        hasShownLogin = true;
       }
       // One that is falling asleep remembers the first request
       if (state === 'asleep' || (state === 'sleeping' && !hasWoken)) {

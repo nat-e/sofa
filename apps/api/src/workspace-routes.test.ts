@@ -185,6 +185,7 @@ describe('POST /v1/workspaces', () => {
       project: 'watch_club',
       user: {login: 'ada@example.com', name: 'Ada'},
       state: 'queued',
+      waitsForLogin: false,
       agentState: 'idle',
       waitingFor: null,
       failureReason: null,

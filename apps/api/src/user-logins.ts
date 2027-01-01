@@ -99,7 +99,9 @@ interface UserLoginsOptions {
    * The listener for a login that its service refuses. Called once for each login, which waits for it. A
    * failure of it is only logged, as the login is already stored as refused.
    */
-  onLoginNeeded: (service: string) => Promise<void> | void;
+  onLoginNeeded: (userId: string, service: string) => Promise<void> | void;
+  /** The listener for each sign-in, once its login is stored. A failure of it is only logged. */
+  onSignedIn: (userId: string, service: string) => Promise<void> | void;
 }
 
 interface PendingSignIn {
@@ -123,6 +125,7 @@ export class UserLogins {
   private readonly callbackUrl: string;
   private readonly serviceOf: (service: string) => LoginService;
   private readonly onLoginNeeded: UserLoginsOptions['onLoginNeeded'];
+  private readonly onSignedIn: UserLoginsOptions['onSignedIn'];
   /** The sign-ins that wait for their user, by login. */
   private readonly signIns = new Map<string, PendingSignIn>();
   /** The last task of each login, which never rejects. */
@@ -131,12 +134,20 @@ export class UserLogins {
   private readonly tokenRequests = new Map<string, Promise<string | null>>();
   private isDraining = false;
 
-  constructor({database, encryptionKey, callbackUrl, serviceOf, onLoginNeeded}: UserLoginsOptions) {
+  constructor({
+    database,
+    encryptionKey,
+    callbackUrl,
+    serviceOf,
+    onLoginNeeded,
+    onSignedIn,
+  }: UserLoginsOptions) {
     this.database = database;
     this.encryptionKey = encryptionKey;
     this.callbackUrl = callbackUrl;
     this.serviceOf = serviceOf;
     this.onLoginNeeded = onLoginNeeded;
+    this.onSignedIn = onSignedIn;
   }
 
   /**
@@ -207,6 +218,7 @@ export class UserLogins {
       );
       log.info('Login saved', {userId, service: key});
     });
+    await notifyListener(this.onSignedIn, userId, service, key);
   }
 
   /**
@@ -329,22 +341,10 @@ export class UserLogins {
           client.orm.public.UserLogin.where({userId, service}).updateAndCount({needsLogin: true}),
         );
         log.warn('Login refused', {...fields, reason: error.message});
-        await this.notifyLoginNeeded(service, fields);
+        await notifyListener(this.onLoginNeeded, userId, service, loginService.key);
         return null;
       }
       throw error;
-    }
-  }
-
-  private async notifyLoginNeeded(
-    service: string,
-    fields: {userId: string; service: string},
-  ): Promise<void> {
-    try {
-      await this.onLoginNeeded(service);
-    } catch (error) {
-      // Nothing else of the error, which can have the name of the service
-      log.error('Listener for a refused login failed', {...fields, ...describeError(error)});
     }
   }
 
@@ -391,6 +391,21 @@ export class UserLogins {
       encryptedSecrets,
       LoginSecretsSchema,
     );
+  }
+}
+
+/** Tells a listener about a login. Only logs its failure, as what it is about is already stored. */
+async function notifyListener(
+  listener: (userId: string, service: string) => Promise<void> | void,
+  userId: string,
+  service: string,
+  key: string,
+): Promise<void> {
+  try {
+    await listener(userId, service);
+  } catch (error) {
+    // Nothing else of the error, which can have the name of the service
+    log.error('Listener for a login failed', {userId, service: key, ...describeError(error)});
   }
 }
 

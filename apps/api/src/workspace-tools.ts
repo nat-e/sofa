@@ -1,4 +1,5 @@
 import {
+  formatWorkspaceState,
   type Schedule,
   type ToolDefinition,
   WORKSPACE_TOOLS,
@@ -184,7 +185,7 @@ function formatWorkspace(workspace: Workspace): string {
   // The agent of a workspace that does not run has nothing to say
   const agent = state === 'running' ? `, its agent is ${agentState}` : '';
   return [
-    `${name}: ${state}${agent}`,
+    `${name}: ${formatWorkspaceState(workspace)}${agent}`,
     `ID: ${id}`,
     ...(waitingFor === null ? [] : [`Waits for an answer to: ${toSingleLine(waitingFor)}`]),
     ...(failureReason === null ? [] : [`Failed: ${toSingleLine(failureReason)}`]),

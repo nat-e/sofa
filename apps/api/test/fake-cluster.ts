@@ -237,6 +237,7 @@ export class FakeCluster implements WorkspaceCluster {
 interface ManagerListeners {
   onWorkspaceRevoked?: (workspaceId: string) => void;
   onWorkspaceFailed?: OnWorkspaceFailed;
+  onLoginAwaited?: (userId: string, service: string) => Promise<void> | void;
   onSleepActivity?: () => void;
   onPrepareRevoked?: (runId: string) => void;
   onPrepareFailed?: OnPrepareFailed;
@@ -275,6 +276,7 @@ export function createTestManager(
   {
     onWorkspaceRevoked,
     onWorkspaceFailed = () => undefined,
+    onLoginAwaited,
     onSleepActivity,
     onPrepareRevoked,
     onPrepareFailed = () => undefined,
@@ -287,6 +289,7 @@ export function createTestManager(
     runtime: RUNTIME,
     onWorkspaceRevoked,
     onWorkspaceFailed,
+    onLoginAwaited,
     onSleepActivity,
     prepareSchedule: {cron: '0 3 * * *', timezone: 'UTC'},
     onPrepareRevoked,

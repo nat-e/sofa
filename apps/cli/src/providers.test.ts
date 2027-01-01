@@ -7,7 +7,7 @@ import {delimiter, join} from 'node:path';
 import type {LoginStatus, ProviderId, ProviderStatus} from '@sofa/contract';
 import {TOKEN_URLS} from '@sofa/contract/oauth';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
-import {type Answer, type FakeApi, refusal, startFakeApi} from '../test/fake-api.ts';
+import {type Answer, type FakeApi, refusal, startFakeApi, WORKSPACE} from '../test/fake-api.ts';
 import {fakeCommand} from '../test/fake-command.ts';
 import {TERMINAL} from '../test/fixtures.ts';
 import {runCli} from './cli.ts';
@@ -514,7 +514,7 @@ describe('sofa login', () => {
 
 describe('sofa login github', () => {
   beforeEach(() => {
-    api.answer = () => [200, {logins: [GITHUB]}];
+    api.answer = () => [200, {user: WORKSPACE.user, logins: [GITHUB]}];
   });
 
   it('opens the page of the API, and ends', async () => {
@@ -535,10 +535,20 @@ describe('sofa login github', () => {
 
   it.each<[string, Answer, string]>([
     ['nobody knows who the user is', refusal(403, 'Who are you?'), 'Who are you?'],
-    ['Sofa has no GitHub App', [200, {logins: []}], 'Sofa has no GitHub App to sign in to'],
+    [
+      'Sofa has no GitHub App',
+      [200, {user: WORKSPACE.user, logins: []}],
+      'Sofa has no GitHub App to sign in to',
+    ],
     [
       'the address is not that of a page',
-      [200, {logins: [{...GITHUB, loginUrl: 'file:///Applications/Calculator.app'}]}],
+      [
+        200,
+        {
+          user: WORKSPACE.user,
+          logins: [{...GITHUB, loginUrl: 'file:///Applications/Calculator.app'}],
+        },
+      ],
       'did not answer like a Sofa API',
     ],
   ])('opens nothing if %s', async (_problem, answer, message) => {
@@ -552,7 +562,10 @@ describe('sofa login github', () => {
 
 describe('sofa login metorial', () => {
   beforeEach(() => {
-    api.answer = () => [200, {logins: [GITHUB, {...METORIAL, project: 'art'}, METORIAL]}];
+    api.answer = () => [
+      200,
+      {user: WORKSPACE.user, logins: [GITHUB, {...METORIAL, project: 'art'}, METORIAL]},
+    ];
   });
 
   it('opens the page for the project, and ends', async () => {
@@ -675,7 +688,13 @@ describe('sofa providers', () => {
     api.answer = request =>
       request === 'GET /v1/providers'
         ? [200, {providers}]
-        : [200, {logins: [{...GITHUB, status: 'ready', account: 'ada-l'}, METORIAL]}];
+        : [
+            200,
+            {
+              user: WORKSPACE.user,
+              logins: [{...GITHUB, status: 'ready', account: 'ada-l'}, METORIAL],
+            },
+          ];
 
     expect(await runCli(['providers'])).toMatchInlineSnapshot(`
       "PROVIDER       STATUS          EXPIRES  DETAIL
@@ -693,7 +712,7 @@ describe('sofa providers', () => {
   }
 
   it('prints providers without a login', async () => {
-    answerAboutLogins([200, {logins: [GITHUB]}]);
+    answerAboutLogins([200, {user: WORKSPACE.user, logins: [GITHUB]}]);
 
     expect(await runCli(['providers'])).toMatch(
       /\ngoogle {4}not_configured {2}- {8}-\ngithub {4}not_configured {2}- {8}-$/,
@@ -701,14 +720,17 @@ describe('sofa providers', () => {
   });
 
   it('says that GitHub needs a new login', async () => {
-    answerAboutLogins([200, {logins: [{...GITHUB, status: 'needs_login', account: 'ada-l'}]}]);
+    answerAboutLogins([
+      200,
+      {user: WORKSPACE.user, logins: [{...GITHUB, status: 'needs_login', account: 'ada-l'}]},
+    ]);
 
     expect(await runCli(['providers'])).toMatch(/\ngithub {4}needs_login {5}- {8}ada-l$/);
   });
 
   it.each<[string, Answer]>([
     ['nobody knows who the user is', refusal(403, 'No')],
-    ['Sofa has no GitHub App', [200, {logins: []}]],
+    ['Sofa has no GitHub App', [200, {user: WORKSPACE.user, logins: []}]],
   ])('leaves out GitHub if %s', async (_problem, answer) => {
     answerAboutLogins(answer);
 
@@ -726,7 +748,7 @@ describe('sofa providers', () => {
   });
 
   it('prints JSON with --json', async () => {
-    answerAboutLogins([200, {logins: [GITHUB]}]);
+    answerAboutLogins([200, {user: WORKSPACE.user, logins: [GITHUB]}]);
 
     expect(JSON.parse(await runCli(['providers', '--json']))).toEqual({
       providers: [NONE],
