@@ -143,6 +143,16 @@ export const USER_HEADERS = {
   'Tailscale-User-Name': 'Ada',
 };
 
+/** Returns the headers that Tailscale adds to the requests of a user, or to those of nobody. */
+export function headersOf(user: {login: string; name?: string} | null): Record<string, string> {
+  return user
+    ? {
+        'tailscale-user-login': user.login,
+        ...(user.name === undefined ? {} : {'tailscale-user-name': user.name}),
+      }
+    : {};
+}
+
 /** Returns the ID of Ada, who is stored if she is not yet. */
 export async function adaId(database: Database): Promise<string> {
   return (await identifyUser(database, {login: 'ada@example.com', name: 'Ada'})).id;

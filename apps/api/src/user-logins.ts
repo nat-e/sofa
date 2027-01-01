@@ -24,6 +24,11 @@ export interface LoginSecrets {
   serviceData: unknown;
 }
 
+/** The secrets of a login that can be renewed. */
+export interface RenewableSecrets extends LoginSecrets {
+  refreshToken: string;
+}
+
 /** An account of a user at a service. */
 export interface Account {
   id: string;
@@ -52,8 +57,8 @@ export interface LoginService {
   readonly refreshLeadMs: number;
   /** Starts a sign-in that comes back to `redirectUri` with `state`. */
   startSignIn(redirectUri: string, state: string): Promise<SignIn>;
-  /** Renews a login that has a refresh token. */
-  refresh(secrets: LoginSecrets): Promise<LoginSecrets>;
+  /** Renews a login. */
+  refresh(secrets: RenewableSecrets): Promise<LoginSecrets>;
   /** Ends a login at the service, if it offers that. */
   end(secrets: LoginSecrets): Promise<void>;
 }
@@ -121,6 +126,7 @@ export class UserLogins {
   private readonly lastTasks = new Map<string, Promise<unknown>>();
   /** The requests for a token that run, by login and refused token. */
   private readonly tokenRequests = new Map<string, Promise<string | null>>();
+  private isDraining = false;
 
   constructor({database, encryptionKey, callbackUrl, serviceOf, onLoginNeeded}: UserLoginsOptions) {
     this.database = database;
@@ -241,6 +247,7 @@ export class UserLogins {
   /**
    * Returns an access token that works, after a refresh if needed, or null if the user must sign in. Give
    * it `refusedToken` if the service refused that one: the login is then renewed, unless it already was.
+   * Starts no refresh after `drain`.
    *
    * @throws {LoginUnavailableError}
    * @throws {DatabaseUnavailableError}
@@ -262,17 +269,18 @@ export class UserLogins {
   }
 
   /**
-   * Waits for the refreshes that run, as only their answers have the new refresh tokens. Does not wait for
-   * users who have not come back from a sign-in.
+   * Waits for the refreshes that run, as only their answers have the new refresh tokens, and lets no other
+   * one start. Does not wait for users who have not come back from a sign-in.
    */
   async drain(): Promise<void> {
+    this.isDraining = true;
     await Promise.all(this.lastTasks.values());
   }
 
   /** Runs a task once all earlier ones of the same login have ended, and returns its result. */
   private enqueue<T>(userId: string, service: string, task: () => Promise<T>): Promise<T> {
     const login = loginName(userId, service);
-    const result = (this.lastTasks.get(login) ?? Promise.resolve()).then(task);
+    const result = (this.lastTasks.get(login) ?? Promise.resolve()).then(() => task());
     this.lastTasks.set(
       login,
       result.catch(() => undefined),
@@ -297,15 +305,16 @@ export class UserLogins {
         secrets.expiresAt === null
           ? Number.POSITIVE_INFINITY
           : Date.parse(secrets.expiresAt) - Date.now();
+      const {refreshToken} = secrets;
       // One that cannot be renewed is used until its end
-      const neededLifeMs = secrets.refreshToken === null ? 1 : loginService.refreshLeadMs;
+      const neededLifeMs = refreshToken === null ? 1 : loginService.refreshLeadMs;
       if (!isRefused && lifeMs >= neededLifeMs) {
         return secrets.accessToken;
       }
-      if (secrets.refreshToken === null) {
+      if (refreshToken === null) {
         throw new LoginRefusedError('The access token ended, and there is no refresh token');
       }
-      return await this.refresh(userId, service, secrets);
+      return await this.refresh(userId, service, loginService, {...secrets, refreshToken});
     } catch (error) {
       const fields = {userId, service: loginService.key};
       if (error instanceof DecryptionError) {
@@ -325,8 +334,15 @@ export class UserLogins {
   }
 
   /** Renews a login, and returns its new access token. */
-  private async refresh(userId: string, service: string, secrets: LoginSecrets): Promise<string> {
-    const loginService = this.serviceOf(service);
+  private async refresh(
+    userId: string,
+    service: string,
+    loginService: LoginService,
+    secrets: RenewableSecrets,
+  ): Promise<string> {
+    if (this.isDraining) {
+      throw new LoginUnavailableError('Sofa is stopping, and could not store a new refresh token');
+    }
     const refreshed = await loginService.refresh(secrets);
     await this.database.run(client =>
       client.orm.public.UserLogin.where({userId, service}).updateAndCount({

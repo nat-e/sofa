@@ -1,7 +1,7 @@
 import {createPrivateKey, type KeyObject, sign} from 'node:crypto';
 import type {GitCredentialRequest, GitCredentialResponse, RepoAccess} from '@sofa/contract';
 import {z} from 'zod';
-import type {GitHubClient} from './github-request.ts';
+import {GitHubApiError, type GitHubClient} from './github-request.ts';
 import type {GitHubUserTokens} from './github-user-tokens.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -31,11 +31,6 @@ export class InvalidRepoPathError extends Error {
 /** An error thrown when a workspace may not have a credential for what it asks. */
 export class RepoForbiddenError extends Error {
   override readonly name = 'RepoForbiddenError';
-}
-
-/** An error thrown when GitHub does not answer, or not with a token. */
-export class GitHubApiError extends Error {
-  override readonly name = 'GitHubApiError';
 }
 
 /** The workspace or the prepare that asks for a credential, which decides its repos and rights. */

@@ -9,6 +9,7 @@ import {
   type LoginSecrets,
   type LoginService,
   LoginUnavailableError,
+  type RenewableSecrets,
   UnknownSignInError,
   UserLogins,
 } from './user-logins.ts';
@@ -44,7 +45,7 @@ class FakeService implements LoginService {
     });
   }
 
-  async refresh(secrets: LoginSecrets): Promise<LoginSecrets> {
+  async refresh(secrets: RenewableSecrets): Promise<LoginSecrets> {
     this.refreshed.push(secrets);
     const count = this.refreshed.length;
     await this.onRefresh();
@@ -210,6 +211,32 @@ describe('a refresh', () => {
     await signedIn;
     expect(await logins.getAccessToken(userId, SERVICE)).toBe('secret-new');
   });
+});
+
+it('starts no refresh after the end has begun, but waits for all that came before', async () => {
+  await signIn(secretsOf('secret-0', 30));
+  service.next = secretsOf('secret-new');
+  const url = new URL(await logins.startSignIn(userId, SERVICE));
+  const {promise, resolve} = Promise.withResolvers<void>();
+  service.onRefresh = () => promise;
+  const requested = logins.getAccessToken(userId, SERVICE);
+  await expect.poll(() => service.refreshed).toHaveLength(1);
+  const signedIn = logins.finishSignIn(userId, 'tools-1', url.searchParams);
+
+  const drained = logins.drain();
+  const late = expect(logins.getAccessToken(userId, SERVICE, 'secret-new')).rejects.toThrow(
+    LoginUnavailableError,
+  );
+  resolve();
+  await drained;
+
+  expect(logs.match(/Login (refreshed|saved)/g)?.slice(-2)).toEqual([
+    'Login refreshed',
+    'Login saved',
+  ]);
+  await Promise.all([requested, signedIn, late]);
+  expect(service.refreshed).toHaveLength(1);
+  expect(await logins.getAccessToken(userId, SERVICE)).toBe('secret-new');
 });
 
 it('does not wait at the end for a user who has not come back', async () => {

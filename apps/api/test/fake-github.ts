@@ -2,6 +2,7 @@ import type {User} from '@sofa/contract';
 import type {Hono} from 'hono';
 import {expect, vi} from 'vitest';
 import type {GitHubClient} from '../src/github-request.ts';
+import {headersOf} from './fixtures.ts';
 
 /** The OAuth client of Sofa in the tests. */
 export const CLIENT: GitHubClient = {id: 'client-id', secret: 'secret-client'};
@@ -11,7 +12,7 @@ export const TOKENS = 'POST https://github.com/login/oauth/access_token';
 export const NARROW = 'POST https://api.github.com/applications/client-id/token/scoped';
 export const END = 'DELETE https://api.github.com/applications/client-id/grant';
 export const ACCOUNT = 'GET https://api.github.com/user';
-export const APP_TOKEN = 'POST https://api.github.com/app/installations/2/access_tokens';
+const APP_TOKEN = 'POST https://api.github.com/app/installations/2/access_tokens';
 
 /** A request that reached GitHub. */
 interface Sent {
@@ -40,6 +41,7 @@ export class FakeGitHub {
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       // Another server must not get a secret, and no request can hang
       expect(init).toMatchObject({redirect: 'error', signal: expect.any(AbortSignal)});
+      init.signal?.throwIfAborted();
       const request = `${init.method} ${url}`;
       const {body} = init;
       const fields = body instanceof URLSearchParams ? Object.fromEntries(body) : null;
@@ -103,11 +105,6 @@ export async function finishSignIn(
     state: signIn.get('state') ?? '',
   }).toString();
   return app.request(url.href, {headers: headersOf(user)});
-}
-
-/** Returns the headers that Tailscale adds to the requests of a user, or to those of nobody. */
-export function headersOf(user: User | null): Record<string, string> {
-  return user ? {'tailscale-user-login': user.login, 'tailscale-user-name': user.name} : {};
 }
 
 function tokensAnswer(count: number, expiresInSec = 28_800): Response {

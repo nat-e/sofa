@@ -10,12 +10,17 @@ import {
   END,
   FakeGitHub,
   finishSignIn,
-  headersOf,
   NARROW,
   startSignIn,
   TOKENS,
 } from '../test/fake-github.ts';
-import {encryptionOptions, PRIVATE_URL, projectConfig, USER_HEADERS} from '../test/fixtures.ts';
+import {
+  encryptionOptions,
+  headersOf,
+  PRIVATE_URL,
+  projectConfig,
+  USER_HEADERS,
+} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubApp} from './github.ts';
@@ -329,6 +334,24 @@ describe('a refresh', () => {
     expect(github.requestsOf(TOKENS)).toHaveLength(1);
   });
 
+  it('that takes 35 seconds is not followed by a request for a credential', async () => {
+    await signIn(ADA, 0);
+    const token = await startWorkspace(ADA);
+    const answerRefresh = github.hold(TOKENS);
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const requested = requestToken(token);
+    await vi.waitUntil(() => github.requestsOf(TOKENS).length === 1);
+    vi.advanceTimersByTime(35_000);
+    await requested;
+    vi.useRealTimers();
+
+    answerRefresh();
+    await logins.drain();
+    await readRow();
+
+    expect(github.requestsOf(NARROW)).toEqual([]);
+  });
+
   it('ends before a new login, which wins', async () => {
     await signIn(ADA, 0);
     const token = await startWorkspace(ADA);
@@ -478,6 +501,18 @@ describe('an access token that GitHub refuses', () => {
     expect(alerts).toEqual(['github']);
   });
 
+  it('takes back all tokens made from it, also while GitHub does not renew it', async () => {
+    await signIn(ADA);
+    const token = await startWorkspace(ADA);
+    expect(await requestToken(token)).toBe('secret-user-1');
+    refuseToken('secret-access-0');
+    github.answers[TOKENS] = () => new Response(null, {status: 500});
+
+    expect(await requestToken(token, 'nat-e/app')).toBe(502);
+
+    expect(await requestToken(token)).toBe(502);
+  });
+
   it('only fails the request if the new one is refused too, without a loop', async () => {
     await signIn(ADA);
     const token = await startWorkspace(ADA);
@@ -492,6 +527,21 @@ describe('an access token that GitHub refuses', () => {
 });
 
 describe('a failure of GitHub', () => {
+  it('ends a request that runs for 35 seconds', async () => {
+    await signIn(ADA);
+    const token = await startWorkspace(ADA);
+    const answer = github.hold(NARROW);
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const requested = requestToken(token);
+    await vi.waitUntil(() => github.requestsOf(NARROW).length === 1);
+
+    vi.advanceTimersByTime(35_000);
+
+    expect(await requested).toBe(502);
+    expect(github.requestsOf(NARROW)[0]?.init.signal?.aborted).toBe(true);
+    answer();
+  });
+
   it.each([
     ['HTTP 500', () => Response.json({error: 'server_error'}, {status: 500}), 502],
     ['a text', () => new Response('secret'), 502],

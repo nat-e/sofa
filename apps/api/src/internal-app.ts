@@ -11,12 +11,12 @@ import {createApp, errorEnvelope} from './app.ts';
 import type {BuildManager} from './build-manager.ts';
 import type {Database} from './database.ts';
 import {
-  GitHubApiError,
   type GitHubApp,
   type GitHubCaller,
   InvalidRepoPathError,
   RepoForbiddenError,
 } from './github.ts';
+import {GitHubApiError} from './github-request.ts';
 import {log} from './log.ts';
 import {type MetorialTools, ToolsError} from './metorial-tools.ts';
 import type {PodCommandCoordinator} from './pod-commands.ts';

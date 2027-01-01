@@ -1,9 +1,9 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {accessTokenExpiry} from '@sofa/contract/oauth';
 import {z} from 'zod';
-import {GitHubApiError} from './github.ts';
 import {
   type GitHubAnswer,
+  GitHubApiError,
   type GitHubClient,
   requestAsClient,
   requestGitHub,
@@ -14,6 +14,7 @@ import {
   type LoginSecrets,
   type LoginService,
   LoginUnavailableError,
+  type RenewableSecrets,
   type SignIn,
 } from './user-logins.ts';
 
@@ -70,18 +71,21 @@ export class GitHubOAuth implements LoginService {
     });
   }
 
-  refresh({refreshToken}: LoginSecrets): Promise<LoginSecrets> {
-    return this.requestTokens({
-      grant_type: 'refresh_token',
-      refresh_token: refreshToken ?? '',
-    });
+  refresh({refreshToken}: RenewableSecrets): Promise<LoginSecrets> {
+    return this.requestTokens({grant_type: 'refresh_token', refresh_token: refreshToken});
   }
 
   /** Ends all tokens that the user gave the app, also those for some repos. */
   async end(secrets: LoginSecrets): Promise<void> {
-    const isExpired = secrets.expiresAt !== null && Date.parse(secrets.expiresAt) <= Date.now();
+    const {refreshToken, expiresAt} = secrets;
+    let {accessToken} = secrets;
     // GitHub only takes a token that still works
-    const {accessToken} = isExpired ? await this.refresh(secrets) : secrets;
+    if (expiresAt !== null && Date.parse(expiresAt) <= Date.now()) {
+      if (refreshToken === null) {
+        throw new LoginRefusedError('The access token ended, and there is no refresh token');
+      }
+      ({accessToken} = await this.refresh({...secrets, refreshToken}));
+    }
     const {status} = await toUnavailable(
       requestAsClient(this.client, 'DELETE', 'grant', {access_token: accessToken}),
     );

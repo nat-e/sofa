@@ -6,13 +6,13 @@ import type {GitCredentialRequest, RepoAccess} from '@sofa/contract';
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {NO_GITHUB_LOGINS} from '../test/fixtures.ts';
 import {
-  GitHubApiError,
   GitHubApp,
   type GitHubCaller,
   InvalidRepoPathError,
   parseGitHubConfig,
   RepoForbiddenError,
 } from './github.ts';
+import {GitHubApiError} from './github-request.ts';
 
 type RepoSpec = [name: string, access: RepoAccess];
 

@@ -17,6 +17,7 @@ import {encrypt} from './encryption.ts';
 import {createEventRule} from './event-rule-store.ts';
 import {requestPrepare} from './prepare-store.ts';
 import {createProject} from './project-store.ts';
+import type {LoginSecrets} from './user-logins.ts';
 import {createWorkspace, fillSlots, issueToken} from './workspace-store.ts';
 
 /** The key of the API. */
@@ -193,7 +194,7 @@ async function createWorkspaceOfSignedInUser(): Promise<string> {
   await sql.connect();
   try {
     const id = await adaId(database);
-    const secrets = {
+    const secrets: LoginSecrets = {
       accessToken: 'secret-access',
       refreshToken: 'secret-refresh',
       expiresAt: new Date().toISOString(),

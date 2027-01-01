@@ -1,7 +1,7 @@
 import type {GitCredentialResponse} from '@sofa/contract';
-import {GitHubApiError, isReusable, RepoForbiddenError, toCredential} from './github.ts';
+import {isReusable, RepoForbiddenError, toCredential} from './github.ts';
 import {GITHUB_SERVICE} from './github-oauth.ts';
-import {type GitHubClient, requestAsClient} from './github-request.ts';
+import {GitHubApiError, type GitHubClient, requestAsClient} from './github-request.ts';
 import {LoginUnavailableError, type UserLogins} from './user-logins.ts';
 
 /** The time for a credential, after which the pod no longer waits. */
@@ -22,12 +22,12 @@ interface NarrowedTokens {
 
 /** The source of tokens that act as a user on GitHub, and only work for some repos. */
 export class GitHubUserTokens {
-  private readonly logins: Pick<UserLogins, 'getAccessToken'>;
+  private readonly logins: UserLogins;
   private readonly client: GitHubClient;
   /** Those of each user, only from their current access token, as they can end with it. */
   private readonly narrowed = new Map<string, NarrowedTokens>();
 
-  constructor(logins: Pick<UserLogins, 'getAccessToken'>, client: GitHubClient) {
+  constructor(logins: UserLogins, client: GitHubClient) {
     this.logins = logins;
     this.client = client;
   }
@@ -66,7 +66,7 @@ export class GitHubUserTokens {
     signal: AbortSignal,
   ): Promise<GitCredentialResponse | null> {
     const accessToken = await this.logins.getAccessToken(userId, GITHUB_SERVICE);
-    const credential = await this.narrowOnce(userId, accessToken, scope);
+    const credential = await this.narrowOnce(userId, accessToken, scope, signal);
     if (credential !== 'refused') {
       return credential;
     }
@@ -78,7 +78,7 @@ export class GitHubUserTokens {
       GITHUB_SERVICE,
       accessToken ?? undefined,
     );
-    const secondCredential = await this.narrowOnce(userId, renewedToken, scope);
+    const secondCredential = await this.narrowOnce(userId, renewedToken, scope, signal);
     if (secondCredential === 'refused') {
       throw new GitHubApiError('GitHub refused a token that it just renewed');
     }
@@ -93,6 +93,7 @@ export class GitHubUserTokens {
     userId: string,
     accessToken: string | null,
     scope: NarrowScope,
+    signal: AbortSignal,
   ): Promise<GitCredentialResponse | 'refused' | null> {
     if (accessToken === null) {
       this.narrowed.delete(userId);
@@ -109,12 +110,18 @@ export class GitHubUserTokens {
       return cached;
     }
 
-    const {status, body} = await requestAsClient(this.client, 'POST', 'token/scoped', {
-      access_token: accessToken,
-      target: scope.owner,
-      repositories: scope.repos,
-      permissions: scope.permissions,
-    });
+    const {status, body} = await requestAsClient(
+      this.client,
+      'POST',
+      'token/scoped',
+      {
+        access_token: accessToken,
+        target: scope.owner,
+        repositories: scope.repos,
+        permissions: scope.permissions,
+      },
+      signal,
+    );
     switch (status) {
       case 200: {
         const credential = toCredential(body);
@@ -126,6 +133,8 @@ export class GitHubUserTokens {
           `The GitHub App has no access to ${scope.repos.join(', ')} for this user (HTTP 403)`,
         );
       case 404:
+        // Those made from it ended too
+        narrowed.credentials.clear();
         return 'refused';
       default:
         throw new GitHubApiError(`GitHub answered HTTP ${status}`);

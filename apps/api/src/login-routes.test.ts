@@ -2,6 +2,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import {
   API_VERSION_HEADER,
   LoginListResponseSchema,
+  type LoginStatus,
   MIN_CLI_VERSION,
   type User,
 } from '@sofa/contract';
@@ -15,11 +16,10 @@ import {
   END,
   FakeGitHub,
   finishSignIn,
-  headersOf,
   startSignIn,
   TOKENS,
 } from '../test/fake-github.ts';
-import {encryptionOptions, PRIVATE_URL} from '../test/fixtures.ts';
+import {encryptionOptions, headersOf, PRIVATE_URL} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {GitHubOAuth} from './github-oauth.ts';
@@ -28,14 +28,14 @@ import {UserLogins} from './user-logins.ts';
 
 const ADA: User = {login: 'ada@example.com', name: 'Ada Lovelace'};
 const GRACE: User = {login: 'grace@example.com', name: 'Grace Hopper'};
-const SIGNED_OUT = {
+const SIGNED_OUT: LoginStatus = {
   service: 'github',
   project: null,
   account: null,
   status: 'not_configured',
   loginUrl: `${PRIVATE_URL}/login/github`,
 };
-const SIGNED_IN = {...SIGNED_OUT, account: 'ada-l', status: 'ready'};
+const SIGNED_IN: LoginStatus = {...SIGNED_OUT, account: 'ada-l', status: 'ready'};
 
 let database: Database;
 let sql: Client;

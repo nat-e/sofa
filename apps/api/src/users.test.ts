@@ -11,7 +11,7 @@ import type {Hono} from 'hono';
 import {Client} from 'pg';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {createTestManager, FakeCluster, type TestManager} from '../test/fake-cluster.ts';
-import {encryptionOptions, projectConfig} from '../test/fixtures.ts';
+import {encryptionOptions, headersOf, projectConfig} from '../test/fixtures.ts';
 import {Database} from './database.ts';
 import {databaseUrl} from './db-url.ts';
 import {createInternalApp} from './internal-app.ts';
@@ -55,16 +55,6 @@ afterEach(async () => {
   await database.close();
   await sql.end();
 });
-
-/** Returns the headers that Tailscale adds to the requests of a user, or to those of nobody. */
-function headersOf(user: {login: string; name?: string} | null): Record<string, string> {
-  return user
-    ? {
-        'tailscale-user-login': user.login,
-        ...(user.name === undefined ? {} : {'tailscale-user-name': user.name}),
-      }
-    : {};
-}
 
 /** Sends a request as the CLI of a user. */
 async function request(
