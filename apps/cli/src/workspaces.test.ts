@@ -453,6 +453,52 @@ describe('sofa wake', () => {
   );
 });
 
+describe('sofa restart', () => {
+  beforeEach(() => {
+    answer = {status: 200, body: {...FIX, state: 'sleeping'}};
+  });
+
+  it.each([
+    ['sleeping', 'Restarting workspace fix-login (state: sleeping)'],
+    ['queued', 'Workspace fix-login gets the change when it starts (state: queued)'],
+  ])('restarts a workspace that is then %s, in the cache too', async (state, output) => {
+    await warmCache(FIX);
+    answer = {status: 200, body: {...FIX, state}};
+
+    expect(await runCli(['restart', 'fix-login'])).toBe(output);
+    expect(requests).toEqual([{method: 'POST', url: '/v1/workspaces/fix-login/restart', body: ''}]);
+    expect(await cachedStates()).toEqual([['fix-login', state]]);
+  });
+
+  it('prints JSON with --json', async () => {
+    expect(JSON.parse(await runCli(['restart', 'fix-login', '--json']))).toEqual(answer.body);
+  });
+
+  it('prints why the API refuses, and leaves the cache as it was', async () => {
+    await warmCache(FIX);
+    const message = 'Workspace fix-login is failed, so it cannot restart';
+    answer = {status: 409, body: {error: {code: 'WORKSPACE_NOT_RESTARTABLE', message}}};
+
+    await expect(runCli(['restart', 'fix-login'])).rejects.toThrow(message);
+    expect(await cachedStates()).toEqual([['fix-login', 'running']]);
+  });
+
+  it('encodes the name, so it cannot request another path', async () => {
+    await runCli(['restart', '../a?b']);
+    expect(requests[0]?.url).toBe('/v1/workspaces/..%2Fa%3Fb/restart');
+
+    await expect(runCli(['restart', '..'])).rejects.toThrow('Invalid name');
+  });
+
+  it.each([[[]], [['fix-login', 'taxes']], [['fix-login', '--all']]])(
+    'refuses the arguments %j',
+    async args => {
+      await expect(runCli(['restart', ...args])).rejects.toThrow('See sofa --help');
+      expect(requests).toEqual([]);
+    },
+  );
+});
+
 describe('sofa retry', () => {
   beforeEach(() => {
     answer = {status: 200, body: {...FIX, state: 'queued'}};
@@ -531,6 +577,7 @@ describe('a launch that waits for a login', () => {
   const commands = [
     ['new', 'life'],
     ['wake', 'taxes'],
+    ['restart', 'taxes'],
     ['retry', 'taxes'],
     ['schedules', 'run', '0197f3a0-0000-7000-8000-000000000002'],
   ];
