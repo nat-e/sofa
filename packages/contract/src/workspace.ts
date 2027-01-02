@@ -58,7 +58,7 @@ const NewWorkspaceLinksSchema = z
     }
   });
 
-/** The body of `POST /v1/workspaces`. The API derives the name from the prompt when missing. */
+/** The body of `POST /v1/workspaces`. Without a name, the API derives one from the prompt or the project. */
 export const CreateWorkspaceRequestSchema = z.strictObject({
   project: ProjectNameSchema,
   name: WorkspaceNameSchema.optional(),

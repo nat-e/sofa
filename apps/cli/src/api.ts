@@ -291,13 +291,13 @@ export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> 
 }
 
 /**
- * Creates a workspace.
+ * Creates a workspace, without a first message for Pi: the user writes that in the workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function createWorkspace(
   apiUrl: string,
-  workspace: CreateWorkspaceRequest,
+  workspace: Omit<CreateWorkspaceRequest, 'prompt'>,
 ): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, {body: workspace});
 }
