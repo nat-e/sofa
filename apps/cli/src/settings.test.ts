@@ -18,7 +18,8 @@ const SETTINGS: UserSettings = {
   shell: '\n\n  alias a="b \'c\'"  # $(d) `e`\n\t\\\n\n\n',
   tmux: 'bind -n M-g new-window "zsh -ic lazygit"',
 };
-const UPDATED = 'Updated your settings. Workspaces get them when they next start';
+const UPDATED =
+  'Updated your settings. Workspaces get them when they next start, such as with sofa restart';
 
 let directory: string;
 let api: FakeApi;

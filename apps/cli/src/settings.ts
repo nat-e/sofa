@@ -26,7 +26,7 @@ export async function editSettings(
 ): Promise<string> {
   const save = async (yaml: string) => {
     await replaceSettings(apiUrl, validSettings(yaml));
-    return 'Updated your settings. Workspaces get them when they next start';
+    return 'Updated your settings. Workspaces get them when they next start, such as with sofa restart';
   };
   if (file !== undefined) {
     return save(await readTextFile(file, terminal));
