@@ -55,6 +55,7 @@ import {
   type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
+  restartWorkspace,
   retryWorkspace,
   sleepWorkspace,
   type WorkspaceScope,
@@ -128,9 +129,9 @@ interface WorkspaceManagerOptions {
 }
 
 /**
- * The manager that creates, starts, wakes, retries and removes workspaces, puts them to sleep, and
- * starts the prepares of the copies they clone. Slow or repeatable work runs in jobs, which survive a
- * restart of the API.
+ * The manager that creates, starts, wakes, restarts, retries and removes workspaces, puts them to
+ * sleep, and starts the prepares of the copies they clone. Slow or repeatable work runs in jobs, which
+ * survive a restart of the API.
  */
 export class WorkspaceManager {
   private readonly database: Database;
@@ -270,16 +271,8 @@ export class WorkspaceManager {
    */
   async sleep(idOrName: string): Promise<Workspace | null> {
     const result = await sleepWorkspace(this.database, idOrName);
-    if (result?.isChanged) {
-      const {id} = result.workspace;
-      this.onWorkspaceRevoked(id);
-      try {
-        await this.cluster.deletePod(resourceName(id), {timeoutMs: INLINE_TIMEOUT_MS});
-      } catch (error) {
-        log.warn('Pod not deleted yet', {workspaceId: id, error});
-      }
-      // The next pass also deletes the pod if this did not
-      this.onSleepActivity();
+    if (result?.hasFallenAsleep) {
+      await this.stopPodOfSleeping(result.workspace.id);
     }
     return result?.workspace ?? null;
   }
@@ -297,6 +290,28 @@ export class WorkspaceManager {
       await this.requestSchedule();
     }
     return workspace;
+  }
+
+  /**
+   * Restarts a workspace on the volume it had, so that it gets the current config, such as the settings
+   * of its user and the secrets of its project: its pod stops, and the workspace starts again once the
+   * pod is gone. One that sleeps wakes, and a queued one stays as it is. Returns it, or null if there is
+   * none with this ID or name.
+   *
+   * @throws {WorkspaceRefusalError} If it can no longer run, or must stop or start while its project is
+   *     paused.
+   * @throws {DatabaseUnavailableError}
+   */
+  async restart(idOrName: string): Promise<Workspace | null> {
+    const result = await restartWorkspace(this.database, idOrName);
+    if (!result) {
+      return null;
+    }
+    if (result.hasFallenAsleep) {
+      await this.stopPodOfSleeping(result.workspace.id);
+    }
+    await this.requestSchedule();
+    return result.workspace;
   }
 
   /**
@@ -612,6 +627,20 @@ export class WorkspaceManager {
     } catch (error) {
       log.warn('Prepare not deleted yet', {runId, error});
     }
+  }
+
+  /**
+   * Stops the pod of a workspace that has just fallen asleep, and makes the reconciler look soon for the
+   * end of the sleep. The reconciler also deletes the pod if this does not.
+   */
+  private async stopPodOfSleeping(workspaceId: string): Promise<void> {
+    this.onWorkspaceRevoked(workspaceId);
+    try {
+      await this.cluster.deletePod(resourceName(workspaceId), {timeoutMs: INLINE_TIMEOUT_MS});
+    } catch (error) {
+      log.warn('Pod not deleted yet', {workspaceId, error});
+    }
+    this.onSleepActivity();
   }
 
   /** Deletes what a start created for a workspace that failed, or was removed meanwhile. */

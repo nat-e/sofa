@@ -655,7 +655,171 @@ describe('POST /v1/workspaces/:idOrName/wake', () => {
   });
 });
 
+describe('POST /v1/workspaces/:idOrName/restart', () => {
+  it('stops the pod of a running workspace, busy or not, and starts it again with the new config', async () => {
+    const {id, token} = await run();
+    const pvc = cluster.pvcs.get(`ws-${id}`);
+    await report(token, {agentState: 'working'});
+    const resources: Resources = {
+      requests: {cpu: '1', memory: '4Gi'},
+      limits: {cpu: '2', memory: '16Gi'},
+      storage: '50Gi',
+    };
+    await manager.replaceProject(projectConfig({name: 'life', resources}));
+
+    const response = await post('taxes/restart');
+
+    expect(response.status).toBe(200);
+    expect(WorkspaceSchema.parse(await response.json())).toMatchObject({id, state: 'sleeping'});
+    expect(await readRow()).toMatchObject({
+      state: 'sleeping',
+      agentState: 'idle',
+      wakeRequested: true,
+      tokenHash: null,
+      sshHostPublicKey: null,
+      version: 4,
+    });
+    expect((await report(token)).status).toBe(401);
+    expect(revoked).toEqual([id]);
+    expect(cluster.deletions).toEqual([{method: 'deletePod', name: `ws-${id}`, uid: undefined}]);
+    expect(sleepActivityCount).toBe(1);
+
+    // Its pod still stops
+    await age();
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('sleeping');
+
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    await expect.poll(() => stateOf()).toBe('starting');
+    const newToken = await becomeReady(id);
+
+    expect(newToken).not.toBe(token);
+    expect(await readRow()).toMatchObject({state: 'running', wakeRequested: false, version: 7});
+    const {requests, limits} = resources;
+    expect(cluster.pods.get(`ws-${id}`)?.spec.resources).toEqual({requests, limits});
+    expect(cluster.pvcs.get(`ws-${id}`)).toBe(pvc);
+  });
+
+  it('stops a starting workspace, whose start can still create a pod that cannot work', async () => {
+    const reached = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    cluster.before = async method => {
+      if (method === 'createPod') {
+        cluster.before = () => undefined;
+        reached.resolve();
+        await finished.promise;
+      }
+    };
+    const workspace = await manager.create({project: 'life', name: 'taxes'}, await adaId(database));
+    const id = workspace?.id ?? '';
+    await reached.promise;
+
+    const response = await post('taxes/restart');
+
+    expect(await response.json()).toMatchObject({state: 'sleeping'});
+    expect(await readRow()).toMatchObject({wakeRequested: true, tokenHash: null, version: 3});
+    finished.resolve();
+    await expect.poll(() => podToken(id)).toBeDefined();
+    const lateToken = podToken(id) ?? '';
+    expect((await report(lateToken)).status).toBe(401);
+
+    await reconciler.reconcileOnce();
+    expect(await stateOf()).toBe('sleeping');
+    expect((await cluster.getPod(`ws-${id}`))?.deletionTimestamp).not.toBeNull();
+
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    const token = await becomeReady(id);
+
+    expect(token).not.toBe(lateToken);
+    expect(await stateOf()).toBe('running');
+  });
+
+  it('can be repeated, even at the same time', async () => {
+    const {id} = await run();
+
+    const responses = await Promise.all(Array.from({length: 4}, () => post('taxes/restart')));
+
+    expect(responses.map(({status}) => status)).toEqual([200, 200, 200, 200]);
+    expect(await readRow()).toMatchObject({state: 'sleeping', wakeRequested: true, version: 4});
+    expect(cluster.deletions).toHaveLength(1);
+    expect(revoked).toEqual([id]);
+  });
+
+  it('wakes a workspace that is asleep', async () => {
+    const {id, token} = await run();
+    await post('taxes/sleep');
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+
+    const response = await post('taxes/restart');
+
+    expect(await response.json()).toMatchObject({state: 'queued'});
+    expect(await becomeReady(id)).not.toBe(token);
+  });
+
+  it('makes a sleeping workspace start once its pod is gone', async () => {
+    const {id} = await run();
+    await post('taxes/sleep');
+
+    const response = await post('taxes/restart');
+
+    expect(await response.json()).toMatchObject({state: 'sleeping'});
+    expect(await readRow()).toMatchObject({wakeRequested: true, version: 4});
+    expect(cluster.deletions).toHaveLength(1);
+    expect(sleepActivityCount).toBe(1);
+    await finishStopping(id);
+    await reconciler.reconcileOnce();
+    await becomeReady(id);
+    expect(await stateOf()).toBe('running');
+  });
+
+  it('leaves a queued workspace as it is, as it gets the new config when it starts', async () => {
+    await run();
+    // Or it could start meanwhile
+    await pauseProjects();
+    await setState('queued');
+    const before = await readRow();
+
+    const response = await post('taxes/restart');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({state: 'queued'});
+    expect(await readRow()).toEqual(before);
+    expect(cluster.deletions).toEqual([]);
+  });
+
+  it.each(['failed', 'archived'])('refuses a workspace that is %s', async state => {
+    await run();
+    await setState(state);
+
+    const response = await post('taxes/restart');
+
+    expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe('WORKSPACE_NOT_RESTARTABLE');
+    expect(await stateOf()).toBe(state);
+    expect(cluster.deletions).toEqual([]);
+  });
+});
+
 describe('while its project is paused', () => {
+  it('a workspace does not restart, so that it never stays asleep', async () => {
+    await run();
+    await pauseProjects();
+
+    for (const state of ['starting', 'running', 'sleeping', 'asleep']) {
+      await setState(state);
+      const before = await readRow();
+      const response = await post('taxes/restart');
+      expect(response.status).toBe(409);
+      expect(await errorCode(response)).toBe('PROJECT_PAUSED');
+      expect(await readRow()).toEqual(before);
+    }
+    expect(cluster.deletions).toEqual([]);
+    expect(revoked).toEqual([]);
+  });
+
   it('a workspace does not wake', async () => {
     await run();
     await pauseProjects();

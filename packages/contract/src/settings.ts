@@ -82,7 +82,7 @@ export function formatSettingsYaml(settings: UserSettings): string {
 /** Returns a commented YAML file to start the settings from, which has none as it is. */
 export function renderSettingsTemplate(): string {
   return `# Your settings, for the workspaces that you start. Lines that start with # are ignored: remove the #
-# to use an example. Workspaces get a change when they next start.
+# to use an example. Workspaces get a change when they next start, such as with sofa restart.
 # Never write a secret here: all that runs in your workspaces can read these settings
 
 # The author of your commits. By default, your name in Tailscale, and your address on GitHub or in Tailscale

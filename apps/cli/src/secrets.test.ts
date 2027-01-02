@@ -6,8 +6,7 @@ import {runCli} from './cli.ts';
 import type {Terminal} from './terminal.ts';
 
 const SECRET: ProjectSecret = {name: 'API_KEY', updatedAt: '2026-12-25T10:00:00.000Z'};
-const HINT =
-  'Workspaces get the change when they next start, such as with sofa sleep and sofa wake';
+const HINT = 'Workspaces get the change when they next start, such as with sofa restart';
 
 let api: FakeApi;
 

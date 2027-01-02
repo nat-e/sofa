@@ -162,6 +162,13 @@ describe('a workspace whose user must sign in to Metorial', () => {
       },
     ],
     [
+      'that restarts',
+      async () => {
+        await add(ADA, 'taxes', 'life', 'asleep');
+        await request('POST', 'workspaces/taxes/restart');
+      },
+    ],
+    [
       'that wakes for a message',
       async () => {
         await add(ADA, 'taxes', 'life', 'asleep');

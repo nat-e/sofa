@@ -27,6 +27,7 @@ import {
   fetchWorkspaces,
   fetchWorkspaceUrls,
   removeWorkspace,
+  restartWorkspace,
   retryWorkspace,
   runSchedule,
   sendEvent,
@@ -116,6 +117,8 @@ Commands:
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   wake <workspace> [--no-browser]      Start a workspace that sleeps again
       [--json]
+  restart <workspace> [--no-browser]   Start a workspace again, with its files, so that it gets the latest
+      [--json]                         settings and secrets
   retry <workspace> [--no-browser]     Start a failed workspace again, with its files
       [--json]
   rm <workspace> [--json]              Remove a workspace, with its files
@@ -184,7 +187,7 @@ Options:
   -h, --help            Print this help
 
 A workspace only starts once its user has signed in to the Metorial of its project, if it has one. "new",
-"wake", "retry", "attach" and "schedules run" open the page for that, except with --json.
+"wake", "restart", "retry", "attach" and "schedules run" open the page for that, except with --json.
 
 "status" and "ls --tsv" print the last known answer at once, and refresh it in the background.
 
@@ -424,6 +427,16 @@ export async function runCli(
         workspace.state === 'running'
           ? `Workspace ${workspace.name} is already running`
           : `Waking workspace ${workspace.name} (state: ${formatWorkspaceState(workspace)})`;
+      return finishLaunch(apiUrl, workspace, result, values);
+    }
+    case 'restart': {
+      allowOptions(values, 'json', 'no-browser');
+      const [name, ...others] = rest;
+      const required = requireName(name, 'workspace');
+      rejectArguments(others);
+      const apiUrl = await loadApiUrl();
+      const workspace = await restartWorkspace(apiUrl, required);
+      const result = `Restarting workspace ${workspace.name} (state: ${formatWorkspaceState(workspace)})`;
       return finishLaunch(apiUrl, workspace, result, values);
     }
     case REFRESH_COMMAND: {

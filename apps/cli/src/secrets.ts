@@ -12,8 +12,7 @@ import {formatTable} from './table.ts';
 import type {Terminal} from './terminal.ts';
 
 /** The time at which a change of a secret applies. */
-const CHANGE_HINT =
-  'Workspaces get the change when they next start, such as with sofa sleep and sofa wake';
+const CHANGE_HINT = 'Workspaces get the change when they next start, such as with sofa restart';
 
 /**
  * Lists, sets or removes the secrets of a project, as the arguments of `sofa secrets` say. Returns what

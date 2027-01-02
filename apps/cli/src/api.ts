@@ -291,6 +291,16 @@ export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> 
 }
 
 /**
+ * Restarts the workspace with this name or ID on its files, so that it gets the current settings and
+ * secrets, and returns it.
+ *
+ * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
+ */
+export function restartWorkspace(apiUrl: string, name: string): Promise<Workspace> {
+  return request(WorkspaceSchema, 'POST', `${resourceUrl(apiUrl, 'workspaces', name)}/restart`);
+}
+
+/**
  * Creates a workspace, without a first message for Pi: the user writes that in the workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
