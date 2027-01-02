@@ -291,13 +291,14 @@ export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> 
 }
 
 /**
- * Creates a workspace.
+ * Creates a workspace. Never with a first message for Pi, which the user writes in the workspace: the
+ * API only takes `prompt` for older CLIs, and for what starts workspaces by itself.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
 export function createWorkspace(
   apiUrl: string,
-  workspace: CreateWorkspaceRequest,
+  workspace: Omit<CreateWorkspaceRequest, 'prompt'>,
 ): Promise<Workspace> {
   return request(WorkspaceSchema, 'POST', `${apiUrl}/v1/workspaces`, {body: workspace});
 }

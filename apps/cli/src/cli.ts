@@ -316,13 +316,9 @@ export async function runCli(
       const [projectName, nameArgument, ...others] = rest;
       const project = requireName(projectName, 'project');
       rejectArguments(others);
-      if (nameArgument !== undefined && values.name !== undefined) {
-        throw new CliError('Give the name of the workspace once. See sofa --help');
-      }
-      const name = readWorkspaceName(nameArgument ?? values.name);
+      const name = readWorkspaceName(nameArgument, values.name);
       const links = values.link?.map(ref => readLinkOption(ref));
       const apiUrl = await loadApiUrl();
-      // The CLI never sends a prompt: the user talks to Pi in the workspace
       const workspace = await createWorkspace(apiUrl, {project, name, links});
       return finishLaunch(apiUrl, workspace, formatNewWorkspace(workspace), values);
     }
@@ -776,14 +772,27 @@ function requireName(
 }
 
 /**
- * Returns the name of a new workspace, if the user gave one.
+ * Returns the name of a new workspace, from its argument or its option, or undefined if the user gave
+ * none.
  *
- * @throws {CliError} If it is not a valid name.
+ * @throws {CliError} If the user gave both, or the name is not valid.
  */
-function readWorkspaceName(name: string | undefined): string | undefined {
-  const problem = name === undefined ? undefined : WorkspaceNameSchema.safeParse(name).error;
-  if (problem) {
-    throw new CliError(`Invalid workspace name: ${problem.issues[0]?.message}. See sofa --help`);
+function readWorkspaceName(
+  argument: string | undefined,
+  option: string | undefined,
+): string | undefined {
+  if (argument !== undefined && option !== undefined) {
+    throw new CliError(
+      "Give the workspace's name as an argument or with --name, not both. See sofa --help",
+    );
+  }
+  const name = argument ?? option;
+  if (name === undefined) {
+    return undefined;
+  }
+  const {error} = WorkspaceNameSchema.safeParse(name);
+  if (error) {
+    throw new CliError(`Invalid workspace name: ${error.issues[0]?.message}. See sofa --help`);
   }
   return name;
 }

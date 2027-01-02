@@ -122,7 +122,10 @@ describe('sofa new', () => {
     [['Fix the login'], /^Invalid workspace name: Must be 1 to 30 lowercase/],
     [['sofa_tmux'], /^Invalid workspace name/],
     [['--name', ''], /^Invalid workspace name/],
-    [['login', '--name', 'login'], /^Give the name of the workspace once/],
+    [
+      ['login', '--name', 'login'],
+      /^Give the workspace's name as an argument or with --name, not both/,
+    ],
   ])('refuses the arguments %j', async (args, message) => {
     await expect(runCli(['new', 'watch_club', ...args])).rejects.toThrow(message);
 

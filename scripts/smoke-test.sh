@@ -105,7 +105,7 @@ if output=$("$sofa" secrets set "$project" API_KEY made-up 2>&1) || [[ $output =
 fi
 
 # Without a cluster, the workspace cannot start, but is stored and removed
-"$sofa" new "$project" Say hi --name "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
+"$sofa" new "$project" "$project-hi" | grep --quiet "sofa/$project-hi (app)$"
 "$sofa" ls | grep "^$project-hi "
 [[ $("$sofa" ls --live --tsv | cut -f 1-2,6) == "$project-hi	$project	sofa/$project-hi" ]]
 
