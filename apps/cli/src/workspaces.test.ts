@@ -460,7 +460,7 @@ describe('sofa restart', () => {
 
   it.each([
     ['sleeping', 'Restarting workspace fix-login (state: sleeping)'],
-    ['queued', 'Workspace fix-login gets the change when it starts (state: queued)'],
+    ['queued', 'Restarting workspace fix-login (state: queued)'],
   ])('restarts a workspace that is then %s, in the cache too', async (state, output) => {
     await warmCache(FIX);
     answer = {status: 200, body: {...FIX, state}};

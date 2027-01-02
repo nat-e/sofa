@@ -117,7 +117,7 @@ Commands:
   sleep <workspace> [--json]           Put a workspace to sleep, and keep its files
   wake <workspace> [--no-browser]      Start a workspace that sleeps again
       [--json]
-  restart <workspace> [--no-browser]   Start a workspace again with its files, for it to get the latest
+  restart <workspace> [--no-browser]   Start a workspace again, with its files, so that it gets the latest
       [--json]                         settings and secrets
   retry <workspace> [--no-browser]     Start a failed workspace again, with its files
       [--json]
@@ -436,11 +436,7 @@ export async function runCli(
       rejectArguments(others);
       const apiUrl = await loadApiUrl();
       const workspace = await restartWorkspace(apiUrl, required);
-      const state = formatWorkspaceState(workspace);
-      const result =
-        workspace.state === 'queued'
-          ? `Workspace ${workspace.name} gets the change when it starts (state: ${state})`
-          : `Restarting workspace ${workspace.name} (state: ${state})`;
+      const result = `Restarting workspace ${workspace.name} (state: ${formatWorkspaceState(workspace)})`;
       return finishLaunch(apiUrl, workspace, result, values);
     }
     case REFRESH_COMMAND: {
