@@ -59,8 +59,8 @@ const NewWorkspaceLinksSchema = z
   });
 
 /**
- * The body of `POST /v1/workspaces`. Without a name, the API derives one from the prompt, which only older
- * CLIs send, or else from the project.
+ * The body of `POST /v1/workspaces`. Without a name, the API derives one from the prompt, which agents and
+ * older CLIs send, or else from the project.
  */
 export const CreateWorkspaceRequestSchema = z.strictObject({
   project: ProjectNameSchema,

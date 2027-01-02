@@ -291,8 +291,7 @@ export function wakeWorkspace(apiUrl: string, name: string): Promise<Workspace> 
 }
 
 /**
- * Creates a workspace. Never with a first message for Pi, which the user writes in the workspace: the
- * API only takes `prompt` for older CLIs, and for what starts workspaces by itself.
+ * Creates a workspace. Never with a first message for Pi, which the user writes in the workspace.
  *
  * @throws {CliError} If the API is unreachable, refuses the request or answers something else.
  */
