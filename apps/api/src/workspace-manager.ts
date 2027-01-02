@@ -270,16 +270,8 @@ export class WorkspaceManager {
    */
   async sleep(idOrName: string): Promise<Workspace | null> {
     const result = await sleepWorkspace(this.database, idOrName);
-    if (result?.isChanged) {
-      const {id} = result.workspace;
-      this.onWorkspaceRevoked(id);
-      try {
-        await this.cluster.deletePod(resourceName(id), {timeoutMs: INLINE_TIMEOUT_MS});
-      } catch (error) {
-        log.warn('Pod not deleted yet', {workspaceId: id, error});
-      }
-      // The next pass also deletes the pod if this did not
-      this.onSleepActivity();
+    if (result?.hasFallenAsleep) {
+      await this.stopPodOfSleeping(result.workspace.id);
     }
     return result?.workspace ?? null;
   }
@@ -612,6 +604,20 @@ export class WorkspaceManager {
     } catch (error) {
       log.warn('Prepare not deleted yet', {runId, error});
     }
+  }
+
+  /**
+   * Stops the pod of a workspace that has just fallen asleep, and makes the reconciler look soon for the
+   * end of the sleep. The reconciler also deletes the pod if this does not.
+   */
+  private async stopPodOfSleeping(workspaceId: string): Promise<void> {
+    this.onWorkspaceRevoked(workspaceId);
+    try {
+      await this.cluster.deletePod(resourceName(workspaceId), {timeoutMs: INLINE_TIMEOUT_MS});
+    } catch (error) {
+      log.warn('Pod not deleted yet', {workspaceId, error});
+    }
+    this.onSleepActivity();
   }
 
   /** Deletes what a start created for a workspace that failed, or was removed meanwhile. */

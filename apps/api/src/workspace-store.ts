@@ -531,8 +531,8 @@ export async function retryWorkspace(
 
 /**
  * Puts a running workspace to sleep, which revokes its token and host key: its pod can then be
- * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call
- * changed it, or null if there is none with this ID or name.
+ * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call put it
+ * to sleep, or null if there is none with this ID or name.
  *
  * @throws {WorkspaceRefusalError} If it has no pod to stop.
  * @throws {DatabaseUnavailableError}
@@ -540,7 +540,7 @@ export async function retryWorkspace(
 export async function sleepWorkspace(
   database: Database,
   idOrName: string,
-): Promise<{workspace: Workspace; isChanged: boolean} | null> {
+): Promise<{workspace: Workspace; hasFallenAsleep: boolean} | null> {
   return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
     const {id, name, state} = locked;
     if (state !== 'running' && state !== 'sleeping' && state !== 'asleep') {
@@ -549,11 +549,11 @@ export async function sleepWorkspace(
         `Workspace ${name} is ${state}, so it cannot sleep`,
       );
     }
-    const isChanged = state === 'running';
-    if (isChanged) {
+    const hasFallenAsleep = state === 'running';
+    if (hasFallenAsleep) {
       await fallAsleep(tx, locked);
     }
-    return {workspace: await readWorkspace(tx, id), isChanged};
+    return {workspace: await readWorkspace(tx, id), hasFallenAsleep};
   });
 }
 
