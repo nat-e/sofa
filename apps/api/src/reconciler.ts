@@ -31,6 +31,7 @@ import {
   type FailableWorkspace,
   isIdle,
   isPodOfWorkspace,
+  isServing,
   keepsVolume,
   listWorkspaceVersions,
   markWorkspaceFailed,
@@ -267,7 +268,7 @@ export class Reconciler {
       let hasFreedSlot = false;
       if (state === 'sleeping') {
         hasFreedSlot = await this.continueSleep(workspace, pod, listedAt);
-      } else if (state === 'starting' || state === 'running') {
+      } else if (isServing(state)) {
         hasFreedSlot = await this.checkHealth({...workspace, state}, pod, listedAt);
       }
       hasFreedSlots ||= hasFreedSlot;

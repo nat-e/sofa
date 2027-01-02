@@ -533,6 +533,13 @@ export async function retryWorkspace(
   });
 }
 
+/** A workspace that a call may have put to sleep. */
+interface SleepResult {
+  workspace: Workspace;
+  /** Whether this call put it to sleep, so that its pod must stop. */
+  hasFallenAsleep: boolean;
+}
+
 /**
  * Puts a running workspace to sleep, which revokes its token and host key: its pod can then be
  * deleted. Leaves one that sleeps already as it is. Returns the workspace and whether this call put it
@@ -544,7 +551,7 @@ export async function retryWorkspace(
 export async function sleepWorkspace(
   database: Database,
   idOrName: string,
-): Promise<{workspace: Workspace; hasFallenAsleep: boolean} | null> {
+): Promise<SleepResult | null> {
   return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
     const {id, name, state} = locked;
     if (state !== 'running' && state !== 'sleeping' && state !== 'asleep') {
@@ -569,7 +576,7 @@ export async function sleepWorkspace(
  * @throws {DatabaseUnavailableError}
  */
 export async function sleepIfIdle(database: Database, id: string, cutoff: Date): Promise<boolean> {
-  const hasSlept = await changeWorkspace(database, id, {}, async (tx, locked) => {
+  const hasFallenAsleep = await changeWorkspace(database, id, {}, async (tx, locked) => {
     if (!isIdle(locked, cutoff)) {
       return false;
     }
@@ -586,7 +593,7 @@ export async function sleepIfIdle(database: Database, id: string, cutoff: Date):
     await fallAsleep(tx, locked);
     return true;
   });
-  return hasSlept ?? false;
+  return hasFallenAsleep ?? false;
 }
 
 /**
@@ -655,7 +662,7 @@ export async function wakeWorkspace(
 export async function restartWorkspace(
   database: Database,
   idOrName: string,
-): Promise<{workspace: Workspace; hasFallenAsleep: boolean} | null> {
+): Promise<SleepResult | null> {
   return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
     const {id, name, state} = locked;
     if (!canRun(state)) {
@@ -664,17 +671,9 @@ export async function restartWorkspace(
         `Workspace ${name} is ${state}, so it cannot restart`,
       );
     }
-    const hasFallenAsleep = state === 'starting' || state === 'running';
-    if (hasFallenAsleep) {
-      // Or it would stay asleep until the end of the pause
-      const pause = await findPauseOf(tx, locked);
-      if (pause) {
-        throw pause;
-      }
-      await fallAsleep(tx, locked, {wakeRequested: true});
-    } else {
-      await wakeLocked(tx, locked);
-    }
+    const hasFallenAsleep = isServing(state);
+    // The wake refuses a paused project, which rolls back the sleep
+    await wakeLocked(tx, hasFallenAsleep ? await fallAsleep(tx, locked) : locked);
     return {workspace: await readWorkspace(tx, id), hasFallenAsleep};
   });
 }
@@ -877,21 +876,16 @@ async function updateLocked(
   await tx.orm.public.Workspace.where({id}).updateAndCount(changes);
 }
 
-/**
- * Makes a `starting` or `running` workspace `sleeping`. If `wakeRequested`, it is queued again once its
- * pod is gone.
- */
-function fallAsleep(
-  tx: Transaction,
-  locked: LockedWorkspace,
-  {wakeRequested = false}: {wakeRequested?: boolean} = {},
-): Promise<void> {
-  return updateLocked(tx, locked, {
+/** Makes a `starting` or `running` workspace `sleeping`, and returns it as it is then. */
+async function fallAsleep(tx: Transaction, locked: LockedWorkspace): Promise<LockedWorkspace> {
+  const changes = {
     ...STOPPED_AGENT,
     state: 'sleeping',
-    wakeRequested,
+    wakeRequested: false,
     version: locked.version + 1,
-  });
+  } as const;
+  await updateLocked(tx, locked, changes);
+  return {...locked, ...changes};
 }
 
 /**
@@ -928,6 +922,11 @@ async function findPauseOf(tx: Transaction, {projectId}: {projectId: string}) {
     .select('name', 'paused')
     .first();
   return project && findPause(project);
+}
+
+/** Returns whether a workspace in this state starts or runs: only then does its pod's token work. */
+export function isServing(state: WorkspaceState): state is ServingState {
+  return SERVING_STATES.some(serving => serving === state);
 }
 
 /** Returns whether a workspace in this state sleeps, or is about to. */
@@ -1310,11 +1309,10 @@ export async function authenticateWorkspace(
   if (!row?.project || !row.user || !isSameToken(row.tokenHash, hash)) {
     return null;
   }
-  const state = SERVING_STATES.find(serving => serving === row.state);
-  if (!state) {
+  const {id, name: workspaceName, version, state, userId, project} = row;
+  if (!isServing(state)) {
     return null;
   }
-  const {id, name: workspaceName, version, userId, project} = row;
   const {id: projectId, name: projectName, metorialUrl, repos} = project;
   return {
     id,
