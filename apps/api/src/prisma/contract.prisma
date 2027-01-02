@@ -297,7 +297,7 @@ model Workspace {
   sshHostPublicKey String?
   previewToken     String         @unique
   failureReason    String?
-  /// Whether a wake or message arrived while `sleeping`, so that it is queued once its pod stops.
+  /// Whether a wake, message or restart asked for it while `sleeping`, so that it is queued once its pod stops.
   wakeRequested    Boolean        @default(false)
   /// When it first became `running`. Until then, it starts from its project's prepared copy.
   firstStartedAt   DateTime?

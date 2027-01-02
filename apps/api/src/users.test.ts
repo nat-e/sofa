@@ -214,6 +214,7 @@ describe('the user of a workspace', () => {
 
     await setState('taxes', 'asleep');
     expect(await userAfter(GRACE, 'POST', 'workspaces/taxes/wake')).toEqual(ADA);
+    expect(await userAfter(GRACE, 'POST', 'workspaces/taxes/restart')).toEqual(ADA);
     await setState('taxes', 'asleep');
     await request(GRACE, 'POST', 'workspaces/taxes/messages', {text: 'Hello'});
     await request(GRACE, 'GET', 'workspaces/taxes/connect');

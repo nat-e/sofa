@@ -50,7 +50,11 @@ type ServingState = (typeof SERVING_STATES)[number];
 /** The states of an agent that does nothing, and does not wait for an answer. */
 const IDLE_AGENT_STATES: readonly AgentState[] = ['idle', 'done', 'error'];
 
-/** The changes of version between the start that creates a pod and each state that keeps it. */
+/**
+ * The changes of version between the start that creates a pod and each state that keeps it. A workspace
+ * that a restart puts to sleep while `starting` has one change less: its pod then counts as an orphan,
+ * which is deleted all the same.
+ */
 const VERSIONS_SINCE_START: Record<ActiveState, number> = {starting: 0, running: 1, sleeping: 2};
 
 /** The fields that describe a workspace's agent, access to the API and SSH server without a pod. */
@@ -638,6 +642,43 @@ export async function wakeWorkspace(
   });
 }
 
+/**
+ * Restarts a workspace on its volume, so that its next pod gets the current config. One that starts or
+ * runs falls asleep, and is queued once its pod is gone. One that sleeps wakes. A queued one stays as it
+ * is, as it gets the config when it starts. Returns the workspace and whether this call put it to sleep,
+ * or null if there is none with this ID or name.
+ *
+ * @throws {WorkspaceRefusalError} If it can no longer run, or must stop or start while its project is
+ *     paused.
+ * @throws {DatabaseUnavailableError}
+ */
+export async function restartWorkspace(
+  database: Database,
+  idOrName: string,
+): Promise<{workspace: Workspace; hasFallenAsleep: boolean} | null> {
+  return changeWorkspace(database, idOrName, {}, async (tx, locked) => {
+    const {id, name, state} = locked;
+    if (!canRun(state)) {
+      throw new WorkspaceRefusalError(
+        'WORKSPACE_NOT_RESTARTABLE',
+        `Workspace ${name} is ${state}, so it cannot restart`,
+      );
+    }
+    const hasFallenAsleep = state === 'starting' || state === 'running';
+    if (hasFallenAsleep) {
+      // Or it would stay asleep until the end of the pause
+      const pause = await findPauseOf(tx, locked);
+      if (pause) {
+        throw pause;
+      }
+      await fallAsleep(tx, locked, {wakeRequested: true});
+    } else {
+      await wakeLocked(tx, locked);
+    }
+    return {workspace: await readWorkspace(tx, id), hasFallenAsleep};
+  });
+}
+
 /** The sender of a message, and the workspaces that it can send one to. */
 export interface MessageOptions extends WorkspaceScope {
   /** The ID of the workspace that sends it, if one does. It cannot send any to itself. */
@@ -836,12 +877,19 @@ async function updateLocked(
   await tx.orm.public.Workspace.where({id}).updateAndCount(changes);
 }
 
-/** Makes a running workspace `sleeping`. */
-function fallAsleep(tx: Transaction, locked: LockedWorkspace): Promise<void> {
+/**
+ * Makes a `starting` or `running` workspace `sleeping`. If `wakeRequested`, it is queued again once its
+ * pod is gone.
+ */
+function fallAsleep(
+  tx: Transaction,
+  locked: LockedWorkspace,
+  {wakeRequested = false}: {wakeRequested?: boolean} = {},
+): Promise<void> {
   return updateLocked(tx, locked, {
     ...STOPPED_AGENT,
     state: 'sleeping',
-    wakeRequested: false,
+    wakeRequested,
     version: locked.version + 1,
   });
 }

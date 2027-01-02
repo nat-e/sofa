@@ -55,6 +55,7 @@ import {
   type MessageOptions,
   markWorkspaceFailed,
   type OnWorkspaceFailed,
+  restartWorkspace,
   retryWorkspace,
   sleepWorkspace,
   type WorkspaceScope,
@@ -128,9 +129,9 @@ interface WorkspaceManagerOptions {
 }
 
 /**
- * The manager that creates, starts, wakes, retries and removes workspaces, puts them to sleep, and
- * starts the prepares of the copies they clone. Slow or repeatable work runs in jobs, which survive a
- * restart of the API.
+ * The manager that creates, starts, wakes, restarts, retries and removes workspaces, puts them to
+ * sleep, and starts the prepares of the copies they clone. Slow or repeatable work runs in jobs, which
+ * survive a restart of the API.
  */
 export class WorkspaceManager {
   private readonly database: Database;
@@ -289,6 +290,28 @@ export class WorkspaceManager {
       await this.requestSchedule();
     }
     return workspace;
+  }
+
+  /**
+   * Restarts a workspace on the volume it had, so that it gets the current config, such as the settings
+   * of its user and the secrets of its project: its pod stops, and the workspace starts again once the
+   * pod is gone. One that sleeps wakes, and a queued one stays as it is. Returns it, or null if there is
+   * none with this ID or name.
+   *
+   * @throws {WorkspaceRefusalError} If it can no longer run, or must stop or start while its project is
+   *     paused.
+   * @throws {DatabaseUnavailableError}
+   */
+  async restart(idOrName: string): Promise<Workspace | null> {
+    const result = await restartWorkspace(this.database, idOrName);
+    if (!result) {
+      return null;
+    }
+    if (result.hasFallenAsleep) {
+      await this.stopPodOfSleeping(result.workspace.id);
+    }
+    await this.requestSchedule();
+    return result.workspace;
   }
 
   /**

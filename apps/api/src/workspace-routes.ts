@@ -111,6 +111,12 @@ export function createWorkspaceRoutes(
     return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
   });
 
+  app.post('/:idOrName/restart', async c => {
+    const idOrName = c.req.param('idOrName');
+    const workspace = await manager.restart(idOrName);
+    return workspace ? c.json(workspace) : workspaceNotFound(c, idOrName);
+  });
+
   app.post('/:idOrName/messages', async c => {
     const body = await readBody(c, CreateWorkspaceMessageRequestSchema);
     if (!body.ok) {

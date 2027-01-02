@@ -336,6 +336,8 @@ it.each([
   ['POST', 'foo%00bar/sleep'],
   ['POST', 'missing/wake'],
   ['POST', 'foo%00bar/wake'],
+  ['POST', 'missing/restart'],
+  ['POST', 'foo%00bar/restart'],
 ])('answers %s of the unknown workspace %s with 404', async (method, name) => {
   const response = await request(method, `/v1/workspaces/${name}`);
 
